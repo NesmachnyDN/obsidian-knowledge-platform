@@ -1,0 +1,11 @@
+node_modules/
+.venv/
+.git/
+coverage/
+dist/
+build/
+.mypy_cache/
+.ruff_cache/
+uv.lock
+package-lock.json
+LICENSE

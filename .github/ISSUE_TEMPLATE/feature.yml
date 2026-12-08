@@ -1,0 +1,22 @@
+name: Bounded product increment
+description: Specify a traceable user-visible change
+title: "[Feature] "
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: User outcome and requirement IDs
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope, dependencies, non-goals and reuse candidates
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Observable acceptance criteria and failure cases
+    validations:
+      required: true

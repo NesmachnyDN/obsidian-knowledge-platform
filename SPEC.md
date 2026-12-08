@@ -1,0 +1,16 @@
+# Product specification — proposed discovery baseline
+
+The product owner directs development toward one lightweight, open platform for knowledge ingestion and search. Requirements below guide discovery; implementation contracts and measurable budgets require acceptance before the corresponding slice.
+
+| ID     | Capability                                                     | Observable acceptance                                                                                                                                                           |
+| ------ | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CAP-01 | Offline lexical search over Markdown, PDF, DOCX and Properties | AC-01: Obsidian and CLI return bounded addressable hits without network or AI; freshness, rename/delete, scope and exact technical identifiers tested                           |
+| CAP-02 | Shared document extraction and indexing                        | AC-02: compatible source revision/profile processed once; structured evidence and locators preserved; partial coverage explicit                                                 |
+| CAP-03 | Ingestion, review and publication                              | AC-03: one document yields a schema-valid evidence-backed candidate, matching existing knowledge; authorized preview and write; searchable publication; interruption recovery   |
+| CAP-04 | Configurable AI API and semantic retrieval                     | AC-04: one compatible embedding store and retrieval API shared by search and ingestion; hybrid/rerank/RAG with citations; API failure does not break basic search               |
+| CAP-05 | Versioned metamodel integration                                | AC-05: explicit local pinned profile, validation, compatibility and migration preview; no implicit upgrade                                                                      |
+| CAP-06 | Progressive scoped maturation                                  | AC-06: L1 registration, L2 scoped practical readiness, L3 independent exact-scope qualification; coverage, freshness, human review and risk separate; unchanged evidence reused |
+| CAP-07 | On-demand knowledge evolution                                  | AC-07: deepen one needed aspect, preserve prior accepted knowledge and unaffected scope, surface contradictions and review candidates                                           |
+| CAP-08 | Privacy, resource efficiency and recovery                      | AC-08: bounded RAM/CPU/storage, responsiveness under background work, no unapproved egress, one coordinated writer, restart/rebuild/rollback tested                             |
+
+Published knowledge and originals remain authoritative in the vault. No competing knowledge store. No mandatory external service or local LLM. No permanent duplicate search indexes. Scope authorization is independent from model/profile selection. Product functions are introduced as small vertical scenarios; exact acceptance details belong in reviewed execution contracts.

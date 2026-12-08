@@ -1,0 +1,14 @@
+{
+  "name": "obsidian-knowledge-platform",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "jscpd": "5.4.3",
+    "oxlint": "1.96.0",
+    "prettier": "3.10.1",
+    "typescript": "7.0.2"
+  }
+}
