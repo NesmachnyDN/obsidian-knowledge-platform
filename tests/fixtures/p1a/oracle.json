@@ -56,6 +56,16 @@
     ["ALIAS-PROPS", "public", "adr", []],
     ["UNSAFE-NUMBER", "public", "any", ["g16:h1"]],
     ["UNSAFE-NUMBER", "public", "adr", []],
-    ["UTF8-ANCHOR", "public", "any", ["g18:h1"]]
+    ["UTF8-ANCHOR", "public", "any", ["g18:h1"]],
+    ["MARKER-BOOL-PAIR", "public", "flagTrue", ["g19:h1"]],
+    ["MARKER-BOOL-PAIR", "public", "flagQuotedTrue", ["g20:h1"]],
+    ["MARKER-NUM-PAIR", "public", "count16", ["g21:h1"]],
+    ["MARKER-NUM-PAIR", "public", "countQuoted16", ["g22:h1"]],
+    ["MARKER-NULL-PAIR", "public", "valueNull", ["g23:h1"]],
+    ["MARKER-NULL-PAIR", "public", "valueQuotedNull", ["g24:h1"]],
+    ["MARKER-BOOL-PAIR", "public", "any", ["g19:h1", "g20:h1"]],
+    ["MARKER-NUM-PAIR", "public", "any", ["g21:h1", "g22:h1"]],
+    ["MARKER-NULL-PAIR", "public", "any", ["g23:h1", "g24:h1"]],
+    ["DUPLICATE-PROPS", "public", "note", []]
   ]
 }

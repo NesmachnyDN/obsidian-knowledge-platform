@@ -12,7 +12,7 @@ from tools.p1a_fixtures import FIXTURES, SIZES, materialize, records
 class P1aFixturesTests(unittest.TestCase):
     def test_seed_bytes_and_locations(self) -> None:
         seeds = json.loads((FIXTURES / "seed.json").read_text(encoding="utf-8"))
-        self.assertEqual(len(seeds), 18)
+        self.assertEqual(len(seeds), 24)
         for seed in seeds:
             raw = seed["utf8"].encode("utf-8")
             self.assertEqual(hashlib.sha256(raw).hexdigest(), seed["sha256"])
@@ -25,7 +25,7 @@ class P1aFixturesTests(unittest.TestCase):
     def test_oracle_targets(self) -> None:
         oracle = json.loads((FIXTURES / "oracle.json").read_text(encoding="utf-8"))
         self.assertEqual(oracle["p0_judgments"], 39)
-        self.assertEqual(len(oracle["cases"]), 56)
+        self.assertEqual(len(oracle["cases"]), 66)
         p0 = json.dumps(oracle["cases"][:39], ensure_ascii=False, separators=(",", ":")).encode()
         self.assertEqual(
             hashlib.sha256(p0 + b"\n").hexdigest(),
@@ -67,3 +67,38 @@ class P1aFixturesTests(unittest.TestCase):
     def test_record_bounds(self) -> None:
         with self.assertRaises(ValueError):
             list(records(0))
+
+    def test_discriminating_pairs_and_duplicate_kind(self) -> None:
+        seeds = json.loads((FIXTURES / "seed.json").read_text(encoding="utf-8"))
+        oracle = json.loads((FIXTURES / "oracle.json").read_text(encoding="utf-8"))
+        queries = {
+            (phrase, scope, predicate): expected
+            for phrase, scope, predicate, expected in oracle["cases"]
+        }
+        pairs: tuple[tuple[str, str, str, object, str, str, str], ...] = (
+            ("BOOL", "flag", "flagTrue", True, "flagQuotedTrue", "True", "true"),
+            ("NUM", "count", "count16", 16, "countQuoted16", "16", "16"),
+            ("NULL", "value", "valueNull", None, "valueQuotedNull", "null", "null"),
+        )
+        for offset, (marker, prop, native, value, quoted, literal, raw) in enumerate(pairs):
+            prefix = f"MARKER-{marker}-PAIR"
+            a, b = seeds[18 + offset * 2 : 20 + offset * 2]
+            self.assertEqual(a["units"][0]["excerpt"], b["units"][0]["excerpt"])
+            self.assertIn(f"{prop}:\n- {raw}\n", a["utf8"])
+            self.assertIn(f"{prop}:\n- '{literal}'\n", b["utf8"])
+            for seed, predicate, expected_value in ((a, native, value), (b, quoted, literal)):
+                member = seed["properties"][1]
+                self.assertEqual(member["key"], prop)
+                self.assertEqual(member["type"], "list")
+                self.assertEqual(member["value"], [expected_value])
+                self.assertIs(type(member["value"][0]), type(expected_value))
+                self.assertEqual(queries[prefix, "public", predicate], [f"{seed['source_id']}:h1"])
+            self.assertEqual(
+                queries[prefix, "public", "any"], [f"{a['source_id']}:h1", f"{b['source_id']}:h1"]
+            )
+        self.assertEqual(seeds[13]["source_id"], "g14")
+        self.assertEqual(seeds[13]["properties"], [])
+        self.assertEqual(seeds[13]["outcome"], "partial")
+        self.assertEqual(seeds[13]["partial_reason"], "duplicate-frontmatter-key")
+        for predicate in ("adr", "note"):
+            self.assertEqual(queries["DUPLICATE-PROPS", "public", predicate], [])

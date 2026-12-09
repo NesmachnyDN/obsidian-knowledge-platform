@@ -378,7 +378,8 @@
         "end": 56,
         "excerpt": "DUPLICATE-PROPS body marker"
       }
-    ]
+    ],
+    "partial_reason": "duplicate-frontmatter-key"
   },
   {
     "source_id": "g15",
@@ -444,6 +445,174 @@
         "start": 22,
         "end": 48,
         "excerpt": "Локатор UTF8-ANCHOR"
+      }
+    ]
+  },
+  {
+    "source_id": "g19",
+    "path": "g19.md",
+    "scope": "public",
+    "utf8": "---\nkind: note\nflag:\n- true\n---\nMARKER-BOOL-PAIR body evidence\n",
+    "sha256": "d8449564d4c139b0469c95056e03bf35153d087bf2406d85305de79b36e1209a",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      },
+      {
+        "key": "flag",
+        "type": "list",
+        "value": [true]
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 32,
+        "end": 62,
+        "excerpt": "MARKER-BOOL-PAIR body evidence"
+      }
+    ]
+  },
+  {
+    "source_id": "g20",
+    "path": "g20.md",
+    "scope": "public",
+    "utf8": "---\nkind: note\nflag:\n- 'True'\n---\nMARKER-BOOL-PAIR body evidence\n",
+    "sha256": "52c7c7fea94c7f88265523d0a470b76e43ef368a4999c29e9c47bd32d2472e41",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      },
+      {
+        "key": "flag",
+        "type": "list",
+        "value": ["True"]
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 34,
+        "end": 64,
+        "excerpt": "MARKER-BOOL-PAIR body evidence"
+      }
+    ]
+  },
+  {
+    "source_id": "g21",
+    "path": "g21.md",
+    "scope": "public",
+    "utf8": "---\nkind: note\ncount:\n- 16\n---\nMARKER-NUM-PAIR body evidence\n",
+    "sha256": "b928b48408176b3d922eab77c202698190380f464a99d5a92d4a0db27a3cca66",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      },
+      {
+        "key": "count",
+        "type": "list",
+        "value": [16]
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 31,
+        "end": 60,
+        "excerpt": "MARKER-NUM-PAIR body evidence"
+      }
+    ]
+  },
+  {
+    "source_id": "g22",
+    "path": "g22.md",
+    "scope": "public",
+    "utf8": "---\nkind: note\ncount:\n- '16'\n---\nMARKER-NUM-PAIR body evidence\n",
+    "sha256": "0a96e4bd4cb0429092e2355746394b2f4c804a78270b23dddaa5eab369d1d2f2",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      },
+      {
+        "key": "count",
+        "type": "list",
+        "value": ["16"]
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 33,
+        "end": 62,
+        "excerpt": "MARKER-NUM-PAIR body evidence"
+      }
+    ]
+  },
+  {
+    "source_id": "g23",
+    "path": "g23.md",
+    "scope": "public",
+    "utf8": "---\nkind: note\nvalue:\n- null\n---\nMARKER-NULL-PAIR body evidence\n",
+    "sha256": "664c95decd229156f9ecd6c182ec979d0ae657c1f5084b06f51ed825b9d16b98",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      },
+      {
+        "key": "value",
+        "type": "list",
+        "value": [null]
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 33,
+        "end": 63,
+        "excerpt": "MARKER-NULL-PAIR body evidence"
+      }
+    ]
+  },
+  {
+    "source_id": "g24",
+    "path": "g24.md",
+    "scope": "public",
+    "utf8": "---\nkind: note\nvalue:\n- 'null'\n---\nMARKER-NULL-PAIR body evidence\n",
+    "sha256": "55249d7b8f749cb3b50a1a82e8522ebc0e823a871cb17f77d3d47af5f1c9c649",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      },
+      {
+        "key": "value",
+        "type": "list",
+        "value": ["null"]
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 35,
+        "end": 65,
+        "excerpt": "MARKER-NULL-PAIR body evidence"
       }
     ]
   }
