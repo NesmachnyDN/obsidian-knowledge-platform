@@ -97,6 +97,42 @@ test("actual pipe fragmentation/coalescing: ordered responses and prior exact lo
   assert.deepEqual(output.messages[2], { v: 1, id: 2, ok: true, closed: true });
 });
 
+test("accepted close retires coalesced work without opening a fixture source", async (t) => {
+  const root = directory(t, "public");
+  const sentinel = join(root, "fixture-read-count");
+  const preload = join(root, "observe-synthetic-opens.mjs");
+  writeFileSync(
+    preload,
+    `
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const original = fs.openSync;
+    fs.openSync = function(path, ...args) {
+      if (typeof path === "string" && path.startsWith(${JSON.stringify(root + "/g")}) && path.endsWith(".md"))
+        fs.appendFileSync(${JSON.stringify(sentinel)}, "read");
+      return original.call(this, path, ...args);
+    };
+    syncBuiltinESMExports();
+  `,
+  );
+  const child = launch(t, root, "public", undefined, ["--import", preload]);
+  const observed = inspectOutput(child);
+  await once(child, "fixture-frame");
+  const ended = once(child, "close");
+  child.stdin.write(
+    Buffer.concat([
+      encodeFrame({ v: 1, id: 1, op: "close" }, 4096),
+      encodeFrame({ ...request, id: 2 }, 4096),
+    ]),
+  );
+  assert.equal((await ended)[0], 0);
+  assert.deepEqual(observed.messages, [
+    { v: 1, id: 0, ok: true, ready: true, ...runtime },
+    { v: 1, id: 1, ok: true, closed: true },
+  ]);
+  assert.throws(() => readFileSync(sentinel), { code: "ENOENT" });
+});
+
 test("coalesced actual pipe data emits independent bounded frames in order", async (t) => {
   const packed = Buffer.concat([encodeFrame({ id: 1 }, 4096), encodeFrame({ id: 2 }, 4096)]);
   const child = spawn(

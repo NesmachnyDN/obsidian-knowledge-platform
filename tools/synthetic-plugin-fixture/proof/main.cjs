@@ -118,7 +118,22 @@ module.exports = class IsolatedSyntheticWitness extends Plugin {
       assert.deepEqual(active(), anchor);
       await Promise.all(workerSessions.map((entry) => entry.exited));
 
+      candidate.scope = "public";
+      candidate.query = selector(plans.public.queries[0]);
+      assert.deepEqual(await run("search-fixture"), expected.public[0]);
+      const liveAtDisable = candidate.owned;
+      assert.ok(liveAtDisable);
+      let reaped = false;
+      const reapedOnUnload = liveAtDisable.exited.then(() => {
+        reaped = true;
+      });
+      await Promise.resolve();
+      assert.equal(reaped, false);
       await this.app.plugins.disablePlugin(profile);
+      await reapedOnUnload;
+      assert.equal(reaped, true);
+      assert.equal(candidate.owned, undefined);
+      assert.equal(candidate.current, undefined);
       assert.equal(this.app.plugins.getPlugin(profile), null);
       assert.deepEqual(noteHashes(), prior);
       const report = {
@@ -128,6 +143,7 @@ module.exports = class IsolatedSyntheticWitness extends Plugin {
         controls: ["H01", "H02", "H03", "H04", "H05", "H06", "H07"],
         startupOutcome: "CANCELLED",
         staleControl: "injected stale revision descriptor against read-only source",
+        liveWorkerReapedByUnload: true,
         unrelatedSentinelAndNotesUnchanged: true,
         selectedPosition: selected,
         results,

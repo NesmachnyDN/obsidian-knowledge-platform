@@ -32,8 +32,10 @@ export function bindTrustedFixtureWorker(channel, root, scope, runtime) {
     const directory = checkedFixtureRoot(root);
     let view;
     let last = 0;
+    let closing = false;
     channel.on("disconnect", () => view?.close());
     channel.on("message", (message) => {
+      if (closing) return;
       const id = Number.isSafeInteger(message?.id) && message.id > 0 ? message.id : 0;
       if (!validRequest(message) || id <= last) {
         channel.send(responseError(id, "BAD_REQUEST"));
@@ -41,6 +43,8 @@ export function bindTrustedFixtureWorker(channel, root, scope, runtime) {
       }
       last = id;
       if (message.op === "close") {
+        // Closing is terminal on receipt, not after the asynchronous ACK flush.
+        closing = true;
         channel.send({ v: VERSION, id, ok: true, closed: true }, () => channel.disconnect());
         return;
       }

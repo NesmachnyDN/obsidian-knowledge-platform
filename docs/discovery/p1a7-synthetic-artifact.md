@@ -56,11 +56,14 @@ P1a.6 witness also tested editing a disposable copy). Cancel maps an
 intentional pre-query revocation to `CANCELLED`; injected incompatible
 runtime refuses. Unload disables the synthetic artifact only and all
 owned sessions exit; note and unrelated anchor hashes remain unchanged.
+The qualifying unload starts with an actual ready, live owned session,
+then verifies the session is reaped and detached before returning the result.
 The launcher deletes the entire disposable scratch profile on exit; it is
 not an uninstall procedure for an actual user's Obsidian profile.
 
 The default fixture tests exercise actual split/coalesced pipes, bounded
-decoder/EOF/oversize controls, scope/revision refusal and revocation without
+decoder/EOF/oversize controls, close-then-query received in one owned pipe
+write (the later frame cannot read a fixture), scope/revision refusal and revocation without
 disclosure. They exercise the exact pinned worker when present or an
 internal test-only generic runtime peer while still verifying the pinned
 worker refusal. The generic peer is not selectable through the artifact.
