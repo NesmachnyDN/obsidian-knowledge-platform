@@ -1,0 +1,65 @@
+import { buildLexicalView, sourceDigest } from "../../core/lexical.mjs";
+import { fixtureReader } from "../fixture-search.mjs";
+import {
+  FIXTURES,
+  MAX_RESPONSE_BYTES,
+  MAX_SOURCE_BYTES,
+  VERSION,
+  checkedFixtureRoot,
+  responseError,
+  sizeWithin,
+  validRequest,
+} from "../fixture-child-protocol.mjs";
+
+function openFixtureView(root, scope) {
+  const read = fixtureReader(root);
+  const entries = Object.entries(FIXTURES).map(([id, value]) => ({ id, scope: value.scope }));
+  return buildLexicalView(
+    entries,
+    (id) => {
+      const bytes = read(id, MAX_SOURCE_BYTES);
+      if (sourceDigest(bytes) !== FIXTURES[id].revision) throw Error("invalid-frozen-fixture");
+      return bytes;
+    },
+    (entry) => entry.scope === scope,
+  );
+}
+
+// Used by the pinned executable and test-only generic runtime peer. Not an entry point.
+export function bindTrustedFixtureWorker(channel, root, scope, runtime) {
+  try {
+    if (!["public", "restricted"].includes(scope)) throw Error("invalid-fixture-scope");
+    const directory = checkedFixtureRoot(root);
+    let view;
+    let last = 0;
+    channel.on("disconnect", () => view?.close());
+    channel.on("message", (message) => {
+      const id = Number.isSafeInteger(message?.id) && message.id > 0 ? message.id : 0;
+      if (!validRequest(message) || id <= last) {
+        channel.send(responseError(id, "BAD_REQUEST"));
+        return;
+      }
+      last = id;
+      if (message.op === "close") {
+        channel.send({ v: VERSION, id, ok: true, closed: true }, () => channel.disconnect());
+        return;
+      }
+      try {
+        // Startup deliberately performs no source reads. Only a valid search on a ready
+        // channel can materialize the already selected synthetic scope.
+        view ??= openFixtureView(directory, scope);
+        const { term, predicate, limit } = message.input;
+        const hits = view.search(term, predicate, limit);
+        const reply = { v: VERSION, id, ok: true, hits };
+        channel.send(
+          sizeWithin(reply, MAX_RESPONSE_BYTES) ? reply : responseError(id, "BAD_REQUEST"),
+        );
+      } catch {
+        channel.send(responseError(id, "BAD_REQUEST"));
+      }
+    });
+    channel.send({ v: VERSION, id: 0, ok: true, ready: true, ...runtime });
+  } catch {
+    channel.send(responseError(0, "BAD_REQUEST"), () => channel.disconnect());
+  }
+}

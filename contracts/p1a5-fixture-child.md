@@ -92,3 +92,18 @@ inherited worker-side validation, graceful close and forcibly reaping a
 fixture child that ignores normal termination. The host witness remains
 separate and optional; no IPC safety or actual Obsidian runtime qualification
 is inferred for this adapter.
+
+Public launcher and worker refuse other Node/SQLite builds before any fixture
+path inspection. Readiness validates runtime and the scoped scratch-directory
+binding, not source data; admitted fixture files are first opened only for a
+valid search after readiness. A close or readiness timeout therefore does not
+materialize the fixtures. An invalid fixture fails the first search closed.
+
+Default engineering CI keeps its existing generic Node 22 configuration.
+On a build other than the exact witnessed pin, the tests exercise the same
+internal transport with a real, test-only peer and separately assert strict
+pinned launcher and worker refusals before fixture I/O. There is no override
+or alternate peer selectable by the public entry points. Tests record the
+actual Node/SQLite and exercised entry point. Exact pinned end-to-end remains
+a separate actual ZenBook result, not a claim that the generic CI runtime is a
+supported fixture launcher.

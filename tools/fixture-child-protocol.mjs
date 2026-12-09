@@ -7,6 +7,15 @@ export const MAX_RESPONSE_BYTES = 65_536;
 export const MAX_SOURCE_BYTES = 4096;
 export const MAX_RESULTS = 5;
 export const RUNTIME = Object.freeze({ node: "22.23.2", sqlite: "3.51.3" });
+export function actualRuntime() {
+  return { node: process.versions.node, sqlite: process.versions.sqlite };
+}
+
+export function supportedRuntime() {
+  const runtime = actualRuntime();
+  return runtime.node === RUNTIME.node && runtime.sqlite === RUNTIME.sqlite;
+}
+
 const KEY = /^[A-Za-z_][\w-]{0,63}$/u;
 
 export const FIXTURES = Object.freeze({

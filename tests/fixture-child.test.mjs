@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
-import { bindOwnedFixtureChild, startFixtureChild } from "../tools/fixture-child-client.mjs";
+import { startFixtureChild } from "../tools/fixture-child-client.mjs";
+import { actualRuntime, supportedRuntime } from "../tools/fixture-child-protocol.mjs";
+import { bindOwnedFixtureChild } from "../tools/internal/fixture-child-session.mjs";
 
 const testJson = (name) =>
   JSON.parse(readFileSync(new URL("./fixtures/" + name + ".json", import.meta.url)));
@@ -14,6 +16,10 @@ const plans = testJson("p1a5/p1a4-plans");
 const expected = testJson("p1a5/p1a4-expected");
 const seeds = testJson("p1a/seed");
 const ready = { v: 1, id: 0, ok: true, ready: true, node: "22.23.2", sqlite: "3.51.3" };
+const observed = actualRuntime();
+const realReady = { ...ready, ...observed };
+const publicWorker = fileURLToPath(new URL("../tools/fixture-child-worker.mjs", import.meta.url));
+const testPeer = fileURLToPath(new URL("./support/fixture-child-test-peer.mjs", import.meta.url));
 const input = { term: "ERR-42", predicate: null, limit: 5 };
 const actualQuery = (spec) => ({ term: spec.term, predicate: spec.predicate ?? null, limit: 5 });
 const validResult = { v: 1, id: 1, ok: true, hits: expected.public[0] };
@@ -24,7 +30,7 @@ function fixtureDirectory(t, scope) {
   for (const { id, scope: sourceScope } of plans[scope].sources) {
     const path = join(root, id + ".md");
     if (sourceScope !== scope) {
-      // If the denied file is even opened via the reader, no-follow or ENOENT fails child readiness.
+      // If the denied file is ever opened via the reader, no-follow or ENOENT fails the search.
       symlinkSync(join(root, "unreadable-denied-source"), path);
     } else {
       writeFileSync(
@@ -34,6 +40,23 @@ function fixtureDirectory(t, scope) {
     }
   }
   return root;
+}
+
+function rawWorker(t, root, scope, peer = supportedRuntime() ? publicWorker : testPeer) {
+  const child = fork(peer, [root, scope], {
+    execPath: process.execPath,
+    execArgv: [],
+    env: { LANG: "C.UTF-8" },
+    cwd: root,
+    stdio: ["ignore", "ignore", "ignore", "ipc"],
+  });
+  t.after(() => child.kill());
+  return child;
+}
+
+function realSession(t, root, scope) {
+  if (supportedRuntime()) return startFixtureChild(root, scope);
+  return bindOwnedFixtureChild(rawWorker(t, root, scope), scope, { expectedRuntime: observed });
 }
 
 function control(t, opts) {
@@ -52,8 +75,11 @@ function control(t, opts) {
 }
 
 test("P01/P02/P03/P04: real local child equals all nine exact scoped frozen results and closes", async (t) => {
+  t.diagnostic(
+    `Node ${observed.node} / SQLite ${observed.sqlite}; ${supportedRuntime() ? "pinned public launcher" : "test-only generic transport peer"}`,
+  );
   for (const scope of ["public", "restricted"]) {
-    const child = startFixtureChild(fixtureDirectory(t, scope), scope);
+    const child = realSession(t, fixtureDirectory(t, scope), scope);
     await child.ready;
     assert.equal(child.cancel(), false);
     const results = [];
@@ -63,6 +89,15 @@ test("P01/P02/P03/P04: real local child equals all nine exact scoped frozen resu
     await child.exited;
     await assert.rejects(child.search(input), /^(?:Error: )?CLOSED$/u);
   }
+});
+
+test("generic test-only peer uses the same scoped transport without a public launcher override", async (t) => {
+  const root = fixtureDirectory(t, "restricted");
+  const child = rawWorker(t, root, "restricted", testPeer);
+  const session = bindOwnedFixtureChild(child, "restricted", { expectedRuntime: observed });
+  await session.ready;
+  assert.deepEqual(await session.search(input), expected.restricted[0]);
+  await session.close();
 });
 
 test("N01/N02/N03/N04/N05: no premature queue, wrong runtime, malformed send, or second in-flight query", async (t) => {
@@ -95,16 +130,8 @@ test("N01/N02/N03/N04/N05: no premature queue, wrong runtime, malformed send, or
 
 test("worker also rejects raw unknown operations/path-shaped messages on the inherited channel", async (t) => {
   const root = fixtureDirectory(t, "public");
-  const w = fileURLToPath(new URL("../tools/fixture-child-worker.mjs", import.meta.url));
-  const child = fork(w, [root, "public"], {
-    execPath: process.execPath,
-    execArgv: [],
-    env: { LANG: "C.UTF-8" },
-    cwd: root,
-    stdio: ["ignore", "ignore", "ignore", "ipc"],
-  });
-  t.after(() => child.kill());
-  assert.deepEqual((await once(child, "message"))[0], ready);
+  const child = rawWorker(t, root, "public");
+  assert.deepEqual((await once(child, "message"))[0], realReady);
   for (const [id, packet] of [
     [1, { op: "unknown" }],
     [2, { op: "search", input, path: "/not-a-fixture" }],
@@ -163,7 +190,7 @@ test("N07/N08/N09/N10/N11: deadline, late reply, owned retirement, cancellation 
   assert.equal(stalled.messages.length, 1);
   await assert.rejects(stalled.session.search(input), /CLOSED/u);
 
-  const fresh = startFixtureChild(fixtureDirectory(t, "public"), "public");
+  const fresh = realSession(t, fixtureDirectory(t, "public"), "public");
   await fresh.ready;
   const whileOldReplies = fresh.search({ ...input, term: "not-present" });
   stalled.child.emit("message", validResult);
@@ -217,10 +244,10 @@ test("incompatible actual worker rejects before opening missing fixture path", a
     preload,
     'Object.defineProperty(process.versions, "sqlite", { value: "incompatible" });',
   );
-  const worker = fileURLToPath(new URL("../tools/fixture-child-worker.mjs", import.meta.url));
+  const launcher = new URL("../tools/fixture-child-client.mjs", import.meta.url).href;
   const child = spawn(
     process.execPath,
-    ["--import", preload, worker, join(root, "absent"), "public"],
+    ["--import", preload, publicWorker, join(root, "absent"), "public"],
     { cwd: root, env: { LANG: "C.UTF-8" }, stdio: ["ignore", "ignore", "ignore", "ipc"] },
   );
   t.after(() => child.kill());
@@ -232,14 +259,53 @@ test("incompatible actual worker rejects before opening missing fixture path", a
     error: "INCOMPATIBLE",
   });
   await ended;
+
+  const launcherProbe = spawn(
+    process.execPath,
+    [
+      "--import",
+      preload,
+      "--input-type=module",
+      "-e",
+      `
+    import { startFixtureChild } from ${JSON.stringify(launcher)};
+    try { startFixtureChild("/tmp/okp-child-fixture-absent", "public"); process.exitCode = 2; }
+    catch (error) { console.log(error.message); }
+  `,
+    ],
+    { env: { LANG: "C.UTF-8" }, stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const launched = once(launcherProbe, "close");
+  let report = "";
+  launcherProbe.stdout.on("data", (chunk) => {
+    report += chunk;
+  });
+  assert.equal((await launched)[0], 0);
+  assert.equal(report.trim(), "INCOMPATIBLE");
+});
+
+test("N07: actual worker is ready with a missing admitted source; timeout never materializes it", async (t) => {
+  const root = fixtureDirectory(t, "public");
+  rmSync(join(root, "g01.md"));
+  const child = rawWorker(t, root, "public");
+  // Deliberately withhold this actual ready event from the session to impose a readiness deadline.
+  // An eager read would already have produced BAD_REQUEST instead of this successful ready.
+  assert.deepEqual((await once(child, "message"))[0], realReady);
+  const timed = bindOwnedFixtureChild(child, "public", { expectedRuntime: observed, readyMs: 20 });
+  await assert.rejects(timed.search(input), /NOT_READY/u);
+  await assert.rejects(timed.ready, /TIMEOUT/u);
+  await timed.exited;
 });
 
 test("fixture bootstrap rejects tampered bytes and hides the synthetic path", async (t) => {
   const root = fixtureDirectory(t, "public");
   writeFileSync(join(root, "g01.md"), "tampered synthetic bytes");
-  const child = startFixtureChild(root, "public");
-  await assert.rejects(child.ready, /^(?:Error: )?BAD_REQUEST$/u);
+  const child = realSession(t, root, "public");
+  await child.ready;
+  await assert.rejects(child.search(input), /^(?:Error: )?BAD_REQUEST$/u);
+  await child.close();
   await child.exited;
-  assert.throws(() => startFixtureChild("not-absolute", "public"), /BAD_REQUEST/u);
-  assert.throws(() => startFixtureChild("/tmp", "public"), /BAD_REQUEST/u);
+  const expectedError = supportedRuntime() ? /BAD_REQUEST/u : /INCOMPATIBLE/u;
+  assert.throws(() => startFixtureChild("not-absolute", "public"), expectedError);
+  assert.throws(() => startFixtureChild("/tmp", "public"), expectedError);
 });
