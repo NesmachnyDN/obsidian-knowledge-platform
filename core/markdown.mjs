@@ -8,13 +8,11 @@ const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 function scalar(node) {
   if (!isScalar(node) || node.tag || node.anchor) throw Error("unsupported-property");
-  const value = node.value;
-  if (typeof value === "bigint") {
-    const number = Number(value);
-    if (!Number.isSafeInteger(number)) throw Error("unsafe-integer");
-    return [number, "number"];
+  const value = typeof node.value === "bigint" ? Number(node.value) : node.value;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw Error("unsupported-number");
+    if (Number.isInteger(value) && !Number.isSafeInteger(value)) throw Error("unsafe-integer");
   }
-  if (typeof value === "number" && !Number.isFinite(value)) throw Error("unsupported-number");
   if (value === null) return [null, "null"];
   if (
     typeof value === "string" &&

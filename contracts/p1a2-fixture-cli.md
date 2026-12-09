@@ -13,7 +13,13 @@ structure tree: preserve heading and list markers. Exact tuples
 An opening delimiter without a matching closing delimiter returns partial reason
 `unclosed-frontmatter` with no trusted properties or body; a closed duplicate
 Properties map returns `duplicate-frontmatter-key` with no trusted properties
-and unchanged body. An invalid UTF-8 byte yields failed with no locator; valid
+and unchanged body. An unsafe integral value is rejected before trusting
+Properties, including when written in decimal or exponent notation, or inside
+a list. The note body remains searchable without a Properties predicate.
+A valid plain ISO calendar date is typed as a date in a standalone property;
+quoted scalar dates and all date-looking list members are strings in this
+bounded fixture profile. Date-typed list membership is not supported.
+An invalid UTF-8 byte yields failed with no locator; valid
 whitespace-only Markdown is empty. Successful Properties without body may still be
 complete. This accepts the specified literal-line profile, not all Markdown structures.
 

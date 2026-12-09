@@ -143,6 +143,61 @@ test("independently specified UTF-8 byte/line and outcome cases", () => {
   assert.equal(parse("a\n".repeat(129)).reason, "unit-limit");
 });
 
+test("unsafe integral numbers never become trusted Properties", () => {
+  const cases = [
+    "9007199254740993",
+    "9007199254740993.0",
+    "9.007199254740993e15",
+    "-9007199254740993.0",
+    "-9.007199254740993e15",
+  ];
+  for (const lexeme of [...cases, "[42, 9007199254740993.0]"]) {
+    const raw = Buffer.from(`---\nkind: adr\ncount: ${lexeme}\n---\nretained body\n`);
+    const parsed = parseMarkdown(raw);
+    assert.equal(parsed.outcome, "partial", lexeme);
+    assert.deepEqual(parsed.properties, [], lexeme);
+    assert.equal(parsed.units[0].excerpt, "retained body", lexeme);
+  }
+  const raw = Buffer.from(
+    "---\ninteger: 9007199254740991\ndecimal: 9007199254740991.0\nexponent: 9.007199254740991e15\nordinary: 1.25\n---\nretained body",
+  );
+  const parsed = parseMarkdown(raw);
+  assert.equal(parsed.outcome, "complete");
+  assert.deepEqual(
+    parsed.properties.map(({ value }) => value),
+    [9007199254740991, 9007199254740991, 9007199254740991, 1.25],
+  );
+});
+
+test("unsafe Properties cannot match while body remains searchable", () => {
+  const sources = [{ id: "g01", scope: "public" }];
+  const raw = Buffer.from("---\nkind: adr\ninvalid: 9007199254740993.0\n---\nbody evidence");
+  const view = buildLexicalView(
+    sources,
+    () => raw,
+    () => true,
+  );
+  try {
+    assert.equal(view.search("evidence").length, 1);
+    assert.deepEqual(view.search("evidence", { key: "kind", type: "string", value: "adr" }), []);
+    assert.throws(
+      () => view.search("evidence", { key: "invalid", type: "number", value: 9007199254740992 }),
+      /invalid-predicate/,
+    );
+  } finally {
+    view.close();
+  }
+});
+
+test("bounded list dates are strings while plain scalar dates are typed", () => {
+  const raw = Buffer.from("---\ndue: 2026-12-02\ndays: [2026-12-02, '2026-12-02']\n---\nbody");
+  const parsed = parseMarkdown(raw);
+  assert.deepEqual(parsed.properties, [
+    { key: "due", type: "date", value: "2026-12-02" },
+    { key: "days", type: "list", value: ["2026-12-02", "2026-12-02"] },
+  ]);
+});
+
 test("admission before read and reauthorization before disclosure", () => {
   const sources = [
     { id: "g01", scope: "public" },

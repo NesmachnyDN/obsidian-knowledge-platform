@@ -23,7 +23,9 @@ function isAtom(value) {
   return (
     value === null ||
     typeof value === "boolean" ||
-    (typeof value === "number" && Number.isFinite(value)) ||
+    (typeof value === "number" &&
+      Number.isFinite(value) &&
+      (!Number.isInteger(value) || Number.isSafeInteger(value))) ||
     (typeof value === "string" && value.length <= MAX_QUERY_CHARS)
   );
 }
