@@ -1,0 +1,85 @@
+{
+  "p1a4CompleteOracleSha256": "40018c018e054e7394e619aadb2a7ffad8a9ccd2736c98db6cfbaf43b451e722",
+  "cases": [
+    {
+      "id": "P01",
+      "fixture": "public and restricted sessions on existing 5 files",
+      "expect": "all nine results are exact complete objects, not just identifiers"
+    },
+    {
+      "id": "P02",
+      "fixture": "sentinel read function for denied scope",
+      "expect": "source outside selected scope is never opened; no returned hit"
+    },
+    {
+      "id": "P03",
+      "fixture": "supported Node/SQLite and exact protocol",
+      "expect": "readiness precedes query acceptance"
+    },
+    {
+      "id": "P04",
+      "fixture": "normal close followed by another search",
+      "expect": "one close ack, no child remains, search returns CLOSED"
+    },
+    {
+      "id": "N01",
+      "fixture": "search before ready barrier is released",
+      "expect": "NOT_READY, not queued"
+    },
+    {
+      "id": "N02",
+      "fixture": "incompatible startup runtime/protocol",
+      "expect": "INCOMPATIBLE before any source read or ready signal"
+    },
+    {
+      "id": "N03",
+      "fixture": "unknown operation, path field or extra field",
+      "expect": "BAD_REQUEST, read count unchanged"
+    },
+    {
+      "id": "N04",
+      "fixture": "invalid typed predicate, oversized request or out-of-range limit",
+      "expect": "BAD_REQUEST before local send/read"
+    },
+    {
+      "id": "N05",
+      "fixture": "second request while first is paused",
+      "expect": "BUSY and only first request sent/searched"
+    },
+    {
+      "id": "N06",
+      "fixture": "wrong reply ID/version, unsolicited or oversized reply",
+      "expect": "BAD_RESPONSE, no hit delivered, owning child retired"
+    },
+    {
+      "id": "N07",
+      "fixture": "no ready signal before deadline",
+      "expect": "TIMEOUT, process retired; no fallback or fixture read"
+    },
+    {
+      "id": "N08",
+      "fixture": "child hangs after search, including delayed valid reply after deadline",
+      "expect": "TIMEOUT, late hit discarded, process retired and no automatic replay"
+    },
+    {
+      "id": "N09",
+      "fixture": "user cancels in-flight paused request",
+      "expect": "CANCELLED, no hit delivered, process retired"
+    },
+    {
+      "id": "N10",
+      "fixture": "owned child exits during request",
+      "expect": "CHILD_EXIT, no partial result or automatic retry"
+    },
+    {
+      "id": "N11",
+      "fixture": "explicit new session after timeout or death",
+      "expect": "fresh child/generation reaches ready and gets exact oracle; old reply cannot resolve it"
+    },
+    {
+      "id": "N12",
+      "fixture": "operational failure contains private-looking synthetic path and stack",
+      "expect": "only stable public error code; no path, stack, content or query echo"
+    }
+  ]
+}
