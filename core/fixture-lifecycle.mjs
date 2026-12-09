@@ -70,26 +70,31 @@ export function persistentFixtureView(path, scope, { create = false, boundWriter
         return { generation, outcome: "pending" };
       });
     }
+    function extract(id, generation, readSource, claim) {
+      if (!admission.active(id, generation, claim)) return false;
+      const raw = checkedRead(readSource, id);
+      if (!admission.active(id, generation, claim)) return false;
+      if (sourceDigest(raw) !== claim.revision) throw Error("revision-mismatch");
+      const parsed = parseMarkdown(raw);
+      return transaction(db, () => {
+        if (!admission.active(id, generation, claim)) return false;
+        if (sum.get().total + raw.length > MAX_CORPUS_BYTES) throw Error("corpus-byte-limit");
+        storage.complete(id, claim.revision, scope, generation, raw.length, parsed);
+        return true;
+      });
+    }
     function replace(id, generation, readSource) {
       const claim = admission.acquire(id, generation);
       if (!claim) return false;
-      let committed = false;
+      let committed;
       try {
-        if (!admission.active(id, generation, claim)) return false;
-        const raw = checkedRead(readSource, id);
-        if (!admission.active(id, generation, claim)) return false;
-        if (sourceDigest(raw) !== claim.revision) throw Error("revision-mismatch");
-        const parsed = parseMarkdown(raw);
-        committed = transaction(db, () => {
-          if (!admission.active(id, generation, claim)) return false;
-          if (sum.get().total + raw.length > MAX_CORPUS_BYTES) throw Error("corpus-byte-limit");
-          storage.complete(id, claim.revision, scope, generation, raw.length, parsed);
-          return true;
-        });
-        return committed;
-      } finally {
-        if (!committed) admission.release(id, generation, claim);
+        committed = extract(id, generation, readSource, claim);
+      } catch (failure) {
+        admission.release(id, generation, claim, failure);
+        throw failure;
       }
+      if (!committed) admission.release(id, generation, claim);
+      return committed;
     }
     function remove(id, generation) {
       return transaction(db, () => {

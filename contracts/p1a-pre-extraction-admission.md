@@ -20,7 +20,14 @@ an OS file-read authorization claim.
 
 Successful publication atomically replaces pending detail, inserts canonical
 evidence and updates FTS. Unsuccessful work clears only its exact pending token
-and can be explicitly retried. A killed holder may leave a pending claim with no
+and can be explicitly retried. If cleanup itself cannot write, the API reports
+`FIXTURE_ADMISSION_RECOVERY_REQUIRED` with the original error as its cause and
+the exact attempted generation; the CLI emits a redacted recovery message.
+If that generation is still current and pending after known lock release and
+verified holder exit/reap, use existing exact-generation delete/invalidate and
+re-stage to mint a new generation. If already superseded or withdrawn, do not
+resume it. Do not silently retry or guess its status.
+A killed holder may leave a pending claim with no
 hits; no age-based stealing or automatic replay. After verified reap, an
 explicit existing delete/invalidate and stage can mint a fresh generation.
 A new legitimate source revision also supersedes the older generation under the

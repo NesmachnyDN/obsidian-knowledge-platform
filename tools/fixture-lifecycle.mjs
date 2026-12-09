@@ -47,8 +47,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         ),
       ) + "\n",
     );
-  } catch {
-    process.stderr.write("Fixture lifecycle failed: invalid request, fixture, index or runtime.\n");
+  } catch (error) {
+    const message =
+      error?.code === "FIXTURE_ADMISSION_RECOVERY_REQUIRED"
+        ? "Fixture lifecycle recovery required: wait for the owner and lock, then invalidate the exact pending generation.\n"
+        : "Fixture lifecycle failed: invalid request, fixture, index or runtime.\n";
+    process.stderr.write(message);
     process.exitCode = 1;
   }
 }

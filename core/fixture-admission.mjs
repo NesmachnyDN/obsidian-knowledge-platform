@@ -31,9 +31,18 @@ export function bindFixtureAdmission(db, snapshot, fence) {
       });
     },
     active,
-    release(id, generation, claim) {
+    release(id, generation, claim, failure) {
       // Token-constrained cleanup cannot unlock newer, replaced or complete evidence.
-      reserve.run(VACANT, id, generation, claim.token);
+      try {
+        reserve.run(VACANT, id, generation, claim.token);
+      } catch (cleanup) {
+        const error = Error("Fixture claim cleanup unavailable; explicit recovery required.", {
+          cause: failure ?? cleanup,
+        });
+        error.code = "FIXTURE_ADMISSION_RECOVERY_REQUIRED";
+        error.generation = generation;
+        throw error;
+      }
     },
   };
 }

@@ -167,3 +167,38 @@ test("source and parser faults leave no evidence and release admission to an exp
     writer.close();
   }
 });
+
+test("write contention during failed source cleanup reports typed recovery with original failure", (t) => {
+  const { db, generation } = preparation(t);
+  const writer = persistentFixtureView(db, "public");
+  const competitor = new DatabaseSync(db);
+  const original = Error("synthetic original fixture read failure");
+  try {
+    assert.throws(
+      () =>
+        writer.replace("g01", generation, () => {
+          competitor.exec("BEGIN IMMEDIATE");
+          throw original;
+        }),
+      (error) => {
+        assert.equal(error.code, "FIXTURE_ADMISSION_RECOVERY_REQUIRED");
+        assert.equal(error.cause, original);
+        assert.equal(error.generation, generation);
+        return true;
+      },
+    );
+    competitor.exec("ROLLBACK");
+    assert.equal(writer.describe("g01").outcome, "pending");
+    assert.deepEqual(writer.search("CACHE-KEY"), []);
+    assert.equal(writer.remove("g01", generation), true);
+    const fresh = writer.stage("g01", rev).generation;
+    assert.notEqual(fresh, generation);
+    assert.equal(
+      writer.replace("g01", fresh, () => raw),
+      true,
+    );
+  } finally {
+    competitor.close();
+    writer.close();
+  }
+});
