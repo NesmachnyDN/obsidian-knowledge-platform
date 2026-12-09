@@ -10,6 +10,7 @@ import {
   sourceDigest,
 } from "./lexical.mjs";
 import { bindStorage, openLexicalStorage, transaction } from "./lexical-storage.mjs";
+import { bindFixtureAdmission } from "./fixture-admission.mjs";
 import { bindFixtureWriter } from "./shared-fixture-binding.mjs";
 import { parseMarkdown } from "./markdown.mjs";
 
@@ -46,6 +47,7 @@ export function persistentFixtureView(path, scope, { create = false, boundWriter
       const source = storage.one(id);
       return source?.scope === scope && source.generation === generation ? source : null;
     }
+    const admission = bindFixtureAdmission(db, snapshot, fence);
     function stage(id, revision) {
       checkSourceId(id);
       if (typeof revision !== "string" || !DIGEST.test(revision)) throw Error("invalid-revision");
@@ -68,21 +70,31 @@ export function persistentFixtureView(path, scope, { create = false, boundWriter
         return { generation, outcome: "pending" };
       });
     }
-    function replace(id, generation, readSource) {
-      fence();
-      const expected = snapshot(id, generation);
-      if (expected?.outcome !== "pending") return false;
+    function extract(id, generation, readSource, claim) {
+      if (!admission.active(id, generation, claim)) return false;
       const raw = checkedRead(readSource, id);
-      if (sourceDigest(raw) !== expected.rev) throw Error("revision-mismatch");
+      if (!admission.active(id, generation, claim)) return false;
+      if (sourceDigest(raw) !== claim.revision) throw Error("revision-mismatch");
       const parsed = parseMarkdown(raw);
       return transaction(db, () => {
-        fence();
-        const current = snapshot(id, generation);
-        if (current?.outcome !== "pending") return false;
+        if (!admission.active(id, generation, claim)) return false;
         if (sum.get().total + raw.length > MAX_CORPUS_BYTES) throw Error("corpus-byte-limit");
-        storage.complete(id, expected.rev, scope, generation, raw.length, parsed);
+        storage.complete(id, claim.revision, scope, generation, raw.length, parsed);
         return true;
       });
+    }
+    function replace(id, generation, readSource) {
+      const claim = admission.acquire(id, generation);
+      if (!claim) return false;
+      let committed;
+      try {
+        committed = extract(id, generation, readSource, claim);
+      } catch (failure) {
+        admission.release(id, generation, claim, failure);
+        throw failure;
+      }
+      if (!committed) admission.release(id, generation, claim);
+      return committed;
     }
     function remove(id, generation) {
       return transaction(db, () => {
