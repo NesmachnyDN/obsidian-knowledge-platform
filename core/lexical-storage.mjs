@@ -1,0 +1,94 @@
+import { DatabaseSync } from "node:sqlite";
+
+const FORMAT_ID = 0x4f4b5031;
+const FORMAT_VERSION = 1;
+
+export function openLexicalStorage(path, create) {
+  const db = new DatabaseSync(path);
+  try {
+    db.exec("PRAGMA foreign_keys=ON");
+    if (create) {
+      db.exec(`PRAGMA journal_mode=WAL;
+        PRAGMA application_id=${FORMAT_ID}; PRAGMA user_version=${FORMAT_VERSION};
+        CREATE TABLE source (
+          id TEXT PRIMARY KEY, rev TEXT NOT NULL, scope TEXT NOT NULL, generation TEXT NOT NULL,
+          bytes INTEGER NOT NULL, outcome TEXT NOT NULL, detail TEXT NOT NULL
+        );
+        CREATE TABLE evidence (
+          rowid INTEGER PRIMARY KEY, source TEXT NOT NULL REFERENCES source(id) ON DELETE CASCADE,
+          unit TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, line INTEGER NOT NULL,
+          body TEXT NOT NULL, UNIQUE(source, unit)
+        );
+        CREATE VIRTUAL TABLE lexical USING fts5(
+          body, content='evidence', content_rowid='rowid', tokenize="unicode61 tokenchars '-_.'"
+        );
+        CREATE TRIGGER evidence_insert AFTER INSERT ON evidence BEGIN
+          INSERT INTO lexical(rowid,body) VALUES(new.rowid,new.body);
+        END;
+        CREATE TRIGGER evidence_delete AFTER DELETE ON evidence BEGIN
+          INSERT INTO lexical(lexical,rowid,body) VALUES('delete',old.rowid,old.body);
+        END;`);
+    } else if (
+      db.prepare("PRAGMA application_id").get().application_id !== FORMAT_ID ||
+      db.prepare("PRAGMA user_version").get().user_version !== FORMAT_VERSION
+    ) {
+      throw Error("unrecognized-index");
+    }
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+export function transaction(db, work) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = work();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export function bindStorage(db) {
+  const one = db.prepare("SELECT * FROM source WHERE id=?");
+  const stage = db.prepare(`INSERT INTO source(id,rev,scope,generation,bytes,outcome,detail)
+    VALUES(?,?,?,?,0,'pending','{}') ON CONFLICT(id) DO UPDATE SET rev=excluded.rev,
+    generation=excluded.generation, bytes=0, outcome='pending', detail='{}'`);
+  const eraseEvidence = db.prepare("DELETE FROM evidence WHERE source=?");
+  const upsert = db.prepare(`INSERT INTO source(id,rev,scope,generation,bytes,outcome,detail)
+    VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET bytes=excluded.bytes,
+    outcome=excluded.outcome, detail=excluded.detail`);
+  const insert = db.prepare(`INSERT INTO evidence(source,unit,start,end,line,body)
+    VALUES(?,?,?,?,?,?)`);
+  const describe = db.prepare(`SELECT source.rev,source.scope,source.outcome,source.detail,
+    evidence.unit AS id,evidence.start,evidence.end,evidence.line,evidence.body AS excerpt
+    FROM source LEFT JOIN evidence ON evidence.source=source.id WHERE source.id=? ORDER BY evidence.rowid`);
+  const remove = db.prepare("DELETE FROM source WHERE id=?");
+  const search = db.prepare(`
+    SELECT source.id AS sourceId, source.rev AS revision, source.scope, source.detail,
+      evidence.unit AS id, evidence.start, evidence.end, evidence.line, evidence.body AS excerpt
+    FROM lexical JOIN evidence ON evidence.rowid=lexical.rowid
+    JOIN source ON source.id=evidence.source
+    WHERE lexical MATCH ? AND source.outcome IN ('complete','partial')
+    ORDER BY bm25(lexical),source.id,evidence.unit`);
+  return {
+    one: (id) => one.get(id),
+    stage(id, rev, scope, generation) {
+      stage.run(id, rev, scope, generation);
+      eraseEvidence.run(id);
+    },
+    complete(id, rev, scope, generation, bytes, parsed) {
+      const { units, outcome, ...detail } = parsed;
+      upsert.run(id, rev, scope, generation, bytes, outcome, JSON.stringify(detail));
+      for (const unit of units)
+        insert.run(id, unit.id, unit.start, unit.end, unit.line, unit.excerpt);
+    },
+    describe: (id) => describe.all(id),
+    remove: (id) => remove.run(id),
+    search: (term) => search.iterate(term),
+  };
+}

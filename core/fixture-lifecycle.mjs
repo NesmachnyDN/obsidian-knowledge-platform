@@ -1,0 +1,92 @@
+import { randomUUID } from "node:crypto";
+import { closeSync, lstatSync, openSync, unlinkSync } from "node:fs";
+
+import {
+  MAX_CORPUS_BYTES,
+  MAX_SOURCES,
+  checkedRead,
+  isFixtureId,
+  lexicalReader,
+  sourceDigest,
+} from "./lexical.mjs";
+import { bindStorage, openLexicalStorage, transaction } from "./lexical-storage.mjs";
+import { parseMarkdown } from "./markdown.mjs";
+
+const DIGEST = /^[0-9a-f]{64}$/u;
+const GENERATION = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
+
+function checkSourceId(id) {
+  if (!isFixtureId(id)) throw Error("invalid-source-id");
+}
+
+function checkGeneration(generation) {
+  if (typeof generation !== "string" || !GENERATION.test(generation))
+    throw Error("invalid-generation");
+}
+
+// Explicit fixture path and a trusted local directory, not arbitrary Vault discovery.
+export function persistentFixtureView(path, scope, { create = false } = {}) {
+  if (!["public", "restricted"].includes(scope)) throw Error("invalid-scope");
+  if (typeof path !== "string" || !path.endsWith(".sqlite")) throw Error("invalid-fixture-db-path");
+  if (create) closeSync(openSync(path, "wx", 0o600));
+  else if (!lstatSync(path).isFile()) throw Error("invalid-fixture-db-path");
+
+  let db;
+  try {
+    db = openLexicalStorage(path, create);
+    const storage = bindStorage(db);
+    const count = db.prepare("SELECT count(*) AS total FROM source");
+    const sum = db.prepare("SELECT coalesce(sum(bytes),0) AS total FROM source");
+    const read = lexicalReader(storage, (entry) => entry.scope === scope);
+    function snapshot(id, generation) {
+      checkSourceId(id);
+      checkGeneration(generation);
+      const source = storage.one(id);
+      return source?.scope === scope && source.generation === generation ? source : null;
+    }
+    function stage(id, revision) {
+      checkSourceId(id);
+      if (typeof revision !== "string" || !DIGEST.test(revision)) throw Error("invalid-revision");
+      return transaction(db, () => {
+        const source = storage.one(id);
+        if (source && source.scope !== scope) throw Error("fixture-scope-mismatch");
+        if (source?.rev === revision)
+          return { generation: source.generation, outcome: source.outcome };
+        if (!source && count.get().total >= MAX_SOURCES) throw Error("source-count-limit");
+        const generation = randomUUID();
+        storage.stage(id, revision, scope, generation);
+        return { generation, outcome: "pending" };
+      });
+    }
+    function replace(id, generation, readSource) {
+      const expected = snapshot(id, generation);
+      if (expected?.outcome !== "pending") return false;
+      const raw = checkedRead(readSource, id);
+      if (sourceDigest(raw) !== expected.rev) throw Error("revision-mismatch");
+      const parsed = parseMarkdown(raw);
+      return transaction(db, () => {
+        const current = snapshot(id, generation);
+        if (current?.outcome !== "pending") return false;
+        if (sum.get().total + raw.length > MAX_CORPUS_BYTES) throw Error("corpus-byte-limit");
+        storage.complete(id, expected.rev, scope, generation, raw.length, parsed);
+        return true;
+      });
+    }
+    function remove(id, generation) {
+      return transaction(db, () => {
+        if (!snapshot(id, generation)) return false;
+        storage.remove(id);
+        return true;
+      });
+    }
+    function integrity() {
+      db.exec("INSERT INTO lexical(lexical,rank) VALUES('integrity-check',1)");
+      return db.prepare("PRAGMA integrity_check").get().integrity_check === "ok";
+    }
+    return { ...read, stage, replace, remove, integrity, close: () => db.close() };
+  } catch (error) {
+    db?.close();
+    if (create) unlinkSync(path);
+    throw error;
+  }
+}
