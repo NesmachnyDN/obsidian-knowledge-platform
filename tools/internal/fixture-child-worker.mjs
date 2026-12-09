@@ -26,11 +26,11 @@ function openFixtureView(root, scope) {
 }
 
 // Used by the pinned executable and test-only generic runtime peer. Not an entry point.
-export function bindTrustedFixtureWorker(channel, root, scope, runtime) {
+export function bindTrustedFixtureWorker(channel, root, scope, runtime, suppliedView) {
   try {
     if (!["public", "restricted"].includes(scope)) throw Error("invalid-fixture-scope");
     const directory = checkedFixtureRoot(root);
-    let view;
+    let view = suppliedView;
     let last = 0;
     let closing = false;
     channel.on("disconnect", () => view?.close());
@@ -64,6 +64,7 @@ export function bindTrustedFixtureWorker(channel, root, scope, runtime) {
     });
     channel.send({ v: VERSION, id: 0, ok: true, ready: true, ...runtime });
   } catch {
+    suppliedView?.close();
     channel.send(responseError(0, "BAD_REQUEST"), () => channel.disconnect());
   }
 }
