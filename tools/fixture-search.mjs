@@ -1,0 +1,88 @@
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { buildLexicalView, isFixtureId } from "../core/lexical.mjs";
+
+const MAX_PLAN_BYTES = 1024 * 1024;
+
+function collect(fd, maxBytes) {
+  const buffer = Buffer.allocUnsafe(maxBytes + 1);
+  let length = 0;
+  while (length < buffer.length) {
+    const count = readSync(fd, buffer, length, buffer.length - length);
+    if (!count) break;
+    length += count;
+  }
+  if (length > maxBytes) throw Error("input-byte-limit");
+  return buffer.subarray(0, length);
+}
+
+export function fixtureReader(directory) {
+  const root = realpathSync(directory);
+  return (id, maxBytes) => {
+    if (!isFixtureId(id)) throw Error("invalid-source-id");
+    const fd = openSync(
+      join(root, id + ".md"),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const file = fstatSync(fd);
+      if (!file.isFile() || file.size > maxBytes) throw Error("invalid-fixture-file");
+      return collect(fd, maxBytes);
+    } finally {
+      closeSync(fd);
+    }
+  };
+}
+
+export function runFixtureSearch(root, plan) {
+  if (
+    !plan ||
+    !["public", "restricted"].includes(plan.scope) ||
+    !Array.isArray(plan.queries) ||
+    plan.queries.length > 100
+  )
+    throw Error("invalid-fixture-plan");
+  const inspect = plan.inspect ?? [];
+  if (!Array.isArray(inspect) || inspect.length > 32 || !inspect.every(isFixtureId))
+    throw Error("invalid-inspect-list");
+  const view = buildLexicalView(
+    plan.sources,
+    fixtureReader(root),
+    ({ scope }) => scope === plan.scope,
+  );
+  try {
+    return {
+      queries: plan.queries.map(({ term, predicate, limit }) =>
+        view.search(term, predicate, limit),
+      ),
+      sources: Object.fromEntries(inspect.map((id) => [id, view.describe(id)])),
+    };
+  } finally {
+    view.close();
+  }
+}
+
+export function cli(args, input, write, fail) {
+  if (args.length !== 2 || args[0] !== "--synthetic-root") {
+    fail("Usage: node tools/fixture-search.mjs --synthetic-root DIRECTORY < plan.json\n");
+    return 2;
+  }
+  try {
+    const result = runFixtureSearch(args[1], JSON.parse(input().toString("utf8")));
+    write(JSON.stringify(result) + "\n");
+    return 0;
+  } catch {
+    fail("Fixture search failed: invalid input, file or runtime.\n");
+    return 1;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+  process.exitCode = cli(
+    process.argv.slice(2),
+    () => collect(0, MAX_PLAN_BYTES),
+    (data) => process.stdout.write(data),
+    (data) => process.stderr.write(data),
+  );

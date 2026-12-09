@@ -1,0 +1,253 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { buildLexicalView } from "../core/lexical.mjs";
+import { MAX_SOURCE_BYTES, parseMarkdown } from "../core/markdown.mjs";
+import { cli, fixtureReader, runFixtureSearch } from "../tools/fixture-search.mjs";
+
+function gold(name) {
+  return JSON.parse(readFileSync(new URL("./fixtures/p1a/" + name + ".json", import.meta.url)));
+}
+
+const predicates = {
+  adr: ["kind", "string", "adr"],
+  note: ["kind", "string", "note"],
+  boolTrue: ["enabled", "boolean", true],
+  boolFalse: ["enabled", "boolean", false],
+  num2: ["version", "number", 2],
+  str2: ["version", "string", "2"],
+  tagAlpha: ["tags", "list", "alpha"],
+  tagTwo: ["tags", "list", "two words"],
+  date2026: ["deadline", "date", "2026-12-02"],
+  dateAsString: ["deadline", "string", "2026-12-02"],
+  quotedDate2026: ["quoted_deadline", "string", "2026-12-02"],
+  hex16: ["priority", "number", 16],
+  flagBool: ["flags", "list", true],
+  flagString: ["flags", "list", "True"],
+  flagNull: ["flags", "list", null],
+  flagFolded: ["flags", "list", "two words"],
+  flagTrue: ["flag", "list", true],
+  flagQuotedTrue: ["flag", "list", "True"],
+  count16: ["count", "list", 16],
+  countQuoted16: ["count", "list", "16"],
+  valueNull: ["value", "list", null],
+  valueQuotedNull: ["value", "list", "null"],
+};
+
+function query([term, , name]) {
+  if (name === "any") return { term };
+  const [key, type, value] = predicates[name];
+  return { term, predicate: { key, type, value } };
+}
+
+function checkSeed(seed, result) {
+  assert.equal(result.outcome, seed.outcome);
+  assert.deepEqual(result.properties, seed.properties);
+  assert.deepEqual(
+    result.units.map(({ line, ...fields }) => {
+      const original = Buffer.from(seed.utf8);
+      assert.equal(line, original.subarray(0, fields.start).toString().split("\n").length);
+      assert.equal(original.subarray(fields.start, fields.end).toString(), fields.excerpt);
+      return fields;
+    }),
+    seed.units,
+  );
+  assert.equal(result.revision, seed.sha256);
+  if (seed.partial_reason) assert.equal(result.reason, seed.partial_reason);
+}
+
+for (const size of [100, 1000, 10000]) {
+  test(`exact ordered frozen oracle on ${size} real files`, (t) => {
+    const temp = mkdtempSync(join(tmpdir(), "okp-test-"));
+    t.after(() => rmSync(temp, { recursive: true, force: true }));
+    const directory = join(temp, "generated");
+    const python = [
+      "import json, sys",
+      "from pathlib import Path",
+      "from tools.p1a_fixtures import materialize, records",
+      "materialize(Path(sys.argv[1]), int(sys.argv[2]))",
+      'print(json.dumps([{"id": r["source_id"], "scope": r["scope"]} for r in records(int(sys.argv[2]))]))',
+    ].join("\n");
+    const sources = JSON.parse(
+      execFileSync("uv", ["run", "--locked", "python", "-c", python, directory, String(size)]),
+    );
+    for (const scope of ["public", "restricted"]) {
+      const expected = gold("oracle").cases.filter(([, allowed]) => allowed === scope);
+      const seeds = gold("seed");
+      const plan = {
+        scope,
+        sources,
+        queries: expected.map(query),
+        inspect: seeds.map((r) => r.source_id),
+      };
+      const result = runFixtureSearch(directory, plan);
+      for (const background of gold("background-gold").filter((r) => r.scope === scope)) {
+        const match = result.queries
+          .flat()
+          .find(
+            ({ sourceId, id }) => sourceId === background.source_id && id === background.unit.id,
+          );
+        assert.ok(match);
+        const { sourceId, revision, line, ...unit } = match;
+        const original = readFileSync(join(directory, sourceId + ".md"));
+        assert.equal(line, original.subarray(0, unit.start).toString().split("\n").length);
+        assert.equal(revision, background.sha256);
+        assert.deepEqual(unit, background.unit);
+      }
+      assert.deepEqual(
+        result.queries.map((hits) => hits.map(({ sourceId, id }) => sourceId + ":" + id)),
+        expected.map((row) => row[3]),
+      );
+      for (const seed of seeds) {
+        const actual = result.sources[seed.source_id];
+        if (seed.scope !== scope) assert.equal(actual, null);
+        else checkSeed(seed, actual);
+      }
+    }
+  });
+}
+
+test("independently specified UTF-8 byte/line and outcome cases", () => {
+  function parse(text) {
+    return parseMarkdown(Buffer.from(text));
+  }
+  const real = parse("# Heading\r\n\r\n- list item\r\n\r\nplain\n");
+  assert.deepEqual(
+    real.units.map(({ excerpt, start, end, line }) => [excerpt, start, end, line]),
+    [
+      ["# Heading", 0, 9, 1],
+      ["- list item", 13, 24, 3],
+      ["plain", 28, 33, 5],
+    ],
+  );
+  assert.equal(parse("   \n\t").outcome, "empty");
+  assert.equal(parse("---\nfoo: bar").reason, "unclosed-frontmatter");
+  assert.equal(parse("---\n%YAML 1.1\n---\nbody").reason, "unsupported-directive");
+  assert.equal(parse("\uFEFF---\nfoo: bar\n---\nПривет").units[0].start, 20);
+  assert.equal(parse("---\nvalue: .nan\n---\nbody").outcome, "partial");
+  assert.equal(parse("---\n- root\n---\nbody").reason, "unsupported-frontmatter");
+  assert.equal(parse("---\nvalue: !tag named\n---\nbody").outcome, "partial");
+  assert.equal(parse("---\nvalue: {nested: 2}\n---\nbody").outcome, "partial");
+  assert.equal(parse("---\n[bad]: 2\n---\nbody").outcome, "partial");
+  assert.equal(parse("---\nkey: [" + "a,".repeat(65) + "]\n---\nbody").outcome, "partial");
+  assert.equal(
+    parse("---\nvalue: " + "x".repeat(8192) + "\n---\nbody").reason,
+    "frontmatter-limit",
+  );
+  assert.equal(parseMarkdown(Buffer.from([0xff])).reason, "invalid-utf8");
+  assert.equal(parseMarkdown(Buffer.alloc(MAX_SOURCE_BYTES + 1)).reason, "source-limit");
+  assert.equal(parse("a\n".repeat(129)).reason, "unit-limit");
+});
+
+test("admission before read and reauthorization before disclosure", () => {
+  const sources = [
+    { id: "g01", scope: "public" },
+    { id: "g02", scope: "restricted" },
+  ];
+  const reads = [];
+  let allowed = true;
+  const view = buildLexicalView(
+    sources,
+    (id) => {
+      reads.push(id);
+      return Buffer.from("shared tokens\n");
+    },
+    ({ scope }) => scope === "public" && allowed,
+  );
+  try {
+    assert.deepEqual(reads, ["g01"]);
+    assert.equal(view.search("shared").length, 1);
+    assert.deepEqual(view.search('shared" OR bogus'), []);
+    for (const term of ["", "x".repeat(257), "a\0b"])
+      assert.throws(() => view.search(term), /invalid-query/);
+    assert.throws(
+      () => view.search("shared", { key: "ok", type: "boolean", value: 1 }),
+      /invalid-predicate/,
+    );
+    assert.throws(
+      () => view.search("shared", { key: "ok", type: "date", value: false }),
+      /invalid-predicate/,
+    );
+    assert.throws(
+      () => view.search("shared", { key: "ok", type: "list", value: {} }),
+      /invalid-predicate/,
+    );
+    assert.throws(() => view.search("shared", null, 21), /invalid-limit/);
+    allowed = false;
+    assert.deepEqual(view.search("shared"), []);
+    assert.equal(view.describe("g01"), null);
+  } finally {
+    view.close();
+  }
+  for (const [invalid, error] of [
+    [null, /source-count-limit/],
+    [[{ id: "../escape" }], /invalid-source-plan/],
+    [[sources[0], sources[0]], /duplicate-source/],
+    [[sources[0]], /source-limit/],
+  ])
+    assert.throws(
+      () =>
+        buildLexicalView(
+          invalid,
+          () => Buffer.alloc(MAX_SOURCE_BYTES + 1),
+          () => true,
+        ),
+      error,
+    );
+});
+
+test("actual CLI reads only admitted fixture files and fails without raw paths", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "okp-cli-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  writeFileSync(join(directory, "g01.md"), "visible term");
+  symlinkSync(join(directory, "g01.md"), join(directory, "g02.md"));
+  const plan = {
+    scope: "public",
+    sources: [
+      { id: "g01", scope: "public" },
+      { id: "g02", scope: "restricted" },
+    ],
+    queries: [{ term: "visible" }],
+  };
+  const args = ["tools/fixture-search.mjs", "--synthetic-root", directory];
+  const out = execFileSync(process.execPath, args, {
+    input: JSON.stringify(plan),
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  assert.equal(JSON.parse(out).queries[0][0].sourceId, "g01");
+  const denial = spawnSync(process.execPath, args, {
+    input: JSON.stringify({ ...plan, scope: "restricted" }),
+  });
+  assert.equal(denial.status, 1);
+  assert.doesNotMatch(denial.stderr.toString(), /g02|okp-cli/);
+  const read = fixtureReader(directory);
+  assert.throws(() => read("../other", 100), /invalid-source-id/);
+  assert.throws(() => read("g01", 1), /invalid-fixture-file/);
+  assert.throws(
+    () => runFixtureSearch(directory, { ...plan, inspect: ["../x"] }),
+    /invalid-inspect-list/,
+  );
+  assert.throws(
+    () => runFixtureSearch(directory, { ...plan, scope: "other" }),
+    /invalid-fixture-plan/,
+  );
+  const cliArgs = args.slice(1);
+  let count = 0;
+  const output = () => {
+    count++;
+  };
+  assert.equal(
+    cli(cliArgs, () => Buffer.from(JSON.stringify(plan)), output, assert.fail),
+    0,
+  );
+  assert.equal(
+    cli(cliArgs, () => Buffer.from("oops"), assert.fail, output),
+    1,
+  );
+  assert.equal(cli([], assert.fail, assert.fail, output), 2);
+  assert.equal(count, 3);
+});
