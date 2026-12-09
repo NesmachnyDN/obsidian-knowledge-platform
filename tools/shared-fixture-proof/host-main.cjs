@@ -28,6 +28,19 @@ module.exports = class SharedFixtureProof extends Plugin {
             .update(fs.readFileSync("/work/vault/" + id + ".md"))
             .digest("hex"),
         );
+      const sourceHashes = () =>
+        plans.public.sources.map(({ id }) =>
+          createHash("sha256")
+            .update(fs.readFileSync("/work/fixtures/" + id + ".md"))
+            .digest("hex"),
+        );
+      for (const root of ["/work/fixtures", "/work/vault"]) {
+        for (const { id } of plans.public.sources)
+          assert.throws(() => fs.closeSync(fs.openSync(root + "/" + id + ".md", "r+")), {
+            code: "EROFS",
+          });
+      }
+      const sourcesBefore = sourceHashes();
       const before = notes();
       const run = (command) => {
         assert.equal(this.app.commands.executeCommandById(id + ":" + command), true);
@@ -83,6 +96,7 @@ module.exports = class SharedFixtureProof extends Plugin {
       assert.equal(candidate.current, undefined);
       assert.equal(this.app.plugins.getPlugin(id), null);
       assert.deepEqual(notes(), before);
+      assert.deepEqual(sourceHashes(), sourcesBefore);
       fs.writeFileSync(
         "/work/result.json",
         JSON.stringify({

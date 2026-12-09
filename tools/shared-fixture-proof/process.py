@@ -1,7 +1,9 @@
 import json
+import os
 import struct
 import subprocess
 from pathlib import Path
+from typing import IO
 
 node = "/work/node-bin"
 scope = "public"
@@ -49,7 +51,16 @@ def worker() -> subprocess.Popen[bytes]:
         [node, "/work/tools/fixture-shared-worker.mjs", scratch, scope],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
     )
+
+
+def prepared(stream: IO[bytes] | None) -> None:
+    assert stream is not None
+    for line in stream:
+        if line == b"PRE-DISCLOSURE-READY\n":
+            return
+    raise AssertionError("Reader exited before checkpoint")
 
 
 assert (
@@ -64,6 +75,7 @@ assert (
 )
 v = writer("create")
 w = None
+q: subprocess.Popen[bytes] | None = None
 try:
     assert v.stdout is not None and v.stdout.readline().strip() == "ready"
     assert (
@@ -90,9 +102,32 @@ try:
     assert v.stdout is not None and v.stdout.readline().strip() == "ready"
     send(w, {"v": 1, "id": 3, "op": "search", "input": term})
     assert parse(w)["hits"] == json.loads(cli(term).stdout) == []
+    other: dict[str, object] = {"term": "alpha", "predicate": None, "limit": 5}
+    assert json.loads(cli(other).stdout), "checkpoint requires prepared evidence"
+    for role in ("cli", "worker"):
+        os.mkfifo("/work/disclosure-release-" + role, 0o600)
+    Path("/work/pre-disclosure-control").touch(exist_ok=False)
+    q = subprocess.Popen(
+        [node, "/work/tools/fixture-shared-cli.mjs", scope],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert q.stdin is not None
+    q.stdin.write(json.dumps(other).encode())
+    q.stdin.close()
+    send(w, {"v": 1, "id": 4, "op": "search", "input": other})
+    prepared(q.stderr)
+    prepared(w.stderr)
     ask(v, "revoke")
-    send(w, {"v": 1, "id": 4, "op": "search", "input": term})
-    assert not parse(w)["ok"] and cli(term).returncode == 1
+    for role in ("cli", "worker"):
+        with Path("/work/disclosure-release-" + role).open("wb") as release:
+            release.write(b"1")
+    assert q.wait(timeout=5) == 1
+    assert q.stdout is not None and q.stdout.read() == b""
+    absent = parse(w)
+    assert not absent["ok"] and "hits" not in absent
+    Path("/work/pre-disclosure-control").unlink()
     send(w, {"v": 1, "id": 5, "op": "close"})
     assert parse(w)["closed"]
     assert w.wait(timeout=5) == 0
@@ -101,10 +136,10 @@ try:
     v.stdin.close()
     assert v.wait(timeout=5) == 0
     print(
-        "actual pinned framed worker and readonly CLI exact g18, singleton writer, committed pending, actual SIGKILL/reopen canonical WAL+FTS, revoke both, cleanup: PASS"
+        "actual pinned framed worker and readonly CLI exact g18, singleton writer, committed pending, actual SIGKILL/reopen canonical WAL+FTS, deterministic pre-disclosure revoke on both reader links, cleanup: PASS"
     )
 finally:
-    for child in (w, v):
+    for child in (q, w, v):
         if child and child.poll() is None:
             child.kill()
             child.wait(timeout=5)

@@ -66,7 +66,9 @@ original bytes/locators, deletion, old generation, same-byte IDs,
 readonly writes refusal and revoke between preparation and commit.
 The exact local optional process proof also retained an owned writer
 SIGKILL with WAL present, same bound reopen and integrity, no pending
-replay, actual nonblocking competing-writer refusal and clean termination. Repeat this separate proof by adding the fixed
+replay, actual nonblocking competing-writer refusal and clean termination. A process-only disposable checkpoint pauses both
+real reader entries immediately before the final disclosure check; the writer
+commits revoke and ACKs before releasing them. Repeat this separate proof by adding the fixed
 third argument `process` to the adapted recipe command.
 These are trusted fixture controls, not security isolation for a process
 running outside the disposable harness.
@@ -104,9 +106,10 @@ cp "$repo/tools/"{fixture-shared-worker.mjs,fixture-shared-cli.mjs} tools/
 cp "$repo/tools/internal/"{fixture-child-worker.mjs,shared-fixture-bootstrap.mjs} tools/internal/''')
 change(run, '"$node_bin" prepare.mjs', '''"$node_bin" prepare.mjs
 mkdir okp-shared
-"$node_bin" prepare-shared.mjs''')
+"$node_bin" prepare-shared.mjs "${3:-host}"''')
 change(run, 'cp tools/synthetic-plugin-fixture/proof/main.cjs', 'cp host-main.cjs')
 change(run, '  "${ro_notes[@]}"', '''  --ro-bind "$work/okp-shared-manifest.json" /work/okp-shared-manifest.json
+  --ro-bind "$work/fixtures" /work/fixtures
   "${ro_notes[@]}"''')
 
 change(run, 'timeout -k 3s 39s "${isolate[@]}" /usr/bin/python3 /work/launch.py', '''case "${3:-host}" in
