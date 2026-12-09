@@ -6,7 +6,7 @@ import { buildLexicalView, isFixtureId } from "../core/lexical.mjs";
 
 const MAX_PLAN_BYTES = 1024 * 1024;
 
-function collect(fd, maxBytes) {
+export function collect(fd, maxBytes) {
   const buffer = Buffer.allocUnsafe(maxBytes + 1);
   let length = 0;
   while (length < buffer.length) {

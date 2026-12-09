@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+
+import { bindStorage, openLexicalStorage, transaction } from "./lexical-storage.mjs";
 
 import { MAX_SOURCE_BYTES, parseMarkdown } from "./markdown.mjs";
 
 export const MAX_SOURCES = 10_000;
-const MAX_CORPUS_BYTES = 32 * 1024 * 1024;
+export const MAX_CORPUS_BYTES = 32 * 1024 * 1024;
 const MAX_RESULTS = 20;
 const MAX_QUERY_CHARS = 256;
 const ID = /^(?:g\d{2}|b\d{6})$/u;
@@ -66,6 +67,53 @@ function validation(term, predicate, limit) {
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_RESULTS) throw Error("invalid-limit");
 }
 
+export function sourceDigest(raw) {
+  return createHash("sha256").update(raw).digest("hex");
+}
+
+export function checkedRead(read, id) {
+  const raw = read(id, MAX_SOURCE_BYTES);
+  if (!(raw instanceof Uint8Array) || raw.length > MAX_SOURCE_BYTES) throw Error("source-limit");
+  return raw;
+}
+
+export function lexicalReader(storage, admit) {
+  function search(term, predicate = null, limit = MAX_RESULTS) {
+    validation(term, predicate, limit);
+    const hits = [];
+    for (const { scope, detail, excerpt, ...hit } of storage.search(
+      '"' + term.replaceAll('"', '""') + '"',
+    )) {
+      if (!admit({ id: hit.sourceId, scope })) continue;
+      if (predicate === null || matches(JSON.parse(detail).properties, predicate))
+        hits.push({ ...hit, excerpt: Buffer.from(excerpt).toString("utf8") });
+      if (hits.length === limit) break;
+    }
+    return hits;
+  }
+  function describe(id) {
+    const rows = storage.describe(id);
+    const source = rows[0];
+    if (!source || !admit({ id, scope: source.scope })) return null;
+    const { rev, outcome, detail } = source;
+    return {
+      revision: rev,
+      outcome,
+      ...(outcome === "pending" ? { properties: [] } : JSON.parse(detail)),
+      units: rows
+        .filter((row) => row.id !== null)
+        .map(({ id: unit, start, end, line, excerpt }) => ({
+          id: unit,
+          start,
+          end,
+          line,
+          excerpt: Buffer.from(excerpt).toString("utf8"),
+        })),
+    };
+  }
+  return { search, describe };
+}
+
 export function buildLexicalView(entries, read, admit) {
   if (!Array.isArray(entries) || entries.length > MAX_SOURCES) throw Error("source-count-limit");
   const sourceIds = new Set();
@@ -74,48 +122,21 @@ export function buildLexicalView(entries, read, admit) {
     if (sourceIds.has(entry.id)) throw Error("duplicate-source");
     sourceIds.add(entry.id);
   }
-  const sources = new Map();
-  const db = new DatabaseSync(":memory:");
+  const db = openLexicalStorage(":memory:", true);
   try {
-    db.exec(`CREATE VIRTUAL TABLE lexical USING fts5(
-      body, source_id UNINDEXED, unit_id UNINDEXED, tokenize="unicode61 tokenchars '-_.'"
-    );`);
-    const insert = db.prepare("INSERT INTO lexical(body,source_id,unit_id) VALUES(?,?,?)");
-    let bytes = 0;
-    for (const input of entries) {
-      const entry = Object.freeze({ id: input.id, scope: input.scope });
-      if (!admit(entry)) continue;
-      const raw = read(entry.id, MAX_SOURCE_BYTES);
-      if (!(raw instanceof Uint8Array) || raw.length > MAX_SOURCE_BYTES)
-        throw Error("source-limit");
-      bytes += raw.length;
-      if (bytes > MAX_CORPUS_BYTES) throw Error("corpus-byte-limit");
-      const parsed = parseMarkdown(raw);
-      const revision = createHash("sha256").update(raw).digest("hex");
-      sources.set(entry.id, { entry, parsed, revision });
-      for (const unit of parsed.units) insert.run(unit.excerpt, entry.id, unit.id);
-    }
-    const select = db.prepare(
-      "SELECT source_id, unit_id FROM lexical WHERE lexical MATCH ? ORDER BY bm25(lexical),source_id,unit_id",
-    );
-    function search(term, predicate = null, limit = MAX_RESULTS) {
-      validation(term, predicate, limit);
-      const hits = [];
-      for (const row of select.iterate('"' + term.replaceAll('"', '""') + '"')) {
-        const { entry, parsed, revision } = sources.get(row.source_id);
-        if (!admit(entry) || !matches(parsed.properties, predicate)) continue;
-        const unit = parsed.units.find(({ id }) => id === row.unit_id);
-        hits.push({ sourceId: entry.id, revision, ...unit });
-        if (hits.length === limit) break;
+    const storage = bindStorage(db);
+    transaction(db, () => {
+      let bytes = 0;
+      for (const input of entries) {
+        const { id, scope } = input;
+        if (!admit(Object.freeze({ id, scope }))) continue;
+        const raw = checkedRead(read, id);
+        bytes += raw.length;
+        if (bytes > MAX_CORPUS_BYTES) throw Error("corpus-byte-limit");
+        storage.complete(id, sourceDigest(raw), scope, "", raw.length, parseMarkdown(raw));
       }
-      return hits;
-    }
-    function describe(id) {
-      const source = sources.get(id);
-      if (!source || !admit(source.entry)) return null;
-      return { revision: source.revision, ...structuredClone(source.parsed) };
-    }
-    return { search, describe, close: () => db.close() };
+    });
+    return { ...lexicalReader(storage, admit), close: () => db.close() };
   } catch (error) {
     db.close();
     throw error;
