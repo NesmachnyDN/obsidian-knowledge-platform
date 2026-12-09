@@ -1,0 +1,619 @@
+[
+  {
+    "source_id": "g01",
+    "path": "g01.md",
+    "scope": "public",
+    "utf8": "---\nkind: adr\nenabled: true\nversion: 2\ntags:\n- alpha\n- 'two words'\n---\nРУССКИЙ ERR-42 svc.api A_B\n",
+    "sha256": "0c5b2d7fb6709261cc3e0a3f7aa4f5882056970330a071fa8146bca81e487190",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "adr"
+      },
+      {
+        "key": "enabled",
+        "type": "boolean",
+        "value": true
+      },
+      {
+        "key": "version",
+        "type": "number",
+        "value": 2
+      },
+      {
+        "key": "tags",
+        "type": "list",
+        "value": ["alpha", "two words"]
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 71,
+        "end": 104,
+        "excerpt": "РУССКИЙ ERR-42 svc.api A_B"
+      }
+    ]
+  },
+  {
+    "source_id": "g02",
+    "path": "g02.md",
+    "scope": "public",
+    "utf8": "---\nkind: adr\nenabled: false\nversion: '2'\ntags: [beta]\n---\nрусский ERR-420 svc.apix A_BC\n",
+    "sha256": "46298f46795dd46d7f6ffeca37fa565763f96223e7e24a50f17e03a705135965",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "adr"
+      },
+      {
+        "key": "enabled",
+        "type": "boolean",
+        "value": false
+      },
+      {
+        "key": "version",
+        "type": "string",
+        "value": "2"
+      },
+      {
+        "key": "tags",
+        "type": "list",
+        "value": ["beta"]
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 59,
+        "end": 95,
+        "excerpt": "русский ERR-420 svc.apix A_BC"
+      }
+    ]
+  },
+  {
+    "source_id": "g03",
+    "path": "g03.md",
+    "scope": "restricted",
+    "utf8": "---\nkind: adr\nenabled: true\nversion: 2\ntags: [alpha]\n---\nРУССКИЙ ERR-42 svc.api A_B\n",
+    "sha256": "e02eb2ec041fcb18ea5055d11e3f63841a9ad0447acd62dbb1a0a71c4d8355e4",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "adr"
+      },
+      {
+        "key": "enabled",
+        "type": "boolean",
+        "value": true
+      },
+      {
+        "key": "version",
+        "type": "number",
+        "value": 2
+      },
+      {
+        "key": "tags",
+        "type": "list",
+        "value": ["alpha"]
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 57,
+        "end": 90,
+        "excerpt": "РУССКИЙ ERR-42 svc.api A_B"
+      }
+    ]
+  },
+  {
+    "source_id": "g04",
+    "path": "g04.md",
+    "scope": "public",
+    "utf8": "---\nkind: note\n---\nКонтроль REQ-17 API.v2\n",
+    "sha256": "984a3919f788250e8c5670a1ebe2b9f2c9ba0d3def2a39450eeb10c52b932369",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 19,
+        "end": 49,
+        "excerpt": "Контроль REQ-17 API.v2"
+      }
+    ]
+  },
+  {
+    "source_id": "g05",
+    "path": "g05.md",
+    "scope": "public",
+    "utf8": "---\nkind: note\n---\nконтроль REQ-170 API.v20\n",
+    "sha256": "1429721ad6a8c1dab79728a62823743c0c647fbd8754448eb1b6131be65a0bfe",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 19,
+        "end": 51,
+        "excerpt": "контроль REQ-170 API.v20"
+      }
+    ]
+  },
+  {
+    "source_id": "g06",
+    "path": "g06.md",
+    "scope": "public",
+    "utf8": "---\nkind: note\n---\nСистема журналирование транзакция\n",
+    "sha256": "3437b53bafda2d80aa9b801939d148f83ccec50046f54baf36896b41be5839ac",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 19,
+        "end": 83,
+        "excerpt": "Система журналирование транзакция"
+      }
+    ]
+  },
+  {
+    "source_id": "g07",
+    "path": "g07.md",
+    "scope": "public",
+    "utf8": "---\nkind: note\n---\nСистема журналирование транзакция\n",
+    "sha256": "3437b53bafda2d80aa9b801939d148f83ccec50046f54baf36896b41be5839ac",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 19,
+        "end": 83,
+        "excerpt": "Система журналирование транзакция"
+      }
+    ]
+  },
+  {
+    "source_id": "g08",
+    "path": "g08.md",
+    "scope": "public",
+    "utf8": "---\nkind: note\n---\nархивирование политика\n",
+    "sha256": "97702de2d99b3040843a718f9239cf061c662e93fc8ea9568b6d393e95e89ee5",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 19,
+        "end": 62,
+        "excerpt": "архивирование политика"
+      }
+    ]
+  },
+  {
+    "source_id": "g09",
+    "path": "g09.md",
+    "scope": "public",
+    "utf8": "---\nkind: note\n---\ncafé documentation\n",
+    "sha256": "f7c25379cdd5ae50941af8f9c875a8873988f77ea1d5d2f9d03ba17eb1625063",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 19,
+        "end": 38,
+        "excerpt": "café documentation"
+      }
+    ]
+  },
+  {
+    "source_id": "g10",
+    "path": "g10.md",
+    "scope": "public",
+    "utf8": "---\nkind: note\n---\nX-Y Z_9\n",
+    "sha256": "bd7a65a536d08f18a13ebf2d9fe65dee2f115c6e4fc13e3ab0bd3804d37d2f57",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 19,
+        "end": 26,
+        "excerpt": "X-Y Z_9"
+      }
+    ]
+  },
+  {
+    "source_id": "g11",
+    "path": "g11.md",
+    "scope": "public",
+    "utf8": "---\nkind: adr\nbroken: [unterminated\n---\nBAD-YAML body marker\n",
+    "sha256": "3f04ba147f97e55130e23fda63d6229e33ff4b6d33bd30d0b7e1bf68f041bbe0",
+    "properties": [],
+    "outcome": "partial",
+    "units": [
+      {
+        "id": "h1",
+        "start": 40,
+        "end": 60,
+        "excerpt": "BAD-YAML body marker"
+      }
+    ]
+  },
+  {
+    "source_id": "g12",
+    "path": "g12.md",
+    "scope": "public",
+    "utf8": "---\nkind: note\n---\nsection-marker locator-one\n\nsection-marker locator-two\n",
+    "sha256": "5ca74025b0ee7afdc92f84e7c2dc26c1f7d863aae84f56e43dcbcda1db57828f",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 19,
+        "end": 45,
+        "excerpt": "section-marker locator-one"
+      },
+      {
+        "id": "h2",
+        "start": 47,
+        "end": 73,
+        "excerpt": "section-marker locator-two"
+      }
+    ]
+  },
+  {
+    "source_id": "g13",
+    "path": "g13.md",
+    "scope": "public",
+    "utf8": "---\nenabled: FALSE\npriority: 0x10\ndeadline: 2026-12-02\nquoted_deadline: '2026-12-02'\nflags:\n- True\n- 0x10\n- Null\n- 'True'\n- 'two\n  words'\n---\nTYPED-PROPS body marker\n",
+    "sha256": "914ba43d6f6d996c255a63eb9ad603f09f9c2d769c947c2918af1af38b2920be",
+    "properties": [
+      {
+        "key": "enabled",
+        "type": "boolean",
+        "value": false
+      },
+      {
+        "key": "priority",
+        "type": "number",
+        "value": 16
+      },
+      {
+        "key": "deadline",
+        "type": "date",
+        "value": "2026-12-02"
+      },
+      {
+        "key": "quoted_deadline",
+        "type": "string",
+        "value": "2026-12-02"
+      },
+      {
+        "key": "flags",
+        "type": "list",
+        "value": [true, 16, null, "True", "two words"]
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 142,
+        "end": 165,
+        "excerpt": "TYPED-PROPS body marker"
+      }
+    ]
+  },
+  {
+    "source_id": "g14",
+    "path": "g14.md",
+    "scope": "public",
+    "utf8": "---\nkind: adr\nkind: note\n---\nDUPLICATE-PROPS body marker\n",
+    "sha256": "de7c560102f70b3c09ec8a36c5e1e3aed779e87c9d92d8de358ff2426613f338",
+    "properties": [],
+    "outcome": "partial",
+    "units": [
+      {
+        "id": "h1",
+        "start": 29,
+        "end": 56,
+        "excerpt": "DUPLICATE-PROPS body marker"
+      }
+    ],
+    "partial_reason": "duplicate-frontmatter-key"
+  },
+  {
+    "source_id": "g15",
+    "path": "g15.md",
+    "scope": "public",
+    "utf8": "---\nkind: adr\nvalue: &anchor demo\nother: *anchor\n---\nALIAS-PROPS body marker\n",
+    "sha256": "49d6fa2fac6a8e1a53ad9a87e6a6eb74fbbec28e589e3fe945b429f89de84a7f",
+    "properties": [],
+    "outcome": "partial",
+    "units": [
+      {
+        "id": "h1",
+        "start": 53,
+        "end": 76,
+        "excerpt": "ALIAS-PROPS body marker"
+      }
+    ]
+  },
+  {
+    "source_id": "g16",
+    "path": "g16.md",
+    "scope": "public",
+    "utf8": "---\nkind: adr\nversion: 9007199254740993\n---\nUNSAFE-NUMBER body marker\n",
+    "sha256": "054e5c208cd75d6618dbfdd00021d91010b3bc2027f2da846194fdadd657ad4c",
+    "properties": [],
+    "outcome": "partial",
+    "units": [
+      {
+        "id": "h1",
+        "start": 44,
+        "end": 69,
+        "excerpt": "UNSAFE-NUMBER body marker"
+      }
+    ]
+  },
+  {
+    "source_id": "g17",
+    "path": "g17.md",
+    "scope": "public",
+    "utf8": "",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "properties": [],
+    "outcome": "empty",
+    "units": []
+  },
+  {
+    "source_id": "g18",
+    "path": "g18.md",
+    "scope": "public",
+    "utf8": "---\r\nkind: note\r\n---\r\nЛокатор UTF8-ANCHOR\r\n",
+    "sha256": "8df17304301ac7b45024045e7eb6420d2056d6e96cfdba9a02440b15fa6d30fa",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 22,
+        "end": 48,
+        "excerpt": "Локатор UTF8-ANCHOR"
+      }
+    ]
+  },
+  {
+    "source_id": "g19",
+    "path": "g19.md",
+    "scope": "public",
+    "utf8": "---\nkind: note\nflag:\n- true\n---\nMARKER-BOOL-PAIR body evidence\n",
+    "sha256": "d8449564d4c139b0469c95056e03bf35153d087bf2406d85305de79b36e1209a",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      },
+      {
+        "key": "flag",
+        "type": "list",
+        "value": [true]
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 32,
+        "end": 62,
+        "excerpt": "MARKER-BOOL-PAIR body evidence"
+      }
+    ]
+  },
+  {
+    "source_id": "g20",
+    "path": "g20.md",
+    "scope": "public",
+    "utf8": "---\nkind: note\nflag:\n- 'True'\n---\nMARKER-BOOL-PAIR body evidence\n",
+    "sha256": "52c7c7fea94c7f88265523d0a470b76e43ef368a4999c29e9c47bd32d2472e41",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      },
+      {
+        "key": "flag",
+        "type": "list",
+        "value": ["True"]
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 34,
+        "end": 64,
+        "excerpt": "MARKER-BOOL-PAIR body evidence"
+      }
+    ]
+  },
+  {
+    "source_id": "g21",
+    "path": "g21.md",
+    "scope": "public",
+    "utf8": "---\nkind: note\ncount:\n- 16\n---\nMARKER-NUM-PAIR body evidence\n",
+    "sha256": "b928b48408176b3d922eab77c202698190380f464a99d5a92d4a0db27a3cca66",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      },
+      {
+        "key": "count",
+        "type": "list",
+        "value": [16]
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 31,
+        "end": 60,
+        "excerpt": "MARKER-NUM-PAIR body evidence"
+      }
+    ]
+  },
+  {
+    "source_id": "g22",
+    "path": "g22.md",
+    "scope": "public",
+    "utf8": "---\nkind: note\ncount:\n- '16'\n---\nMARKER-NUM-PAIR body evidence\n",
+    "sha256": "0a96e4bd4cb0429092e2355746394b2f4c804a78270b23dddaa5eab369d1d2f2",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      },
+      {
+        "key": "count",
+        "type": "list",
+        "value": ["16"]
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 33,
+        "end": 62,
+        "excerpt": "MARKER-NUM-PAIR body evidence"
+      }
+    ]
+  },
+  {
+    "source_id": "g23",
+    "path": "g23.md",
+    "scope": "public",
+    "utf8": "---\nkind: note\nvalue:\n- null\n---\nMARKER-NULL-PAIR body evidence\n",
+    "sha256": "664c95decd229156f9ecd6c182ec979d0ae657c1f5084b06f51ed825b9d16b98",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      },
+      {
+        "key": "value",
+        "type": "list",
+        "value": [null]
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 33,
+        "end": 63,
+        "excerpt": "MARKER-NULL-PAIR body evidence"
+      }
+    ]
+  },
+  {
+    "source_id": "g24",
+    "path": "g24.md",
+    "scope": "public",
+    "utf8": "---\nkind: note\nvalue:\n- 'null'\n---\nMARKER-NULL-PAIR body evidence\n",
+    "sha256": "55249d7b8f749cb3b50a1a82e8522ebc0e823a871cb17f77d3d47af5f1c9c649",
+    "properties": [
+      {
+        "key": "kind",
+        "type": "string",
+        "value": "note"
+      },
+      {
+        "key": "value",
+        "type": "list",
+        "value": ["null"]
+      }
+    ],
+    "outcome": "complete",
+    "units": [
+      {
+        "id": "h1",
+        "start": 35,
+        "end": 65,
+        "excerpt": "MARKER-NULL-PAIR body evidence"
+      }
+    ]
+  }
+]

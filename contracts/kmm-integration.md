@@ -1,6 +1,6 @@
 # KMM integration — OKP consumer contract
 
-Status: Proposed P0 boundary, owner-directed coordination; no product implementation or dependency adoption authorized. CAP-02/03/05/06/07/08 and corresponding AC. See [OKP ADR-0001](../docs/adr/0001-embedded-lexical-core.md), [P1 contract](p1-basic-search.md).
+Status: Accepted P0 boundary by [owner decision D-08/D-09](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/2#issuecomment-7538479507); [P0 complete](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/2#issuecomment-7538523216). Canonical producer commit retained in KMM develop; pinned contract/oracle bytes unchanged. No semantic implementation or KMM runtime dependency authorized before the stated gates. CAP-02/03/05/06/07/08 and corresponding AC. See [OKP ADR-0001](../docs/adr/0001-embedded-lexical-core.md), [P1 contract](p1-basic-search.md).
 
 ## Authoritative contract pin
 
