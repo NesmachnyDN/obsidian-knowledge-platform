@@ -3,8 +3,9 @@ import { DatabaseSync } from "node:sqlite";
 const FORMAT_ID = 0x4f4b5031;
 const FORMAT_VERSION = 1;
 
-export function openLexicalStorage(path, create) {
-  const db = new DatabaseSync(path);
+export function openLexicalStorage(path, create, { readOnly = false } = {}) {
+  if (create && readOnly) throw Error("readonly-create");
+  const db = new DatabaseSync(path, { readOnly });
   try {
     db.exec("PRAGMA foreign_keys=ON");
     if (create) {

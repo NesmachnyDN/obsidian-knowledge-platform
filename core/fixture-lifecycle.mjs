@@ -10,6 +10,7 @@ import {
   sourceDigest,
 } from "./lexical.mjs";
 import { bindStorage, openLexicalStorage, transaction } from "./lexical-storage.mjs";
+import { bindFixtureWriter } from "./shared-fixture-binding.mjs";
 import { parseMarkdown } from "./markdown.mjs";
 
 const DIGEST = /^[0-9a-f]{64}$/u;
@@ -25,7 +26,7 @@ function checkGeneration(generation) {
 }
 
 // Explicit fixture path and a trusted local directory, not arbitrary Vault discovery.
-export function persistentFixtureView(path, scope, { create = false } = {}) {
+export function persistentFixtureView(path, scope, { create = false, boundWriter } = {}) {
   if (!["public", "restricted"].includes(scope)) throw Error("invalid-scope");
   if (typeof path !== "string" || !path.endsWith(".sqlite")) throw Error("invalid-fixture-db-path");
   if (create) closeSync(openSync(path, "wx", 0o600));
@@ -34,6 +35,7 @@ export function persistentFixtureView(path, scope, { create = false } = {}) {
   let db;
   try {
     db = openLexicalStorage(path, create);
+    const fence = bindFixtureWriter(db, scope, create, boundWriter);
     const storage = bindStorage(db);
     const count = db.prepare("SELECT count(*) AS total FROM source");
     const sum = db.prepare("SELECT coalesce(sum(bytes),0) AS total FROM source");
@@ -47,7 +49,15 @@ export function persistentFixtureView(path, scope, { create = false } = {}) {
     function stage(id, revision) {
       checkSourceId(id);
       if (typeof revision !== "string" || !DIGEST.test(revision)) throw Error("invalid-revision");
+      if (
+        boundWriter &&
+        (!Object.hasOwn(boundWriter.revisions, id) ||
+          boundWriter.revisions[id].scope !== scope ||
+          !boundWriter.revisions[id].allowed.includes(revision))
+      )
+        throw Error("invalid-shared-revision");
       return transaction(db, () => {
+        fence();
         const source = storage.one(id);
         if (source && source.scope !== scope) throw Error("fixture-scope-mismatch");
         if (source?.rev === revision)
@@ -59,12 +69,14 @@ export function persistentFixtureView(path, scope, { create = false } = {}) {
       });
     }
     function replace(id, generation, readSource) {
+      fence();
       const expected = snapshot(id, generation);
       if (expected?.outcome !== "pending") return false;
       const raw = checkedRead(readSource, id);
       if (sourceDigest(raw) !== expected.rev) throw Error("revision-mismatch");
       const parsed = parseMarkdown(raw);
       return transaction(db, () => {
+        fence();
         const current = snapshot(id, generation);
         if (current?.outcome !== "pending") return false;
         if (sum.get().total + raw.length > MAX_CORPUS_BYTES) throw Error("corpus-byte-limit");
@@ -74,6 +86,7 @@ export function persistentFixtureView(path, scope, { create = false } = {}) {
     }
     function remove(id, generation) {
       return transaction(db, () => {
+        fence();
         if (!snapshot(id, generation)) return false;
         storage.remove(id);
         return true;
@@ -83,7 +96,14 @@ export function persistentFixtureView(path, scope, { create = false } = {}) {
       db.exec("INSERT INTO lexical(lexical,rank) VALUES('integrity-check',1)");
       return db.prepare("PRAGMA integrity_check").get().integrity_check === "ok";
     }
-    return { ...read, stage, replace, remove, integrity, close: () => db.close() };
+    function revoke() {
+      if (!boundWriter) throw Error("invalid-binding");
+      transaction(db, () => {
+        fence();
+        db.exec("UPDATE fixture_binding SET epoch=NULL WHERE singleton=1");
+      });
+    }
+    return { ...read, stage, replace, remove, integrity, revoke, close: () => db.close() };
   } catch (error) {
     db?.close();
     if (create) unlinkSync(path);
