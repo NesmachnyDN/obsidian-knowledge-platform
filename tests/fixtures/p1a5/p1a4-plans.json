@@ -1,0 +1,103 @@
+{
+  "public": {
+    "scope": "public",
+    "sources": [
+      {
+        "id": "g01",
+        "scope": "public"
+      },
+      {
+        "id": "g02",
+        "scope": "public"
+      },
+      {
+        "id": "g03",
+        "scope": "restricted"
+      },
+      {
+        "id": "g18",
+        "scope": "public"
+      },
+      {
+        "id": "g99",
+        "scope": "public"
+      }
+    ],
+    "queries": [
+      {
+        "term": "ERR-42",
+        "predicate": {
+          "key": "version",
+          "type": "number",
+          "value": 2
+        }
+      },
+      {
+        "term": "ERR-420",
+        "predicate": {
+          "key": "version",
+          "type": "string",
+          "value": "2"
+        }
+      },
+      {
+        "term": "ERR-420",
+        "predicate": {
+          "key": "version",
+          "type": "number",
+          "value": 2
+        }
+      },
+      {
+        "term": "UTF8-ANCHOR"
+      },
+      {
+        "term": "beta"
+      },
+      {
+        "term": "alpha"
+      },
+      {
+        "term": "not-present"
+      }
+    ]
+  },
+  "restricted": {
+    "scope": "restricted",
+    "sources": [
+      {
+        "id": "g01",
+        "scope": "public"
+      },
+      {
+        "id": "g02",
+        "scope": "public"
+      },
+      {
+        "id": "g03",
+        "scope": "restricted"
+      },
+      {
+        "id": "g18",
+        "scope": "public"
+      },
+      {
+        "id": "g99",
+        "scope": "public"
+      }
+    ],
+    "queries": [
+      {
+        "term": "ERR-42",
+        "predicate": {
+          "key": "version",
+          "type": "number",
+          "value": 2
+        }
+      },
+      {
+        "term": "ERR-420"
+      }
+    ]
+  }
+}
