@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { persistentFixtureView } from "../core/fixture-lifecycle.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
 import { runLifecycleRequest } from "../tools/fixture-lifecycle.mjs";
+import { runFixtureSearch } from "../tools/fixture-search.mjs";
 
 const first = Buffer.from("old-notice\n");
 const next = Buffer.from("Новый new-notice\n");
@@ -115,6 +116,40 @@ test("actual fixture CLI persists edits, scope, digest and original byte locator
   assert.deepEqual(call(path, "search", "public", { term: "new-notice" }), []);
   assert.equal(call(path, "show", "public", { id: "g01" }), null);
   assert.equal(call(path, "search", "restricted", { term: "old-notice" })[0].sourceId, "g02");
+  assert.equal(call(path, "integrity", "public"), true);
+});
+
+test("valid UTF-8 excerpt and original bytes survive NUL and persistent reopen", (t) => {
+  const root = directory(t);
+  const path = join(root, "fixture.sqlite");
+  const raw = Buffer.from("alpha\0beta\n");
+  writeFileSync(join(root, "g01.md"), raw);
+  const revision = sourceDigest(raw);
+  const unit = { id: "h1", start: 0, end: 10, line: 1, excerpt: "alpha\0beta" };
+  const expected = { sourceId: "g01", revision, ...unit };
+  const plan = {
+    scope: "public",
+    sources: [{ id: "g01", scope: "public" }],
+    queries: [{ term: "alpha" }, { term: "beta" }],
+    inspect: ["g01"],
+  };
+  const ephemeral = runFixtureSearch(root, plan);
+  assert.deepEqual(ephemeral.queries, [[expected], [expected]]);
+  assert.deepEqual(ephemeral.sources.g01.units, [unit]);
+  assert.deepEqual(
+    Buffer.from(ephemeral.queries[0][0].excerpt),
+    raw.subarray(unit.start, unit.end),
+  );
+
+  call(path, "init", "public");
+  const { generation } = call(path, "stage", "public", { id: "g01", revision });
+  assert.equal(call(path, "apply", "public", { id: "g01", generation, root }), true);
+  for (const term of ["alpha", "beta"]) {
+    const [persisted] = call(path, "search", "public", { term });
+    assert.deepEqual(persisted, expected);
+    assert.deepEqual(Buffer.from(persisted.excerpt), raw.subarray(persisted.start, persisted.end));
+  }
+  assert.deepEqual(call(path, "show", "public", { id: "g01" }).units, [unit]);
   assert.equal(call(path, "integrity", "public"), true);
 });
 

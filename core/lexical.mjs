@@ -81,11 +81,12 @@ export function lexicalReader(storage, admit) {
   function search(term, predicate = null, limit = MAX_RESULTS) {
     validation(term, predicate, limit);
     const hits = [];
-    for (const { scope, detail, ...hit } of storage.search(
+    for (const { scope, detail, excerpt, ...hit } of storage.search(
       '"' + term.replaceAll('"', '""') + '"',
     )) {
       if (!admit({ id: hit.sourceId, scope })) continue;
-      if (predicate === null || matches(JSON.parse(detail).properties, predicate)) hits.push(hit);
+      if (predicate === null || matches(JSON.parse(detail).properties, predicate))
+        hits.push({ ...hit, excerpt: Buffer.from(excerpt).toString("utf8") });
       if (hits.length === limit) break;
     }
     return hits;
@@ -106,7 +107,7 @@ export function lexicalReader(storage, admit) {
           start,
           end,
           line,
-          excerpt,
+          excerpt: Buffer.from(excerpt).toString("utf8"),
         })),
     };
   }

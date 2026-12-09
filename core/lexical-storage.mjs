@@ -64,13 +64,14 @@ export function bindStorage(db) {
     outcome=excluded.outcome, detail=excluded.detail`);
   const insert = db.prepare(`INSERT INTO evidence(source,unit,start,end,line,body)
     VALUES(?,?,?,?,?,?)`);
+  // Read canonical TEXT as bytes: Node SQLite's TEXT conversion stops at embedded NUL.
   const describe = db.prepare(`SELECT source.rev,source.scope,source.outcome,source.detail,
-    evidence.unit AS id,evidence.start,evidence.end,evidence.line,evidence.body AS excerpt
+    evidence.unit AS id,evidence.start,evidence.end,evidence.line,CAST(evidence.body AS BLOB) AS excerpt
     FROM source LEFT JOIN evidence ON evidence.source=source.id WHERE source.id=? ORDER BY evidence.rowid`);
   const remove = db.prepare("DELETE FROM source WHERE id=?");
   const search = db.prepare(`
     SELECT source.id AS sourceId, source.rev AS revision, source.scope, source.detail,
-      evidence.unit AS id, evidence.start, evidence.end, evidence.line, evidence.body AS excerpt
+      evidence.unit AS id, evidence.start, evidence.end, evidence.line, CAST(evidence.body AS BLOB) AS excerpt
     FROM lexical JOIN evidence ON evidence.rowid=lexical.rowid
     JOIN source ON source.id=evidence.source
     WHERE lexical MATCH ? AND source.outcome IN ('complete','partial')
