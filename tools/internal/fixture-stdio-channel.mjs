@@ -1,0 +1,55 @@
+import { EventEmitter } from "node:events";
+import { frameReader, encodeFrame } from "./fixture-stdio-frames.mjs";
+
+// Plumbing only. This owns its anonymous streams, not a TCP socket or public IPC endpoint.
+export function fixturePipe(input, output, readLimit, writeLimit) {
+  const events = new EventEmitter();
+  let active = true;
+  let writing = false;
+  function fault() {
+    if (!active) return;
+    disconnect();
+    events.emit("message", null);
+  }
+  const framing = frameReader(
+    readLimit,
+    (message) => {
+      if (active) events.emit("message", message);
+    },
+    fault,
+  );
+  function disconnect() {
+    if (!active) return;
+    active = false;
+    framing.fail();
+    input.destroy();
+    output.end();
+    events.emit("disconnect");
+  }
+  function send(message, flushed) {
+    if (!active || writing) {
+      fault();
+      return;
+    }
+    try {
+      writing = true;
+      const frame = encodeFrame(message, writeLimit);
+      const accepted = output.write(frame, (error) => {
+        writing = false;
+        if (error) fault();
+        else if (active) flushed?.();
+      });
+      if (!accepted) fault();
+    } catch {
+      fault();
+    }
+  }
+  input.on("data", framing.push);
+  input.on("error", fault);
+  input.on("end", () => {
+    framing.end();
+    disconnect();
+  });
+  output.on("error", fault);
+  return Object.assign(events, { send, disconnect });
+}

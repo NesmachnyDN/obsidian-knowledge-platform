@@ -1,0 +1,67 @@
+{
+  "base": "1fb9bf69491c27ee1c9b399b5a98e80e003127cc",
+  "approval": "https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7560048485",
+  "bounds": {
+    "headerBytes": 4,
+    "requestBytes": [1, 4096],
+    "responseBytes": [1, 65536],
+    "maxSources": 5,
+    "maxResults": 5,
+    "sourceBytes": 4096,
+    "termChars": 256,
+    "oneInFlight": true,
+    "readyMs": 2500,
+    "requestMs": 1000,
+    "retireGraceMs": 250
+  },
+  "oracle": {
+    "fullResultsSha256": "619e32a54d1111243649afbd8bd344262194815465144400d8fbe271ee176231",
+    "priorControlsSha256": "00daa5bb31fd86167d3765b238c0c60e9245885a84e15dfc0a802880a1e8914d",
+    "source": "g18",
+    "bytes": [22, 48],
+    "line": 4,
+    "editor": [3, 0, 19]
+  },
+  "cases": [
+    {
+      "id": "R01",
+      "expect": "manual synthetic-only manifest staged in exact fresh host profile; fixed launch and interval-bounded ready"
+    },
+    {
+      "id": "R02",
+      "expect": "pin, runtime, missing capability or wrong scope rejects before any fixture source read; stable error, no fallback"
+    },
+    {
+      "id": "R03",
+      "expect": "actual host nine/CLI complete objects equal and g18 exact navigation; preserve H01-H07 outcomes and unchanged 198 prior oracle"
+    },
+    {
+      "id": "R04",
+      "expect": "actual anonymous pipe split and coalesced frames preserve order; oversize header before growing frame, truncated/EOF, malformed/mismatch/backpressure fail closed"
+    },
+    {
+      "id": "R05",
+      "expect": "only bound synthetic root, scoped frozen IDs, no wire path or arbitrary source selector; denied sentinel never read and no location"
+    },
+    {
+      "id": "R06",
+      "expect": "bound generation revoked while request in-flight hides hit/locator and retires; attempted stale revision before editor opening fails"
+    },
+    {
+      "id": "R07",
+      "expect": "deadline/cancel/exit retires and reaps only owned worker, no automatic replay or orphan; explicit restart is fresh"
+    },
+    {
+      "id": "R08",
+      "expect": "unload/uninstall from disposable profile stops worker and removes only owned state; source hashes and unrelated sentinel unchanged"
+    },
+    {
+      "id": "R09",
+      "expect": "network/PID/IPC denied throughout with immutable source/runtime mounts; no shell, service/listener/socket or real app profile"
+    },
+    {
+      "id": "R10",
+      "expect": "unchanged setup/quick/network-denied accept plus 198 prior exact fixture results; no P1a/resource/security or distribution claim"
+    }
+  ]
+}

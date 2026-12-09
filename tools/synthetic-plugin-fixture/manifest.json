@@ -1,0 +1,9 @@
+{
+  "id": "okp-p1a7-synth",
+  "name": "OKP disposable P1a.7 fixture",
+  "version": "0.0.1",
+  "minAppVersion": "1.15.1",
+  "description": "Synthetic isolated witness only; not for a user Vault or distribution",
+  "author": "OKP",
+  "isDesktopOnly": true
+}
