@@ -1,6 +1,6 @@
 # ADR-0001: Embedded lexical core and shared evidence pipeline
 
-Status: **Proposed — P0 discovery candidate; not accepted.**
+Status: **Accepted — P0 complete.** [Owner decision D-01–D-11](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/2#issuecomment-7538479507); [post-merge alignment and CI](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/2#issuecomment-7538523216). The evidence and candidate wording below record the reviewed P0 decision basis; product acceptance remains due in P1.
 
 ## Context
 

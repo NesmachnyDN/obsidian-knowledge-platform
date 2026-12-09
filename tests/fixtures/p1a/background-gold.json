@@ -1,0 +1,24 @@
+[
+  {
+    "source_id": "b000042",
+    "scope": "public",
+    "sha256": "3c11e9f0a6909b8343c3844c1e396699cecec15c5172518eaeaf064a08d5230d",
+    "unit": {
+      "id": "h1",
+      "start": 62,
+      "end": 1737,
+      "excerpt": "BG-000042 Network configuration defines routing and dependencies. Управление подключениями. Testing documents include assertions and examples. Проверка граничных сценариев. Business capabilities map to processes and services. Связи объектов предметной области. Service ownership and incident handling. Описание ответственности и рисков. Access policy defines roles and constraints. Проверка полномочий и ограничений. Evidence supports decisions and review. Обоснование решений и трассировка. knowledge architecture governance and platform design. Обзор интерфейса и границ компонентов. Versioned contracts describe compatibility. Изменения схемы и правила миграции. Integration patterns and transformation rules. Форматы сообщений и адаптеры. Operational metrics include latency and capacity. Измерение нагрузки и доступности. Storage operations use consistent snapshots. Проверка целостности и восстановления. Data pipeline processes sources in stages. Жизненный цикл обработки и метаданные. Network configuration defines routing and dependencies. Управление подключениями. Testing documents include assertions and examples. Проверка граничных сценариев. Business capabilities map to processes and services. Связи объектов предметной области."
+    }
+  },
+  {
+    "source_id": "b000043",
+    "scope": "restricted",
+    "sha256": "1f5d00f80963cc389b04959f3bb2e384fbe98d12c3c8666c3841d54c5b049a6d",
+    "unit": {
+      "id": "h1",
+      "start": 63,
+      "end": 838,
+      "excerpt": "BG-000043 Data pipeline processes sources in stages. Жизненный цикл обработки и метаданные. Network configuration defines routing and dependencies. Управление подключениями. Testing documents include assertions and examples. Проверка граничных сценариев. Business capabilities map to processes and services. Связи объектов предметной области. Service ownership and incident handling. Описание ответственности и рисков. Access policy defines roles and constraints. Проверка полномочий и ограничений. Evidence supports decisions and review. Обоснование решений и трассировка."
+    }
+  }
+]

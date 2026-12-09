@@ -1,0 +1,14 @@
+[
+  "knowledge architecture governance and platform design. Обзор интерфейса и границ компонентов.",
+  "Data pipeline processes sources in stages. Жизненный цикл обработки и метаданные.",
+  "Access policy defines roles and constraints. Проверка полномочий и ограничений.",
+  "Operational metrics include latency and capacity. Измерение нагрузки и доступности.",
+  "Business capabilities map to processes and services. Связи объектов предметной области.",
+  "Versioned contracts describe compatibility. Изменения схемы и правила миграции.",
+  "Network configuration defines routing and dependencies. Управление подключениями.",
+  "Evidence supports decisions and review. Обоснование решений и трассировка.",
+  "Storage operations use consistent snapshots. Проверка целостности и восстановления.",
+  "Service ownership and incident handling. Описание ответственности и рисков.",
+  "Integration patterns and transformation rules. Форматы сообщений и адаптеры.",
+  "Testing documents include assertions and examples. Проверка граничных сценариев."
+]
