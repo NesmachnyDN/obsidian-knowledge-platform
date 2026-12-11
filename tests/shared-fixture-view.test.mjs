@@ -49,6 +49,14 @@ test("shared readonly connection fences exact scope, digest, snapshot and revoca
     readonly.search("oldtoken", null, 5).map((hit) => hit.sourceId),
     ["g01", "g02"],
   );
+  assert.throws(
+    () =>
+      writer.rename("g01", writer.stage("g01", old).generation, "g18", () =>
+        assert.fail("bound rename must not read"),
+      ),
+    /invalid-binding/u,
+  );
+  assert.equal(readonly.search("oldtoken", null, 5).length, 2);
   const stale = readonly.search("oldtoken", null, 5);
   const active = writer.stage("g01", fresh).generation;
   assert.throws(() => readonly.admit(stale), /REVOKED/u);

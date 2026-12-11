@@ -104,6 +104,26 @@ export function persistentFixtureView(path, scope, { create = false, boundWriter
         return true;
       });
     }
+    function rename(id, generation, target, readSource) {
+      if (boundWriter) throw Error("invalid-binding");
+      checkSourceId(target);
+      if (id === target) throw Error("invalid-rename-target");
+      function eligible() {
+        fence();
+        const source = snapshot(id, generation);
+        return source && source.outcome !== "pending" && !storage.one(target) ? source : null;
+      }
+      const source = eligible();
+      if (!source) return false;
+      const raw = checkedRead(readSource, target);
+      if (sourceDigest(raw) !== source.rev) throw Error("revision-mismatch");
+      return transaction(db, () => {
+        if (!eligible()) return false;
+        const nextGeneration = randomUUID();
+        storage.reconcileRename(id, target, nextGeneration);
+        return { generation: nextGeneration, outcome: source.outcome };
+      });
+    }
     function integrity() {
       db.exec("INSERT INTO lexical(lexical,rank) VALUES('integrity-check',1)");
       return db.prepare("PRAGMA integrity_check").get().integrity_check === "ok";
@@ -115,7 +135,7 @@ export function persistentFixtureView(path, scope, { create = false, boundWriter
         db.exec("UPDATE fixture_binding SET epoch=NULL WHERE singleton=1");
       });
     }
-    return { ...read, stage, replace, remove, integrity, revoke, close: () => db.close() };
+    return { ...read, stage, replace, remove, rename, integrity, revoke, close: () => db.close() };
   } catch (error) {
     db?.close();
     if (create) unlinkSync(path);

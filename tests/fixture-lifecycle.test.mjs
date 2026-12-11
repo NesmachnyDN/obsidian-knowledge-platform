@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -307,4 +307,125 @@ test("a failing replacement transaction leaves only pending; foreign databases r
     () => runLifecycleRequest(path, { action: "bad", scope: "public" }),
     /invalid-action/,
   );
+});
+
+test("explicit fixture rename retains canonical evidence and invalidates the old generation", (t) => {
+  const root = directory(t);
+  const path = join(root, "fixture.sqlite");
+  const raw = Buffer.from("---\r\nversion: 2\r\n---\r\nНовый marker\0tail\r\n");
+  const revision = sourceDigest(raw);
+  writeFileSync(join(root, "g01.md"), raw);
+  call(path, "init", "public");
+  const { generation } = call(path, "stage", "public", { id: "g01", revision });
+  assert.equal(call(path, "apply", "public", { id: "g01", generation, root }), true);
+  const previous = call(path, "show", "public", { id: "g01" });
+  const predicate = { key: "version", type: "number", value: 2 };
+  const expected = call(path, "search", "public", { term: "marker", predicate });
+  assert.deepEqual(expected, [
+    {
+      sourceId: "g01",
+      revision,
+      id: "h1",
+      start: 22,
+      end: 44,
+      line: 4,
+      excerpt: "Новый marker\0tail",
+    },
+  ]);
+  assert.deepEqual(Buffer.from(expected[0].excerpt), raw.subarray(22, 44));
+  const db = new DatabaseSync(path);
+  t.after(() => db.close());
+  const rows = () =>
+    db
+      .prepare(
+        "SELECT rowid,unit,start,end,line,CAST(body AS BLOB) AS body FROM evidence ORDER BY rowid",
+      )
+      .all();
+  const priorRows = rows();
+  renameSync(join(root, "g01.md"), join(root, "g03.md"));
+  const renamed = call(path, "rename", "public", { id: "g01", target: "g03", generation, root });
+  assert.equal(renamed.outcome, previous.outcome);
+  assert.notEqual(renamed.generation, generation);
+  assert.deepEqual(rows(), priorRows);
+  assert.equal(call(path, "show", "public", { id: "g01" }), null);
+  assert.deepEqual(call(path, "show", "public", { id: "g03" }), previous);
+  assert.deepEqual(
+    call(path, "search", "public", { term: "marker", predicate }),
+    expected.map((hit) => ({ ...hit, sourceId: "g03" })),
+  );
+  assert.equal(call(path, "delete", "public", { id: "g03", generation }), false);
+  assert.equal(call(path, "apply", "public", { id: "g01", generation, root }), false);
+  assert.equal(call(path, "integrity", "public"), true);
+  assert.deepEqual(readFileSync(join(root, "g03.md")), raw);
+});
+
+test("rename rejects stale, pending, occupied and changed targets and fences concurrent updates", (t) => {
+  const path = join(directory(t), "fixture.sqlite");
+  const noRead = () => assert.fail("ineligible rename must not read");
+  perform(persistentFixtureView(path, "public", { create: true }), (view) => {
+    const { generation } = view.stage("g01", firstSha);
+    const rename = (target, read = noRead) => view.rename("g01", generation, target, read);
+    assert.equal(rename("g03"), false);
+    assert.equal(
+      view.replace("g01", generation, () => first),
+      true,
+    );
+    assert.throws(() => rename("bad"), /invalid-source-id/);
+    assert.throws(() => rename("g01"), /invalid-rename-target/);
+    assert.equal(view.rename("g03", generation, "g04", noRead), false);
+    assert.throws(() => rename("g03", () => next), /revision-mismatch/);
+    perform(persistentFixtureView(path, "restricted"), (other) => {
+      other.stage("g02", firstSha);
+      assert.equal(rename("g02"), false);
+      assert.equal(other.rename("g01", generation, "g04", noRead), false);
+    });
+    perform(persistentFixtureView(path, "public"), (other) => {
+      assert.equal(
+        rename("g03", () => {
+          other.stage("g03", firstSha);
+          return first;
+        }),
+        false,
+      );
+      assert.equal(view.describe("g01").outcome, "complete");
+      assert.equal(
+        rename("g04", () => {
+          other.stage("g01", nextSha);
+          return first;
+        }),
+        false,
+      );
+      assert.equal(view.describe("g04"), null);
+      assert.equal(view.describe("g01").outcome, "pending");
+      assert.deepEqual(view.search("old-notice"), []);
+      assert.equal(view.integrity(), true);
+    });
+  });
+});
+
+test("rename rolls back source and evidence together on transaction failure", (t) => {
+  const path = join(directory(t), "fixture.sqlite");
+  perform(persistentFixtureView(path, "public", { create: true }), (view) => {
+    const { generation } = view.stage("g01", firstSha);
+    assert.equal(
+      view.replace("g01", generation, () => first),
+      true,
+    );
+    const before = view.describe("g01");
+    const db = new DatabaseSync(path);
+    try {
+      db.exec(`CREATE TRIGGER reject_rename BEFORE DELETE ON source
+        BEGIN SELECT RAISE(ABORT,'fixture-injected-rename-rollback'); END;`);
+      assert.throws(
+        () => view.rename("g01", generation, "g03", () => first),
+        /fixture-injected-rename-rollback/,
+      );
+      assert.deepEqual(view.describe("g01"), before);
+      assert.equal(view.describe("g03"), null);
+      assert.equal(view.search("old-notice")[0].sourceId, "g01");
+      assert.equal(view.integrity(), true);
+    } finally {
+      db.close();
+    }
+  });
 });

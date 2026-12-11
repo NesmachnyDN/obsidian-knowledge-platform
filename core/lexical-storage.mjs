@@ -70,6 +70,9 @@ export function bindStorage(db) {
     evidence.unit AS id,evidence.start,evidence.end,evidence.line,CAST(evidence.body AS BLOB) AS excerpt
     FROM source LEFT JOIN evidence ON evidence.source=source.id WHERE source.id=? ORDER BY evidence.rowid`);
   const remove = db.prepare("DELETE FROM source WHERE id=?");
+  const copySource = db.prepare(`INSERT INTO source(id,rev,scope,generation,bytes,outcome,detail)
+    SELECT ?,rev,scope,?,bytes,outcome,detail FROM source WHERE id=?`);
+  const moveEvidence = db.prepare("UPDATE evidence SET source=? WHERE source=?");
   const search = db.prepare(`
     SELECT source.id AS sourceId, source.rev AS revision, source.scope, source.detail,
       evidence.unit AS id, evidence.start, evidence.end, evidence.line, CAST(evidence.body AS BLOB) AS excerpt
@@ -88,6 +91,11 @@ export function bindStorage(db) {
       upsert.run(id, rev, scope, generation, bytes, outcome, JSON.stringify(detail));
       for (const unit of units)
         insert.run(id, unit.id, unit.start, unit.end, unit.line, unit.excerpt);
+    },
+    reconcileRename(id, target, generation) {
+      copySource.run(target, generation, id);
+      moveEvidence.run(target, id);
+      remove.run(id);
     },
     describe: (id) => describe.all(id),
     remove: (id) => remove.run(id),
