@@ -1,8 +1,12 @@
-const { Plugin, apiVersion } = require("obsidian");
+const { Modal, Plugin, apiVersion } = require("obsidian");
 const { fixtureReader } = require("/work/tools/fixture-search.mjs");
 const { createHash } = require("node:crypto");
 const { startSyntheticPluginWorker } = require("/work/tools/fixture-synthetic-launcher.mjs");
 const { FIXTURES } = require("/work/tools/fixture-child-protocol.mjs");
+
+const {
+  registerInteractiveSearch,
+} = require("/work/tools/synthetic-plugin-fixture/search-modal.cjs");
 
 const syntheticRoot = "/work/vault";
 const baseQuery = Object.freeze({ term: "UTF8-ANCHOR", predicate: null, limit: 5 });
@@ -18,10 +22,12 @@ module.exports = class DisposableOkpFixture extends Plugin {
       return;
     this.scope = "public";
     this.query = baseQuery;
+    registerInteractiveSearch(Modal, this);
     this.addCommand({
       id: "search-fixture",
       name: "Search disposable OKP fixture",
       callback: () => {
+        if (this.interactive) return;
         this.last = this.search();
         this.last.catch(() => {});
       },
@@ -30,7 +36,11 @@ module.exports = class DisposableOkpFixture extends Plugin {
       id: "open-first-fixture",
       name: "Open first disposable OKP hit",
       callback: () => {
-        this.last = this.open(this.current?.[0]);
+        if (this.interactive || this.busy) return;
+        this.busy = true;
+        this.last = this.open(this.current?.[0]).finally(() => {
+          this.busy = false;
+        });
         this.last.catch(() => {});
       },
     });
@@ -117,6 +127,7 @@ module.exports = class DisposableOkpFixture extends Plugin {
   }
 
   onunload() {
-    void this.stopFixture();
+    if (this.interactive) this.interactive.close();
+    else void this.stopFixture();
   }
 };
