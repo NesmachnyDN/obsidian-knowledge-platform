@@ -55,3 +55,35 @@ and revision after delete. They are concurrency checks, not credentials. Create
 fixtures under a trusted, explicitly selected local directory; a format-marker
 check is not admission of an untrusted SQLite file. Do not copy or open arbitrary
 application databases as fixtures.
+
+## Explicit fixture rename reconciliation (candidate)
+
+Follow the [post-#17 alignment](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/17#issuecomment-7563509988)
+and the accepted P1 rename/reconciliation contract. The unbound synthetic CLI
+accepts `action: "rename"`, `id`, exact `generation`, distinct `target`,
+`scope` and trusted fixture `root`. The caller explicitly declares a rename;
+identical bytes alone do not infer identity or a filesystem event. The operation
+does not move/write files or prove old-path absence. It reconciles the old
+fixture ID to the new fixture ID (not a stable production ID or alias), checks
+the existing committed scope/generation and unused destination before reading
+the bounded target fixture, and verifies its revision digest. Recheck both
+identities under the write transaction. A successful response contains the new
+generation and unchanged outcome; stale, pending or occupied identity returns
+false; malformed or mismatched content fails. The bound five-ID writer rejects
+rename; no registry, wire protocol or host-navigation expansion.
+
+Atomically move existing canonical evidence ownership without changing rowids,
+byte ranges, excerpts, Properties, revision or outcome. No new extraction,
+FTS rebuild, index, schema or dependency. The old ID no longer resolves;
+the old generation cannot mutate the renamed source. On failure roll back the
+entire move. The existing trusted synthetic fixture scope and checked-read
+boundary apply; this is not a filesystem permission check or watcher. A changed
+destination is not reconciled by this operation. Actual file discovery, stable
+production identity policy, concurrent physical file events and Vault recovery
+remain outside this candidate.
+
+Regression vectors: actual fixture rename with typed Properties, Cyrillic CRLF
+and NUL; old/new lookup and rowid/byte preservation across CLI reopen; stale
+and pending generation, occupied and restricted destination before read,
+revision mismatch, intervening stage of source or destination, bound writer
+denial, injected rollback and FTS integrity. No host or phase-close claim.
