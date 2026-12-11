@@ -97,7 +97,17 @@ test("interactive search forwards bounded input and renders ordered literal sele
 
 test("blank, control and oversized terms are refused; empty result is explicit", async () => {
   const { modal, calls } = setup(async () => []);
-  for (const term of ["", " ", "bad\nterm", "a".repeat(257)]) {
+  for (const term of [
+    "",
+    " ",
+    "bad\nterm",
+    "bad\tterm",
+    "bad\0term",
+    "bad\u007fterm",
+    "bad\u0085term",
+    "bad\u009fterm",
+    "a".repeat(257),
+  ]) {
     modal.input.value = term;
     await modal.search();
     assert.match(modal.status.textContent, /valid search term/u);

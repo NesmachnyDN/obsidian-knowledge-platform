@@ -38,7 +38,7 @@ function createSearchModal(Modal, plugin, dismissed) {
       if (this.closed || this.busy) return;
       this.clear();
       const query = { term: this.input.value, predicate: null, limit: 5 };
-      if (!validSearch(query)) {
+      if (!validSearch(query) || /\p{Cc}/u.test(query.term)) {
         this.status.textContent = "Enter a valid search term (1–256 characters).";
         return;
       }
