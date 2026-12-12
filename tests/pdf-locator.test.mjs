@@ -101,12 +101,12 @@ test("one persistent SQLite/FTS index preserves exact MD bytes and typed PDF loc
     const shared = bindStorage(writer);
     const before = writer.prepare("SELECT rowid FROM evidence WHERE source='g02'").get().rowid;
     transaction(writer, () => shared.reconcileRename("g02", "g04", "new-generation"));
-    assert.deepEqual(scopeReader(shared).search("PDF-42"), [{ ...pdfHit, sourceId: "g04" }]);
+    assert.deepEqual(scopeReader(shared).search("PDF-42"), [{ ...pdfHit, sourcePath: "g04" }]);
     assert.equal(
-      writer.prepare("SELECT rowid FROM evidence WHERE source='g04'").get().rowid,
+      writer.prepare("SELECT rowid FROM evidence WHERE source='g02'").get().rowid,
       before,
     );
-    transaction(writer, () => shared.remove("g04"));
+    transaction(writer, () => shared.remove("g02"));
     assert.deepEqual(scopeReader(shared).search("PDF-42"), []);
     writer.exec("INSERT INTO lexical(lexical,rank) VALUES('integrity-check',1)");
     assert.equal(writer.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
@@ -184,7 +184,7 @@ test("mixed evidence rollback and disclosure fencing precede invalid stored loca
 
 test("prior derived schemas are refused unchanged, not silently migrated", (t) => {
   const path = temporaryIndex(t);
-  for (const version of [1, 2]) {
+  for (const version of [1, 2, 3]) {
     const old = path + version;
     const db = new DatabaseSync(old);
     db.exec(

@@ -74,3 +74,33 @@ The public hosted witness connects the actual qualified native adapter to
 the persistent lifecycle and reopens the same database with the existing
 CLI. This is not a general PDF CLI input mode, supported real Vault worker,
 or actual Obsidian navigation.
+
+## P1 identity reconciliation (IAC-01-02)
+
+Derived index version 4 separates logical source ID from a unique fixture path
+key in the same source table. Versions 1–3 are refused unchanged. A reconciled
+rename changes only the path key and generation, after exact revision and
+collision checks; evidence row IDs, unit identities, revision, scope and
+extractor profile are unchanged. Stage and apply use the logical ID; apply
+reads the currently bound path. A newly admitted logical source can explicitly
+supply a distinct path key and reuse a freed name; an existing source cannot
+change its key through stage. Hits and descriptions expose `sourcePath` when
+it differs from the logical ID; otherwise the fixture key equals the ID,
+retaining the existing unrenamed golden response shape. The fixed-bound
+Markdown IPC fixture still permits only identity-equals-path and no rename.
+This is the bounded synthetic canonical index, not an authoritative real-Vault
+identity registry or proof of identity persistence across a derived rebuild.
+A future trusted discovery plan must preserve logical IDs independently of
+paths. No KMM runtime dependency or additional index.
+
+## Sentence punctuation and exact technical identifiers
+
+The same Unicode61 FTS5 tokenizer retains `-_.` inside technical tokens.
+For a single word of letters/combining marks, the shared query adapter matches
+either the original quoted whole token or that token with exactly one terminal
+period. This reconciles the pinned IAC lexical oracle's `API` query against
+the original sentence ending in `API.` without changing extracted bytes,
+evidence coordinates or the index. Explicit punctuation, digit-containing
+terms and phrases retain strict quoted semantics; no prefix or substring
+matching, raw MATCH grammar or second index is introduced. This bounded
+behavior is not a general natural-language punctuation normalizer.

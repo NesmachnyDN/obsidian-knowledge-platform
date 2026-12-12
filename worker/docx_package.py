@@ -21,6 +21,7 @@ CONTENT = "{http://schemas.openxmlformats.org/package/2006/content-types}"
 REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
 MAIN = "word/document.xml"
+REL_TYPE = "application/vnd.openxmlformats-package.relationships+xml"
 DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
 
 
@@ -40,6 +41,7 @@ def entry_name(item: ZipInfo, seen: set[str]) -> str:
         name.casefold() in seen
         or item.orig_filename != name
         or item.flag_bits & 1
+        or item.external_attr & 0x10
         or stat.S_IFMT(item.external_attr >> 16) not in (0, stat.S_IFREG)
         or item.compress_type not in (ZIP_STORED, ZIP_DEFLATED)
         or item.file_size > MAX_RATIO * item.compress_size
@@ -163,9 +165,11 @@ def relationships(
 def matches_part_type(name: str, kind: str) -> bool:
     suffix = ".rels" if name.endswith("/.rels") else PurePosixPath(name).suffix.casefold()
     if suffix == ".rels":
-        return kind == "application/vnd.openxmlformats-package.relationships+xml"
+        return kind == REL_TYPE
     if suffix == ".xml":
-        return kind in ("application/xml", "text/xml") or kind.endswith("+xml")
+        return kind != REL_TYPE and (
+            kind in ("application/xml", "text/xml") or kind.endswith("+xml")
+        )
     return kind == {
         ".png": "image/png",
         ".jpg": "image/jpeg",
@@ -233,6 +237,8 @@ def package(raw: bytes) -> tuple[dict[str, ET.Element], dict[str, tuple[str, str
             xml[name] = safe_xml(data)
             if low.endswith(".rels"):
                 rels[name] = relationships(name, xml[name], parts)
+            elif xml[name].tag == REL + "Relationships":
+                raise ValueError("misnamed-relationships")
         elif not low.endswith((".png", ".jpg", ".jpeg", ".gif")):
             raise ValueError("unsupported-part")
     roots = [

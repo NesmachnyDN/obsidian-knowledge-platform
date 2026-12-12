@@ -27,6 +27,17 @@ function checkGeneration(generation) {
     throw Error("invalid-generation");
 }
 
+function stagePath(storage, source, { id, scope, profile, boundWriter, pathKey }) {
+  if (source && source.scope !== scope) throw Error("fixture-scope-mismatch");
+  if (boundWriter && source && source.path_key !== id) throw Error("invalid-binding");
+  if (source && source.profile !== profile) throw Error("fixture-profile-mismatch");
+  const target = pathKey ?? source?.path_key ?? id;
+  if (source && source.path_key !== target) throw Error("fixture-path-mismatch");
+  const occupied = storage.byPath(target);
+  if (occupied && occupied.id !== id) throw Error("fixture-path-occupied");
+  return target;
+}
+
 // Explicit fixture path and a trusted local directory, not arbitrary Vault discovery.
 export function persistentFixtureView(
   path,
@@ -59,12 +70,14 @@ export function persistentFixtureView(
       const source = storage.one(id);
       return source?.scope === scope &&
         source.generation === generation &&
+        (!boundWriter || source.path_key === id) &&
         available(source.profile)
         ? source
         : null;
     }
     const admission = bindFixtureAdmission(db, snapshot, fence);
-    function stage(id, revision, profile = MD_PROFILE) {
+    function stage(id, revision, profile = MD_PROFILE, pathKey) {
+      if (pathKey !== undefined) checkSourceId(pathKey);
       checkSourceId(id);
       if (!available(profile)) throw Error("unavailable-extraction-profile");
       if (typeof revision !== "string" || !DIGEST.test(revision)) throw Error("invalid-revision");
@@ -72,25 +85,25 @@ export function persistentFixtureView(
         boundWriter &&
         (!Object.hasOwn(boundWriter.revisions, id) ||
           boundWriter.revisions[id].scope !== scope ||
-          !boundWriter.revisions[id].allowed.includes(revision))
+          !boundWriter.revisions[id].allowed.includes(revision) ||
+          (pathKey !== undefined && pathKey !== id))
       )
         throw Error("invalid-shared-revision");
       return transaction(db, () => {
         fence();
         const source = storage.one(id);
-        if (source && source.scope !== scope) throw Error("fixture-scope-mismatch");
-        if (source && source.profile !== profile) throw Error("fixture-profile-mismatch");
+        const target = stagePath(storage, source, { id, scope, profile, boundWriter, pathKey });
         if (source?.rev === revision)
           return { generation: source.generation, outcome: source.outcome };
         if (!source && count.get().total >= MAX_SOURCES) throw Error("source-count-limit");
         const generation = randomUUID();
-        storage.stage(id, revision, scope, generation, profile);
+        storage.stage(id, revision, scope, generation, profile, target);
         return { generation, outcome: "pending" };
       });
     }
     function extract(id, generation, readSource, claim) {
       if (!admission.active(id, generation, claim)) return false;
-      const raw = Buffer.from(checkedRead(readSource, id));
+      const raw = Buffer.from(checkedRead(readSource, claim.pathKey));
       if (!admission.active(id, generation, claim)) return false;
       if (sourceDigest(raw) !== claim.revision) throw Error("revision-mismatch");
       const parsed =
@@ -101,7 +114,16 @@ export function persistentFixtureView(
       return transaction(db, () => {
         if (!admission.active(id, generation, claim)) return false;
         if (sum.get().total + raw.length > MAX_CORPUS_BYTES) throw Error("corpus-byte-limit");
-        storage.complete(id, claim.revision, scope, generation, raw.length, parsed, claim.profile);
+        storage.complete(
+          id,
+          claim.revision,
+          scope,
+          generation,
+          raw.length,
+          parsed,
+          claim.profile,
+          claim.pathKey,
+        );
         return true;
       });
     }
@@ -129,11 +151,11 @@ export function persistentFixtureView(
     function rename(id, generation, target, readSource) {
       if (boundWriter) throw Error("invalid-binding");
       checkSourceId(target);
-      if (id === target) throw Error("invalid-rename-target");
       function eligible() {
         fence();
         const source = snapshot(id, generation);
-        return source && source.outcome !== "pending" && !storage.one(target) ? source : null;
+        if (source?.path_key === target) throw Error("invalid-rename-target");
+        return source && source.outcome !== "pending" && !storage.byPath(target) ? source : null;
       }
       const source = eligible();
       if (!source) return false;

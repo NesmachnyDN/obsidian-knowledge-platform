@@ -169,6 +169,27 @@ class DocxControls(unittest.TestCase):
         )
         self.assertEqual(extract(archive(data))["outcome"], "failed")
 
+    def test_misnamed_relationships(self) -> None:
+        data = parts(paragraph("safe"))
+        data["word/hidden.xml"] = data["_rels/.rels"]
+        self.assertEqual(extract(archive(data))["outcome"], "failed")
+        data["word/hidden.xml"] = b"<x/>"
+        data["[Content_Types].xml"] = data["[Content_Types].xml"].replace(
+            b"</Types>",
+            b'<Override PartName="/word/hidden.xml" '
+            b'ContentType="application/vnd.openxmlformats-package.relationships+xml"/></Types>',
+        )
+        self.assertEqual(extract(archive(data))["outcome"], "failed")
+
+    def test_dos_directory_entry(self) -> None:
+        buf = BytesIO()
+        with ZipFile(buf, "w") as out:
+            info = ZipInfo("word/directory.xml")
+            info.create_system = 0
+            info.external_attr = 0x10
+            out.writestr(info, "<x/>")
+        self.assertEqual(extract(buf.getvalue())["outcome"], "failed")
+
     def test_malformed_grid_is_not_complete(self) -> None:
         body = nested_body().replace("w:gridCol", "w:bogus")
         result = extract(archive(parts(body)))

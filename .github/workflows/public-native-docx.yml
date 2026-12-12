@@ -127,7 +127,7 @@ jobs:
           chmod 755 "$work" "$work/src" "$work/input"
           for fixture in policy.docx nested-v2.docx; do
             timeout --kill-after=3s 30s docker run --rm --name "$name" --pull never \
-              --network none --read-only --user 65532:65532 --cap-drop ALL \
+              --network none --read-only --cgroupns private --user 65532:65532 --cap-drop ALL \
               --security-opt no-new-privileges --pids-limit 64 --cpus 2 \
               --memory 2g --memory-swap 2g --ulimit cpu=5:5 --ulimit core=0:0 \
               --mount "type=bind,source=$work/src,target=/src,readonly" \
@@ -138,11 +138,12 @@ jobs:
           import os, resource, socket
           from pathlib import Path
           assert os.getuid() == 65532
-          assert {name for _, name in socket.if_nameindex()} <= {\"lo\"}
+          assert {name for _, name in socket.if_nameindex()} == {\"lo\"}
           assert all(os.statvfs(p).f_flag & os.ST_RDONLY for p in (\"/\", \"/src\", \"/input\"))
           assert resource.getrlimit(resource.RLIMIT_CPU) == (5, 5)
-          assert Path(\"/sys/fs/cgroup/memory.max\").read_text().strip() == \"2147483648\"
-          assert Path(\"/sys/fs/cgroup/memory.swap.max\").read_text().strip() == \"0\"
+          cg = Path(\"/sys/fs/cgroup\" + Path(\"/proc/self/cgroup\").read_text().strip().split(\"::\", 1)[1])
+          for key, value in ((\"memory.max\", \"2147483648\"), (\"memory.swap.max\", \"0\"), (\"pids.max\", \"64\"), (\"cpu.max\", \"200000 100000\")):
+              assert (cg / key).read_text().strip() == value, key
           print(\"Effective offline, read-only, CPU/memory/swap bounds verified\")
           "
                 timeout --kill-after=1s 5s /usr/bin/python3.12 -B -s -E -m tests.check_p1b_docx "$1"

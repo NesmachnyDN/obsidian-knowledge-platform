@@ -160,10 +160,10 @@ try {
   assert.equal(calls, 6);
   assert.deepEqual(
     view.search("COLUMN-LEFT-1"),
-    columnsHits.map((hit) => ({ ...hit, sourceId: "g08" })),
+    columnsHits.map((hit) => ({ ...hit, sourcePath: "g08" })),
   );
   assert.equal(view.replace("g04", columns, denied), false);
-  assert.equal(view.remove("g08", renamed.generation), true);
+  assert.equal(view.remove("g04", renamed.generation), true);
   assert.deepEqual(view.search("COLUMN-LEFT-1"), []);
   const fresh = view.stage("g02", revisions.get("g06"), PDF_PROFILE);
   assert.equal(view.replace("g02", policy, denied), false);
