@@ -1,7 +1,7 @@
 // Canonical public KMM oracle supplied separately; no product KMM dependency.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -65,6 +65,8 @@ function cli(db, root, action, args = {}) {
 function originalAndRename(context) {
   const { root, db, writer, reader, read } = context;
   writeFileSync(join(root, "g01.md"), original, { flag: "wx" });
+  // The caller-owned reference is outside the derived DB, before any edit.
+  writeFileSync(join(root, "retained-reference.json"), JSON.stringify(historical), { flag: "wx" });
   const first = writer.stage(id, r1.sha256);
   assert.equal(writer.replace(id, first.generation, read), true);
   assert.deepEqual(reader.search(term), [expected]);
@@ -133,9 +135,9 @@ function editAndRefuse(context) {
   assert.deepEqual(current, { ...reference(r2), sourcePath: "g02", line: 1, excerpt: r2.excerpt });
   assert.throws(() => reader.resolve(historical, denied), /evidence-unavailable/);
   assert.deepEqual(historical, reference(r1));
-  receipt(
-    "IAC-01-04",
-    "PARTIAL current r2 and no stale r1; caller retains historical reference, durable history not exercised",
+  assert.deepEqual(
+    reader.search(term).find((hit) => hit.sourceId === id),
+    current,
   );
   receipt("IAC-01-06", "PASS wrong/missing original revision rejected; current-only resolver");
 
@@ -161,14 +163,15 @@ function editAndRefuse(context) {
 }
 
 function compatibleAdmission(context) {
-  const { writer, reader } = context;
+  const { root, writer, reader, read } = context;
+  writeFileSync(join(root, "g06.md"), original, { flag: "wx" });
   const stage = writer.stage("g06", r1.sha256);
   let entries = 0;
   assert.equal(
     writer.replace("g06", stage.generation, () => {
       entries++;
       assert.equal(reader.replace("g06", stage.generation, denied), false);
-      return original;
+      return read("g06", 65536);
     }),
     true,
   );
@@ -183,23 +186,84 @@ function compatibleAdmission(context) {
   );
 }
 
+// A caller-owned synthetic authority, not a normative schema or product
+// registry. It supplies explicit current identities; filenames alone cannot.
+function recordRecoveryAuthority(context) {
+  const { root, writer, reader } = context;
+  const pending = writer.stage("g04", r1.sha256);
+  assert.equal(pending.outcome, "pending");
+  assert.equal(writer.remove("g04", pending.generation), true);
+  const plan = [
+    { id, pathKey: "g02", revision: r2.sha256, scope: "public" },
+    { id: "g03", pathKey: "g01", revision: r1.sha256, scope: "public" },
+    { id: "g06", pathKey: "g06", revision: r1.sha256, scope: "public" },
+    { id: "g07", pathKey: "g07", revision: r1.sha256, scope: "restricted" },
+  ];
+  writeFileSync(join(root, "current-authority.json"), JSON.stringify(plan), { flag: "wx" });
+  return { hits: reader.search(term), planDigest: sourceDigest(Buffer.from(JSON.stringify(plan))) };
+}
+
+function recoverFromAuthority(root, db, expected) {
+  assert(!existsSync(db + "-wal") && !existsSync(db + "-shm"));
+  rmSync(db);
+  assert(!existsSync(db));
+  const historicalBytes = readFileSync(join(root, "retained-reference.json"));
+  const retained = JSON.parse(historicalBytes);
+  assert.deepEqual(retained, reference(r1));
+  const bytes = readFileSync(join(root, "current-authority.json"));
+  assert.equal(sourceDigest(bytes), expected.planDigest);
+  const plan = JSON.parse(bytes);
+  const read = fixtureReader(root);
+  const rebuilt = persistentFixtureView(db, "public", { create: true });
+  try {
+    for (const entry of plan) {
+      if (entry.scope !== "public") continue;
+      const stage = rebuilt.stage(entry.id, entry.revision, undefined, entry.pathKey);
+      assert.equal(rebuilt.replace(entry.id, stage.generation, read), true);
+    }
+    assert.deepEqual(rebuilt.search(term), expected.hits);
+    assert.deepEqual(rebuilt.resolve(reference(r2), read), {
+      ...reference(r2),
+      sourcePath: "g02",
+      line: 1,
+      excerpt: r2.excerpt,
+    });
+    assert.throws(() => rebuilt.resolve(retained, denied), /evidence-unavailable/);
+    assert.deepEqual(readFileSync(join(root, "retained-reference.json")), historicalBytes);
+    for (const absent of ["g04", "g05", "g07"]) assert.equal(rebuilt.describe(absent), null);
+    assert.equal(rebuilt.integrity(), true);
+    assert.deepEqual(read("g02", 65536), changed);
+    assert.deepEqual(read("g01", 65536), original);
+    assert.deepEqual(read("g06", 65536), original);
+  } finally {
+    rebuilt.close();
+  }
+  receipt(
+    "IAC-01-04",
+    "PASS bounded caller-retained historical reference and stable current ID after complete derived loss; product retention/identity registry policy still open",
+  );
+}
+
 const root = mkdtempSync(join(tmpdir(), "okp-iac-"));
 const db = join(root, "fixture.sqlite");
 try {
   const writer = persistentFixtureView(db, "public", { create: true });
   const reader = persistentFixtureView(db, "public");
+  let recovery;
   try {
     const context = { root, db, writer, reader, read: fixtureReader(root) };
     originalAndRename(context);
     editAndRefuse(context);
     compatibleAdmission(context);
     assert.equal(reader.integrity(), true);
+    recovery = recordRecoveryAuthority(context);
     receipt("IAC-02-04", "SEPARATE prior hosted PDF scan witness, not exercised by MD harness");
-    console.log("Canonical IAC bounded fixture witness PASS; not full IAC or phase acceptance");
   } finally {
     reader.close();
     writer.close();
   }
+  recoverFromAuthority(root, db, recovery);
+  console.log("Canonical IAC bounded fixture witness PASS; not full IAC or phase acceptance");
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

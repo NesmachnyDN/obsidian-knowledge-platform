@@ -29,6 +29,8 @@ export function runLifecycleRequest(path, request) {
         return view.search(request.term, request.predicate, request.limit);
       case "resolve":
         return view.resolve(request.reference, (id, max) => fixtureReader(request.root)(id, max));
+      case "repair":
+        return view.repair();
       case "integrity":
         return view.integrity();
       default:
