@@ -44,3 +44,16 @@ the same view.
 A different revision or recreated source has a different generation, so old
 requests cannot make evidence current. The core retains prior guarantees for
 typed Markdown parsing and search. See the [bounded draft contract](../contracts/p1a3-synthetic-lifecycle.md).
+
+## P1b.2 — PDF locator representation
+
+The derived index format is now version 2. Old version 1 indexes are refused
+without automatic migration or removal. Rebuild a new derived index from
+original sources; do not overwrite or delete originals. Markdown hit fields
+and exact byte/line navigation are unchanged. Internally, the same evidence
+table and FTS index can store a PDF hit with a `locator` containing
+`kind: "pdf-page"`, one-based page and extractor line, half-open word range
+(`startWord`, `endWord`), and a top-left bounding box in PDF points.
+PDF hits do not report fabricated Markdown byte offsets. The fixture readers
+are still Markdown-only; PDF representation tests use synthetic previously
+extracted records, not an actual converter or UI-navigation witness.
