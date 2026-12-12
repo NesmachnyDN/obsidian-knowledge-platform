@@ -106,7 +106,7 @@ jobs:
           tar --extract --xz --file "$archive" --no-same-owner --no-same-permissions
           node_dir="$work/node-v22.24.0-linux-x64/bin"
           node="$node_dir/node"
-          sha256sum "$node"
+          echo "72e21d4997cdf1d1b4046a02d2d8556a5efae6d1d734d077674bc6b1e83a117e  $node" | sha256sum -c
           readelf -d "$node" | grep NEEDED
           ldd "$node" | tee "$work/native-libs"
           if grep -F 'not found' "$work/native-libs"; then exit 1; fi
@@ -157,8 +157,11 @@ jobs:
             db.close();
           }
           NODE
-          node --experimental-strip-types --test --test-concurrency=2
-          echo "Existing synthetic lexical/lifecycle/protocol suite PASS (old binder not upgraded)"
+          node --input-type=module -e 'import { supportedRuntime } from "./tools/fixture-child-protocol.mjs"; if(!supportedRuntime())process.exit(1)'
+          node --experimental-strip-types --test --test-concurrency=2 | tee "$WORK/worker-tests.log"
+          grep -F 'Node 22.24.0 / SQLite 3.54.1; pinned public launcher' "$WORK/worker-tests.log"
+          grep -F 'Node 22.24.0 / SQLite 3.54.1 via pinned stdio worker' "$WORK/worker-tests.log"
+          echo "Pinned fork/stdio worker and CLI parity plus existing synthetic suite PASS"
           VERIFY
           sudo -n systemd-run --unit="$unit" --wait --collect --pipe --quiet \
             --uid="$(id -u)" --gid="$(id -g)" --working-directory="$work/src" \
@@ -169,5 +172,5 @@ jobs:
             --property=TasksMax=128 --property=RuntimeMaxSec=180s --property=TimeoutStopSec=5s \
             --property=KillMode=control-group \
             /usr/bin/env -i "PATH=$PATH" "HOME=$HOME" "XDG_CACHE_HOME=$XDG_CACHE_HOME" \
-            "TMPDIR=/tmp" "UV_CACHE_DIR=$UV_CACHE_DIR" UV_OFFLINE=1 UV_NO_SYNC=1 \
+            "WORK=$work" "TMPDIR=/tmp" "UV_CACHE_DIR=$UV_CACHE_DIR" UV_OFFLINE=1 UV_NO_SYNC=1 \
             "HOST_NET=$host_net" LANG=C.UTF-8 /bin/bash "$work/verify.sh"

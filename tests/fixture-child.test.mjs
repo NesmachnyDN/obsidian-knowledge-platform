@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { fork, spawn } from "node:child_process";
+import { execFileSync, fork, spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,7 +15,7 @@ const testJson = (name) =>
 const plans = testJson("p1a5/p1a4-plans");
 const expected = testJson("p1a5/p1a4-expected");
 const seeds = testJson("p1a/seed");
-const ready = { v: 1, id: 0, ok: true, ready: true, node: "22.23.2", sqlite: "3.51.3" };
+const ready = { v: 1, id: 0, ok: true, ready: true, node: "22.24.0", sqlite: "3.54.1" };
 const observed = actualRuntime();
 const realReady = { ...ready, ...observed };
 const publicWorker = fileURLToPath(new URL("../tools/fixture-child-worker.mjs", import.meta.url));
@@ -79,12 +79,23 @@ test("P01/P02/P03/P04: real local child equals all nine exact scoped frozen resu
     `Node ${observed.node} / SQLite ${observed.sqlite}; ${supportedRuntime() ? "pinned public launcher" : "test-only generic transport peer"}`,
   );
   for (const scope of ["public", "restricted"]) {
-    const child = realSession(t, fixtureDirectory(t, scope), scope);
+    const root = fixtureDirectory(t, scope);
+    const child = realSession(t, root, scope);
     await child.ready;
     assert.equal(child.cancel(), false);
     const results = [];
     for (const query of plans[scope].queries) results.push(await child.search(actualQuery(query)));
     assert.deepEqual(results, expected[scope]);
+    const cli = JSON.parse(
+      execFileSync(process.execPath, ["tools/fixture-search.mjs", "--synthetic-root", root], {
+        input: JSON.stringify({ ...plans[scope], queries: plans[scope].queries.map(actualQuery) }),
+        encoding: "utf8",
+        stdio: ["pipe", "pipe", "pipe"],
+        timeout: 5000,
+      }),
+    );
+    assert.deepEqual(cli.queries, expected[scope]);
+    assert.deepEqual(results, cli.queries);
     await child.close();
     await child.exited;
     await assert.rejects(child.search(input), /^(?:Error: )?CLOSED$/u);
@@ -126,6 +137,13 @@ test("N01/N02/N03/N04/N05: no premature queue, wrong runtime, malformed send, or
   await assert.rejects(incompatible.session.ready, /INCOMPATIBLE/u);
   assert.deepEqual(incompatible.messages, []);
   assert.deepEqual(incompatible.signals, ["SIGTERM"]);
+  for (const mismatch of [{ node: "22.23.2" }, { sqlite: "3.51.3" }]) {
+    const retired = control(t);
+    retired.child.emit("message", { ...ready, ...mismatch });
+    await assert.rejects(retired.session.ready, /INCOMPATIBLE/u);
+    assert.deepEqual(retired.messages, []);
+    assert.deepEqual(retired.signals, ["SIGTERM"]);
+  }
 });
 
 test("worker also rejects raw unknown operations/path-shaped messages on the inherited channel", async (t) => {
@@ -237,12 +255,12 @@ test("owned real stalled child that ignores SIGTERM is reaped after grace", asyn
   await session.exited;
 });
 
-test("incompatible actual worker rejects before opening missing fixture path", async (t) => {
+test("superseded runtime worker and launcher reject before opening missing fixture path", async (t) => {
   const root = fixtureDirectory(t, "public");
   const preload = join(root, "synthetic-incompatible.mjs");
   writeFileSync(
     preload,
-    'Object.defineProperty(process.versions, "sqlite", { value: "incompatible" });',
+    'Object.defineProperties(process.versions, { node: { value: "22.23.2" }, sqlite: { value: "3.51.3" } });',
   );
   const launcher = new URL("../tools/fixture-child-client.mjs", import.meta.url).href;
   const child = spawn(

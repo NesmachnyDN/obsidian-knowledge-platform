@@ -4,10 +4,13 @@
 CAP-01/02/08; AC-01/02/08. This optional workflow reuses the full existing
 synthetic Node test suite, including 66 ordered judgments at each declared
 corpus size, typed Properties, original byte locators, shared SQLite
-lifecycle and the existing transport controls. It does not modify the old
-pinned worker or host bindings: tests on the new runtime use the generic
-test peer where the existing binder refuses. That is not supported
-worker parity or actual Obsidian execution.
+lifecycle and the existing transport controls. The original smoke
+[48942990573](https://github.com/NesmachnyDN/obsidian-knowledge-platform/actions/runs/48942990573)
+used generic test peers because the historical binder refused the new pair.
+The patched binding now requires the exact new pair, and this workflow
+asserts that both real pinned transports execute and agree with the actual
+CLI on all nine frozen scoped results. Actual mounted launcher and Obsidian
+execution remain separate.
 
 The selected portable pair is Node 22.24.0 and SQLite 3.54.1, from the
 [December 9 security release](https://nodejs.org/en/blog/release/v22.24.0)
@@ -38,7 +41,7 @@ tmpfs, on a fresh disposable job. These test envelope limits are not
 the product resource ceilings. A failed runtime or isolation check is
 a real refusal; a smoke result does not waive the full product criteria.
 
-After a successful run, prepare explicit patched worker binding and real
-Obsidian synthetic-Vault navigation under the same accepted architecture;
+After a successful pinned worker run, prepare real Obsidian synthetic-Vault
+navigation under the same accepted architecture;
 never use the old vulnerable runtime or silently bypass an unsupported
 binding. Keep all P1 operational and actual-data gates open.
