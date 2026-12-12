@@ -57,6 +57,13 @@ test("shared readonly connection fences exact scope, digest, snapshot and revoca
       ),
     /invalid-binding/u,
   );
+  assert.throws(
+    () =>
+      writer.resolve({ sourceId: "g01", revision: old, id: "h1", start: 0, end: 8 }, () =>
+        assert.fail("bound resolver must not read"),
+      ),
+    /invalid-binding/u,
+  );
   assert.equal(readonly.search("oldtoken", null, 5).length, 2);
   const stale = readonly.search("oldtoken", null, 5);
   const active = writer.stage("g01", fresh).generation;

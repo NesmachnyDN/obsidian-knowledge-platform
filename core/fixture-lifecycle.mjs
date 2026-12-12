@@ -19,6 +19,7 @@ import {
 import { bindStorage, openLexicalStorage, transaction } from "./lexical-storage.mjs";
 import { bindFixtureAdmission } from "./fixture-admission.mjs";
 import { bindFixtureWriter } from "./shared-fixture-binding.mjs";
+import { bindMarkdownResolver } from "./markdown-resolver.mjs";
 import { parseMarkdown } from "./markdown.mjs";
 
 const DIGEST = /^[0-9a-f]{64}$/u;
@@ -49,6 +50,13 @@ function checkExtractor(extractor, boundWriter, name) {
     throw Error(`invalid-${name}-extractor`);
 }
 
+function preparePath(path, scope, create) {
+  if (!["public", "restricted"].includes(scope)) throw Error("invalid-scope");
+  if (typeof path !== "string" || !path.endsWith(".sqlite")) throw Error("invalid-fixture-db-path");
+  if (create) closeSync(openSync(path, "wx", 0o600));
+  else if (!lstatSync(path).isFile()) throw Error("invalid-fixture-db-path");
+}
+
 // Explicit fixture path and a trusted local directory, not arbitrary Vault discovery.
 export function persistentFixtureView(
   path,
@@ -57,10 +65,7 @@ export function persistentFixtureView(
 ) {
   checkExtractor(pdfExtractor, boundWriter, "pdf");
   checkExtractor(docxExtractor, boundWriter, "docx");
-  if (!["public", "restricted"].includes(scope)) throw Error("invalid-scope");
-  if (typeof path !== "string" || !path.endsWith(".sqlite")) throw Error("invalid-fixture-db-path");
-  if (create) closeSync(openSync(path, "wx", 0o600));
-  else if (!lstatSync(path).isFile()) throw Error("invalid-fixture-db-path");
+  preparePath(path, scope, create);
 
   let db;
   try {
@@ -194,6 +199,7 @@ export function persistentFixtureView(
         db.exec("UPDATE fixture_binding SET epoch=NULL WHERE singleton=1");
       });
     }
+    read.resolve = bindMarkdownResolver(db, storage, read, boundWriter);
     return { ...read, stage, replace, remove, rename, integrity, revoke, close: () => db.close() };
   } catch (error) {
     db?.close();
