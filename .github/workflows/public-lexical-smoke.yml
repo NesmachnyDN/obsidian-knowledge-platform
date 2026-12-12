@@ -1,0 +1,142 @@
+name: Public lexical runtime smoke
+
+on:
+  push:
+    branches: [chore/okp-public-smoke-run]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: okp-public-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Verify signed runtime and exercise existing synthetic oracle
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(id -u)" != 0
+          printf 'ImageOS=%s ImageVersion=%s\n' "$ImageOS" "$ImageVersion"
+          uname -r
+          libc=$(dpkg-query -W -f='${Version}' libc6)
+          echo "Ubuntu libc6 $libc"
+          dpkg --compare-versions "$libc" ge 2.39-0ubuntu8.13
+          work=$(mktemp -d /var/tmp/okp-public-smoke.XXXXXXXX)
+          unit="okp-public-smoke-$GITHUB_RUN_ID"
+          cleanup() {
+            local rc=$?
+            trap - EXIT
+            cd /
+            sudo -n systemctl stop "$unit.service" 2>/dev/null || true
+            if mountpoint -q "$work"; then
+              sudo -n umount "$work" || exit 1
+            fi
+            rmdir "$work" || exit 1
+            echo "Owned scratch removed"
+            if [ "$rc" -eq 0 ]; then echo "Public lexical smoke completed"; fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          sudo -n mount -t tmpfs -o "size=1G,nr_inodes=150000,nodev,nosuid,mode=0700,uid=$(id -u),gid=$(id -g)" tmpfs "$work"
+          findmnt -n -o TARGET,FSTYPE,OPTIONS "$work"
+          mkdir "$work/src" "$work/home" "$work/tmp" "$work/cache" "$work/gpg"
+          chmod 700 "$work/gpg"
+          git archive HEAD | tar -xf - -C "$work/src"
+          cd "$work"
+          fetch() {
+            curl --fail --silent --show-error --proto '=https' --connect-timeout 15 --max-time 120 --max-filesize "$3" --output "$2" "$1"
+          }
+          key=5BE8A3F6C8A5C01D106C0AD820B1A390B168D356
+          fetch "https://raw.githubusercontent.com/nodejs/release-keys/481637f813e912c4aa3622d7964ab426c97b8e8d/keys/$key.asc" release.asc 65536
+          echo "5115095e2f8010c75da052ecb1cfb3af630e084f0f8daa93a863557b01b0f90a  release.asc" | sha256sum -c
+          gpg --batch --homedir "$work/gpg" --import release.asc
+          url=https://nodejs.org/dist/v22.24.0
+          archive=node-v22.24.0-linux-x64.tar.xz
+          fetch "$url/SHASUMS256.txt.asc" sums.asc 65536
+          gpg --batch --homedir "$work/gpg" --status-fd 2 --decrypt sums.asc > sums.txt 2> gpg-status
+          grep -E "^\[GNUPG:\] VALIDSIG .* $key$|^\[GNUPG:\] VALIDSIG $key " gpg-status
+          pin=d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2
+          grep -Fx "$pin  $archive" sums.txt
+          fetch "$url/$archive" "$archive" 67108864
+          echo "$pin  $archive" | sha256sum -c
+          tar --extract --xz --file "$archive" --no-same-owner --no-same-permissions
+          node_dir="$work/node-v22.24.0-linux-x64/bin"
+          node="$node_dir/node"
+          sha256sum "$node"
+          readelf -d "$node" | grep NEEDED
+          ldd "$node" | tee "$work/native-libs"
+          if grep -F 'not found' "$work/native-libs"; then exit 1; fi
+          dpkg-query -W libc6 libgcc-s1 libstdc++6
+          export HOME="$work/home" XDG_CACHE_HOME="$work/cache" TMPDIR="$work/tmp"
+          export UV_CACHE_DIR="$work/cache/uv" npm_config_cache="$work/cache/npm"
+          export PATH="$node_dir:$PATH"
+          "$node" -e 'if(process.versions.node!=="22.24.0"||process.versions.sqlite!=="3.54.1")process.exit(1); console.log("Exact patched pair",process.versions.node,process.versions.sqlite)'
+          python -m venv "$work/bootstrap"
+          "$work/bootstrap/bin/python" -m pip install uv==0.12.15
+          export PATH="$work/bootstrap/bin:$PATH"
+          cd "$work/src"
+          sha256sum package-lock.json uv.lock
+          npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+          uv sync --locked --python "$(command -v python)"
+          host_net=$(readlink /proc/self/ns/net)
+          cat > "$work/verify.sh" <<'VERIFY'
+          set -euo pipefail
+          test "$(id -u)" != 0
+          test "$(readlink /proc/self/ns/net)" != "$HOST_NET"
+          python - <<'PYTHON'
+          import socket
+          from pathlib import Path
+          assert {name for _, name in socket.if_nameindex()} == {"lo"}
+          cg = Path("/sys/fs/cgroup" + Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1])
+          for name, expected in {
+              "memory.max": "2147483648", "memory.swap.max": "0",
+              "pids.max": "128", "cpu.max": "200000 100000",
+          }.items():
+              value = (cg / name).read_text().strip()
+              print(name, value)
+              assert value == expected, name
+          print("Offline and effective resource limits verified")
+          PYTHON
+          node --input-type=module - <<'NODE'
+          import assert from "node:assert/strict";
+          import { DatabaseSync } from "node:sqlite";
+          assert.equal(process.versions.node, "22.24.0");
+          assert.equal(process.versions.sqlite, "3.54.1");
+          const db = new DatabaseSync(":memory:");
+          try {
+            assert.equal(db.prepare("select sqlite_version() as v").get().v, "3.54.1");
+            assert.equal(db.prepare("select sqlite_compileoption_used('ENABLE_FTS5') as v").get().v, 1);
+            db.exec("create virtual table example using fts5(body, tokenize=\"unicode61 tokenchars '-_.'\"); insert into example values ('ERR-42'), ('ERR-420')");
+            assert.equal(db.prepare("select count(*) as n from example where example match ?").get('"ERR-42"').n, 1);
+            console.log("Actual FTS5 tokenizer probe PASS", db.prepare("pragma compile_options").all());
+          } finally {
+            db.close();
+          }
+          NODE
+          node --experimental-strip-types --test --test-concurrency=2
+          echo "Existing synthetic lexical/lifecycle/protocol suite PASS (old binder not upgraded)"
+          VERIFY
+          sudo -n systemd-run --unit="$unit" --wait --collect --pipe --quiet \
+            --uid="$(id -u)" --gid="$(id -g)" --working-directory="$work/src" \
+            --property=PrivateNetwork=yes --property=NoNewPrivileges=yes \
+            --property=ProtectSystem=strict --property=ProtectHome=yes \
+            --property="ReadWritePaths=$work" --property="BindPaths=$work/tmp:/tmp" \
+            --property=MemoryMax=2G --property=MemorySwapMax=0 --property=CPUQuota=200% \
+            --property=TasksMax=128 --property=RuntimeMaxSec=180s --property=TimeoutStopSec=5s \
+            --property=KillMode=control-group \
+            /usr/bin/env -i "PATH=$PATH" "HOME=$HOME" "XDG_CACHE_HOME=$XDG_CACHE_HOME" \
+            "TMPDIR=/tmp" "UV_CACHE_DIR=$UV_CACHE_DIR" UV_OFFLINE=1 UV_NO_SYNC=1 \
+            "HOST_NET=$host_net" LANG=C.UTF-8 /bin/bash "$work/verify.sh"

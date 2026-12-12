@@ -44,6 +44,44 @@ The [owner delegation](https://github.com/NesmachnyDN/obsidian-knowledge-platfor
 
 Architectural disposition is not self-review, proof of a physical preflight, or a waiver of requirements, rights, safety, resource limits or independent technical/design acceptance. Preserve public/synthetic-only inputs, Vault protection, verified provenance, zero incremental cost, unchanged Quality Gates, independent exact-HEAD full-diff review, normal branch protection, post-merge CI and Workspace Closure. Material changes to accepted invariants are not implied by the delegation. Separate main/release authority remains unchanged. If a candidate cannot satisfy a real constraint, select a safe alternative or immediately continue independent eligible work. Do not create a new dispatcher or promise background execution.
 
+## Proportionate synthetic smoke and pilot progression
+
+[Owner-approved delivery reset](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7646389185).
+This is a scoped replacement of the earlier specialized first-effect/C3
+launcher/watchdog proofs and lost-exact-fixture recovery requirement for
+public/synthetic-only smoke and new synthetic regression cases. It does
+not authorize executing the rejected mechanisms or rewriting their
+historical receipts.
+
+- Public/synthetic smoke: prefer a standard disposable GitHub-hosted VM,
+  read-only token, reviewed exact source, verified publisher artifacts and
+  locked dependencies, bounded standard job/service and scratch, nonroot
+  offline verification, cleanup and precise result. Provision public
+  dependencies before offline verification. Use standard platform isolation
+  rather than building independent launchers or scheduling infrastructure.
+  Verify applicable runtime and effective controls in the same run before
+  exercising fixtures. A conventional hosted VM is the trust boundary;
+  do not call it C3, hardened filesystem denial, or real-host acceptance.
+  The optional workflow is not an engineering quality gate.
+- Synthetic Obsidian pilot: use a patched approved host and worker, a
+  separate disposable synthetic Vault/profile, bounded input, no real Vault
+  mounts, no unapproved egress, visible search/navigation and explicit
+  cleanup/rollback. Demonstrate actual UI and exact CLI/worker parity.
+- Actual data pilot and phase close: require separate explicit scope,
+  applicable native/host security and real Vault protection, full accepted
+  product contracts, resource, recovery and independent acceptance.
+  Passing smoke neither grants these permissions nor relaxes them.
+
+Keep applicable product budgets, existing mandatory quality gates, independent
+exact-HEAD review and normal merge/closure unchanged. A smoke failure holds
+the affected runtime or environment, not all implementation preparation.
+Do not retry the old vulnerable runtime or bypass its fixed binder. Select
+a standard verified alternative or proceed with the next useful independent
+slice. For missing historical synthetic files, freeze new reproducible
+bytes and expected supported structure/locators/outcomes before executing;
+retain old evidence and report distinct provenance. No real-data export,
+paid fallback, global ZenBook modification, main or release is authorized.
+
 ## Workspace lifecycle
 
 [Owner-approved joint OKP/KMM rule](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7640954202). Keep a permanent source checkout for each repository; prefer sequential feature branches in that checkout over creating one folder per task. Before starting, verify current remote refs, existing worktrees, staged/unstaged/untracked/ignored files, active owners and processes, and available disk. Reuse an existing clean workspace and locked dependency caches. Use an additional author worktree only for an explicitly justified parallel or interrupted task, with owner, base/HEAD, workspace location category, lifecycle state and closure trigger in the existing issue/PR. Never overwrite another writer's work. Independent review remains a distinct non-authoring session, normally one disposable exact-HEAD checkout at a time outside the permanent work directory.
