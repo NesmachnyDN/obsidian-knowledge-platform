@@ -15,14 +15,17 @@ or conversion-derived expectations.
 The single native-text candidate is Ubuntu noble Poppler 24.02.0-1ubuntu9.11
 ([USN-8950-1](https://ubuntu.com/security/notices/USN-8950-1));
 [USN-9670-1](https://ubuntu.com/security/notices/USN-9670-1) covers older
-Ubuntu series. The optional public disposable runner uses official signed
-APT and the existing patched libc6 floor (USN-9730-1). It records exact
+Ubuntu series. The [first hosted activation](https://github.com/NesmachnyDN/obsidian-knowledge-platform/actions/runs/48950400349)
+stopped before conversion when APT's stale native-library upgrade would
+remove unrelated preinstalled compiler/venv packages. No PDF results were
+obtained. Use a standard minimal official Ubuntu 24.04 OCI image pinned by
+linux/amd64 manifest and config digest in the same disposable hosted runner.
+Refresh its own minimal base using signed official APT and the existing
+libc6 floor (USN-9730-1), no removals or runner-host upgrades. Install exact
+Poppler, distro Python and the signed Liberation font fallback. Record actual
 resolved ELF library hashes/owners, installed and signed candidate versions,
-and checks the actual package copyright notices. If resolved package owners
-are stale, only those packages are upgraded to their signed candidates in
-the disposable VM before rechecking the closure. No broad host upgrade,
-distribution or production closure claim. This is native loaded-library
-inventory in the hosted trust boundary, not a complete dynamic resource
+and check package copyright notices. This is native loaded-library inventory
+inside the disposable trust boundary, not a complete dynamic resource
 access attestation. Poppler utilities are GPL-family software; this trial
 uses distro-installed executables as separate processes and redistributes
 neither executable nor library. Product integration and distribution rights
@@ -31,8 +34,8 @@ will be reviewed separately.
 The witness admits only the five exact fixture byte identities, at most
 64 KiB and two pages each. After page-count/encryption preflight it invokes
 fixed pdfinfo/pdftotext/pdfimages, with 5s wall/10s CPU per process, 1 MiB
-output per command, sequential nonroot private network, 2 GiB/no swap,
-2 CPUs, 128 tasks, 180s service, owned 1 GiB scratch. Unexpected result,
+output per command, sequential nonroot Docker with no network, read-only root/source/input,
+2 GiB/no swap, 2 CPUs, 128 tasks, 180s deadline, owned 1 GiB scratch tmpfs. Unexpected result,
 warning, nonzero exit, digest mismatch or locator ambiguity refuses the
 affected case. Nonzero stdout is not evidence. The checked locator is
 original 1-based page plus 1-based Poppler line and half-open word range
@@ -46,6 +49,8 @@ Normal tests validate frozen fixture bytes, exact geometry/selector logic,
 and refusal controls using synthetic XML. The opt-in workflow
 `chore/okp-public-pdf-run` exercises the actual native candidate only
 after independent source/activation review, once per exact approved
-candidate; retire activation ref after terminal outcome. Do not equate
+candidate; retire activation ref after terminal outcome. Only the owned
+container, image tag and scratch are removed; the hosted VM and any Docker
+build cache are disposable. No packages or containers installed on ZenBook. Do not equate
 the witness with a product parser, index integration, actual PDF
 navigation in Obsidian, representative resource acceptance or P1 close.
