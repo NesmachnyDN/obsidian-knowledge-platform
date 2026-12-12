@@ -118,6 +118,8 @@ jobs:
           python -m venv "$work/bootstrap"
           "$work/bootstrap/bin/python" -m pip install uv==0.12.15
           export PATH="$work/bootstrap/bin:$PATH"
+          fetch "https://raw.githubusercontent.com/NesmachnyDN/knowledge-metamodel/0ba1de759447b443c28405ab0c7d7773e5350b84/docs/integration/okp-oracle.json" "$work/kmm-oracle.json" 32768
+          echo "b13fb6ce8756e0fc23da609b1583c50fb4d5e930d4f0b18cdf03d4d3d2b5cf59  $work/kmm-oracle.json" | sha256sum -c
           cd "$work/src"
           sha256sum package-lock.json uv.lock
           npm ci --omit=dev --ignore-scripts --no-audit --no-fund
@@ -161,6 +163,7 @@ jobs:
           node --experimental-strip-types --test --test-concurrency=2 | tee "$WORK/worker-tests.log"
           grep -F 'Node 22.24.0 / SQLite 3.54.1; pinned public launcher' "$WORK/worker-tests.log"
           grep -F 'Node 22.24.0 / SQLite 3.54.1 via pinned stdio worker' "$WORK/worker-tests.log"
+          node tests/check_p1_iac.mjs "$WORK/kmm-oracle.json"
           echo "Pinned fork/stdio worker and CLI parity plus existing synthetic suite PASS"
           VERIFY
           sudo -n systemd-run --unit="$unit" --wait --collect --pipe --quiet \

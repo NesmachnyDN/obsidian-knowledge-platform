@@ -117,3 +117,20 @@ P1b.5a. A result has an original part, structural path, Unicode code-point range
 optional physical cell range, and text/heading/list/furniture label. No PDF page
 or invented byte range is assigned. No general DOCX worker, arbitrary Vault
 access, migration or actual Obsidian navigation is authorized by this slice.
+
+## Current Markdown evidence resolution
+
+The internal synthetic lifecycle view and CLI share a current-only resolver.
+The fixture CLI action `resolve` accepts a `reference` with exactly
+`sourceId`, `revision`, `id`, `start`, `end`, plus the existing
+trusted synthetic root and scope. No path or excerpt is accepted from the
+reference. A scoped committed unit and its generation are read in one SQLite
+snapshot. The exact original byte digest and half-open byte range are checked
+against the canonical excerpt, then a fresh snapshot must still match.
+A rename that completed before resolution uses the new bound path; rename,
+revision change, deletion or deletion/recreation during resolution refuses.
+No parser is invoked or second index created. Read failures are redacted by
+the existing CLI error boundary. This does not resolve historical versions,
+authorize arbitrary filesystem access, change fixed-bound IPC, or qualify
+actual Obsidian navigation. Retention and durable identity across rebuild remain
+separate requirements.
