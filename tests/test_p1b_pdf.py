@@ -5,8 +5,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.check_p1b_pdf import authority, check_info, check_input, locate, pages, positive
+from tests.check_p1b_pdf import authority, check_info, check_input, locate
 from tests.p1b_pdf_fixtures import fixtures
+from worker.pdf_native import pages, positive
 
 XML = b"""<html><body><doc><page width="595" height="842">
 <line><word xMin="10" yMin="20" xMax="25" yMax="30">Exact</word>
