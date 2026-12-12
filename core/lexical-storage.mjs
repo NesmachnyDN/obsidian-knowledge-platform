@@ -1,7 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
 
+import { storageLocator } from "./evidence-locator.mjs";
+
 const FORMAT_ID = 0x4f4b5031;
-const FORMAT_VERSION = 1;
+const FORMAT_VERSION = 2;
 
 export function openLexicalStorage(path, create, { readOnly = false } = {}) {
   if (create && readOnly) throw Error("readonly-create");
@@ -17,8 +19,11 @@ export function openLexicalStorage(path, create, { readOnly = false } = {}) {
         );
         CREATE TABLE evidence (
           rowid INTEGER PRIMARY KEY, source TEXT NOT NULL REFERENCES source(id) ON DELETE CASCADE,
-          unit TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, line INTEGER NOT NULL,
-          body TEXT NOT NULL, UNIQUE(source, unit)
+          unit TEXT NOT NULL, start INTEGER, end INTEGER, line INTEGER, locator TEXT,
+          body TEXT NOT NULL, UNIQUE(source, unit),
+          CHECK ((locator IS NULL AND start IS NOT NULL AND end IS NOT NULL AND line IS NOT NULL
+                  AND start >= 0 AND end > start AND line >= 1)
+              OR (locator IS NOT NULL AND start IS NULL AND end IS NULL AND line IS NULL))
         );
         CREATE VIRTUAL TABLE lexical USING fts5(
           body, content='evidence', content_rowid='rowid', tokenize="unicode61 tokenchars '-_.'"
@@ -63,11 +68,11 @@ export function bindStorage(db) {
   const upsert = db.prepare(`INSERT INTO source(id,rev,scope,generation,bytes,outcome,detail)
     VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET bytes=excluded.bytes,
     outcome=excluded.outcome, detail=excluded.detail`);
-  const insert = db.prepare(`INSERT INTO evidence(source,unit,start,end,line,body)
-    VALUES(?,?,?,?,?,?)`);
+  const insert = db.prepare(`INSERT INTO evidence(source,unit,start,end,line,locator,body)
+    VALUES(?,?,?,?,?,?,?)`);
   // Read canonical TEXT as bytes: Node SQLite's TEXT conversion stops at embedded NUL.
   const describe = db.prepare(`SELECT source.rev,source.scope,source.outcome,source.detail,
-    evidence.unit AS id,evidence.start,evidence.end,evidence.line,CAST(evidence.body AS BLOB) AS excerpt
+    evidence.unit AS id,evidence.start,evidence.end,evidence.line,evidence.locator,CAST(evidence.body AS BLOB) AS excerpt
     FROM source LEFT JOIN evidence ON evidence.source=source.id WHERE source.id=? ORDER BY evidence.rowid`);
   const remove = db.prepare("DELETE FROM source WHERE id=?");
   const copySource = db.prepare(`INSERT INTO source(id,rev,scope,generation,bytes,outcome,detail)
@@ -75,7 +80,7 @@ export function bindStorage(db) {
   const moveEvidence = db.prepare("UPDATE evidence SET source=? WHERE source=?");
   const search = db.prepare(`
     SELECT source.id AS sourceId, source.rev AS revision, source.scope, source.detail,
-      evidence.unit AS id, evidence.start, evidence.end, evidence.line, CAST(evidence.body AS BLOB) AS excerpt
+      evidence.unit AS id, evidence.start, evidence.end, evidence.line, evidence.locator, CAST(evidence.body AS BLOB) AS excerpt
     FROM lexical JOIN evidence ON evidence.rowid=lexical.rowid
     JOIN source ON source.id=evidence.source
     WHERE lexical MATCH ? AND source.outcome IN ('complete','partial')
@@ -89,8 +94,7 @@ export function bindStorage(db) {
     complete(id, rev, scope, generation, bytes, parsed) {
       const { units, outcome, ...detail } = parsed;
       upsert.run(id, rev, scope, generation, bytes, outcome, JSON.stringify(detail));
-      for (const unit of units)
-        insert.run(id, unit.id, unit.start, unit.end, unit.line, unit.excerpt);
+      for (const unit of units) insert.run(id, unit.id, ...storageLocator(unit), unit.excerpt);
     },
     reconcileRename(id, target, generation) {
       copySource.run(target, generation, id);

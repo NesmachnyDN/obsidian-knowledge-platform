@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { readLocator } from "./evidence-locator.mjs";
 import { bindStorage, openLexicalStorage, transaction } from "./lexical-storage.mjs";
 
 import { MAX_SOURCE_BYTES, parseMarkdown } from "./markdown.mjs";
@@ -77,16 +78,20 @@ export function checkedRead(read, id) {
   return raw;
 }
 
+function readUnit(row) {
+  return { id: row.id, ...readLocator(row), excerpt: Buffer.from(row.excerpt).toString("utf8") };
+}
+
 export function lexicalReader(storage, admit) {
   function search(term, predicate = null, limit = MAX_RESULTS) {
     validation(term, predicate, limit);
     const hits = [];
-    for (const { scope, detail, excerpt, ...hit } of storage.search(
+    for (const { scope, detail, ...hit } of storage.search(
       '"' + term.replaceAll('"', '""') + '"',
     )) {
       if (!admit({ id: hit.sourceId, scope })) continue;
       if (predicate === null || matches(JSON.parse(detail).properties, predicate))
-        hits.push({ ...hit, excerpt: Buffer.from(excerpt).toString("utf8") });
+        hits.push({ sourceId: hit.sourceId, revision: hit.revision, ...readUnit(hit) });
       if (hits.length === limit) break;
     }
     return hits;
@@ -100,15 +105,7 @@ export function lexicalReader(storage, admit) {
       revision: rev,
       outcome,
       ...(outcome === "pending" ? { properties: [] } : JSON.parse(detail)),
-      units: rows
-        .filter((row) => row.id !== null)
-        .map(({ id: unit, start, end, line, excerpt }) => ({
-          id: unit,
-          start,
-          end,
-          line,
-          excerpt: Buffer.from(excerpt).toString("utf8"),
-        })),
+      units: rows.filter((row) => row.id !== null).map(readUnit),
     };
   }
   return { search, describe };
