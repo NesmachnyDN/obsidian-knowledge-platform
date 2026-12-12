@@ -88,6 +88,11 @@ jobs:
           liblzma5 5.6.1+really5.4.5-1ubuntu0.4
           libc6 2.39-0ubuntu8.13
           PINS
+          # Minimal Ubuntu images exclude documentation; restore the complete
+          # exact pinned packages rather than suppress missing-file verification.
+          mapfile -t pinned < <(awk '{print $1 "=" $2}' /tmp/pins)
+          test "${#pinned[@]}" = 10
+          apt-get "${opts[@]}" -o 'Dpkg::Options::=--path-include=/*' install --reinstall --yes --no-remove --no-install-recommends "${pinned[@]}"
           while read -r owner wanted; do
             installed=$(dpkg-query -W -f='${Version}' "$owner")
             candidate=$(apt-cache "${opts[@]}" policy "$owner" | awk '/Candidate:/ {print $2}')
