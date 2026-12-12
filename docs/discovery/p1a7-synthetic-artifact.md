@@ -72,6 +72,32 @@ No actual Vault, user profile, resource/interaction latency, full
 lifecycle/scope authorization, general runtime, installer, release or P1a
 acceptance is claimed.
 
+## Interactive search extension — preparation only
+
+The existing proof now additionally drives the actual synthetic search modal
+through its command, DOM input, form submission and result/close buttons.
+The frozen public fixtures imply the following unfiltered query expectations
+(no predicate, limit 5): `ERR-42` → g01, `ERR-420` → g02,
+`not-present` → no hits, and `UTF8-ANCHOR` → g18. Compare the complete hit
+objects and visible labels with the existing P1a.5 oracle, refuse restricted
+g03 disclosure, clear old buttons on input, and verify exact H02 editor
+selection. Dismissal and selection must reap the owned worker and clear the
+modal before another command; detached old result buttons must not select
+or restart work. The original nine-query `results` digest, H01–H07,
+source hashes and final live-session unload checks remain unchanged. The new
+`interactive` receipt is distinct from historical results; require its four
+queries, selected position and retirement/cleanup assertions for the new smoke.
+The bounded 5-second assertion waits are not performance targets; the existing
+outer launcher deadline is unchanged.
+
+**Not executed in Obsidian.** This extension is preparation under the
+[post-PR #19 alignment](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/19#issuecomment-7630970316)
+and [paired-runtime disposition](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7581269623).
+The historical recipe below is retained for evidence, not permission to run the
+superseded runtime. Physical execution requires separately qualified patched
+runtime and applicable isolation/preflight; no changed pin, binder, mount,
+resource limit, real Vault access or Q100/phase acceptance is authorized here.
+
 ## Reproduce in a new disposable profile
 
 Use the already installed prerequisites of [P1a.4](p1a4-host-parity-witness.md)

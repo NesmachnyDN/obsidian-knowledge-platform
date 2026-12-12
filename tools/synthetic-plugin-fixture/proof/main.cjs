@@ -10,9 +10,133 @@ const selector = (q) => ({ term: q.term, predicate: q.predicate ?? null, limit: 
 const root = "/tmp/okp-child-fixture-HostProof";
 const profile = "okp-p1a7-synth";
 
+async function waitFor(check, label) {
+  const cutoff = performance.now() + 5000;
+  while (!check()) {
+    assert.ok(performance.now() < cutoff, "Interactive proof timeout: " + label);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
 module.exports = class IsolatedSyntheticWitness extends Plugin {
   onload() {
     this.app.workspace.onLayoutReady(() => void this.prove());
+  }
+
+  openInteractive(candidate) {
+    assert.equal(candidate.interactive, undefined);
+    assert.equal(
+      this.app.commands.executeCommandById(profile + ":interactive-search-fixture"),
+      true,
+    );
+    const modal = candidate.interactive;
+    assert.ok(modal?.contentEl.isConnected);
+    assert.equal(modal.contentEl.querySelectorAll("ol button").length, 0);
+    assert.equal(modal.contentEl.querySelector("input").value, "");
+    return modal;
+  }
+
+  async submitInteractive(candidate, modal, term, expected) {
+    const input = modal.contentEl.querySelector("input");
+    input.value = term;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    assert.equal(modal.contentEl.querySelectorAll("ol button").length, 0);
+    modal.contentEl.querySelector("form").requestSubmit();
+    assert.equal(modal.busy, true);
+    await waitFor(() => !modal.busy, term);
+    assert.deepEqual(candidate.query, { term, predicate: null, limit: 5 });
+    assert.deepEqual(modal.hits, expected);
+    assert.ok(modal.hits.every((hit) => hit.sourceId !== "g03"));
+    const labels = [...modal.contentEl.querySelectorAll("ol button")].map((el) => el.textContent);
+    assert.deepEqual(
+      labels,
+      expected.map((hit) => hit.sourceId + ".md:" + hit.line + " — " + hit.excerpt),
+    );
+    assert.equal(
+      modal.contentEl.querySelector('[role="status"]').textContent,
+      expected.length ? "Select a result." : "No results.",
+    );
+    assert.ok(candidate.owned);
+    return { term, hits: modal.hits, labels };
+  }
+
+  async retireInteractive(candidate, modal, worker, action) {
+    let exited = false;
+    let failure;
+    const retirement = worker.exited.then(
+      () => {
+        exited = true;
+      },
+      (error) => {
+        failure = error;
+        exited = true;
+      },
+    );
+    action();
+    await waitFor(
+      () =>
+        exited && (failure || (candidate.interactive === undefined && !modal.modalEl.isConnected)),
+      "modal retirement",
+    );
+    await retirement;
+    assert.ifError(failure);
+    assert.equal(candidate.owned, undefined);
+    assert.equal(candidate.current, undefined);
+    assert.equal(candidate.busy, false);
+    assert.equal(modal.closed, true);
+    assert.equal(modal.modalEl.isConnected, false);
+    assert.equal(modal.contentEl.childElementCount, 0);
+    assert.deepEqual(modal.hits, []);
+  }
+
+  async proveInteractive(candidate, expected, controls) {
+    candidate.scope = "public";
+    const modal = this.openInteractive(candidate);
+    const queries = [];
+    let staleButton;
+    for (const [term, index] of [
+      ["ERR-42", 0],
+      ["ERR-420", 1],
+      ["not-present", 6],
+    ]) {
+      queries.push(await this.submitInteractive(candidate, modal, term, expected.public[index]));
+      staleButton ??= modal.contentEl.querySelector("ol button");
+    }
+    await this.retireInteractive(candidate, modal, candidate.owned, () =>
+      modal.modalEl.querySelector(".modal-close-button").click(),
+    );
+    const fresh = this.openInteractive(candidate);
+    assert.notEqual(fresh, modal);
+    const beforeStale = this.app.workspace.getLeaf(false).view.file.path;
+    staleButton.click();
+    assert.equal(this.app.workspace.getLeaf(false).view.file.path, beforeStale);
+    assert.equal(candidate.owned, undefined);
+    assert.equal(candidate.busy, false);
+    assert.equal(fresh.busy, false);
+    queries.push(await this.submitInteractive(candidate, fresh, "UTF8-ANCHOR", expected.public[3]));
+    const button = fresh.contentEl.querySelector("ol button");
+    await this.retireInteractive(candidate, fresh, candidate.owned, () => button.click());
+    const leaf = this.app.workspace.getLeaf(false);
+    const editor = leaf.view.editor;
+    const h02 = controls.cases.find((entry) => entry.id === "H02").expect;
+    assert.equal(leaf.view.file.path, h02.id + ".md");
+    const hit = queries.at(-1).hits[0];
+    const selectedPosition = {
+      id: hit.sourceId,
+      revision: hit.revision,
+      byteStart: hit.start,
+      byteEnd: hit.end,
+      line: hit.line,
+      from: editor.getCursor("from"),
+      to: editor.getCursor("to"),
+      excerpt: editor.getSelection(),
+    };
+    assert.deepEqual(selectedPosition, h02);
+    button.click();
+    assert.equal(candidate.owned, undefined);
+    assert.equal(candidate.interactive, undefined);
+    assert.equal(candidate.busy, false);
+    return { queries, selectedPosition, closeAndSelectionRetired: true, noStaleModal: true };
   }
 
   async prove() {
@@ -118,6 +242,7 @@ module.exports = class IsolatedSyntheticWitness extends Plugin {
       assert.deepEqual(active(), anchor);
       await Promise.all(workerSessions.map((entry) => entry.exited));
 
+      const interactive = await this.proveInteractive(candidate, expected, controls);
       candidate.scope = "public";
       candidate.query = selector(plans.public.queries[0]);
       assert.deepEqual(await run("search-fixture"), expected.public[0]);
@@ -147,6 +272,7 @@ module.exports = class IsolatedSyntheticWitness extends Plugin {
         unrelatedSentinelAndNotesUnchanged: true,
         selectedPosition: selected,
         results,
+        interactive,
       };
       fs.writeFileSync("/work/result.tmp", JSON.stringify(report));
       fs.renameSync("/work/result.tmp", "/work/result.json");
