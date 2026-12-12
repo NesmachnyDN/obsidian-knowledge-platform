@@ -1,21 +1,56 @@
 const { validSearch } = require("../fixture-child-protocol.mjs");
 
+const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/u;
+
+function propertyPredicate(key, type, raw) {
+  if (type === "none") return key === "" && raw === "" ? null : undefined;
+  if (!raw || raw.length > 256 || /\p{Cc}/u.test(raw)) return undefined;
+  if (type === "string") return { key, type, value: raw };
+  if (type === "number" && NUMBER.test(raw)) return { key, type, value: Number(raw) };
+  return undefined;
+}
+
+function propertyInputs(form) {
+  const key = form.createEl("label", { text: "Property key" }).createEl("input", {
+    attr: { type: "text", maxlength: "64" },
+  });
+  const type = form.createEl("label", { text: "Property type" }).createEl("select");
+  for (const [value, text] of [
+    ["none", "No filter"],
+    ["string", "Text"],
+    ["number", "Number"],
+  ]) {
+    type.createEl("option", { text, attr: { value } });
+  }
+  type.value = "none";
+  const value = form.createEl("label", { text: "Property value" }).createEl("input", {
+    attr: { type: "text", maxlength: "256" },
+  });
+  return { key, type, value };
+}
+
 function createSearchModal(Modal, plugin, dismissed) {
   return new (class extends Modal {
     onOpen() {
       this.closed = false;
       this.busy = false;
+      this.generation = 0;
       this.setTitle("OKP synthetic search");
       const form = this.contentEl.createEl("form");
       const label = form.createEl("label", { text: "Search Markdown fixtures" });
       this.input = label.createEl("input", { attr: { type: "text", maxlength: "256" } });
+      this.filter = propertyInputs(form);
       this.submit = form.createEl("button", { text: "Search", attr: { type: "submit" } });
       this.status = this.contentEl.createEl("p", { attr: { role: "status" } });
       this.results = this.contentEl.createEl("ol");
-      this.input.addEventListener("input", () => {
+      const edited = () => {
+        this.generation++;
         this.clear();
         this.status.textContent = "";
-      });
+      };
+      for (const field of [this.input, this.filter.key, this.filter.value])
+        field.addEventListener("input", edited);
+      this.filter.type.addEventListener("change", edited);
       form.addEventListener("submit", (event) => {
         event.preventDefault();
         return this.search();
@@ -32,22 +67,44 @@ function createSearchModal(Modal, plugin, dismissed) {
       this.busy = value;
       this.input.disabled = value;
       this.submit.disabled = value;
+      for (const field of Object.values(this.filter)) field.disabled = value;
+    }
+
+    fields() {
+      return [
+        this.input.value,
+        this.filter.key.value,
+        this.filter.type.value,
+        this.filter.value.value,
+      ];
     }
 
     async search() {
       if (this.closed || this.busy) return;
       this.clear();
-      const query = { term: this.input.value, predicate: null, limit: 5 };
-      if (!validSearch(query) || /\p{Cc}/u.test(query.term)) {
+      const term = this.input.value;
+      if (!validSearch({ term, predicate: null, limit: 5 }) || /\p{Cc}/u.test(term)) {
         this.status.textContent = "Enter a valid search term (1–256 characters).";
         return;
       }
+      const snapshot = this.fields();
+      const query = { term, predicate: propertyPredicate(...snapshot.slice(1)), limit: 5 };
+      if (!validSearch(query)) {
+        this.status.textContent =
+          "Enter a valid property key, type and value, or leave the filter empty.";
+        return;
+      }
+      const generation = this.generation;
+      const current = () =>
+        !this.closed &&
+        this.generation === generation &&
+        this.fields().every((value, i) => value === snapshot[i]);
       this.setBusy(true);
       this.status.textContent = "Searching…";
       plugin.query = query;
       try {
         const hits = await plugin.search();
-        if (this.closed || this.input.value !== query.term) return;
+        if (!current()) return;
         this.hits = hits;
         this.status.textContent = hits.length ? "Select a result." : "No results.";
         for (const hit of hits) {
@@ -61,7 +118,7 @@ function createSearchModal(Modal, plugin, dismissed) {
           });
         }
       } catch {
-        if (!this.closed) this.status.textContent = "Search unavailable.";
+        if (current()) this.status.textContent = "Search unavailable.";
       } finally {
         if (!this.closed) this.setBusy(false);
       }

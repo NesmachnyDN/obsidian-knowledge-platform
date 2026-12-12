@@ -256,3 +256,115 @@ test("failed retirement keeps admission closed; cancellation while opening canno
   assert.equal(modal.closed, true);
   assert.deepEqual(modal.contentEl.children, []);
 });
+
+test("property filter forwards exact text and numeric values with no coercion", async () => {
+  const { modal, calls, plugin } = setup(async () =>
+    plugin.query.predicate?.type === "string" ? [first] : [],
+  );
+  modal.input.value = "ERR-420";
+  modal.filter.key.value = "version";
+  modal.filter.type.value = "string";
+  modal.filter.value.value = "2";
+  await modal.search();
+  assert.deepEqual(calls[0], [
+    "search",
+    { term: "ERR-420", predicate: { key: "version", type: "string", value: "2" }, limit: 5 },
+  ]);
+  assert.equal(modal.results.children.length, 1);
+  modal.filter.type.value = "number";
+  modal.filter.type.handlers.change();
+  assert.deepEqual(modal.results.children, []);
+  await modal.search();
+  assert.deepEqual(calls[1], [
+    "search",
+    { term: "ERR-420", predicate: { key: "version", type: "number", value: 2 }, limit: 5 },
+  ]);
+  assert.equal(modal.status.textContent, "No results.");
+  modal.filter.type.value = "none";
+  modal.filter.key.value = "";
+  modal.filter.value.value = "";
+  await modal.search();
+  assert.equal(calls[2][1].predicate, null);
+});
+
+test("incomplete and invalid property filters never submit or disclose their values", async () => {
+  const { modal, calls } = setup();
+  modal.input.value = "marker";
+  for (const [key, type, value] of [
+    ["version", "none", ""],
+    ["", "string", "2"],
+    ["bad key", "string", "2"],
+    ["a".repeat(65), "string", "2"],
+    ["version", "string", ""],
+    ["version", "string", "private\u0085value"],
+    ["version", "string", "a".repeat(257)],
+    ["version", "unknown", "2"],
+    ...[
+      "",
+      " 2",
+      "2 ",
+      "02",
+      "+2",
+      "2.",
+      ".2",
+      "0x2",
+      "NaN",
+      "1e999",
+      "9007199254740992",
+      "2\n",
+    ].map((value) => ["version", "number", value]),
+  ]) {
+    modal.filter.key.value = key;
+    modal.filter.type.value = type;
+    modal.filter.value.value = value;
+    await modal.search();
+    assert.match(modal.status.textContent, /^Enter a valid property/u);
+    assert.deepEqual(modal.results.children, []);
+  }
+  assert.deepEqual(calls, []);
+  modal.filter.key.value = "version";
+  modal.filter.type.value = "number";
+  modal.filter.value.value = "-2.5e1";
+  await modal.search();
+  assert.deepEqual(calls[0][1].predicate, { key: "version", type: "number", value: -25 });
+});
+
+test("editing any field and reverting during a query discards late results and errors", async () => {
+  let finish, fail;
+  const { modal, calls } = setup(
+    () =>
+      new Promise((resolve, reject) => {
+        finish = resolve;
+        fail = reject;
+      }),
+  );
+  modal.input.value = "marker";
+  modal.filter.key.value = "version";
+  modal.filter.type.value = "number";
+  modal.filter.value.value = "2";
+  for (const [field, event, changed] of [
+    [modal.input, "input", "different"],
+    [modal.filter.key, "input", "other"],
+    [modal.filter.type, "change", "string"],
+    [modal.filter.value, "input", "3"],
+  ]) {
+    const pending = modal.search();
+    assert.equal(field.disabled, true);
+    const previous = field.value;
+    field.value = changed;
+    field.handlers[event]();
+    field.value = previous;
+    field.handlers[event]();
+    finish([first]);
+    await pending;
+    assert.deepEqual(modal.results.children, []);
+    assert.equal(modal.status.textContent, "");
+    assert.equal(field.disabled, false);
+  }
+  const pending = modal.search();
+  modal.filter.value.handlers.input();
+  fail(Error("private diagnostic"));
+  await pending;
+  assert.equal(modal.status.textContent, "");
+  assert.equal(calls.length, 5);
+});
