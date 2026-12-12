@@ -32,19 +32,52 @@ module.exports = class IsolatedSyntheticWitness extends Plugin {
     const modal = candidate.interactive;
     assert.ok(modal?.contentEl.isConnected);
     assert.equal(modal.contentEl.querySelectorAll("ol button").length, 0);
-    assert.equal(modal.contentEl.querySelector("input").value, "");
+    const inputs = [...modal.contentEl.querySelectorAll("input")];
+    assert.equal(inputs.length, 3);
+    assert.ok(inputs.every((input) => input.value === ""));
+    assert.equal(modal.contentEl.querySelector("select").value, "none");
     return modal;
   }
 
-  async submitInteractive(candidate, modal, term, expected) {
-    const input = modal.contentEl.querySelector("input");
-    input.value = term;
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+  fillInteractive(modal, term, predicate) {
+    const inputs = [...modal.contentEl.querySelectorAll("input")];
+    assert.equal(inputs.length, 3);
+    const [input, key, value] = inputs;
+    const type = modal.contentEl.querySelector("select");
+    for (const [field, text, event] of [
+      [input, term, "input"],
+      [key, predicate?.key ?? "", "input"],
+      [type, predicate?.type ?? "none", "change"],
+      [value, predicate === null ? "" : String(predicate.value), "input"],
+    ]) {
+      field.value = text;
+      field.dispatchEvent(new Event(event, { bubbles: true }));
+    }
     assert.equal(modal.contentEl.querySelectorAll("ol button").length, 0);
+  }
+
+  refusePartialFilter(candidate, modal) {
+    const before = candidate.query;
+    assert.equal(candidate.owned, undefined);
+    this.fillInteractive(modal, "ERR-42", { key: "version", type: "none", value: "" });
+    modal.contentEl.querySelector("form").requestSubmit();
+    assert.equal(modal.busy, false);
+    assert.equal(candidate.busy, false);
+    assert.equal(candidate.query, before);
+    assert.equal(candidate.owned, undefined);
+    assert.deepEqual(modal.hits, []);
+    assert.equal(
+      modal.contentEl.querySelector('[role="status"]').textContent,
+      "Enter a valid property key, type and value, or leave the filter empty.",
+    );
+  }
+
+  async submitInteractive(candidate, modal, term, expected, predicate = null) {
+    this.fillInteractive(modal, term, predicate);
     modal.contentEl.querySelector("form").requestSubmit();
     assert.equal(modal.busy, true);
     await waitFor(() => !modal.busy, term);
-    assert.deepEqual(candidate.query, { term, predicate: null, limit: 5 });
+    assert.deepEqual(candidate.query, { term, predicate, limit: 5 });
     assert.deepEqual(modal.hits, expected);
     assert.ok(modal.hits.every((hit) => hit.sourceId !== "g03"));
     const labels = [...modal.contentEl.querySelectorAll("ol button")].map((el) => el.textContent);
@@ -57,7 +90,7 @@ module.exports = class IsolatedSyntheticWitness extends Plugin {
       expected.length ? "Select a result." : "No results.",
     );
     assert.ok(candidate.owned);
-    return { term, hits: modal.hits, labels };
+    return { term, predicate, hits: modal.hits, labels };
   }
 
   async retireInteractive(candidate, modal, worker, action) {
@@ -89,9 +122,10 @@ module.exports = class IsolatedSyntheticWitness extends Plugin {
     assert.deepEqual(modal.hits, []);
   }
 
-  async proveInteractive(candidate, expected, controls) {
+  async proveInteractive(candidate, plans, expected, controls) {
     candidate.scope = "public";
     const modal = this.openInteractive(candidate);
+    this.refusePartialFilter(candidate, modal);
     const queries = [];
     let staleButton;
     for (const [term, index] of [
@@ -102,6 +136,12 @@ module.exports = class IsolatedSyntheticWitness extends Plugin {
       queries.push(await this.submitInteractive(candidate, modal, term, expected.public[index]));
       staleButton ??= modal.contentEl.querySelector("ol button");
     }
+    for (const [index, q] of plans.public.queries.slice(0, 3).entries()) {
+      queries.push(
+        await this.submitInteractive(candidate, modal, q.term, expected.public[index], q.predicate),
+      );
+    }
+    assert.equal(queries.length, 6);
     await this.retireInteractive(candidate, modal, candidate.owned, () =>
       modal.modalEl.querySelector(".modal-close-button").click(),
     );
@@ -136,7 +176,13 @@ module.exports = class IsolatedSyntheticWitness extends Plugin {
     assert.equal(candidate.owned, undefined);
     assert.equal(candidate.interactive, undefined);
     assert.equal(candidate.busy, false);
-    return { queries, selectedPosition, closeAndSelectionRetired: true, noStaleModal: true };
+    return {
+      queries,
+      selectedPosition,
+      partialFilterRefused: true,
+      closeAndSelectionRetired: true,
+      noStaleModal: true,
+    };
   }
 
   async prove() {
@@ -242,7 +288,7 @@ module.exports = class IsolatedSyntheticWitness extends Plugin {
       assert.deepEqual(active(), anchor);
       await Promise.all(workerSessions.map((entry) => entry.exited));
 
-      const interactive = await this.proveInteractive(candidate, expected, controls);
+      const interactive = await this.proveInteractive(candidate, plans, expected, controls);
       candidate.scope = "public";
       candidate.query = selector(plans.public.queries[0]);
       assert.deepEqual(await run("search-fixture"), expected.public[0]);

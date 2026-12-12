@@ -85,8 +85,16 @@ selection. Dismissal and selection must reap the owned worker and clear the
 modal before another command; detached old result buttons must not select
 or restart work. The original nine-query `results` digest, H01–H07,
 source hashes and final live-session unload checks remain unchanged. The new
-`interactive` receipt is distinct from historical results; require its four
-queries, selected position and retirement/cleanup assertions for the new smoke.
+`interactive` receipt is distinct from historical results; require its seven
+queries (the four original unfiltered queries and three exact typed Properties
+queries), selected position and retirement/cleanup assertions for the new smoke.
+The added controls reuse the frozen public plan entries 0–2: numeric
+version=2 with ERR-42, text version="2" with ERR-420, and numeric
+version=2 with ERR-420 (empty). Drive the real term/key/type/value DOM
+controls, assert exact forwarded predicates, full ordered expected hits, labels,
+status and restricted-ID exclusion. A partial key without a selected type
+must be refused before the first valid query, without a new worker or changed
+candidate query; require partialFilterRefused: true in the receipt.
 The bounded 5-second assertion waits are not performance targets; the existing
 outer launcher deadline is unchanged.
 
