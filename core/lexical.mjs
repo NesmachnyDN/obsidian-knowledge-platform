@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { readLocator } from "./evidence-locator.mjs";
+import { PDF_PROFILE, profileFields } from "./extraction-profile.mjs";
 import { bindStorage, openLexicalStorage, transaction } from "./lexical-storage.mjs";
 
 import { MAX_SOURCE_BYTES, parseMarkdown } from "./markdown.mjs";
@@ -79,6 +80,8 @@ export function checkedRead(read, id) {
 }
 
 function readUnit(row) {
+  if ((row.profile === PDF_PROFILE) !== (row.locator !== null))
+    throw Error("profile-locator-mismatch");
   return { id: row.id, ...readLocator(row), excerpt: Buffer.from(row.excerpt).toString("utf8") };
 }
 
@@ -91,7 +94,12 @@ export function lexicalReader(storage, admit) {
     )) {
       if (!admit({ id: hit.sourceId, scope })) continue;
       if (predicate === null || matches(JSON.parse(detail).properties, predicate))
-        hits.push({ sourceId: hit.sourceId, revision: hit.revision, ...readUnit(hit) });
+        hits.push({
+          sourceId: hit.sourceId,
+          revision: hit.revision,
+          ...profileFields(hit.profile),
+          ...readUnit(hit),
+        });
       if (hits.length === limit) break;
     }
     return hits;
@@ -100,10 +108,11 @@ export function lexicalReader(storage, admit) {
     const rows = storage.describe(id);
     const source = rows[0];
     if (!source || !admit({ id, scope: source.scope })) return null;
-    const { rev, outcome, detail } = source;
+    const { rev, outcome, detail, profile } = source;
     return {
       revision: rev,
       outcome,
+      ...profileFields(profile),
       ...(outcome === "pending" ? { properties: [] } : JSON.parse(detail)),
       units: rows.filter((row) => row.id !== null).map(readUnit),
     };

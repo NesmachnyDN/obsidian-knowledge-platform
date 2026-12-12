@@ -51,9 +51,35 @@ jobs:
           base=docker.io/library/ubuntu@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486
           timeout 120 docker pull --platform linux/amd64 "$base"
           test "$(docker image inspect "$base" --format '{{.Id}}')" = sha256:c847a562cd51fccc7a4a756c7afe6fba01e5249a7c8d611e7501137f4bcbb7bd
+          cd "$work"
+          mkdir -m 700 "$work/gpg"
+          fetch() {
+            curl --fail --silent --show-error --proto '=https' --connect-timeout 15 --max-time 120 --max-filesize "$3" --output "$2" "$1"
+          }
+          key=5BE8A3F6C8A5C01D106C0AD820B1A390B168D356
+          fetch "https://raw.githubusercontent.com/nodejs/release-keys/481637f813e912c4aa3622d7964ab426c97b8e8d/keys/$key.asc" release.asc 65536
+          echo "5115095e2f8010c75da052ecb1cfb3af630e084f0f8daa93a863557b01b0f90a  release.asc" | sha256sum -c
+          gpg --batch --homedir "$work/gpg" --import release.asc
+          url=https://nodejs.org/dist/v22.24.0
+          archive=node-v22.24.0-linux-x64.tar.xz
+          fetch "$url/SHASUMS256.txt.asc" sums.asc 65536
+          gpg --batch --homedir "$work/gpg" --status-fd 2 --decrypt sums.asc > sums.txt 2> gpg-status
+          grep -E "^\[GNUPG:\] VALIDSIG .* $key$|^\[GNUPG:\] VALIDSIG $key " gpg-status
+          pin=d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2
+          grep -Fx "$pin  $archive" sums.txt
+          fetch "$url/$archive" "$archive" 67108864
+          echo "$pin  $archive" | sha256sum -c
+          tar --extract --xz --file "$archive" --no-same-owner --no-same-permissions
+          node_dir="$work/node-v22.24.0-linux-x64/bin"
+          node="$node_dir/node"
+          echo "72e21d4997cdf1d1b4046a02d2d8556a5efae6d1d734d077674bc6b1e83a117e  $node" | sha256sum -c
+          mv "$work/node-v22.24.0-linux-x64" "$work/context/node"
+          cp "$work/src/package.json" "$work/src/package-lock.json" "$work/context/"
           cat > "$work/context/Dockerfile" <<'DOCKER'
           FROM docker.io/library/ubuntu@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486
           COPY provision.sh /tmp/provision.sh
+          COPY node /opt/node
+          COPY package.json package-lock.json /opt/okp/
           RUN /bin/bash /tmp/provision.sh
           DOCKER
           cat > "$work/context/provision.sh" <<'PROVISION'
@@ -87,13 +113,17 @@ jobs:
           inventory() {
             local exe path owner installed candidate
             : > "/tmp/closure-packages"
-            for exe in /usr/bin/pdfinfo /usr/bin/pdftotext /usr/bin/pdfimages /usr/bin/python3.12; do
+            for exe in /usr/bin/pdfinfo /usr/bin/pdftotext /usr/bin/pdfimages /usr/bin/python3.12 /opt/node/bin/node; do
               test -f "$exe"
               ldd "$exe" > "/tmp/native-ldd"
               if grep -F 'not found' "/tmp/native-ldd"; then return 1; fi
               while IFS= read -r path; do
                 path=$(realpath "$path")
                 test -f "$path"
+                if [ "$path" = /opt/node/bin/node ]; then
+                  echo "72e21d4997cdf1d1b4046a02d2d8556a5efae6d1d734d077674bc6b1e83a117e  $path" | sha256sum -c
+                  continue
+                fi
                 if ! owner=$(dpkg-query -S "$path" 2>/dev/null); then
                   owner=$(dpkg-query -S "${path#/usr}" 2>/dev/null)
                 fi
@@ -124,6 +154,12 @@ jobs:
             test -s "/usr/share/doc/$package/copyright"
             sha256sum "/usr/share/doc/$package/copyright"
           done
+          export PATH=/opt/node/bin:/usr/bin:/bin
+          node -e 'if(process.versions.node!=="22.24.0"||process.versions.sqlite!=="3.54.1")process.exit(1); console.log("Exact patched pair",process.versions.node,process.versions.sqlite)'
+          sha256sum /opt/okp/package-lock.json
+          npm_config_cache=/tmp/npm-cache npm ci --prefix /opt/okp --omit=dev --ignore-scripts --no-audit --no-fund
+          mv /opt/okp/node_modules /node_modules
+          rm -rf /opt/okp /tmp/npm-cache
           rm -rf /var/lib/apt/lists/* /tmp/official.sources /tmp/native-ldd /tmp/closure-packages /tmp/provision.sh
           PROVISION
           timeout 240 docker build --platform linux/amd64 --no-cache --progress=plain -t "$tag" "$work/context"
@@ -163,6 +199,8 @@ jobs:
           ulimit -f 1024
           ulimit -t 10
           /usr/bin/python3 -m tests.check_p1b_pdf /scratch/fixtures /scratch/tmp
+          /opt/node/bin/node --test --test-concurrency=1 tests/pdf-admission.test.mjs tests/pdf-locator.test.mjs
+          /opt/node/bin/node tests/check_p1b_mixed.mjs
           VERIFY
           timeout --kill-after=5s 180 docker run --rm --name "$name" --pull never \
             --network none --read-only --user 65532:65532 --cap-drop ALL \

@@ -1,9 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
 
 import { storageLocator } from "./evidence-locator.mjs";
+import { MD_PROFILE, PDF_PROFILE } from "./extraction-profile.mjs";
 
 const FORMAT_ID = 0x4f4b5031;
-const FORMAT_VERSION = 2;
+const FORMAT_VERSION = 3;
 
 export function openLexicalStorage(path, create, { readOnly = false } = {}) {
   if (create && readOnly) throw Error("readonly-create");
@@ -15,7 +16,8 @@ export function openLexicalStorage(path, create, { readOnly = false } = {}) {
         PRAGMA application_id=${FORMAT_ID}; PRAGMA user_version=${FORMAT_VERSION};
         CREATE TABLE source (
           id TEXT PRIMARY KEY, rev TEXT NOT NULL, scope TEXT NOT NULL, generation TEXT NOT NULL,
-          bytes INTEGER NOT NULL, outcome TEXT NOT NULL, detail TEXT NOT NULL
+          bytes INTEGER NOT NULL, outcome TEXT NOT NULL, detail TEXT NOT NULL,
+          profile TEXT NOT NULL CHECK (profile IN ('${MD_PROFILE}','${PDF_PROFILE}'))
         );
         CREATE TABLE evidence (
           rowid INTEGER PRIMARY KEY, source TEXT NOT NULL REFERENCES source(id) ON DELETE CASCADE,
@@ -61,25 +63,31 @@ export function transaction(db, work) {
 
 export function bindStorage(db) {
   const one = db.prepare("SELECT * FROM source WHERE id=?");
-  const stage = db.prepare(`INSERT INTO source(id,rev,scope,generation,bytes,outcome,detail)
-    VALUES(?,?,?,?,0,'pending','{}') ON CONFLICT(id) DO UPDATE SET rev=excluded.rev,
-    generation=excluded.generation, bytes=0, outcome='pending', detail='{}'`);
+  const stage = db.prepare(`INSERT INTO source(id,rev,scope,generation,profile,bytes,outcome,detail)
+    VALUES(?,?,?,?,?,0,'pending','{}') ON CONFLICT(id) DO UPDATE SET rev=excluded.rev,
+    generation=excluded.generation, bytes=0, outcome='pending', detail='{}'
+    WHERE source.scope=excluded.scope AND source.profile=excluded.profile`);
   const eraseEvidence = db.prepare("DELETE FROM evidence WHERE source=?");
-  const upsert = db.prepare(`INSERT INTO source(id,rev,scope,generation,bytes,outcome,detail)
-    VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET bytes=excluded.bytes,
-    outcome=excluded.outcome, detail=excluded.detail`);
+  const upsert =
+    db.prepare(`INSERT INTO source(id,rev,scope,generation,profile,bytes,outcome,detail)
+    VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET bytes=excluded.bytes,
+    outcome=excluded.outcome, detail=excluded.detail
+    WHERE source.rev=excluded.rev AND source.scope=excluded.scope
+    AND source.generation=excluded.generation AND source.profile=excluded.profile`);
   const insert = db.prepare(`INSERT INTO evidence(source,unit,start,end,line,locator,body)
     VALUES(?,?,?,?,?,?,?)`);
   // Read canonical TEXT as bytes: Node SQLite's TEXT conversion stops at embedded NUL.
-  const describe = db.prepare(`SELECT source.rev,source.scope,source.outcome,source.detail,
+  const describe =
+    db.prepare(`SELECT source.rev,source.scope,source.outcome,source.detail,source.profile,
     evidence.unit AS id,evidence.start,evidence.end,evidence.line,evidence.locator,CAST(evidence.body AS BLOB) AS excerpt
     FROM source LEFT JOIN evidence ON evidence.source=source.id WHERE source.id=? ORDER BY evidence.rowid`);
   const remove = db.prepare("DELETE FROM source WHERE id=?");
-  const copySource = db.prepare(`INSERT INTO source(id,rev,scope,generation,bytes,outcome,detail)
-    SELECT ?,rev,scope,?,bytes,outcome,detail FROM source WHERE id=?`);
+  const copySource =
+    db.prepare(`INSERT INTO source(id,rev,scope,generation,profile,bytes,outcome,detail)
+    SELECT ?,rev,scope,?,profile,bytes,outcome,detail FROM source WHERE id=?`);
   const moveEvidence = db.prepare("UPDATE evidence SET source=? WHERE source=?");
   const search = db.prepare(`
-    SELECT source.id AS sourceId, source.rev AS revision, source.scope, source.detail,
+    SELECT source.id AS sourceId, source.rev AS revision, source.scope, source.detail, source.profile,
       evidence.unit AS id, evidence.start, evidence.end, evidence.line, evidence.locator, CAST(evidence.body AS BLOB) AS excerpt
     FROM lexical JOIN evidence ON evidence.rowid=lexical.rowid
     JOIN source ON source.id=evidence.source
@@ -87,14 +95,23 @@ export function bindStorage(db) {
     ORDER BY bm25(lexical),source.id,evidence.unit`);
   return {
     one: (id) => one.get(id),
-    stage(id, rev, scope, generation) {
-      stage.run(id, rev, scope, generation);
+    stage(id, rev, scope, generation, profile = MD_PROFILE) {
+      if (stage.run(id, rev, scope, generation, profile).changes !== 1)
+        throw Error("source-profile-or-scope-mismatch");
       eraseEvidence.run(id);
     },
-    complete(id, rev, scope, generation, bytes, parsed) {
+    complete(id, rev, scope, generation, bytes, parsed, profile = MD_PROFILE) {
       const { units, outcome, ...detail } = parsed;
-      upsert.run(id, rev, scope, generation, bytes, outcome, JSON.stringify(detail));
-      for (const unit of units) insert.run(id, unit.id, ...storageLocator(unit), unit.excerpt);
+      if (
+        upsert.run(id, rev, scope, generation, profile, bytes, outcome, JSON.stringify(detail))
+          .changes !== 1
+      )
+        throw Error("source-profile-or-revision-mismatch");
+      for (const unit of units) {
+        if ((profile === PDF_PROFILE) !== Object.hasOwn(unit, "locator"))
+          throw Error("profile-locator-mismatch");
+        insert.run(id, unit.id, ...storageLocator(unit), unit.excerpt);
+      }
     },
     reconcileRename(id, target, generation) {
       copySource.run(target, generation, id);

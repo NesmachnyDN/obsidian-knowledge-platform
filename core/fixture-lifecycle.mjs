@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { checkedPdfResult, MD_PROFILE, PDF_PROFILE } from "./extraction-profile.mjs";
 import { closeSync, lstatSync, openSync, unlinkSync } from "node:fs";
 
 import {
@@ -27,7 +28,13 @@ function checkGeneration(generation) {
 }
 
 // Explicit fixture path and a trusted local directory, not arbitrary Vault discovery.
-export function persistentFixtureView(path, scope, { create = false, boundWriter } = {}) {
+export function persistentFixtureView(
+  path,
+  scope,
+  { create = false, boundWriter, pdfExtractor } = {},
+) {
+  if (pdfExtractor !== undefined && (typeof pdfExtractor !== "function" || boundWriter))
+    throw Error("invalid-pdf-extractor");
   if (!["public", "restricted"].includes(scope)) throw Error("invalid-scope");
   if (typeof path !== "string" || !path.endsWith(".sqlite")) throw Error("invalid-fixture-db-path");
   if (create) closeSync(openSync(path, "wx", 0o600));
@@ -41,15 +48,25 @@ export function persistentFixtureView(path, scope, { create = false, boundWriter
     const count = db.prepare("SELECT count(*) AS total FROM source");
     const sum = db.prepare("SELECT coalesce(sum(bytes),0) AS total FROM source");
     const read = lexicalReader(storage, (entry) => entry.scope === scope);
+    function available(profile) {
+      return (
+        profile === MD_PROFILE || (profile === PDF_PROFILE && typeof pdfExtractor === "function")
+      );
+    }
     function snapshot(id, generation) {
       checkSourceId(id);
       checkGeneration(generation);
       const source = storage.one(id);
-      return source?.scope === scope && source.generation === generation ? source : null;
+      return source?.scope === scope &&
+        source.generation === generation &&
+        available(source.profile)
+        ? source
+        : null;
     }
     const admission = bindFixtureAdmission(db, snapshot, fence);
-    function stage(id, revision) {
+    function stage(id, revision, profile = MD_PROFILE) {
       checkSourceId(id);
+      if (!available(profile)) throw Error("unavailable-extraction-profile");
       if (typeof revision !== "string" || !DIGEST.test(revision)) throw Error("invalid-revision");
       if (
         boundWriter &&
@@ -62,24 +79,29 @@ export function persistentFixtureView(path, scope, { create = false, boundWriter
         fence();
         const source = storage.one(id);
         if (source && source.scope !== scope) throw Error("fixture-scope-mismatch");
+        if (source && source.profile !== profile) throw Error("fixture-profile-mismatch");
         if (source?.rev === revision)
           return { generation: source.generation, outcome: source.outcome };
         if (!source && count.get().total >= MAX_SOURCES) throw Error("source-count-limit");
         const generation = randomUUID();
-        storage.stage(id, revision, scope, generation);
+        storage.stage(id, revision, scope, generation, profile);
         return { generation, outcome: "pending" };
       });
     }
     function extract(id, generation, readSource, claim) {
       if (!admission.active(id, generation, claim)) return false;
-      const raw = checkedRead(readSource, id);
+      const raw = Buffer.from(checkedRead(readSource, id));
       if (!admission.active(id, generation, claim)) return false;
       if (sourceDigest(raw) !== claim.revision) throw Error("revision-mismatch");
-      const parsed = parseMarkdown(raw);
+      const parsed =
+        claim.profile === PDF_PROFILE
+          ? checkedPdfResult(pdfExtractor(raw), claim.revision)
+          : parseMarkdown(raw);
+      if (sourceDigest(raw) !== claim.revision) throw Error("revision-mismatch");
       return transaction(db, () => {
         if (!admission.active(id, generation, claim)) return false;
         if (sum.get().total + raw.length > MAX_CORPUS_BYTES) throw Error("corpus-byte-limit");
-        storage.complete(id, claim.revision, scope, generation, raw.length, parsed);
+        storage.complete(id, claim.revision, scope, generation, raw.length, parsed, claim.profile);
         return true;
       });
     }

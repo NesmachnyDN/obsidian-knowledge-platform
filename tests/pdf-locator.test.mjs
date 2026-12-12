@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
+import { MD_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
 import { pdfLocator, readLocator, storageLocator } from "../core/evidence-locator.mjs";
 import { lexicalReader, sourceDigest } from "../core/lexical.mjs";
 import { bindStorage, openLexicalStorage, transaction } from "../core/lexical-storage.mjs";
@@ -33,7 +34,7 @@ const mdHit = {
   line: 1,
   excerpt: "shared-marker",
 };
-const pdfHit = { sourceId: "g02", revision: pdfRevision, ...unit };
+const pdfHit = { sourceId: "g02", revision: pdfRevision, profile: PDF_PROFILE, ...unit };
 
 function temporaryIndex(t) {
   const root = mkdtempSync(join(tmpdir(), "okp-pdf-locator-"));
@@ -46,7 +47,15 @@ function scopeReader(storage) {
 }
 
 function put(storage, id, scope, bytes, rev, evidence) {
-  storage.complete(id, rev, scope, "synthetic-generation", bytes.length, evidence);
+  storage.complete(
+    id,
+    rev,
+    scope,
+    "synthetic-generation",
+    bytes.length,
+    evidence,
+    bytes === pdfIdentity ? PDF_PROFILE : MD_PROFILE,
+  );
 }
 
 test("one persistent SQLite/FTS index preserves exact MD bytes and typed PDF locator", (t) => {
@@ -71,7 +80,11 @@ test("one persistent SQLite/FTS index preserves exact MD bytes and typed PDF loc
     assert.deepEqual(read.search("PDF-42"), [pdfHit]);
     assert.deepEqual(read.search("PDF-420"), []);
     assert.deepEqual(read.search("PDF-42", { key: "kind", type: "string", value: "adr" }), []);
-    assert.deepEqual(read.describe("g02"), { revision: pdfRevision, ...parsed });
+    assert.deepEqual(read.describe("g02"), {
+      revision: pdfRevision,
+      profile: PDF_PROFILE,
+      ...parsed,
+    });
     assert.equal(read.describe("g03"), null);
     assert.equal(db.prepare("SELECT count(*) AS n FROM evidence").get().n, 3);
   } finally {
@@ -169,14 +182,17 @@ test("mixed evidence rollback and disclosure fencing precede invalid stored loca
   }
 });
 
-test("prior derived schema is refused unchanged, not silently migrated", (t) => {
+test("prior derived schemas are refused unchanged, not silently migrated", (t) => {
   const path = temporaryIndex(t);
-  const db = new DatabaseSync(path);
-  db.exec(
-    "PRAGMA application_id=1330335793; PRAGMA user_version=1; CREATE TABLE old_evidence(id TEXT)",
-  );
-  db.close();
-  const original = readFileSync(path);
-  assert.throws(() => openLexicalStorage(path, false), /unrecognized-index/);
-  assert.deepEqual(readFileSync(path), original);
+  for (const version of [1, 2]) {
+    const old = path + version;
+    const db = new DatabaseSync(old);
+    db.exec(
+      `PRAGMA application_id=1330335793; PRAGMA user_version=${version}; CREATE TABLE old_evidence(id TEXT)`,
+    );
+    db.close();
+    const original = readFileSync(old);
+    assert.throws(() => openLexicalStorage(old, false), /unrecognized-index/);
+    assert.deepEqual(readFileSync(old), original);
+  }
 });

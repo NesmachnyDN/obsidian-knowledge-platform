@@ -5,8 +5,8 @@ import { transaction } from "./lexical-storage.mjs";
 const VACANT = "{}";
 
 // Pending detail is private to the lifecycle and is never published by the lexical reader.
-// This fixture uses one implicit Markdown extractor/version/options profile; source rev,
-// scope, generation and optional shared epoch are already selected by snapshot and fence.
+// Source revision and fixed extractor/options profile are both bound to the private claim.
+// Scope, generation and optional shared epoch are selected by snapshot and fence.
 export function bindFixtureAdmission(db, snapshot, fence) {
   const reserve = db.prepare(`UPDATE source SET detail=?
     WHERE id=? AND generation=? AND outcome='pending' AND detail=?`);
@@ -16,6 +16,7 @@ export function bindFixtureAdmission(db, snapshot, fence) {
     return (
       current?.outcome === "pending" &&
       current.rev === claim.revision &&
+      current.profile === claim.profile &&
       current.detail === claim.token
     );
   }
@@ -27,7 +28,7 @@ export function bindFixtureAdmission(db, snapshot, fence) {
         if (current?.outcome !== "pending" || current.detail !== VACANT) return null;
         const token = JSON.stringify({ fixtureAdmission: randomUUID() });
         if (reserve.run(token, id, generation, VACANT).changes !== 1) return null;
-        return { revision: current.rev, token };
+        return { revision: current.rev, profile: current.profile, token };
       });
     },
     active,
