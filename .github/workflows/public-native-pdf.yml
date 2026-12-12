@@ -2,7 +2,7 @@ name: Public native PDF qualification
 
 on:
   push:
-    branches: [chore/okp-public-pdf-run]
+    branches: [chore/okp-public-pdf-run, chore/okp-public-mixed-resource-run]
 
 permissions:
   contents: read
@@ -199,6 +199,24 @@ jobs:
           PYTHON
           mkdir /scratch/fixtures /scratch/home /scratch/cache /scratch/tmp
           cp /input/{policy,scan,malformed}.pdf /scratch/fixtures/
+          if [ "$MODE" = chore/okp-public-mixed-resource-run ]; then
+            sha256sum -c /opt/docx-native.sha256
+            /usr/bin/python3 -c 'from pathlib import Path; from tests.p1b_pdf_fixtures import materialize; materialize(Path("/scratch/fixtures"))'
+            cp /input/policy.docx /scratch/fixtures/
+            /usr/bin/python3 -c 'import sys; from tests.p1b_docx_fixtures import nested; sys.stdout.buffer.write(nested())' > /scratch/fixtures/nested-v2.docx
+            for size in 100 1000 10000; do
+              root="/scratch/resource-$size"
+              plan="/scratch/resource-$size.json"
+              /usr/bin/python3 -m tests.p1b_mixed_fixtures "$root" "$size" > "$plan"
+              for trial in 1 2 3; do
+                /opt/node/bin/node tests/check_p1b_mixed_resources.mjs "$root" "$plan" "$size" "$trial"
+              done
+              rm -rf -- "$root" "$plan"
+            done
+            echo "Nine full-count mixed persistent resource trials completed"
+            exit 0
+          fi
+          test "$MODE" = chore/okp-public-pdf-run
           ulimit -f 1024
           ulimit -t 10
           /usr/bin/python3 -m tests.check_p1b_pdf /scratch/fixtures /scratch/tmp
@@ -215,5 +233,5 @@ jobs:
             --mount "type=bind,src=$work/input,dst=/input,readonly" \
             --mount "type=bind,src=$work/verify.sh,dst=/verify.sh,readonly" \
             --workdir /src --env HOME=/scratch/home --env XDG_CACHE_HOME=/scratch/cache \
-            --env TMPDIR=/scratch/tmp --env PYTHONDONTWRITEBYTECODE=1 --env LANG=C.UTF-8 \
+            --env TMPDIR=/scratch/tmp --env PYTHONDONTWRITEBYTECODE=1 --env LANG=C.UTF-8 --env "MODE=$GITHUB_REF_NAME" \
             "$image" /bin/bash /verify.sh

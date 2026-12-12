@@ -17,6 +17,7 @@ def main() -> None:
     assert all(os.statvfs(p).f_flag & os.ST_RDONLY for p in ("/", "/src", "/input"))
     resource.setrlimit(resource.RLIMIT_CPU, (5, 5))
     native_inventory()
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1024 * 1024, 1024 * 1024))
     raw = sys.stdin.buffer.read(65537)
     identity = (len(raw), hashlib.sha256(raw).hexdigest())
     if identity not in {(s["bytes"], s["sha256"]) for s in authority().values()}:

@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests.p1b_mixed_fixtures import materialize_markdown
 from tools.p1a_fixtures import FIXTURES, SIZES, materialize, records
 
 
@@ -102,3 +103,38 @@ class P1aFixturesTests(unittest.TestCase):
         self.assertEqual(seeds[13]["partial_reason"], "duplicate-frontmatter-key")
         for predicate in ("adr", "note"):
             self.assertEqual(queries["DUPLICATE-PROPS", "public", predicate], [])
+
+    def test_mixed_corpora_frozen_authority(self) -> None:
+        raw = (FIXTURES.parent / "p1b-mixed" / "authority.json").read_bytes()
+        self.assertEqual(
+            hashlib.sha256(raw).hexdigest(),
+            "8ffa82bff13b77a2d5ba8bd93790148109225bb19297e96f8abebf7cffb50079",
+        )
+        authority = json.loads(raw)
+        with tempfile.TemporaryDirectory() as tmp:
+            for size in SIZES:
+                root = Path(tmp) / str(size)
+                ids = materialize_markdown(root, size)
+                self.assertEqual(len(set(ids)), size - 7)
+                self.assertNotIn("g03", ids)
+                self.assertNotIn("b000043", ids)
+                self.assertIn("b000042", ids)
+                digest = hashlib.sha256()
+                count = 0
+                for source_id in ids:
+                    name = source_id + ".md"
+                    body = (root / name).read_bytes()
+                    count += len(body)
+                    digest.update(f"{name}\0public\0{hashlib.sha256(body).hexdigest()}\n".encode())
+                for entry in authority["binary"]:
+                    suffix = Path(entry["name"]).suffix
+                    digest.update(f"{entry['id']}{suffix}\0public\0{entry['sha256']}\n".encode())
+                    count += entry["bytes"]
+                self.assertEqual(
+                    {"sha256": digest.hexdigest(), "bytes": count, "markdown": len(ids)},
+                    authority["corpora"][str(size)],
+                )
+            with self.assertRaises(FileExistsError):
+                materialize_markdown(Path(tmp) / "100", 100)
+            with self.assertRaises(ValueError):
+                materialize_markdown(Path(tmp) / "bad", 101)

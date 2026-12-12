@@ -9,6 +9,7 @@ import { persistentFixtureView } from "../core/fixture-lifecycle.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
 import { supportedRuntime } from "../tools/fixture-child-protocol.mjs";
 
+import { nativePdfExtractor, checkPdfAnchors } from "./support-pdf-mixed.mjs";
 import { checkDocxMixed, docxExtractor } from "./support-docx-mixed.mjs";
 
 assert(supportedRuntime());
@@ -58,14 +59,7 @@ function denied() {
 let calls = 0;
 const pdfExtractor = (raw) => {
   calls++;
-  const reply = execFileSync("/usr/bin/python3", ["-m", "tests.pdf_native_peer"], {
-    input: raw,
-    timeout: 20000,
-    maxBuffer: 1024 * 1024,
-    encoding: "utf8",
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  return JSON.parse(reply);
+  return nativePdfExtractor(raw);
 };
 
 function cli(action, args = {}) {
@@ -85,28 +79,6 @@ function add(view, id, profile) {
   assert.equal(view.replace(id, generation, read), true);
   assert.equal(view.replace(id, generation, denied), false);
   return generation;
-}
-
-function checkAnchors(view, id, spec) {
-  const description = view.describe(id);
-  assert.equal(description.revision, revisions.get(id));
-  assert.equal(description.profile, PDF_PROFILE);
-  assert.equal(description.units.length, spec.anchors.length);
-  for (const [text, page] of spec.anchors) {
-    const matches = view
-      .search(text)
-      .filter((hit) => hit.sourceId === id && hit.excerpt === text && hit.locator.page === page);
-    assert.equal(matches.length, 1, [id, text, page]);
-    const [hit] = matches;
-    assert.equal(hit.revision, revisions.get(id));
-    assert.equal(hit.profile, PDF_PROFILE);
-    assert.equal(hit.locator.kind, "pdf-page");
-    assert.equal(hit.locator.startWord, 0);
-    assert.equal(hit.locator.endWord, text.split(" ").length);
-    assert.equal(hit.id, `p${page}l${hit.locator.line}`);
-    assert(!["start", "end", "line"].some((key) => Object.hasOwn(hit, key)));
-    assert(!view.search(text).some((item) => item.sourceId === "g03"));
-  }
 }
 
 function checkQueries(view) {
@@ -139,8 +111,8 @@ try {
   assert.equal(view.describe("g03"), null);
   assert.equal(restricted.describe("g02"), null);
   assert.equal(restricted.search("REQ-EX-101")[0].sourceId, "g03");
-  checkAnchors(view, "g02", docs["policy.pdf"]);
-  checkAnchors(view, "g04", docs["columns-v2.pdf"]);
+  checkPdfAnchors(view, "g02", docs["policy.pdf"], "g03");
+  checkPdfAnchors(view, "g04", docs["columns-v2.pdf"], "g03");
   for (const [id, outcome, reason] of [
     ["g05", "partial", "image-without-native-text"],
     ["g06", "failed", "native-extraction-failed"],

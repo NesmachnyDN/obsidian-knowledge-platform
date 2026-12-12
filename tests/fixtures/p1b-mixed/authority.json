@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "scope": "public",
+  "binary": [
+    {
+      "id": "g90",
+      "name": "policy.pdf",
+      "bytes": 24088,
+      "sha256": "6d36ed05151b90aa4e8e5f3caf5283eff50fafc6a7c754f28244b1ddea686be7"
+    },
+    {
+      "id": "g91",
+      "name": "columns-v2.pdf",
+      "bytes": 998,
+      "sha256": "abc0c963645bc486f6200847097bc1448fc7e9e8314dc67ed21dab8412df04fc"
+    },
+    {
+      "id": "g92",
+      "name": "scan.pdf",
+      "bytes": 36486,
+      "sha256": "6bfe0ed877419c3377b06b53e5a395dc538f398b71441344b07055f37c1548fc"
+    },
+    {
+      "id": "g93",
+      "name": "malformed.pdf",
+      "bytes": 33,
+      "sha256": "fdb1d2a2b0b97713b2d78e2883ebae8660af974760188ca01919d263d02a08af"
+    },
+    {
+      "id": "g94",
+      "name": "blank-v2.pdf",
+      "bytes": 543,
+      "sha256": "bd292ef94a8eefe5e9a31c440bd85ed5df930185bb33b62467837dc6d0f0500f"
+    },
+    {
+      "id": "g95",
+      "name": "policy.docx",
+      "bytes": 38045,
+      "sha256": "aca912bc63baa793f79e5e8a787e8c9d8d934a2a0a76295d5be79d677b6f807c"
+    },
+    {
+      "id": "g96",
+      "name": "nested-v2.docx",
+      "bytes": 1890,
+      "sha256": "b0ee9d01e46fc1316a61fe50485479242f8eed66d21072085297667c0c126518"
+    }
+  ],
+  "corpora": {
+    "100": {
+      "sha256": "3c310d2b165f4291e2c0f4ed1e134b83a756fe655db72091a3aef07bbac431b3",
+      "bytes": 312698,
+      "markdown": 93
+    },
+    "1000": {
+      "sha256": "5a3dcd0a7cf327ed1c4c93eee398e795de785c5a90ec3f83ba91cc9480b2e936",
+      "bytes": 2984180,
+      "markdown": 993
+    },
+    "10000": {
+      "sha256": "7d570ec6509c1bf46650f382c1926568fd43afadf956db305d39fc6314877442",
+      "bytes": 29699000,
+      "markdown": 9993
+    }
+  },
+  "md_oracle_sha256": "b5ed123420f6b7e9686ae1da0b6c74f061df750b6457c3057b56f4a27066f335"
+}

@@ -2,6 +2,7 @@
 
 import json
 import os
+import resource
 import socket
 import sys
 from pathlib import Path
@@ -15,6 +16,8 @@ def main() -> None:
     assert {name for _, name in socket.if_nameindex()} == {"lo"}
     assert os.statvfs("/").f_flag & os.ST_RDONLY
     assert os.statvfs("/src").f_flag & os.ST_RDONLY
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1024 * 1024, 1024 * 1024))
+    resource.setrlimit(resource.RLIMIT_CPU, (10, 10))
     raw = sys.stdin.buffer.read(MAX_INPUT + 1)
     result = extract(raw, Path("/scratch/tmp"), run_tool)
     reply = json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
