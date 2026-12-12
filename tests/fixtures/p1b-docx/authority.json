@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "donor_commit": "85fdb98a391375dbeef1c2086bae039fae1fb923",
+  "documents": {
+    "policy.docx": {
+      "bytes": 38045,
+      "sha256": "aca912bc63baa793f79e5e8a787e8c9d8d934a2a0a76295d5be79d677b6f807c",
+      "outcome": "partial",
+      "body": [
+        ["Synthetic control policy", "heading"],
+        ["1. Storage", "heading"],
+        ["REQ-EX-101: Retain records for 30 days.", "text"],
+        ["Control", "text"],
+        ["Limit", "text"],
+        ["Retention", "text"],
+        ["30 days", "text"],
+        ["Exception: test only", "text"],
+        ["2. Восстановление", "heading"],
+        ["REQ-EX-102: Восстановление за 15 минут.", "text"]
+      ],
+      "furniture": ["Synthetic header", "Synthetic footer"],
+      "cells": [
+        ["Control", 0, 1, 0, 1],
+        ["Limit", 0, 1, 1, 2],
+        ["Retention", 1, 2, 0, 1],
+        ["30 days", 1, 2, 1, 2],
+        ["Exception: test only", 2, 3, 0, 2]
+      ]
+    },
+    "nested-v2.docx": {
+      "bytes": 1890,
+      "sha256": "b0ee9d01e46fc1316a61fe50485479242f8eed66d21072085297667c0c126518",
+      "outcome": "complete",
+      "body": [
+        ["Solution architecture", "heading"],
+        ["Граница", "heading"],
+        ["REQ-DOC-43: Exact evidence.", "text"],
+        ["Distinct list item", "list_item"],
+        ["AlphaKey", "text"],
+        ["AlphaValue", "text"],
+        ["Merged unique value", "text"],
+        ["End section", "heading"],
+        ["REQ-DOC-430: Second evidence.", "text"]
+      ],
+      "furniture": [],
+      "cells": [
+        ["AlphaKey", 0, 1, 0, 1],
+        ["AlphaValue", 0, 1, 1, 2],
+        ["Merged unique value", 1, 2, 0, 2]
+      ],
+      "paths": [
+        [0, 0],
+        [0, 1],
+        [0, 2],
+        [0, 3],
+        [0, 4, 1, 0, 0],
+        [0, 4, 1, 1, 0],
+        [0, 4, 2, 0, 1],
+        [0, 5],
+        [0, 6]
+      ]
+    }
+  }
+}
