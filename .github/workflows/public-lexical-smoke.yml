@@ -33,7 +33,6 @@ jobs:
           uname -r
           libc=$(dpkg-query -W -f='${Version}' libc6)
           echo "Ubuntu libc6 $libc"
-          dpkg --compare-versions "$libc" ge 2.39-0ubuntu8.13
           work=$(mktemp -d /var/tmp/okp-public-smoke.XXXXXXXX)
           unit="okp-public-smoke-$GITHUB_RUN_ID"
           cleanup() {
@@ -54,6 +53,38 @@ jobs:
           findmnt -n -o TARGET,FSTYPE,OPTIONS "$work"
           mkdir "$work/src" "$work/home" "$work/tmp" "$work/cache" "$work/gpg"
           chmod 700 "$work/gpg"
+          if ! dpkg --compare-versions "$libc" ge 2.39-0ubuntu8.13; then
+            # This job owns a disposable Ubuntu VM, never the user's machine.
+            test "$(lsb_release -sc)" = noble
+            cat > "$work/ubuntu.sources" <<'APT'
+          Types: deb
+          URIs: https://archive.ubuntu.com/ubuntu/
+          Suites: noble-updates
+          Components: main
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+          Types: deb
+          URIs: https://security.ubuntu.com/ubuntu/
+          Suites: noble-security
+          Components: main
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          APT
+            chmod 644 "$work/ubuntu.sources"
+            opts=(-o "Dir::Etc::sourcelist=$work/ubuntu.sources" -o Dir::Etc::sourceparts=- -o Acquire::Retries=0 -o Acquire::https::Timeout=15)
+            sudo -n timeout 120 apt-get "${opts[@]}" -o APT::Update::Error-Mode=any update
+            packages=()
+            while read -r status package source; do
+              if [ "$status" = installed ] && [ "$source" = glibc ]; then
+                packages+=("$package=2.39-0ubuntu8.13")
+              fi
+            done < <(dpkg-query -W -f='${db:Status-Status} ${binary:Package} ${source:Package}\n')
+            test "${#packages[@]}" -gt 0
+            printf 'Exact installed glibc patch set: %s\n' "${packages[@]}"
+            sudo -n timeout 180 env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get "${opts[@]}" install --yes --only-upgrade --no-remove --no-install-recommends "${packages[@]}"
+            libc=$(dpkg-query -W -f='${Version}' libc6)
+          fi
+          echo "Ubuntu libc6 after provisioning $libc"
+          dpkg --compare-versions "$libc" ge 2.39-0ubuntu8.13
           git archive HEAD | tar -xf - -C "$work/src"
           cd "$work"
           fetch() {

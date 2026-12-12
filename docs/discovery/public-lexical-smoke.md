@@ -16,6 +16,11 @@ The official signed archive checksum and exact
 [release signing key](https://github.com/nodejs/release-keys/blob/481637f813e912c4aa3622d7964ab426c97b8e8d/keys/5BE8A3F6C8A5C01D106C0AD820B1A390B168D356.asc)
 are checked before use. The standard hosted Ubuntu image must have libc6
 at least 2.39-0ubuntu8.13 per [USN-9730-1](https://ubuntu.com/security/notices/USN-9730-1).
+If the disposable runner image is older (as in [the first smoke](https://github.com/NesmachnyDN/obsidian-knowledge-platform/actions/runs/48942386503)),
+the job first applies the exact .13 patch to its installed glibc-source
+packages through the official signed Ubuntu archive. No new packages,
+removals or broad upgrade; fail before candidate use if provisioning fails.
+An image meeting the floor needs no update. This never updates ZenBook.
 Record the loaded native libraries, image and actual versions; no
 unsupported runtime substitution. The tested host image is a disposable
 trusted public environment, not an attestation of the entire native closure
