@@ -55,7 +55,8 @@ jobs:
           RUN /bin/bash /tmp/provision.sh
           DOCKER
           cat > "$work/context/provision.sh" <<'PROVISION'
-          set -euo pipefail
+          set -Eeuo pipefail
+          trap 'echo "Provisioning check failed at line $LINENO" >&2' ERR
           export DEBIAN_FRONTEND=noninteractive
           test -s /usr/share/keyrings/ubuntu-archive-keyring.gpg
           cat > /tmp/official.sources <<'APT'
@@ -90,12 +91,16 @@ jobs:
           while read -r owner wanted; do
             installed=$(dpkg-query -W -f='${Version}' "$owner")
             candidate=$(apt-cache "${opts[@]}" policy "$owner" | awk '/Candidate:/ {print $2}')
-            test "$installed" = "$wanted" && test "$candidate" = "$wanted"
+            printf 'Checking package %s installed=%s candidate=%s required=%s\n' "$owner" "$installed" "$candidate" "$wanted"
+            test "$installed" = "$wanted"
+            test "$candidate" = "$wanted"
             apt-cache "${opts[@]}" madison "$owner" | awk -F '|' -v wanted="$wanted" '
               {gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2)}
               $2 == wanted && $3 ~ /http:\/\/(archive|security)\.ubuntu\.com\/ubuntu/ { found=1 }
               END { exit !found }'
-            test -z "$(dpkg -V "$owner")"
+            verification=$(dpkg -V "$owner")
+            printf 'Package verification %s: %s\n' "$owner" "${verification:-clean}"
+            test -z "$verification"
             test -s "/usr/share/doc/$owner/copyright"
             printf 'Pinned signed package %s %s\n' "$owner" "$installed"
             sha256sum "/usr/share/doc/$owner/copyright"
