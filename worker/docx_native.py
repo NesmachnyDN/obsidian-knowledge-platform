@@ -99,8 +99,10 @@ def cell_span(node: ET.Element) -> int:
         raise ValueError("unsupported-vertical-merge")
     if node.find(W + "tcPr/" + W + "hMerge") is not None:
         raise ValueError("unsupported-legacy-merge")
-    span = node.find(W + "tcPr/" + W + "gridSpan")
-    count = int(span.get(W + "val", "")) if span is not None else 1
+    spans = node.findall(W + "tcPr/" + W + "gridSpan")
+    if len(node.findall(W + "tcPr")) > 1 or len(spans) > 1:
+        raise ValueError("ambiguous-cell-properties")
+    count = int(spans[0].get(W + "val", "")) if spans else 1
     if not 1 <= count <= 128:
         raise ValueError("invalid-grid-span")
     return count
@@ -125,8 +127,10 @@ def row_cells(row: ET.Element, width: int) -> list[tuple[int, ET.Element, int, i
 
 
 def table_cells(table: ET.Element) -> list[tuple[list[int], ET.Element, list[int]]]:
-    grid = table.find(W + "tblGrid")
-    width = len(grid) if grid is not None else 0
+    grids = table.findall(W + "tblGrid")
+    if len(grids) != 1 or any(col.tag != W + "gridCol" or len(col) for col in grids[0]):
+        raise ValueError("invalid-grid-columns")
+    width = len(grids[0])
     if not 1 <= width <= 128:
         raise ValueError("unsupported-grid")
     result = []

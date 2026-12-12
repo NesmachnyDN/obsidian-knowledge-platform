@@ -152,3 +152,25 @@ class DocxControls(unittest.TestCase):
                 b'Target="word/document.xml"', b'Target="' + target + b'"'
             )
             self.assertEqual(extract(archive(data))["outcome"], "failed")
+
+    def test_content_type_consistency(self) -> None:
+        data = parts(paragraph("safe"))
+        original = data["[Content_Types].xml"]
+        for entry in (
+            b'<Default Extension="xml" ContentType="application/xml"/>',
+            b'<Override PartName="/word/document.xml" ContentType="application/xml"/>',
+        ):
+            data["[Content_Types].xml"] = original.replace(b"</Types>", entry + b"</Types>")
+            self.assertEqual(extract(archive(data))["outcome"], "failed")
+        data["word/hidden.png"] = b"<!DOCTYPE x><x/>"
+        data["[Content_Types].xml"] = original.replace(
+            b"</Types>",
+            b'<Override PartName="/word/hidden.png" ContentType="application/xml"/></Types>',
+        )
+        self.assertEqual(extract(archive(data))["outcome"], "failed")
+
+    def test_malformed_grid_is_not_complete(self) -> None:
+        body = nested_body().replace("w:gridCol", "w:bogus")
+        result = extract(archive(parts(body)))
+        self.assertEqual(result["outcome"], "partial")
+        self.assertEqual(result["reasons"], ["unsupported-table-structure"])

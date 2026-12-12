@@ -134,7 +134,12 @@ def relationships(
     result: dict[str, tuple[str, str]] = {}
     for node in root:
         kind, identity = node.get("Type", ""), node.get("Id", "")
-        if node.tag != REL + "Relationship" or node.get("TargetMode", "Internal") != "Internal":
+        if (
+            node.tag != REL + "Relationship"
+            or len(node)
+            or (node.text or "").strip()
+            or node.get("TargetMode", "Internal") != "Internal"
+        ):
             raise ValueError("external-or-invalid-relationship")
         target = target_name(owner, node.get("Target", ""))
         if not identity or identity in result or target not in parts or not kind:
@@ -155,33 +160,72 @@ def relationships(
     return result
 
 
-def content_types(root: ET.Element, parts: dict[str, bytes]) -> None:
+def matches_part_type(name: str, kind: str) -> bool:
+    suffix = ".rels" if name.endswith("/.rels") else PurePosixPath(name).suffix.casefold()
+    if suffix == ".rels":
+        return kind == "application/vnd.openxmlformats-package.relationships+xml"
+    if suffix == ".xml":
+        return kind in ("application/xml", "text/xml") or kind.endswith("+xml")
+    return kind == {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".gif": "image/gif",
+    }.get(suffix)
+
+
+def declared_types(
+    root: ET.Element, parts: dict[str, bytes]
+) -> tuple[dict[str, str], dict[str, str]]:
     if root.tag != CONTENT + "Types":
         raise ValueError("invalid-content-types")
-    main = []
+    overrides: dict[str, str] = {}
+    defaults: dict[str, str] = {}
     for node in root:
         kind = node.get("ContentType", "").casefold()
         if not kind or any(
             term in kind for term in ("macroenabled", "vba", "oleobject", "activex")
         ):
             raise ValueError("active-content-type")
+        if len(node) or (node.text or "").strip():
+            raise ValueError("invalid-content-types")
         if node.tag == CONTENT + "Override":
             target = node.get("PartName", "")
-            if not target.startswith("/") or target[1:] not in parts:
+            if not target.startswith("/") or target[1:] not in parts or target[1:] in overrides:
                 raise ValueError("invalid-content-type-target")
-            if target == "/" + MAIN:
-                main.append(kind)
-        elif node.tag != CONTENT + "Default":
+            overrides[target[1:]] = kind
+        elif node.tag == CONTENT + "Default":
+            ext = node.get("Extension", "").casefold()
+            if not re.fullmatch(r"[a-z0-9]+", ext) or ext in defaults:
+                raise ValueError("invalid-content-type-default")
+            defaults[ext] = kind
+        else:
             raise ValueError("invalid-content-types")
-    if main != [DOCX_TYPE]:
+    return overrides, defaults
+
+
+def content_types(root: ET.Element, parts: dict[str, bytes]) -> None:
+    overrides, defaults = declared_types(root, parts)
+    if overrides.get(MAIN) != DOCX_TYPE:
         raise ValueError("invalid-main-content-type")
+    for name in parts:
+        if name == "[Content_Types].xml":
+            continue
+        ext = "rels" if name.endswith("/.rels") else PurePosixPath(name).suffix[1:].casefold()
+        kind = overrides.get(name, defaults.get(ext, ""))
+        if not matches_part_type(name, kind):
+            raise ValueError("part-content-type-mismatch")
 
 
 def package(raw: bytes) -> tuple[dict[str, ET.Element], dict[str, tuple[str, str]], bool]:
     parts = read_parts(raw)
-    xml: dict[str, ET.Element] = {}
+    types = safe_xml(parts["[Content_Types].xml"])
+    content_types(types, parts)
+    xml = {"[Content_Types].xml": types}
     rels: dict[str, dict[str, tuple[str, str]]] = {}
     for name, data in parts.items():
+        if name == "[Content_Types].xml":
+            continue
         low = name.casefold()
         if any(term in low for term in ("vbaproject", "activex", "/embeddings/", "vbadata")):
             raise ValueError("active-part")
@@ -191,7 +235,6 @@ def package(raw: bytes) -> tuple[dict[str, ET.Element], dict[str, tuple[str, str
                 rels[name] = relationships(name, xml[name], parts)
         elif not low.endswith((".png", ".jpg", ".jpeg", ".gif")):
             raise ValueError("unsupported-part")
-    content_types(xml["[Content_Types].xml"], parts)
     roots = [
         target for kind, target in rels["_rels/.rels"].values() if kind == OFFICE + "officeDocument"
     ]
