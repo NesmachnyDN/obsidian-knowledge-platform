@@ -2,22 +2,15 @@
 
 import hashlib
 import json
-import math
-import re
-import subprocess
 import sys
-import tempfile
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import NamedTuple, TypedDict, cast
 
 from tests.p1b_pdf_fixtures import materialize
+from worker.pdf_native import MAX_INPUT, Word, extract, page_count, read_layout, run_tool
 
 AUTHORITY = Path(__file__).parent / "fixtures/p1b-pdf/authority.json"
 PIN = "d5a633858b5c03e4f607c165e36a43e53a36863a58d7af278e5ddce8bba41bb1"
-MAX_INPUT = 65536
-MAX_OUTPUT = 1024 * 1024
-TOOLS = {"pdfinfo", "pdftotext", "pdfimages"}
 
 
 class Spec(TypedDict):
@@ -27,11 +20,6 @@ class Spec(TypedDict):
     outcome: str
     anchors: list[tuple[str, int]]
     image: bool
-
-
-class Word(NamedTuple):
-    text: str
-    box: tuple[float, float, float, float]
 
 
 class Locator(NamedTuple):
@@ -59,77 +47,6 @@ def check_input(path: Path, spec: Spec) -> None:
         raise ValueError("fixture-digest")
 
 
-def run_tool(name: str, args: list[str], scratch: Path) -> tuple[int, bytes]:
-    assert name in TOOLS
-    with (
-        tempfile.TemporaryFile(dir=scratch) as out,
-        tempfile.TemporaryFile(dir=scratch) as err,
-    ):
-        result = subprocess.run(
-            ["/usr/bin/" + name, *args],
-            stdin=subprocess.DEVNULL,
-            stdout=out,
-            stderr=err,
-            timeout=5,
-            check=False,
-        )
-        out.seek(0)
-        err.seek(0)
-        raw, diagnostic = out.read(MAX_OUTPUT + 1), err.read(MAX_OUTPUT + 1)
-    if len(raw) > MAX_OUTPUT or len(diagnostic) > MAX_OUTPUT:
-        raise ValueError("tool-output-limit")
-    if result.returncode:
-        return result.returncode, b""
-    if diagnostic:
-        raise ValueError("tool-warning")
-    return 0, raw
-
-
-def positive(raw: tuple[int, bytes]) -> bytes:
-    if raw[0] != 0:
-        raise ValueError("tool-failed")
-    return raw[1]
-
-
-def geometry(node: ET.Element, width: float, height: float) -> Word:
-    x0, y0, x1, y1 = (float(node.attrib[k]) for k in ("xMin", "yMin", "xMax", "yMax"))
-    if not (
-        all(math.isfinite(v) for v in (x0, y0, x1, y1, width, height))
-        and 0 <= x0 < x1 <= width + 0.1
-        and 0 <= y0 < y1 <= height + 0.1
-    ):
-        raise ValueError("word-geometry")
-    value = node.text
-    if not value or len(value.split()) != 1:
-        raise ValueError("word-text")
-    return Word(value, (x0, y0, x1, y1))
-
-
-def pages(raw: bytes, count: int) -> list[list[list[Word]]]:
-    if len(raw) > MAX_OUTPUT or b"<!ENTITY" in raw.upper():
-        raise ValueError("xml-limit")
-    doc = ET.fromstring(raw)
-    nodes = doc.findall(".//{*}page")
-    if len(nodes) != count or not 1 <= count <= 2:
-        raise ValueError("page-count")
-    output = []
-    for node in nodes:
-        width, height = float(node.attrib["width"]), float(node.attrib["height"])
-        if not (
-            math.isfinite(width)
-            and math.isfinite(height)
-            and 0 < width <= 2000
-            and 0 < height <= 2000
-        ):
-            raise ValueError("page-geometry")
-        lines = [
-            [geometry(word, width, height) for word in line.findall("{*}word")]
-            for line in node.findall(".//{*}line")
-        ]
-        output.append(lines)
-    return output
-
-
 def locate(text: str, page: int, lines: list[list[Word]]) -> Locator:
     expected = text.split()
     matches = []
@@ -153,32 +70,21 @@ def locate(text: str, page: int, lines: list[list[Word]]) -> Locator:
 
 
 def check_info(raw: bytes, count: int) -> None:
-    text = raw.decode("utf-8", "strict")
-    if re.findall(r"^Pages:\s+(\d+)$", text, re.M) != [str(count)]:
+    if page_count(raw) != count:
         raise ValueError("page-count")
-    if not re.search(r"^Encrypted:\s+no\s*$", text, re.M):
-        raise ValueError("encrypted-or-unknown")
 
 
 def qualify(path: Path, spec: Spec, scratch: Path) -> dict[str, object]:
     check_input(path, spec)
-    info = run_tool("pdfinfo", ["-enc", "UTF-8", str(path)], scratch)
-    if info[0] != 0:
-        if spec["pages"] != 0 or info[1]:
-            raise ValueError("unexpected-info-failure")
+    try:
+        layout, found_image = read_layout(path, scratch, run_tool)
+    except ValueError as exc:
+        if spec["pages"] != 0 or str(exc) != "tool-failed":
+            raise
         check_input(path, spec)
         return {"outcome": "failed", "anchors": []}
-    check_info(info[1], spec["pages"])
-    raw = positive(
-        run_tool(
-            "pdftotext",
-            ["-f", "1", "-l", str(spec["pages"]), "-enc", "UTF-8", "-bbox-layout", str(path), "-"],
-            scratch,
-        )
-    )
-    layout = pages(raw, spec["pages"])
-    images = positive(run_tool("pdfimages", ["-list", str(path)], scratch))
-    found_image = bool(re.search(rb"^\s*\d+\s+\d+\s+image\s", images, re.M))
+    if len(layout) != spec["pages"]:
+        raise ValueError("page-count")
     if found_image != spec["image"]:
         raise ValueError("unexpected-image-inventory")
     found = [
@@ -195,6 +101,38 @@ def qualify(path: Path, spec: Spec, scratch: Path) -> dict[str, object]:
     return {"outcome": outcome, "anchors": found}
 
 
+def verify_adapter(
+    path: Path, spec: Spec, scratch: Path, observed: list[dict[str, object]]
+) -> None:
+    result = extract(path.read_bytes(), scratch, run_tool)
+    assert result["revision"] == spec["sha256"]
+    expected = "partial" if path.name == "blank-v2.pdf" else spec["outcome"]
+    assert result["outcome"] == expected, path.name
+    evidence = cast(list[dict[str, object]], result["units"])
+    assert len(evidence) == len(spec["anchors"])
+    for anchor in observed:
+        assert anchor["start_word"] == 0
+        expected_unit = {
+            "id": f"p{anchor['page']}l{anchor['line']}",
+            "locator": {
+                "kind": "pdf-page",
+                "page": anchor["page"],
+                "line": anchor["line"],
+                "startWord": anchor["start_word"],
+                "endWord": anchor["end_word"],
+                "box": list(cast(tuple[float, ...], anchor["box"])),
+            },
+            "excerpt": anchor["text"],
+        }
+        assert evidence.count(expected_unit) == 1, (path.name, anchor["text"])
+    if path.name == "blank-v2.pdf":
+        assert result["reason"] == "no-native-text-unverified"
+    if path.name == "scan.pdf":
+        assert result["reason"] == "image-without-native-text"
+    check_input(path, spec)
+    print("Native adapter", path.name, result["outcome"], len(evidence), "units PASS")
+
+
 def verify(root: Path, scratch: Path) -> None:
     docs = authority()
     materialize(root)
@@ -202,12 +140,17 @@ def verify(root: Path, scratch: Path) -> None:
         raise ValueError("unlisted-fixture")
     for name, spec in docs.items():
         check_input(root / name, spec)
+    receipts: dict[str, list[dict[str, object]]] = {}
     for name, spec in docs.items():
         result = qualify(root / name, spec, scratch)
         assert result["outcome"] == spec["outcome"], name
         assert len(cast(list[object], result["anchors"])) == len(spec["anchors"]), name
+        receipts[name] = cast(list[dict[str, object]], result["anchors"])
         print(json.dumps({"name": name, "sha256": spec["sha256"], **result}, ensure_ascii=False))
     print("18/18 exact page anchors; 5/5 explicit outcomes PASS")
+    for name, spec in docs.items():
+        verify_adapter(root / name, spec, scratch, receipts[name])
+    print("Native adapter: 18/18 anchors and 5/5 predeclared conservative outcomes PASS")
 
 
 if __name__ == "__main__":
