@@ -1,0 +1,177 @@
+name: Public native PDF qualification
+
+on:
+  push:
+    branches: [chore/okp-public-pdf-run]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: okp-public-pdf
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Qualify native Poppler in a minimal signed Ubuntu container
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(id -u)" != 0
+          printf 'ImageOS=%s ImageVersion=%s\n' "$ImageOS" "$ImageVersion"
+          work=$(mktemp -d "$RUNNER_TEMP/okp-public-pdf.XXXXXXXX")
+          name="okp-public-pdf-$GITHUB_RUN_ID"
+          tag="$name:qualification"
+          cleanup() {
+            local rc=$?
+            trap - EXIT
+            if docker container inspect "$name" >/dev/null 2>&1; then
+              docker rm -f "$name" || exit 1
+            fi
+            if docker image inspect "$tag" >/dev/null 2>&1; then
+              docker image rm "$tag" || exit 1
+            fi
+            rm -rf -- "$work"
+            test ! -e "$work" || exit 1
+            echo "Owned container, image tag and scratch removed"
+            if [ "$rc" -eq 0 ]; then echo "Public native PDF qualification completed"; fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          mkdir "$work/context" "$work/src" "$work/input"
+          git archive HEAD | tar -xf - -C "$work/src"
+          base=docker.io/library/ubuntu@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486
+          timeout 120 docker pull --platform linux/amd64 "$base"
+          test "$(docker image inspect "$base" --format '{{.Id}}')" = sha256:c847a562cd51fccc7a4a756c7afe6fba01e5249a7c8d611e7501137f4bcbb7bd
+          cat > "$work/context/Dockerfile" <<'DOCKER'
+          FROM docker.io/library/ubuntu@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486
+          COPY provision.sh /tmp/provision.sh
+          RUN /bin/bash /tmp/provision.sh
+          DOCKER
+          cat > "$work/context/provision.sh" <<'PROVISION'
+          set -euo pipefail
+          test "$(id -u)" = 0
+          test -s /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          export DEBIAN_FRONTEND=noninteractive
+          cat > /tmp/official.sources <<'APT'
+          Types: deb
+          URIs: http://archive.ubuntu.com/ubuntu/
+          Suites: noble noble-updates
+          Components: main
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+          Types: deb
+          URIs: http://security.ubuntu.com/ubuntu/
+          Suites: noble-security
+          Components: main
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          APT
+          opts=(-o Dir::Etc::sourcelist=/tmp/official.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=0 -o Acquire::http::Timeout=15)
+          apt-get "${opts[@]}" -o APT::Update::Error-Mode=any update
+          apt-get "${opts[@]}" upgrade --yes --no-remove --no-install-recommends
+          version=24.02.0-1ubuntu9.11
+          apt-get "${opts[@]}" install --yes --no-remove --no-install-recommends "poppler-utils=$version" "libpoppler134=$version" python3 "fonts-liberation=1:2.1.5-3"
+          test "$(dpkg-query -W -f='${Version}' poppler-utils)" = "$version"
+          test "$(dpkg-query -W -f='${Version}' libpoppler134)" = "$version"
+          libc=$(dpkg-query -W -f='${Version}' libc6)
+          echo "Ubuntu libc6 after provisioning $libc"
+          dpkg --compare-versions "$libc" ge 2.39-0ubuntu8.13
+          inventory() {
+            local exe path owner installed candidate
+            : > "/tmp/closure-packages"
+            for exe in /usr/bin/pdfinfo /usr/bin/pdftotext /usr/bin/pdfimages /usr/bin/python3.12; do
+              test -f "$exe"
+              ldd "$exe" > "/tmp/native-ldd"
+              if grep -F 'not found' "/tmp/native-ldd"; then return 1; fi
+              while IFS= read -r path; do
+                path=$(realpath "$path")
+                test -f "$path"
+                if ! owner=$(dpkg-query -S "$path" 2>/dev/null); then
+                  owner=$(dpkg-query -S "${path#/usr}" 2>/dev/null)
+                fi
+                owner=$(printf '%s\n' "$owner" | sed 's/: .*//' | sort -u)
+                test "$(printf '%s\n' "$owner" | wc -l)" = 1
+                test -n "$owner"
+                printf '%s\n' "$owner" >> "/tmp/closure-packages"
+                sha256sum "$path"
+              done < <(printf '%s\n' "$exe"; awk '$2=="=>" && $3~/^\// {print $3} $1~/^\// {print $1}' "/tmp/native-ldd")
+            done
+            printf '%s\n' libpython3.12-stdlib libpython3.12-minimal >> "/tmp/closure-packages"
+            sort -u -o "/tmp/closure-packages" "/tmp/closure-packages"
+            while IFS= read -r owner; do
+              installed=$(dpkg-query -W -f='${Version}' "$owner")
+              candidate=$(apt-cache "${opts[@]}" policy "$owner" | awk '/Candidate:/ {print $2}')
+              test -n "$candidate" && test "$candidate" != '(none)'
+              apt-cache "${opts[@]}" madison "$owner" | awk -F '|' -v wanted="$candidate" '
+                {gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2)}
+                $2 == wanted && $3 ~ /http:\/\/(archive|security)\.ubuntu\.com\/ubuntu/ { found=1 }
+                END { exit !found }'
+              printf 'Native package %s installed=%s signed-candidate=%s\n' "$owner" "$installed" "$candidate"
+              dpkg --compare-versions "$installed" ge "$candidate"
+            done < "/tmp/closure-packages"
+          }
+          inventory
+          /usr/bin/python3 -c 'import sys; assert sys.version_info[:2] == (3,12); assert {"pyexpat","_elementtree"} <= set(sys.builtin_module_names); print("Distro Python XML builtins",sys.version)'
+          for package in poppler-utils libpoppler134 fonts-liberation; do
+            test -s "/usr/share/doc/$package/copyright"
+            sha256sum "/usr/share/doc/$package/copyright"
+          done
+          rm -rf /var/lib/apt/lists/* /tmp/official.sources /tmp/native-ldd /tmp/closure-packages /tmp/provision.sh
+          PROVISION
+          timeout 240 docker build --platform linux/amd64 --no-cache --progress=plain -t "$tag" "$work/context"
+          image=$(docker image inspect "$tag" --format '{{.Id}}')
+          size=$(docker image inspect "$tag" --format '{{.Size}}')
+          echo "Qualified temporary image $image bytes $size"
+          test "$size" -le 536870912
+          donor=https://raw.githubusercontent.com/NesmachnyDN/obsidian-knowledge-search/85fdb98a391375dbeef1c2086bae039fae1fb923/benchmarks/extraction/fixtures
+          for file in policy.pdf scan.pdf malformed.pdf; do
+            curl --fail --silent --show-error --proto '=https' --connect-timeout 15 --max-time 60 --max-filesize 65536 --output "$work/input/$file" "$donor/$file"
+          done
+          cat > "$work/verify.sh" <<'VERIFY'
+          set -euo pipefail
+          /usr/bin/python3 - <<'PYTHON'
+          import os
+          import socket
+          from pathlib import Path
+          assert os.getuid() == 65532
+          assert {name for _, name in socket.if_nameindex()} == {"lo"}
+          for path in ("/", "/src", "/input", "/verify.sh"):
+              assert os.statvfs(path).f_flag & os.ST_RDONLY, path
+          scratch = os.statvfs("/scratch")
+          assert scratch.f_frsize * scratch.f_blocks <= 1024**3
+          assert not scratch.f_flag & os.ST_RDONLY
+          cg = Path("/sys/fs/cgroup" + Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1])
+          for name, expected in {
+              "memory.max": "2147483648", "memory.swap.max": "0",
+              "pids.max": "128", "cpu.max": "200000 100000",
+          }.items():
+              value = (cg / name).read_text().strip()
+              print(name, value)
+              assert value == expected, name
+          print("Offline, read-only and effective resource limits verified")
+          PYTHON
+          mkdir /scratch/fixtures /scratch/home /scratch/cache /scratch/tmp
+          cp /input/{policy,scan,malformed}.pdf /scratch/fixtures/
+          ulimit -f 1024
+          ulimit -t 10
+          /usr/bin/python3 -m tests.check_p1b_pdf /scratch/fixtures /scratch/tmp
+          VERIFY
+          timeout --kill-after=5s 180 docker run --rm --name "$name" --pull never \
+            --network none --read-only --user 65532:65532 --cap-drop ALL \
+            --security-opt no-new-privileges --cgroupns private \
+            --memory 2g --memory-swap 2g --cpus 2 --pids-limit 128 \
+            --tmpfs /scratch:rw,nosuid,nodev,size=1g,mode=1777 \
+            --mount "type=bind,src=$work/src,dst=/src,readonly" \
+            --mount "type=bind,src=$work/input,dst=/input,readonly" \
+            --mount "type=bind,src=$work/verify.sh,dst=/verify.sh,readonly" \
+            --workdir /src --env HOME=/scratch/home --env XDG_CACHE_HOME=/scratch/cache \
+            --env TMPDIR=/scratch/tmp --env PYTHONDONTWRITEBYTECODE=1 --env LANG=C.UTF-8 \
+            "$image" /bin/bash /verify.sh
