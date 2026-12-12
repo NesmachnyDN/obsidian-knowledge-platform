@@ -19,8 +19,9 @@ Authority: SPEC (CAP/AC) → architecture and accepted ADR → dependency-ordere
 grants the designated T2 EM standing authority to open drafts, remediate,
 mark ready and merge eligible PRs into `develop` without case-by-case owner confirmation.
 It applies only to approved, bounded roadmap and execution scope with requirement/ADR traceability.
-Drafts may propose reversible candidates for review; a draft or technical approval
-does not authorize an unresolved normative or architectural decision.
+Drafts may propose reversible candidates for review; before implementation the
+delegated architect records and approves the bounded decision under the owner delegation below.
+Technical review alone does not establish architectural disposition.
 
 - Before merging, require a clean diff with no blocking findings, independent separate non-authoring
   full-diff APPROVE bound to the current exact base/HEAD with recorded reviewer/session evidence
@@ -29,14 +30,19 @@ does not authorize an unresolved normative or architectural decision.
   invalidate the affected review. Use normal branch protection and required checks; do not
   circumvent a platform approval. Keep one dispatcher/author owner, public or synthetic inputs
   and verified repository-local noreply identity.
-- No standing authority for `main` or releases, new product requirements, normative semantics,
-  changes to accepted architecture, gates, security/privacy policy, or incremental expenditure.
-  Use only approved zero-incremental-cost resources; no paid fallback. Escalate unresolved
-  decisions without stopping unrelated eligible work. The owner can revoke the delegation.
+- No standing authority for `main` or releases, changes to approved product goals or normative
+  invariants, gate or security/privacy policy waivers, or incremental expenditure. Use only approved
+  zero-incremental-cost resources; no paid fallback. The owner can revoke the delegation.
 - Record CAD v2.3 as the authorization basis, exact review/CI links and merge commit in the existing
   issue or PR. Verify post-merge CI and run Product Alignment Review, then start the next eligible
   slice. If post-merge CI fails, hold dependent work, investigate and remediate through a normal
   reviewed PR while independent eligible work continues.
+
+## Delegated architectural decisions — continuous progression
+
+The [owner delegation](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7642064972) extends the standing CAD v2.3 authority for both products. The designated lead architect/EM independently decides and approves bounded architectural, technology, model/package contract, normative elaboration, resource-design and priority choices within the established product goals and accepted invariants, including earlier owner-reserved choices held solely for decision authority. Record alternatives, rationale, selected scope, applicable constraints and acceptance criteria in the existing issue/ADR/PR before implementation. Do not pause for a separate signature.
+
+Architectural disposition is not self-review, proof of a physical preflight, or a waiver of requirements, rights, safety, resource limits or independent technical/design acceptance. Preserve public/synthetic-only inputs, Vault protection, verified provenance, zero incremental cost, unchanged Quality Gates, independent exact-HEAD full-diff review, normal branch protection, post-merge CI and Workspace Closure. Material changes to accepted invariants are not implied by the delegation. Separate main/release authority remains unchanged. If a candidate cannot satisfy a real constraint, select a safe alternative or immediately continue independent eligible work. Do not create a new dispatcher or promise background execution.
 
 ## Workspace lifecycle
 
@@ -52,4 +58,4 @@ Record retained locations, reason, closure outcome and measured disk impact in t
 
 ITERATION: focused tests, quality checks, exact-head review and CI. PHASE_CLOSE: also milestone integration, resource/operational acceptance and recovery evidence. DOCS_ONLY: proportionate checks without fabricated runtime tests. ISSUE_ONLY: scope/duplicate/privacy check, no repository edits.
 
-Gate changes require explicit authorization, a separate PR, negative and non-regression tests, independent review and required CI. Stop on unresolved scope, rights, architecture or safety blockers; continue independent eligible work. Choose the simplest sufficient method rather than building governance infrastructure.
+Gate changes require explicit authorization, a separate PR, negative and non-regression tests, independent review and required CI. Resolve bounded architectural decisions under the delegation; hold only affected work on actual unresolved scope, rights, verification or safety constraints and continue independent eligible work. Choose the simplest sufficient method rather than building governance infrastructure.
