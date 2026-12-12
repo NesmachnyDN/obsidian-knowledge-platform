@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { checkedPdfResult, MD_PROFILE, PDF_PROFILE } from "./extraction-profile.mjs";
+import {
+  checkedDocxResult,
+  checkedPdfResult,
+  DOCX_PROFILE,
+  MD_PROFILE,
+  PDF_PROFILE,
+} from "./extraction-profile.mjs";
 import { closeSync, lstatSync, openSync, unlinkSync } from "node:fs";
 
 import {
@@ -38,14 +44,19 @@ function stagePath(storage, source, { id, scope, profile, boundWriter, pathKey }
   return target;
 }
 
+function checkExtractor(extractor, boundWriter, name) {
+  if (extractor !== undefined && (typeof extractor !== "function" || boundWriter))
+    throw Error(`invalid-${name}-extractor`);
+}
+
 // Explicit fixture path and a trusted local directory, not arbitrary Vault discovery.
 export function persistentFixtureView(
   path,
   scope,
-  { create = false, boundWriter, pdfExtractor } = {},
+  { create = false, boundWriter, pdfExtractor, docxExtractor } = {},
 ) {
-  if (pdfExtractor !== undefined && (typeof pdfExtractor !== "function" || boundWriter))
-    throw Error("invalid-pdf-extractor");
+  checkExtractor(pdfExtractor, boundWriter, "pdf");
+  checkExtractor(docxExtractor, boundWriter, "docx");
   if (!["public", "restricted"].includes(scope)) throw Error("invalid-scope");
   if (typeof path !== "string" || !path.endsWith(".sqlite")) throw Error("invalid-fixture-db-path");
   if (create) closeSync(openSync(path, "wx", 0o600));
@@ -61,7 +72,9 @@ export function persistentFixtureView(
     const read = lexicalReader(storage, (entry) => entry.scope === scope);
     function available(profile) {
       return (
-        profile === MD_PROFILE || (profile === PDF_PROFILE && typeof pdfExtractor === "function")
+        profile === MD_PROFILE ||
+        (profile === PDF_PROFILE && typeof pdfExtractor === "function") ||
+        (profile === DOCX_PROFILE && typeof docxExtractor === "function")
       );
     }
     function snapshot(id, generation) {
@@ -109,7 +122,9 @@ export function persistentFixtureView(
       const parsed =
         claim.profile === PDF_PROFILE
           ? checkedPdfResult(pdfExtractor(raw), claim.revision)
-          : parseMarkdown(raw);
+          : claim.profile === DOCX_PROFILE
+            ? checkedDocxResult(docxExtractor(raw), claim.revision)
+            : parseMarkdown(raw);
       if (sourceDigest(raw) !== claim.revision) throw Error("revision-mismatch");
       return transaction(db, () => {
         if (!admission.active(id, generation, claim)) return false;

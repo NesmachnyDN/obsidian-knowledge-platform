@@ -1,3 +1,5 @@
+import { DOCX_PROFILE, docxLocator } from "./docx-evidence.mjs";
+
 // The PDF profile admits at most two pages, 64 KiB input and 2000pt page dimensions.
 // Bounds are defense in depth; only the extractor can verify the actual page dimensions.
 function index(value, min, max = 65536) {
@@ -37,15 +39,21 @@ export function pdfLocator(value) {
   return { kind: "pdf-page", page, line, startWord, endWord, box: [...box] };
 }
 
-export function storageLocator(unit) {
+export function storageLocator(unit, profile) {
   if (!Object.hasOwn(unit, "locator")) return [unit.start, unit.end, unit.line, null];
   if (["start", "end", "line"].some((key) => Object.hasOwn(unit, key)))
     throw Error("mixed-evidence-locator");
-  return [null, null, null, JSON.stringify(pdfLocator(unit.locator))];
+  return [
+    null,
+    null,
+    null,
+    JSON.stringify(profile === DOCX_PROFILE ? docxLocator(unit.locator) : pdfLocator(unit.locator)),
+  ];
 }
 
-export function readLocator({ start, end, line, locator }) {
+export function readLocator({ start, end, line, locator, profile }) {
   if (locator === null) return { start, end, line };
   if (start !== null || end !== null || line !== null) throw Error("mixed-evidence-locator");
-  return { locator: pdfLocator(JSON.parse(locator)) };
+  const parsed = JSON.parse(locator);
+  return { locator: profile === DOCX_PROFILE ? docxLocator(parsed) : pdfLocator(parsed) };
 }

@@ -184,7 +184,7 @@ test("mixed evidence rollback and disclosure fencing precede invalid stored loca
 
 test("prior derived schemas are refused unchanged, not silently migrated", (t) => {
   const path = temporaryIndex(t);
-  for (const version of [1, 2, 3]) {
+  for (const version of [1, 2, 3, 4]) {
     const old = path + version;
     const db = new DatabaseSync(old);
     db.exec(
