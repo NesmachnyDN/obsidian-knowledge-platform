@@ -17,6 +17,7 @@ export function bindFixtureAdmission(db, snapshot, fence) {
       current?.outcome === "pending" &&
       current.rev === claim.revision &&
       current.profile === claim.profile &&
+      current.path_key === claim.pathKey &&
       current.detail === claim.token
     );
   }
@@ -28,7 +29,12 @@ export function bindFixtureAdmission(db, snapshot, fence) {
         if (current?.outcome !== "pending" || current.detail !== VACANT) return null;
         const token = JSON.stringify({ fixtureAdmission: randomUUID() });
         if (reserve.run(token, id, generation, VACANT).changes !== 1) return null;
-        return { revision: current.rev, profile: current.profile, token };
+        return {
+          revision: current.rev,
+          profile: current.profile,
+          pathKey: current.path_key,
+          token,
+        };
       });
     },
     active,

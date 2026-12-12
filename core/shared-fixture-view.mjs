@@ -20,7 +20,7 @@ export function readSharedFixtureView(path, binding) {
   try {
     if (db.prepare("PRAGMA journal_mode").get().journal_mode !== "wal")
       throw Error("invalid-shared-view");
-    const source = db.prepare("SELECT rev,scope,outcome,profile FROM source WHERE id=?");
+    const source = db.prepare("SELECT rev,scope,outcome,profile,path_key FROM source WHERE id=?");
     const read = lexicalReader(bindStorage(db), (entry) => entry.scope === binding.scope);
     const verify = bindingFence(db, binding);
     function admit(hits) {
@@ -35,6 +35,8 @@ export function readSharedFixtureView(path, binding) {
             binding.revisions[hit.sourceId].scope !== binding.scope ||
             !binding.revisions[hit.sourceId].allowed.includes(hit.revision) ||
             row?.rev !== hit.revision ||
+            row.path_key !== hit.sourceId ||
+            Object.hasOwn(hit, "sourcePath") ||
             row.scope !== binding.scope ||
             row.profile !== MD_PROFILE ||
             !["complete", "partial"].includes(row.outcome)

@@ -12,7 +12,7 @@ export function runLifecycleRequest(path, request) {
       case "init":
         return true;
       case "stage":
-        return view.stage(request.id, request.revision);
+        return view.stage(request.id, request.revision, undefined, request.pathKey);
       case "apply":
         return view.replace(request.id, request.generation, (id, max) =>
           fixtureReader(request.root)(id, max),
