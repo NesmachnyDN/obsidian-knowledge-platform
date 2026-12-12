@@ -39,7 +39,7 @@ function add(view, id, name, raw) {
   assert.equal(view.replace(id, generation, noRead), false);
   return generation;
 }
-function check(view, id, name) {
+export function checkDocxFixture(view, id, name) {
   const spec = docs[name];
   const desc = view.describe(id);
   assert.equal(desc.revision, spec.sha256);
@@ -88,8 +88,8 @@ export function checkDocxMixed(view, restricted, cli, mdHit) {
   const a = add(view, "g09", "policy.docx", policy);
   const b = add(restricted, "g10", "policy.docx", policy);
   const c = add(view, "g11", "nested-v2.docx", nested);
-  const desc = check(view, "g09", "policy.docx");
-  check(view, "g11", "nested-v2.docx");
+  const desc = checkDocxFixture(view, "g09", "policy.docx");
+  checkDocxFixture(view, "g11", "nested-v2.docx");
   assert.equal(view.describe("g10"), null);
   assert.equal(restricted.describe("g09"), null);
   const hits = view.search("REQ-EX-101");
