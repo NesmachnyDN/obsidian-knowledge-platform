@@ -134,3 +134,18 @@ the existing CLI error boundary. This does not resolve historical versions,
 authorize arbitrary filesystem access, change fixed-bound IPC, or qualify
 actual Obsidian navigation. Retention and durable identity across rebuild remain
 separate requirements.
+
+## Derived FTS repair
+
+For a quiescent, single-scope, unbound **synthetic** database, the lifecycle
+CLI action `repair` restores the FTS5 external-content index from its
+existing canonical evidence. It takes an immediate SQLite transaction,
+rejects pending work and other scopes, checks canonical table integrity
+and foreign keys, rebuilds only FTS, and checks FTS/content consistency
+and database integrity before commit. No original read or extraction,
+new storage format, source generation change, or parallel index.
+A process interruption rolls back the repair transaction; an explicit
+retry can repair the index. This does not certify canonical content
+against originals, repair damaged canonical tables, provide a product
+maintenance scheduler or make a damaged live host ready for queries.
+Fixed-bound worker/IPC maintenance is not enabled.

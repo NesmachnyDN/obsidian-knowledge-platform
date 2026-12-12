@@ -26,7 +26,7 @@ identity registry.
 | IAC-01-01 | Exact current oracle excerpt and original digest/locator; real CLI                                                                                      |
 | IAC-01-02 | Same mapped identity/revision/unit and original locator after rename                                                                                    |
 | IAC-01-03 | Distinct mapped logical ID with identical bytes                                                                                                         |
-| IAC-01-04 | Current r2, old r1 excluded; immutable caller reference retained; durable history/rebuild not exercised                                                 |
+| IAC-01-04 | Current r2, old r1 excluded; caller-retained reference and stable current identity after full derived loss; product retention policy remains open       |
 | IAC-01-05 | Wrong revision digest refused; no committed evidence                                                                                                    |
 | IAC-01-06 | Current-only resolution refuses stale or missing original revision; no fabricated excerpt                                                               |
 | IAC-01-07 | Removal during outstanding extraction prevents commit                                                                                                   |
@@ -34,6 +34,16 @@ identity registry.
 | IAC-02-02 | Absent KMM lexical baseline; actual invalid package variants/semantic admission not implemented or exercised                                            |
 | IAC-02-03 | Extraction completeness has no knowledge qualification fields                                                                                           |
 | IAC-02-04 | Existing separate hosted image-only PDF oracle; no new extraction here                                                                                  |
+
+A later bounded recovery witness writes the caller-owned r1 reference before
+the edit, then an explicit current identity/path/revision/scope map outside
+the derived index. After both connections close, the owned synthetic DB is
+removed, and a fresh DB is built using the map and original bytes. Ordered
+hits, current locator, independent same-byte sources and reference bytes
+are checked. Removed and restricted entries are not resurrected, and the
+missing r1 revision cannot be resolved from r2 or another source. This is
+not a product authority registry, a power-loss durability claim, or a
+historical-original retention policy.
 
 The resolver checks the existing scoped canonical unit and exact generation
 before and after original-byte access. Tests include CRLF, Russian and

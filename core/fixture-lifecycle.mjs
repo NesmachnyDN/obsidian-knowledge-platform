@@ -17,6 +17,7 @@ import {
   sourceDigest,
 } from "./lexical.mjs";
 import { bindStorage, openLexicalStorage, transaction } from "./lexical-storage.mjs";
+import { bindFixtureMaintenance } from "./fixture-repair.mjs";
 import { bindFixtureAdmission } from "./fixture-admission.mjs";
 import { bindFixtureWriter } from "./shared-fixture-binding.mjs";
 import { bindMarkdownResolver } from "./markdown-resolver.mjs";
@@ -188,10 +189,6 @@ export function persistentFixtureView(
         return { generation: nextGeneration, outcome: source.outcome };
       });
     }
-    function integrity() {
-      db.exec("INSERT INTO lexical(lexical,rank) VALUES('integrity-check',1)");
-      return db.prepare("PRAGMA integrity_check").get().integrity_check === "ok";
-    }
     function revoke() {
       if (!boundWriter) throw Error("invalid-binding");
       transaction(db, () => {
@@ -199,8 +196,11 @@ export function persistentFixtureView(
         db.exec("UPDATE fixture_binding SET epoch=NULL WHERE singleton=1");
       });
     }
-    read.resolve = bindMarkdownResolver(db, storage, read, boundWriter);
-    return { ...read, stage, replace, remove, rename, integrity, revoke, close: () => db.close() };
+    Object.assign(read, {
+      resolve: bindMarkdownResolver(db, storage, read, boundWriter),
+      ...bindFixtureMaintenance(db, scope, boundWriter),
+    });
+    return { ...read, stage, replace, remove, rename, revoke, close: () => db.close() };
   } catch (error) {
     db?.close();
     if (create) unlinkSync(path);
