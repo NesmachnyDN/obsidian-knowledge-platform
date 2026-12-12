@@ -347,16 +347,53 @@ test("explicit fixture rename retains canonical evidence and invalidates the old
   assert.equal(renamed.outcome, previous.outcome);
   assert.notEqual(renamed.generation, generation);
   assert.deepEqual(rows(), priorRows);
-  assert.equal(call(path, "show", "public", { id: "g01" }), null);
-  assert.deepEqual(call(path, "show", "public", { id: "g03" }), previous);
+  assert.equal(call(path, "show", "public", { id: "g03" }), null);
+  assert.deepEqual(call(path, "show", "public", { id: "g01" }), {
+    ...previous,
+    sourcePath: "g03",
+  });
   assert.deepEqual(
     call(path, "search", "public", { term: "marker", predicate }),
-    expected.map((hit) => ({ ...hit, sourceId: "g03" })),
+    expected.map((hit) => ({ ...hit, sourcePath: "g03" })),
   );
-  assert.equal(call(path, "delete", "public", { id: "g03", generation }), false);
+  assert.equal(call(path, "delete", "public", { id: "g01", generation }), false);
   assert.equal(call(path, "apply", "public", { id: "g01", generation, root }), false);
   assert.equal(call(path, "integrity", "public"), true);
   assert.deepEqual(readFileSync(join(root, "g03.md")), raw);
+  assert.deepEqual(call(path, "stage", "public", { id: "g01", revision }), renamed);
+  assert.throws(() => call(path, "stage", "public", { id: "g04", revision, pathKey: "g03" }));
+  writeFileSync(join(root, "g01.md"), raw);
+  const independent = call(path, "stage", "public", { id: "g04", revision, pathKey: "g01" });
+  assert.equal(
+    call(path, "apply", "public", { id: "g04", generation: independent.generation, root }),
+    true,
+  );
+  assert.deepEqual(call(path, "search", "public", { term: "marker", predicate }), [
+    { ...expected[0], sourcePath: "g03" },
+    { ...expected[0], sourceId: "g04", sourcePath: "g01" },
+  ]);
+  writeFileSync(join(root, "g03.md"), next);
+  const edited = call(path, "stage", "public", { id: "g01", revision: nextSha });
+  assert.equal(
+    call(path, "apply", "public", { id: "g01", generation: edited.generation, root }),
+    true,
+  );
+  assert.deepEqual(call(path, "search", "public", { term: "new-notice" }), [
+    {
+      sourceId: "g01",
+      sourcePath: "g03",
+      revision: nextSha,
+      id: "h1",
+      start: 0,
+      end: 21,
+      line: 1,
+      excerpt: "Новый new-notice",
+    },
+  ]);
+  assert.deepEqual(call(path, "search", "public", { term: "marker", predicate }), [
+    { ...expected[0], sourceId: "g04", sourcePath: "g01" },
+  ]);
+  assert.equal(call(path, "integrity", "public"), true);
 });
 
 test("rename rejects stale, pending, occupied and changed targets and fences concurrent updates", (t) => {
@@ -414,7 +451,7 @@ test("rename rolls back source and evidence together on transaction failure", (t
     const before = view.describe("g01");
     const db = new DatabaseSync(path);
     try {
-      db.exec(`CREATE TRIGGER reject_rename BEFORE DELETE ON source
+      db.exec(`CREATE TRIGGER reject_rename BEFORE UPDATE OF path_key ON source
         BEGIN SELECT RAISE(ABORT,'fixture-injected-rename-rollback'); END;`);
       assert.throws(
         () => view.rename("g01", generation, "g03", () => first),
