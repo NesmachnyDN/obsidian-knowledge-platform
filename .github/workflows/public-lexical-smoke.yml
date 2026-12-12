@@ -2,7 +2,7 @@ name: Public lexical runtime smoke
 
 on:
   push:
-    branches: [chore/okp-public-smoke-run]
+    branches: [chore/okp-public-smoke-run, chore/okp-public-resource-run]
 
 permissions:
   contents: read
@@ -160,6 +160,28 @@ jobs:
           }
           NODE
           node --input-type=module -e 'import { supportedRuntime } from "./tools/fixture-child-protocol.mjs"; if(!supportedRuntime())process.exit(1)'
+          if [ "$MODE" = chore/okp-public-resource-run ]; then
+            for size in 100 1000 10000; do
+              root="$WORK/resource-$size"
+              plan="$WORK/resource-$size.json"
+              uv run --locked python -c '
+          import json, sys
+          from pathlib import Path
+          from tools.p1a_fixtures import materialize, records
+          materialize(Path(sys.argv[1]), int(sys.argv[2]))
+          print(json.dumps([{"id": r["source_id"], "scope": r["scope"]} for r in records(int(sys.argv[2]))]))
+          ' "$root" "$size" > "$plan"
+              for trial in 1 2 3; do
+                for scope in public restricted; do
+                  node tests/check_p1_resources.mjs "$root" "$plan" "$size" "$scope" "$trial"
+                done
+              done
+              rm -rf -- "$root" "$plan"
+            done
+            echo "18 bounded persistent corpus resource trials completed"
+            exit 0
+          fi
+          test "$MODE" = chore/okp-public-smoke-run
           node --experimental-strip-types --test --test-concurrency=2 | tee "$WORK/worker-tests.log"
           grep -F 'Node 22.24.0 / SQLite 3.54.1; pinned public launcher' "$WORK/worker-tests.log"
           grep -F 'Node 22.24.0 / SQLite 3.54.1 via pinned stdio worker' "$WORK/worker-tests.log"
@@ -176,4 +198,4 @@ jobs:
             --property=KillMode=control-group \
             /usr/bin/env -i "PATH=$PATH" "HOME=$HOME" "XDG_CACHE_HOME=$XDG_CACHE_HOME" \
             "WORK=$work" "TMPDIR=/tmp" "UV_CACHE_DIR=$UV_CACHE_DIR" UV_OFFLINE=1 UV_NO_SYNC=1 \
-            "HOST_NET=$host_net" LANG=C.UTF-8 /bin/bash "$work/verify.sh"
+            "HOST_NET=$host_net" "MODE=$GITHUB_REF_NAME" LANG=C.UTF-8 /bin/bash "$work/verify.sh"
