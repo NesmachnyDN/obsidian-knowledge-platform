@@ -5,7 +5,7 @@ import { lstat, realpath } from "node:fs/promises";
 import { bindFramedFixtureChild } from "./internal/fixture-stdio-session.mjs";
 
 const NODE = "/work/node-bin";
-const DIGEST = "3517c2df0b2f8cd7f422b4b8450ef81c6889f08eb03e281d6de9079b15e6a327";
+const DIGEST = "72e21d4997cdf1d1b4046a02d2d8556a5efae6d1d734d077674bc6b1e83a117e";
 const WORKER = "/work/tools/fixture-stdio-worker.mjs";
 const ROOT = "/tmp/okp-child-fixture-HostProof";
 

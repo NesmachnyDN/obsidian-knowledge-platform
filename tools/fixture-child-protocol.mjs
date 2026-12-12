@@ -6,7 +6,7 @@ export const MAX_REQUEST_BYTES = 4096;
 export const MAX_RESPONSE_BYTES = 65_536;
 export const MAX_SOURCE_BYTES = 4096;
 export const MAX_RESULTS = 5;
-export const RUNTIME = Object.freeze({ node: "22.23.2", sqlite: "3.51.3" });
+export const RUNTIME = Object.freeze({ node: "22.24.0", sqlite: "3.54.1" });
 export function actualRuntime() {
   return { node: process.versions.node, sqlite: process.versions.sqlite };
 }

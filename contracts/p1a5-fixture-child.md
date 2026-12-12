@@ -10,7 +10,7 @@ base: `6a23560aee7fbd3bba609b3cc73b976e0815c4a3` (green P1a.4 integration).
 ## Smallest useful behavior
 
 A known synthetic fixture harness starts one child using the already measured,
-pinned installed Node 22.23.2 / SQLite 3.51.3, a fixed entry point, isolated cwd
+pinned installed Node 22.24.0 / SQLite 3.54.1, a fixed entry point, isolated cwd
 and sanitized environment. Start with one owner, one reader, one in-flight
 request and the existing shared search core; no new query engine/index,
 shell, network listener, socket/service or inherited selector for arbitrary
@@ -104,6 +104,21 @@ On a build other than the exact witnessed pin, the tests exercise the same
 internal transport with a real, test-only peer and separately assert strict
 pinned launcher and worker refusals before fixture I/O. There is no override
 or alternate peer selectable by the public entry points. Tests record the
-actual Node/SQLite and exercised entry point. Exact pinned end-to-end remains
-a separate actual ZenBook result, not a claim that the generic CI runtime is a
-supported fixture launcher.
+actual Node/SQLite and exercised entry point. Exact pinned end-to-end is a separate actual hosted smoke result, not a claim
+that the generic CI runtime is a supported fixture launcher or that ZenBook
+has passed host acceptance.
+
+## Patched portable fixture binding
+
+[Successful signed portable smoke](https://github.com/NesmachnyDN/obsidian-knowledge-platform/actions/runs/48942990573)
+qualified the lexical engine on Node 22.24.0 / SQLite 3.54.1. The
+previous runtime pair is superseded, not a supported fallback. The fixed
+mounted launcher pins the exact executable SHA-256 recorded by that run.
+The shared protocol, frozen fixture registry, transport and result shape
+are unchanged. Both actual CLI/worker transports compare all nine complete
+historical result objects; the old runtime pair is refused before missing
+fixture access using test-only version substitution, never old execution.
+The earlier historical recipes are evidence at their exact Git trees,
+not runnable instructions for this revision. The Obsidian host guard is
+unchanged; no actual host, mounted launcher, real Vault or phase acceptance
+is claimed by this portable increment.

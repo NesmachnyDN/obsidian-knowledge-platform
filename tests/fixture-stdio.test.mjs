@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -238,6 +238,15 @@ test("all exact fixture results via framed sessions; untouched source bytes and 
     const answers = [];
     for (const q of plans[scope].queries) answers.push(await session.search(query(q)));
     assert.deepEqual(answers, expected[scope]);
+    const cli = JSON.parse(
+      execFileSync(process.execPath, ["tools/fixture-search.mjs", "--synthetic-root", root], {
+        input: JSON.stringify({ ...plans[scope], queries: plans[scope].queries.map(query) }),
+        encoding: "utf8",
+        stdio: ["pipe", "pipe", "pipe"],
+        timeout: 5000,
+      }),
+    );
+    assert.deepEqual(answers, cli.queries);
     await session.close();
     await session.exited;
     assert.deepEqual(fixtureHashes(root, scope), before);
@@ -250,7 +259,7 @@ test("runtime and scope refuse before missing note; closed requests expose no by
   const preload = join(root, "bad-runtime.mjs");
   writeFileSync(
     preload,
-    'Object.defineProperty(process.versions,"sqlite",{ value:"test-incompatible" });',
+    'Object.defineProperties(process.versions, { node: { value: "22.23.2" }, sqlite: { value: "3.51.3" } });',
   );
   const mismatch = launch(t, root, "public", worker, ["--import", preload]);
   const incompatible = bindFramedFixtureChild(mismatch, "public", { expectedRuntime: runtime });
