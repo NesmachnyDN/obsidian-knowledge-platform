@@ -1,5 +1,6 @@
 import { lstatSync, realpathSync } from "node:fs";
 
+import { MD_PROFILE } from "./extraction-profile.mjs";
 import { lexicalReader } from "./lexical.mjs";
 import { bindStorage, openLexicalStorage } from "./lexical-storage.mjs";
 import { bindingFence } from "./shared-fixture-binding.mjs";
@@ -19,7 +20,7 @@ export function readSharedFixtureView(path, binding) {
   try {
     if (db.prepare("PRAGMA journal_mode").get().journal_mode !== "wal")
       throw Error("invalid-shared-view");
-    const source = db.prepare("SELECT rev,scope,outcome FROM source WHERE id=?");
+    const source = db.prepare("SELECT rev,scope,outcome,profile FROM source WHERE id=?");
     const read = lexicalReader(bindStorage(db), (entry) => entry.scope === binding.scope);
     const verify = bindingFence(db, binding);
     function admit(hits) {
@@ -35,6 +36,7 @@ export function readSharedFixtureView(path, binding) {
             !binding.revisions[hit.sourceId].allowed.includes(hit.revision) ||
             row?.rev !== hit.revision ||
             row.scope !== binding.scope ||
+            row.profile !== MD_PROFILE ||
             !["complete", "partial"].includes(row.outcome)
           )
             throw Error("REVOKED");

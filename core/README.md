@@ -47,7 +47,7 @@ typed Markdown parsing and search. See the [bounded draft contract](../contracts
 
 ## P1b.2 — PDF locator representation
 
-The derived index format is now version 2. Old version 1 indexes are refused
+The derived index format was version 2 in P1b.2. Older indexes are refused
 without automatic migration or removal. Rebuild a new derived index from
 original sources; do not overwrite or delete originals. Markdown hit fields
 and exact byte/line navigation are unchanged. Internally, the same evidence
@@ -57,3 +57,20 @@ table and FTS index can store a PDF hit with a `locator` containing
 PDF hits do not report fabricated Markdown byte offsets. The fixture readers
 are still Markdown-only; PDF representation tests use synthetic previously
 extracted records, not an actual converter or UI-navigation witness.
+
+## P1b.4 — mixed extraction admission
+
+Derived index version 3 binds the explicit extractor/profile separately from
+the source revision. Versions 1 and 2 are refused unchanged; no deployed
+index is migrated. The existing Markdown API is unchanged. PDF admission
+requires a trusted internal native adapter, not an external parser command
+or user-selected path. Its exact revision, profile, outcome, reason and
+bounded native evidence are checked before the existing transaction. A
+source ID cannot silently change profile; explicit delete/recreate is
+required. Stale claims and unavailable routes do not read or extract.
+A PDF result carries the profile and page locator; Markdown keeps its
+original byte/line fields. One source/evidence table and one FTS engine.
+The public hosted witness connects the actual qualified native adapter to
+the persistent lifecycle and reopens the same database with the existing
+CLI. This is not a general PDF CLI input mode, supported real Vault worker,
+or actual Obsidian navigation.
