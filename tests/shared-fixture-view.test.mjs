@@ -39,6 +39,7 @@ test("shared readonly connection fences exact scope, digest, snapshot and revoca
   t.after(() => readonly.close());
   assert.throws(() => persistentFixtureView(path, "public"), /invalid-binding/u);
   assert.throws(() => writer.stage("g03", old), /invalid-shared-revision/u);
+  assert.throws(() => writer.stage("g01", old, undefined, "g18"), /invalid-shared-revision/u);
   assert.throws(() => writer.stage("g18", "3".repeat(64)), /invalid-shared-revision/u);
   for (const id of ["g01", "g02"])
     assert.equal(
@@ -107,4 +108,29 @@ test("shared reader denies wrong scope and binding, other DB paths, format and w
   const wrong = new DatabaseSync(foreign);
   wrong.close();
   assert.throws(() => readSharedFixtureView(foreign, binding), /unrecognized-index/u);
+});
+
+test("fixed binding rejects an altered path key before disclosure or extraction", (t) => {
+  const { path, writer } = writerFixture(t);
+  const readonly = readSharedFixtureView(path, binding);
+  t.after(() => readonly.close());
+  const { generation } = writer.stage("g01", old);
+  assert.equal(
+    writer.replace("g01", generation, () => initial),
+    true,
+  );
+  const hits = readonly.search("oldtoken", null, 5);
+  const direct = new DatabaseSync(path);
+  try {
+    direct.exec("UPDATE source SET path_key='g18' WHERE id='g01'");
+    assert.throws(() => readonly.admit(hits), /REVOKED/u);
+    assert.throws(() => readonly.search("oldtoken", null, 5), /REVOKED/u);
+    assert.throws(() => writer.stage("g01", fresh), /invalid-binding/u);
+    assert.equal(
+      writer.replace("g01", generation, () => assert.fail("wrong path read")),
+      false,
+    );
+  } finally {
+    direct.close();
+  }
 });

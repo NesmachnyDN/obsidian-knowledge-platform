@@ -85,6 +85,11 @@ function readUnit(row) {
   return { id: row.id, ...readLocator(row), excerpt: Buffer.from(row.excerpt).toString("utf8") };
 }
 
+function pathFields(id, pathKey) {
+  if (!isFixtureId(pathKey)) throw Error("invalid-fixture-path");
+  return id === pathKey ? {} : { sourcePath: pathKey };
+}
+
 // Preserve the identifier tokenizer; recognize one sentence-final period only
 // for a plain single-word query. No user-controlled MATCH operators.
 function matchExpression(term) {
@@ -101,6 +106,7 @@ export function lexicalReader(storage, admit) {
       if (predicate === null || matches(JSON.parse(detail).properties, predicate))
         hits.push({
           sourceId: hit.sourceId,
+          ...pathFields(hit.sourceId, hit.path_key),
           revision: hit.revision,
           ...profileFields(hit.profile),
           ...readUnit(hit),
@@ -116,6 +122,7 @@ export function lexicalReader(storage, admit) {
     const { rev, outcome, detail, profile } = source;
     return {
       revision: rev,
+      ...pathFields(id, source.path_key),
       outcome,
       ...profileFields(profile),
       ...(outcome === "pending" ? { properties: [] } : JSON.parse(detail)),
