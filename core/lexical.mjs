@@ -90,13 +90,18 @@ function pathFields(id, pathKey) {
   return id === pathKey ? {} : { sourcePath: pathKey };
 }
 
+// Preserve the identifier tokenizer; recognize one sentence-final period only
+// for a plain single-word query. No user-controlled MATCH operators.
+function matchExpression(term) {
+  const quoted = '"' + term.replaceAll('"', '""') + '"';
+  return /^\p{L}[\p{L}\p{M}]*$/u.test(term) ? `(${quoted} OR "${term}.")` : quoted;
+}
+
 export function lexicalReader(storage, admit) {
   function search(term, predicate = null, limit = MAX_RESULTS) {
     validation(term, predicate, limit);
     const hits = [];
-    for (const { scope, detail, ...hit } of storage.search(
-      '"' + term.replaceAll('"', '""') + '"',
-    )) {
+    for (const { scope, detail, ...hit } of storage.search(matchExpression(term))) {
       if (!admit({ id: hit.sourceId, scope })) continue;
       if (predicate === null || matches(JSON.parse(detail).properties, predicate))
         hits.push({

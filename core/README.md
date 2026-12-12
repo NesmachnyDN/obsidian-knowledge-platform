@@ -92,3 +92,15 @@ This is the bounded synthetic canonical index, not an authoritative real-Vault
 identity registry or proof of identity persistence across a derived rebuild.
 A future trusted discovery plan must preserve logical IDs independently of
 paths. No KMM runtime dependency or additional index.
+
+## Sentence punctuation and exact technical identifiers
+
+The same Unicode61 FTS5 tokenizer retains `-_.` inside technical tokens.
+For a single word of letters/combining marks, the shared query adapter matches
+either the original quoted whole token or that token with exactly one terminal
+period. This reconciles the pinned IAC lexical oracle's `API` query against
+the original sentence ending in `API.` without changing extracted bytes,
+evidence coordinates or the index. Explicit punctuation, digit-containing
+terms and phrases retain strict quoted semantics; no prefix or substring
+matching, raw MATCH grammar or second index is introduced. This bounded
+behavior is not a general natural-language punctuation normalizer.
