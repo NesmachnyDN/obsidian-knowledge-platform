@@ -1,0 +1,186 @@
+name: Public native PDF qualification
+
+on:
+  push:
+    branches: [chore/okp-public-pdf-run]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: okp-public-pdf
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Qualify signed Poppler on five frozen public PDFs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(id -u)" != 0
+          printf 'ImageOS=%s ImageVersion=%s\n' "$ImageOS" "$ImageVersion"
+          uname -r
+          libc=$(dpkg-query -W -f='${Version}' libc6)
+          echo "Ubuntu libc6 $libc"
+          work=$(mktemp -d /var/tmp/okp-public-pdf.XXXXXXXX)
+          unit="okp-public-pdf-$GITHUB_RUN_ID"
+          cleanup() {
+            local rc=$?
+            trap - EXIT
+            cd /
+            sudo -n systemctl stop "$unit.service" 2>/dev/null || true
+            if mountpoint -q "$work"; then
+              sudo -n umount "$work" || exit 1
+            fi
+            rmdir "$work" || exit 1
+            echo "Owned scratch removed"
+            if [ "$rc" -eq 0 ]; then echo "Public native PDF qualification completed"; fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          sudo -n mount -t tmpfs -o "size=1G,nr_inodes=150000,nodev,nosuid,mode=0700,uid=$(id -u),gid=$(id -g)" tmpfs "$work"
+          findmnt -n -o TARGET,FSTYPE,OPTIONS "$work"
+          mkdir "$work/src" "$work/home" "$work/tmp" "$work/cache"
+          # This job owns a disposable Ubuntu VM, never the user's machine.
+          test "$(lsb_release -sc)" = noble
+          cat > "$work/ubuntu.sources" <<'APT'
+          Types: deb
+          URIs: https://archive.ubuntu.com/ubuntu/
+          Suites: noble noble-updates
+          Components: main
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+          Types: deb
+          URIs: https://security.ubuntu.com/ubuntu/
+          Suites: noble-security
+          Components: main
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          APT
+          chmod 644 "$work/ubuntu.sources"
+          opts=(-o "Dir::Etc::sourcelist=$work/ubuntu.sources" -o Dir::Etc::sourceparts=- -o Acquire::Retries=0 -o Acquire::https::Timeout=15)
+          sudo -n timeout 120 apt-get "${opts[@]}" -o APT::Update::Error-Mode=any update
+          if ! dpkg --compare-versions "$libc" ge 2.39-0ubuntu8.13; then
+            packages=()
+            while read -r status package source; do
+              if [ "$status" = installed ] && [ "$source" = glibc ]; then
+                packages+=("$package=2.39-0ubuntu8.13")
+              fi
+            done < <(dpkg-query -W -f='${db:Status-Status} ${binary:Package} ${source:Package}\n')
+            test "${#packages[@]}" -gt 0
+            printf 'Exact installed glibc patch set: %s\n' "${packages[@]}"
+            sudo -n timeout 180 env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get "${opts[@]}" install --yes --only-upgrade --no-remove --no-install-recommends "${packages[@]}"
+            libc=$(dpkg-query -W -f='${Version}' libc6)
+          fi
+          echo "Ubuntu libc6 after provisioning $libc"
+          dpkg --compare-versions "$libc" ge 2.39-0ubuntu8.13
+          git archive HEAD | tar -xf - -C "$work/src"
+          cd "$work"
+          fetch() {
+            curl --fail --silent --show-error --proto '=https' --connect-timeout 15 --max-time 120 --max-filesize "$3" --output "$2" "$1"
+          }
+          version=24.02.0-1ubuntu9.11
+          sudo -n timeout 180 env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get "${opts[@]}" install --yes --no-remove --no-install-recommends "poppler-utils=$version" "libpoppler134=$version"
+          test "$(dpkg-query -W -f='${Version}' poppler-utils)" = "$version"
+          test "$(dpkg-query -W -f='${Version}' libpoppler134)" = "$version"
+          # Record actual dynamically resolved ELF dependencies and package provenance.
+          # Only official installed package owners are eligible; no alternate libraries.
+          inventory() {
+            local exe path owner installed candidate
+            : > "$work/closure-packages"
+            for exe in /usr/bin/pdfinfo /usr/bin/pdftotext /usr/bin/pdfimages /usr/bin/python3.12; do
+              test -f "$exe"
+              ldd "$exe" > "$work/ldd"
+              if grep -F 'not found' "$work/ldd"; then return 1; fi
+              while IFS= read -r path; do
+                path=$(realpath "$path")
+                test -f "$path"
+                if ! owner=$(dpkg-query -S "$path" 2>/dev/null); then
+                  owner=$(dpkg-query -S "${path#/usr}" 2>/dev/null)
+                fi
+                owner=$(printf '%s\n' "$owner" | sed 's/: .*//' | sort -u)
+                test "$(printf '%s\n' "$owner" | wc -l)" = 1
+                test -n "$owner"
+                printf '%s\n' "$owner" >> "$work/closure-packages"
+                sha256sum "$path"
+              done < <(printf '%s\n' "$exe"; awk '$2=="=>" && $3~/^\// {print $3} $1~/^\// {print $1}' "$work/ldd")
+            done
+            printf '%s\n' libpython3.12-stdlib libpython3.12-minimal >> "$work/closure-packages"
+            sort -u -o "$work/closure-packages" "$work/closure-packages"
+            stale=()
+            while IFS= read -r owner; do
+              installed=$(dpkg-query -W -f='${Version}' "$owner")
+              candidate=$(apt-cache "${opts[@]}" policy "$owner" | awk '/Candidate:/ {print $2}')
+              test -n "$candidate" && test "$candidate" != '(none)'
+              apt-cache "${opts[@]}" madison "$owner" | awk -F '|' -v wanted="$candidate" '
+                {gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2)}
+                $2 == wanted && $3 ~ /https:\/\/(archive|security)\.ubuntu\.com\/ubuntu/ { found=1 }
+                END { exit !found }'
+              printf 'Native package %s installed=%s signed-candidate=%s\n' "$owner" "$installed" "$candidate"
+              if ! dpkg --compare-versions "$installed" ge "$candidate"; then
+                stale+=("$owner=$candidate")
+              fi
+            done < "$work/closure-packages"
+          }
+          inventory
+          if [ "${#stale[@]}" -ne 0 ]; then
+            sudo -n timeout 180 env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get "${opts[@]}" install --yes --only-upgrade --no-remove --no-install-recommends "${stale[@]}"
+            inventory
+            test "${#stale[@]}" = 0
+          fi
+          test "$(dpkg-query -W -f='${Version}' poppler-utils)" = "$version"
+          test "$(dpkg-query -W -f='${Version}' libpoppler134)" = "$version"
+          dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge 2.39-0ubuntu8.13
+          /usr/bin/python3 -c 'import sys; assert sys.version_info[:2] == (3,12); assert {"pyexpat","_elementtree"} <= set(sys.builtin_module_names); print("Distro Python XML builtins",sys.version)'
+          test -s /usr/share/doc/poppler-utils/copyright
+          test -s /usr/share/doc/libpoppler134/copyright
+          sha256sum /usr/share/doc/poppler-utils/copyright /usr/share/doc/libpoppler134/copyright
+          mkdir "$work/fixtures"
+          donor=https://raw.githubusercontent.com/NesmachnyDN/obsidian-knowledge-search/85fdb98a391375dbeef1c2086bae039fae1fb923/benchmarks/extraction/fixtures
+          for name in policy.pdf scan.pdf malformed.pdf; do
+            fetch "$donor/$name" "$work/fixtures/$name" 65536
+          done
+          export HOME="$work/home" XDG_CACHE_HOME="$work/cache" TMPDIR="$work/tmp"
+          export PATH=/usr/bin:/bin
+          cd "$work/src"
+          host_net=$(readlink /proc/self/ns/net)
+          cat > "$work/verify.sh" <<'VERIFY'
+          set -euo pipefail
+          test "$(id -u)" != 0
+          test "$(readlink /proc/self/ns/net)" != "$HOST_NET"
+          /usr/bin/python3 - <<'PYTHON'
+          import socket
+          from pathlib import Path
+          assert {name for _, name in socket.if_nameindex()} == {"lo"}
+          cg = Path("/sys/fs/cgroup" + Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1])
+          for name, expected in {
+              "memory.max": "2147483648", "memory.swap.max": "0",
+              "pids.max": "128", "cpu.max": "200000 100000",
+          }.items():
+              value = (cg / name).read_text().strip()
+              print(name, value)
+              assert value == expected, name
+          print("Offline and effective resource limits verified")
+          PYTHON
+          ulimit -f 1024
+          ulimit -t 10
+          /usr/bin/python3 -m tests.check_p1b_pdf "$WORK/fixtures" "$WORK/tmp"
+          VERIFY
+          sudo -n systemd-run --unit="$unit" --wait --collect --pipe --quiet \
+            --uid="$(id -u)" --gid="$(id -g)" --working-directory="$work/src" \
+            --property=PrivateNetwork=yes --property=NoNewPrivileges=yes \
+            --property=ProtectSystem=strict --property=ProtectHome=yes \
+            --property="ReadWritePaths=$work" --property="BindPaths=$work/tmp:/tmp" \
+            --property=MemoryMax=2G --property=MemorySwapMax=0 --property=CPUQuota=200% \
+            --property=TasksMax=128 --property=RuntimeMaxSec=180s --property=TimeoutStopSec=5s \
+            --property=KillMode=control-group \
+            /usr/bin/env -i "PATH=$PATH" "HOME=$HOME" "XDG_CACHE_HOME=$XDG_CACHE_HOME" \
+            "WORK=$work" "TMPDIR=/tmp" \
+            "HOST_NET=$host_net" LANG=C.UTF-8 /bin/bash "$work/verify.sh"
