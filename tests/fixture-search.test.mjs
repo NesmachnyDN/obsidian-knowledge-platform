@@ -306,3 +306,65 @@ test("actual CLI reads only admitted fixture files and fails without raw paths",
   assert.equal(cli([], assert.fail, assert.fail, output), 2);
   assert.equal(count, 3);
 });
+
+test("plain words match one sentence-final period without broadening technical identifiers", () => {
+  const bodies = [
+    "Demo application exposes API.",
+    "API.v2",
+    "API..",
+    "XAPI",
+    "API-v2",
+    "API_v2",
+    "API",
+    "API.",
+    "Платформа.",
+    "Платформа.v2",
+  ];
+  const entries = bodies.map((_, i) => ({
+    id: "g" + String(i + 1).padStart(2, "0"),
+    scope: i === 7 ? "restricted" : "public",
+  }));
+  const raw = new Map(entries.map(({ id }, i) => [id, Buffer.from(bodies[i] + "\n")]));
+  const view = buildLexicalView(
+    entries,
+    (id) => raw.get(id),
+    ({ scope }) => scope === "public",
+  );
+  try {
+    const hits = view.search("API");
+    assert.deepEqual(hits.map((hit) => hit.sourceId).sort(), ["g01", "g07"]);
+    assert.deepEqual(view.search("api"), hits);
+    const canonical = hits.find((hit) => hit.sourceId === "g01");
+    assert.equal(
+      canonical.revision,
+      "52af2195fa7a2ade77f5dd6b2d3c42daff94c20d9dfbd775c92f97488eb4c0cf",
+    );
+    assert.deepEqual(
+      [canonical.start, canonical.end, canonical.excerpt],
+      [0, 29, "Demo application exposes API."],
+    );
+    assert.equal(
+      raw.get("g01").subarray(canonical.start, canonical.end).toString(),
+      canonical.excerpt,
+    );
+    for (const [query, expected] of [
+      ["API.", "g01"],
+      ["API.v2", "g02"],
+      ["API..", "g03"],
+      ["XAPI", "g04"],
+      ["API-v2", "g05"],
+      ["API_v2", "g06"],
+      ["платформа", "g09"],
+      ["Платформа.v2", "g10"],
+    ])
+      assert.deepEqual(
+        view.search(query).map((hit) => hit.sourceId),
+        [expected],
+      );
+    assert.deepEqual(view.search('API" OR XAPI'), []);
+    assert.deepEqual(view.search("API", { key: "kind", type: "string", value: "adr" }), []);
+    assert.deepEqual(view.search("API", null, 1), hits.slice(0, 1));
+  } finally {
+    view.close();
+  }
+});
