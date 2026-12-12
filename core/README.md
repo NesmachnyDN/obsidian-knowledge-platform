@@ -104,3 +104,16 @@ evidence coordinates or the index. Explicit punctuation, digit-containing
 terms and phrases retain strict quoted semantics; no prefix or substring
 matching, raw MATCH grammar or second index is introduced. This bounded
 behavior is not a general natural-language punctuation normalizer.
+
+## P1b.5b — synthetic DOCX admission
+
+Derived index version 5 stores typed DOCX structural locators and their evidence
+labels in the existing evidence table and FTS index. Versions 1–4 are refused
+unchanged. The profile is admitted through the same revision/profile/generation
+claim as Markdown and PDF; the internal callback is not a user-selectable CLI
+command. The hosted mixed witness permits only the two frozen public DOCX byte
+identities, with the same signed native closure and offline resource bounds as
+P1b.5a. A result has an original part, structural path, Unicode code-point range,
+optional physical cell range, and text/heading/list/furniture label. No PDF page
+or invented byte range is assigned. No general DOCX worker, arbitrary Vault
+access, migration or actual Obsidian navigation is authorized by this slice.

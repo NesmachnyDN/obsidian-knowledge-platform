@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 
+import { checkedDocxUnit } from "./docx-evidence.mjs";
 import { readLocator } from "./evidence-locator.mjs";
-import { PDF_PROFILE, profileFields } from "./extraction-profile.mjs";
+import { DOCX_PROFILE, PDF_PROFILE, profileFields } from "./extraction-profile.mjs";
 import { bindStorage, openLexicalStorage, transaction } from "./lexical-storage.mjs";
 
 import { MAX_SOURCE_BYTES, parseMarkdown } from "./markdown.mjs";
@@ -80,9 +81,17 @@ export function checkedRead(read, id) {
 }
 
 function readUnit(row) {
-  if ((row.profile === PDF_PROFILE) !== (row.locator !== null))
+  if (
+    [PDF_PROFILE, DOCX_PROFILE].includes(row.profile) !== (row.locator !== null) ||
+    (row.profile === DOCX_PROFILE) !== (row.label !== null)
+  )
     throw Error("profile-locator-mismatch");
-  return { id: row.id, ...readLocator(row), excerpt: Buffer.from(row.excerpt).toString("utf8") };
+  const unit = {
+    id: row.id,
+    ...readLocator(row),
+    excerpt: Buffer.from(row.excerpt).toString("utf8"),
+  };
+  return row.profile === DOCX_PROFILE ? checkedDocxUnit({ ...unit, label: row.label }) : unit;
 }
 
 function pathFields(id, pathKey) {

@@ -75,8 +75,10 @@ jobs:
           echo "72e21d4997cdf1d1b4046a02d2d8556a5efae6d1d734d077674bc6b1e83a117e  $node" | sha256sum -c
           mv "$work/node-v22.24.0-linux-x64" "$work/context/node"
           cp "$work/src/package.json" "$work/src/package-lock.json" "$work/context/"
+          cp "$work/src/tools/qualify-docx-native.sh" "$work/context/"
           cat > "$work/context/Dockerfile" <<'DOCKER'
           FROM docker.io/library/ubuntu@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486
+          COPY qualify-docx-native.sh /tmp/qualify-docx-native.sh
           COPY provision.sh /tmp/provision.sh
           COPY node /opt/node
           COPY package.json package-lock.json /opt/okp/
@@ -110,6 +112,7 @@ jobs:
           libc=$(dpkg-query -W -f='${Version}' libc6)
           echo "Ubuntu libc6 after provisioning $libc"
           dpkg --compare-versions "$libc" ge 2.39-0ubuntu8.13
+          source /tmp/qualify-docx-native.sh
           inventory() {
             local exe path owner installed candidate
             : > "/tmp/closure-packages"
@@ -160,7 +163,7 @@ jobs:
           npm_config_cache=/tmp/npm-cache npm ci --prefix /opt/okp --omit=dev --ignore-scripts --no-audit --no-fund
           mv /opt/okp/node_modules /node_modules
           rm -rf /opt/okp /tmp/npm-cache
-          rm -rf /var/lib/apt/lists/* /tmp/official.sources /tmp/native-ldd /tmp/closure-packages /tmp/provision.sh
+          rm -rf /var/lib/apt/lists/* /tmp/official.sources /tmp/native-ldd /tmp/closure-packages /tmp/qualify-docx-native.sh /tmp/provision.sh
           PROVISION
           timeout 240 docker build --platform linux/amd64 --no-cache --progress=plain -t "$tag" "$work/context"
           image=$(docker image inspect "$tag" --format '{{.Id}}')
@@ -168,7 +171,7 @@ jobs:
           echo "Qualified temporary image $image bytes $size"
           test "$size" -le 536870912
           donor=https://raw.githubusercontent.com/NesmachnyDN/obsidian-knowledge-search/85fdb98a391375dbeef1c2086bae039fae1fb923/benchmarks/extraction/fixtures
-          for file in policy.pdf scan.pdf malformed.pdf; do
+          for file in policy.pdf scan.pdf malformed.pdf policy.docx; do
             curl --fail --silent --show-error --proto '=https' --connect-timeout 15 --max-time 60 --max-filesize 65536 --output "$work/input/$file" "$donor/$file"
           done
           cat > "$work/verify.sh" <<'VERIFY'
@@ -200,6 +203,7 @@ jobs:
           ulimit -t 10
           /usr/bin/python3 -m tests.check_p1b_pdf /scratch/fixtures /scratch/tmp
           /opt/node/bin/node --test --test-concurrency=1 tests/pdf-admission.test.mjs tests/pdf-locator.test.mjs
+          sha256sum -c /opt/docx-native.sha256
           /opt/node/bin/node tests/check_p1b_mixed.mjs
           VERIFY
           timeout --kill-after=5s 180 docker run --rm --name "$name" --pull never \

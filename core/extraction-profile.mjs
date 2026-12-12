@@ -1,17 +1,11 @@
+import { exact } from "./evidence-shape.mjs";
+import { DOCX_PROFILE } from "./docx-evidence.mjs";
+export { DOCX_PROFILE, checkedDocxResult } from "./docx-evidence.mjs";
 import { pdfLocator } from "./evidence-locator.mjs";
 
 export const MD_PROFILE = "markdown-yaml-2.9.1-lines-v1";
 export const PDF_PROFILE = "pdf-poppler-24.02.0-noble.11-native-lines-v1";
 const MAX_RESULT_BYTES = 1024 * 1024;
-
-function exact(value, fields) {
-  return (
-    value !== null &&
-    typeof value === "object" &&
-    Object.keys(value).length === fields.length &&
-    fields.every((key) => Object.hasOwn(value, key))
-  );
-}
 
 function checkedUnit(unit) {
   if (
@@ -69,5 +63,5 @@ export function checkedPdfResult(value, revision) {
 }
 
 export function profileFields(profile) {
-  return profile === PDF_PROFILE ? { profile } : {};
+  return [PDF_PROFILE, DOCX_PROFILE].includes(profile) ? { profile } : {};
 }

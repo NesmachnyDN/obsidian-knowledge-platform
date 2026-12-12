@@ -9,6 +9,8 @@ import { persistentFixtureView } from "../core/fixture-lifecycle.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
 import { supportedRuntime } from "../tools/fixture-child-protocol.mjs";
 
+import { checkDocxMixed, docxExtractor } from "./support-docx-mixed.mjs";
+
 assert(supportedRuntime());
 assert.equal(process.cwd(), "/src");
 assert.equal(process.getuid(), 65532);
@@ -123,8 +125,8 @@ function checkQueries(view) {
   assert.equal(view.search("Synthetic header").length, 2);
 }
 
-const view = persistentFixtureView(path, "public", { create: true, pdfExtractor });
-const restricted = persistentFixtureView(path, "restricted", { pdfExtractor });
+const view = persistentFixtureView(path, "public", { create: true, pdfExtractor, docxExtractor });
+const restricted = persistentFixtureView(path, "restricted", { pdfExtractor, docxExtractor });
 try {
   add(view, "g01", MD_PROFILE);
   const policy = add(view, "g02", PDF_PROFILE);
@@ -154,6 +156,7 @@ try {
     });
   }
   checkQueries(view);
+  checkDocxMixed(view, restricted, cli, mdHit);
   const columnsHits = view.search("COLUMN-LEFT-1");
   const renamed = view.rename("g04", columns, "g08", () => read("g04"));
   assert.equal(renamed.outcome, "partial");
