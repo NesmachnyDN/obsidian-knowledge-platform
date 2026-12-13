@@ -1,6 +1,7 @@
 import { pathToFileURL } from "node:url";
 
 import { persistentFixtureView } from "../core/fixture-lifecycle.mjs";
+import { withFixturePlan } from "./fixture-inventory.mjs";
 import { collect, fixtureReader } from "./fixture-search.mjs";
 
 const MAX_REQUEST_BYTES = 4096;
@@ -34,6 +35,10 @@ export function runLifecycleRequest(path, request) {
         );
       case "current":
         return view.current(request.plan, request.query);
+      case "discover-current":
+        return withFixturePlan(request.root, request.scope, request.catalog, (plan) =>
+          view.current(plan, request.query),
+        );
       case "repair":
         return view.repair();
       case "integrity":
@@ -56,7 +61,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         collect(0, current ? MAX_CURRENT_BYTES : MAX_REQUEST_BYTES),
       ),
     );
-    if (current !== (request.action === "current")) throw Error("invalid-action");
+    if (current !== ["current", "discover-current"].includes(request.action))
+      throw Error("invalid-action");
     process.stdout.write(JSON.stringify(runLifecycleRequest(process.argv[3], request)) + "\n");
   } catch (error) {
     const message =
