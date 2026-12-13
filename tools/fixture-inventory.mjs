@@ -53,7 +53,7 @@ function sameStat(a, b) {
   );
 }
 
-function unchanged(expected, actual) {
+export function unchanged(expected, actual) {
   if (!sameStat(expected, actual)) throw Error("fixture-inventory-changed");
 }
 
