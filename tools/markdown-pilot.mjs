@@ -2,7 +2,7 @@
 import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { persistentMarkdownView } from "../core/fixture-lifecycle.mjs";
+import { MAX_MARKDOWN_BATCH, persistentMarkdownView } from "../core/fixture-lifecycle.mjs";
 import { MD_PROFILE } from "../core/extraction-profile.mjs";
 import { validMarkdownReference } from "../core/original-resolver.mjs";
 import { MARKDOWN_COORDINATES } from "../core/source-coordinates.mjs";
@@ -96,21 +96,23 @@ function reconcileIndex(view, indexed, plan, read) {
   const changes = { processed: 0, unchanged: 0, removed: 0, moved: 0 };
   const moved = retireAndMove(view, indexed, desired, read, changes);
   const pending = [];
-  for (const entry of plan.sources) {
-    const { generation, outcome } = view.stage(
-      entry.id,
-      entry.revision,
-      entry.profile,
-      entry.pathKey,
+  for (let offset = 0; offset < plan.sources.length; offset += MAX_MARKDOWN_BATCH) {
+    const group = plan.sources.slice(offset, offset + MAX_MARKDOWN_BATCH);
+    const staged = view.stageMany(
+      group.map(({ id, revision, pathKey }) => ({ id, revision, pathKey })),
     );
-    if (outcome === "pending") pending.push({ id: entry.id, generation });
-    else if (!moved.has(entry.id)) changes.unchanged++;
+    staged.forEach(({ generation, outcome }, i) => {
+      const { id } = group[i];
+      if (outcome === "pending") pending.push({ id, generation });
+      else if (!moved.has(id)) changes.unchanged++;
+    });
   }
   // Retire changed revisions before applying any new content, so obsolete
   // indexed bytes cannot prevent an otherwise within-budget refresh.
-  for (const { id, generation } of pending) {
-    if (!view.replace(id, generation, read)) throw Error("refresh-not-ready");
-    changes.processed++;
+  for (let offset = 0; offset < pending.length; offset += MAX_MARKDOWN_BATCH) {
+    const group = pending.slice(offset, offset + MAX_MARKDOWN_BATCH);
+    if (!view.replaceMany(group, read)) throw Error("refresh-not-ready");
+    changes.processed += group.length;
   }
   return changes;
 }

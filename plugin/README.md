@@ -151,3 +151,22 @@ existing editor navigation adapter, which rechecks the exact search hit and
 original before selection. Headless modal tests exercise ordinary paths,
 CRLF and astral Unicode. No new host registration, background transport,
 activation, or real Vault admission is provided by this increment.
+
+### Bounded Markdown refresh transactions
+
+The trusted Markdown pilot stages changed revisions in groups of at most
+16 sources, then reserves a distinct durable admission token for each pending
+source in each group. Original reads and parsing occur outside the write
+transaction. Every claim, generation, scope, path and revision is rechecked
+before the prepared group is committed to the existing SQLite index; the
+combined corpus-byte ceiling still applies. Any failed preparation or stale
+claim prevents publication of that group, and cleanup releases only matching
+claims. Previously completed groups remain valid. SQLite synchronization and
+journal configuration are unchanged. Existing single-source and fixed-bound
+fixture APIs keep their original transaction semantics.
+
+An interrupted process may leave up to 16 durable claims for explicit
+recovery. Verify the holder has exited, then invalidate each affected exact
+generation using the established lifecycle recovery procedure; never steal
+claims or delete the authoritative identity catalogue. This change does not
+make the entire refresh atomic and does not qualify concurrent pilot owners.

@@ -23,6 +23,9 @@ import { bindFixtureWriter } from "./shared-fixture-binding.mjs";
 import { bindOriginalResolver } from "./original-resolver.mjs";
 import { parseMarkdown } from "./markdown.mjs";
 import { FIXTURE_COORDINATES, MARKDOWN_COORDINATES } from "./source-coordinates.mjs";
+import { exact } from "./evidence-shape.mjs";
+
+export const MAX_MARKDOWN_BATCH = 16;
 
 const DIGEST = /^[0-9a-f]{64}$/u;
 const GENERATION = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
@@ -146,8 +149,6 @@ function bindPersistentView(
 ) {
   const fence = bindFixtureWriter(db, scope, create, boundWriter);
   const storage = bindStorage(db);
-  const count = db.prepare("SELECT count(*) AS total FROM source");
-  const sum = db.prepare("SELECT coalesce(sum(bytes),0) AS total FROM source");
   const read = lexicalReader(storage, (entry) => entry.scope === scope, coordinates);
   function snapshot(id, generation, requireExtractor = false) {
     checkSourceId(id, coordinates);
@@ -166,80 +167,14 @@ function bindPersistentView(
     (id, generation) => snapshot(id, generation, true),
     fence,
   );
-  function stage(id, revision, profile = MD_PROFILE, pathKey) {
-    if (pathKey !== undefined) checkPath(pathKey, coordinates);
-    checkSourceId(id, coordinates);
-    if (!available(profile, pdfExtractor, docxExtractor))
-      throw Error("unavailable-extraction-profile");
-    if (typeof revision !== "string" || !DIGEST.test(revision)) throw Error("invalid-revision");
-    if (
-      boundWriter &&
-      (!Object.hasOwn(boundWriter.revisions, id) ||
-        boundWriter.revisions[id].scope !== scope ||
-        !boundWriter.revisions[id].allowed.includes(revision) ||
-        (pathKey !== undefined && pathKey !== id))
-    )
-      throw Error("invalid-shared-revision");
-    return transaction(db, () => {
-      fence();
-      const source = storage.one(id);
-      const target = stagePath(storage, source, {
-        id,
-        scope,
-        profile,
-        boundWriter,
-        pathKey,
-        coordinates,
-      });
-      if (source?.rev === revision)
-        return { generation: source.generation, outcome: source.outcome };
-      if (!source && count.get().total >= MAX_SOURCES) throw Error("source-count-limit");
-      const generation = randomUUID();
-      storage.stage(id, revision, scope, generation, profile, target);
-      return { generation, outcome: "pending" };
-    });
-  }
-  function extract(id, generation, readSource, claim) {
-    if (!admission.active(id, generation, claim)) return false;
-    const raw = Buffer.from(checkedRead(readSource, claim.pathKey));
-    if (!admission.active(id, generation, claim)) return false;
-    if (sourceDigest(raw) !== claim.revision) throw Error("revision-mismatch");
-    const parsed =
-      claim.profile === PDF_PROFILE
-        ? checkedPdfResult(pdfExtractor(raw), claim.revision)
-        : claim.profile === DOCX_PROFILE
-          ? checkedDocxResult(docxExtractor(raw), claim.revision)
-          : parseMarkdown(raw);
-    if (sourceDigest(raw) !== claim.revision) throw Error("revision-mismatch");
-    return transaction(db, () => {
-      if (!admission.active(id, generation, claim)) return false;
-      if (sum.get().total + raw.length > MAX_CORPUS_BYTES) throw Error("corpus-byte-limit");
-      storage.complete(
-        id,
-        claim.revision,
-        scope,
-        generation,
-        raw.length,
-        parsed,
-        claim.profile,
-        claim.pathKey,
-      );
-      return true;
-    });
-  }
-  function replace(id, generation, readSource) {
-    const claim = admission.acquire(id, generation);
-    if (!claim) return false;
-    let committed;
-    try {
-      committed = extract(id, generation, readSource, claim);
-    } catch (failure) {
-      admission.release(id, generation, claim, failure);
-      throw failure;
-    }
-    if (!committed) admission.release(id, generation, claim);
-    return committed;
-  }
+  const staging = bindStaging(db, storage, fence, {
+    scope,
+    coordinates,
+    boundWriter,
+    pdfExtractor,
+    docxExtractor,
+  });
+  const extraction = bindExtraction(db, storage, admission, { scope, pdfExtractor, docxExtractor });
   function remove(id, generation) {
     return transaction(db, () => {
       fence();
@@ -280,5 +215,175 @@ function bindPersistentView(
     current: bindCurrentCoverage(db, storage, scope, boundWriter, coordinates),
     ...bindFixtureMaintenance(db, scope, boundWriter),
   });
-  return { ...read, stage, replace, remove, rename, revoke, close: () => db.close() };
+  const view = {
+    ...read,
+    stage: staging.stage,
+    replace: extraction.replace,
+    remove,
+    rename,
+    revoke,
+    close: () => db.close(),
+  };
+  if (coordinates === MARKDOWN_COORDINATES)
+    Object.assign(view, {
+      stageMany: staging.stageMany,
+      replaceMany: extraction.replaceMany,
+    });
+  return view;
+}
+
+// Only the trusted Markdown view exposes bounded grouped operations. The
+// existing fixture/binary API keeps its single-source transaction boundary.
+function checkedBatch(entries, fields) {
+  if (
+    !Array.isArray(entries) ||
+    entries.length === 0 ||
+    entries.length > MAX_MARKDOWN_BATCH ||
+    !Array.from(entries).every(
+      (entry) => exact(entry, fields) && MARKDOWN_COORDINATES.id(entry.id),
+    ) ||
+    new Set(entries.map((entry) => entry.id)).size !== entries.length
+  )
+    throw Error("invalid-markdown-batch");
+}
+
+function bindStaging(
+  db,
+  storage,
+  fence,
+  { scope, coordinates, boundWriter, pdfExtractor, docxExtractor },
+) {
+  const count = db.prepare("SELECT count(*) AS total FROM source");
+  function validate(id, revision, profile, pathKey) {
+    if (pathKey !== undefined) checkPath(pathKey, coordinates);
+    checkSourceId(id, coordinates);
+    if (!available(profile, pdfExtractor, docxExtractor))
+      throw Error("unavailable-extraction-profile");
+    if (typeof revision !== "string" || !DIGEST.test(revision)) throw Error("invalid-revision");
+    if (
+      boundWriter &&
+      (!Object.hasOwn(boundWriter.revisions, id) ||
+        boundWriter.revisions[id].scope !== scope ||
+        !boundWriter.revisions[id].allowed.includes(revision) ||
+        (pathKey !== undefined && pathKey !== id))
+    )
+      throw Error("invalid-shared-revision");
+  }
+  function stageOne(id, revision, profile, pathKey) {
+    fence();
+    const source = storage.one(id);
+    const target = stagePath(storage, source, {
+      id,
+      scope,
+      profile,
+      boundWriter,
+      pathKey,
+      coordinates,
+    });
+    if (source?.rev === revision) return { generation: source.generation, outcome: source.outcome };
+    if (!source && count.get().total >= MAX_SOURCES) throw Error("source-count-limit");
+    const generation = randomUUID();
+    storage.stage(id, revision, scope, generation, profile, target);
+    return { generation, outcome: "pending" };
+  }
+  return {
+    stage(id, revision, profile = MD_PROFILE, pathKey) {
+      validate(id, revision, profile, pathKey);
+      return transaction(db, () => stageOne(id, revision, profile, pathKey));
+    },
+    stageMany(entries) {
+      checkedBatch(entries, ["id", "revision", "pathKey"]);
+      for (const { id, revision, pathKey } of entries) {
+        checkPath(pathKey, coordinates);
+        validate(id, revision, MD_PROFILE, pathKey);
+      }
+      return transaction(db, () =>
+        entries.map(({ id, revision, pathKey }) => stageOne(id, revision, MD_PROFILE, pathKey)),
+      );
+    },
+  };
+}
+
+function bindExtraction(db, storage, admission, { scope, pdfExtractor, docxExtractor }) {
+  const sum = db.prepare("SELECT coalesce(sum(bytes),0) AS total FROM source");
+  function prepare(entry, readSource) {
+    const { id, generation, claim } = entry;
+    if (!admission.active(id, generation, claim)) return null;
+    const raw = Buffer.from(checkedRead(readSource, claim.pathKey));
+    if (!admission.active(id, generation, claim)) return null;
+    if (sourceDigest(raw) !== claim.revision) throw Error("revision-mismatch");
+    const parsed =
+      claim.profile === PDF_PROFILE
+        ? checkedPdfResult(pdfExtractor(raw), claim.revision)
+        : claim.profile === DOCX_PROFILE
+          ? checkedDocxResult(docxExtractor(raw), claim.revision)
+          : parseMarkdown(raw);
+    if (sourceDigest(raw) !== claim.revision) throw Error("revision-mismatch");
+    return { ...entry, bytes: raw.length, parsed };
+  }
+  function commit(prepared) {
+    return transaction(db, () => {
+      if (!prepared.every(({ id, generation, claim }) => admission.active(id, generation, claim)))
+        return false;
+      if (
+        sum.get().total + prepared.reduce((total, entry) => total + entry.bytes, 0) >
+        MAX_CORPUS_BYTES
+      )
+        throw Error("corpus-byte-limit");
+      for (const { id, generation, claim, bytes, parsed } of prepared)
+        storage.complete(
+          id,
+          claim.revision,
+          scope,
+          generation,
+          bytes,
+          parsed,
+          claim.profile,
+          claim.pathKey,
+        );
+      return true;
+    });
+  }
+  function releaseAll(claimed, failure) {
+    let cleanup;
+    for (const { id, generation, claim } of claimed) {
+      try {
+        admission.release(id, generation, claim, failure);
+      } catch (error) {
+        cleanup ??= error;
+      }
+    }
+    if (cleanup) throw cleanup;
+  }
+  function apply(claimed, readSource) {
+    if (!claimed) return false;
+    let committed = false,
+      failure;
+    try {
+      const prepared = [];
+      for (const entry of claimed) {
+        const result = prepare(entry, readSource);
+        if (!result) return false;
+        prepared.push(result);
+      }
+      committed = commit(prepared);
+      return committed;
+    } catch (error) {
+      failure = error;
+      throw error;
+    } finally {
+      if (!committed) releaseAll(claimed, failure);
+    }
+  }
+  return {
+    replace(id, generation, readSource) {
+      const claim = admission.acquire(id, generation);
+      return apply(claim ? [{ id, generation, claim }] : null, readSource);
+    },
+    replaceMany(entries, readSource) {
+      checkedBatch(entries, ["id", "generation"]);
+      for (const { generation } of entries) checkGeneration(generation);
+      return apply(admission.acquireMany(entries), readSource);
+    },
+  };
 }

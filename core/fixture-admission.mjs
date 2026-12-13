@@ -21,21 +21,38 @@ export function bindFixtureAdmission(db, snapshot, fence) {
       current.detail === claim.token
     );
   }
+  function acquireOne(id, generation) {
+    fence();
+    const current = snapshot(id, generation);
+    if (current?.outcome !== "pending" || current.detail !== VACANT) return null;
+    const token = JSON.stringify({ fixtureAdmission: randomUUID() });
+    if (reserve.run(token, id, generation, VACANT).changes !== 1) return null;
+    return {
+      revision: current.rev,
+      profile: current.profile,
+      pathKey: current.path_key,
+      token,
+    };
+  }
   return {
     acquire(id, generation) {
-      return transaction(db, () => {
-        fence();
-        const current = snapshot(id, generation);
-        if (current?.outcome !== "pending" || current.detail !== VACANT) return null;
-        const token = JSON.stringify({ fixtureAdmission: randomUUID() });
-        if (reserve.run(token, id, generation, VACANT).changes !== 1) return null;
-        return {
-          revision: current.rev,
-          profile: current.profile,
-          pathKey: current.path_key,
-          token,
-        };
-      });
+      return transaction(db, () => acquireOne(id, generation));
+    },
+    // Roll back the entire reservation group if any individual claim is unavailable.
+    acquireMany(entries) {
+      const unavailable = Symbol("claim-unavailable");
+      try {
+        return transaction(db, () =>
+          entries.map(({ id, generation }) => {
+            const claim = acquireOne(id, generation);
+            if (!claim) throw unavailable;
+            return { id, generation, claim };
+          }),
+        );
+      } catch (error) {
+        if (error === unavailable) return null;
+        throw error;
+      }
     },
     active,
     release(id, generation, claim, failure) {
