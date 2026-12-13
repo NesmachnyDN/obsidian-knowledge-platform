@@ -1,11 +1,25 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync, existsSync, rmSync, writeFileSync } from "node:fs";
+import {
+  readFileSync,
+  readdirSync,
+  existsSync,
+  rmSync,
+  writeFileSync,
+  copyFileSync,
+  chmodSync,
+  renameSync,
+  symlinkSync,
+  linkSync,
+  truncateSync,
+} from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { test } from "node:test";
 
 import { preparePilot } from "../tools/pilot-stage.mjs";
+import { prepareObservedLauncher } from "../tools/fixture-current-client.mjs";
+import { admitPinnedPortableNode } from "../tools/internal/pinned-portable-node.mjs";
 import { FIXTURES, supportedRuntime } from "../tools/fixture-child-protocol.mjs";
 import { registerObservedPilot } from "../tools/synthetic-plugin-fixture/observed-pilot.cjs";
 import { persistentFixtureView } from "../core/fixture-lifecycle.mjs";
@@ -300,4 +314,80 @@ test("index-only revocation during editor opening suppresses selection even with
   assert.deepEqual(readFileSync(join(f.sources, "g18.md")), raw);
   h.modal.close();
   await c.exited;
+});
+
+test("trusted runtime preparation rejects unpinned or noncanonical executable inputs", async (t) => {
+  const f = preparePilot();
+  t.after(() => rmSync(f.root, { recursive: true, force: true }));
+  const bad = join(f.root, "bad-node");
+  const empty = join(f.root, "empty-node");
+  const nonexec = join(f.root, "nonexec-node");
+  const large = join(f.root, "large-node");
+  const symlink = join(f.root, "node-symlink");
+  const hardlink = join(f.root, "node-hardlink");
+  writeFileSync(bad, "not the pinned runtime", { mode: 0o700 });
+  writeFileSync(empty, "", { mode: 0o700 });
+  writeFileSync(nonexec, "not executable", { mode: 0o600 });
+  writeFileSync(large, "x", { mode: 0o700 });
+  truncateSync(large, 128 * 1024 * 1024 + 1);
+  symlinkSync(bad, symlink);
+  await assert.rejects(prepareObservedLauncher(f.root, bad), /^Error: INCOMPATIBLE$/u);
+  linkSync(bad, hardlink);
+  for (const path of [
+    undefined,
+    "node",
+    f.root,
+    f.root + "/missing",
+    f.root + "/../" + f.root.split("/").at(-1) + "/bad-node",
+    bad,
+    empty,
+    nonexec,
+    large,
+    symlink,
+    hardlink,
+  ])
+    await assert.rejects(admitPinnedPortableNode(path), /^Error: INCOMPATIBLE$/u);
+  await assert.rejects(prepareObservedLauncher("/wrong-root", bad), /^Error: BAD_REQUEST$/u);
+});
+
+test("prepared external runtime owns an actual public child, matches CLI and refuses replaced authority", async (t) => {
+  const f = preparePilot();
+  t.after(() => rmSync(f.root, { recursive: true, force: true }));
+  if (!supportedRuntime()) {
+    await assert.rejects(
+      prepareObservedLauncher(f.root, process.execPath),
+      /^Error: INCOMPATIBLE$/u,
+    );
+    t.diagnostic("PILOT_LAUNCHER unsupported development runtime refused");
+    return;
+  }
+  const executable = join(f.root, "node-bin");
+  copyFileSync(process.execPath, executable);
+  const started = performance.now();
+  const start = await prepareObservedLauncher(f.root, executable);
+  const preparationMs = performance.now() - started;
+  const h = hostHarness(f);
+  let c;
+  const dispose = registerObservedPilot(h.CaptureModal, h.plugin, f.sources, () => {
+    c = start();
+    t.after(() => c.revoke());
+    return c;
+  });
+  h.commands[0].callback();
+  await c.ready;
+  assert.equal(c.scope, "public");
+  h.modal.input.value = "UTF8-ANCHOR";
+  await h.modal.search();
+  const query = { term: "UTF8-ANCHOR", predicate: null, limit: 5 };
+  assert.deepEqual(h.modal.hits, cli(f, "public", query).hits);
+  assert.equal(h.modal.hits[0].sourceId, "g18");
+  dispose();
+  await c.exited;
+  const catalog = join(f.root, "catalog.json");
+  renameSync(catalog, catalog + ".old");
+  copyFileSync(catalog + ".old", catalog);
+  assert.throws(start, /^Error: REVOKED$/u);
+  chmodSync(executable, 0o600);
+  assert.throws(start, /^Error: INCOMPATIBLE$/u);
+  t.diagnostic("PILOT_LAUNCHER pinned external executable " + JSON.stringify({ preparationMs }));
 });

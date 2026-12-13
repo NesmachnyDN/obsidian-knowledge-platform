@@ -6,6 +6,7 @@ import { bindFramedFixtureChild } from "./internal/fixture-stdio-session.mjs";
 import { currentFixtureBinding } from "./internal/current-fixture-binding.mjs";
 import { bindCurrentOriginal } from "./internal/current-original.mjs";
 import { observedReply } from "./internal/current-fixture-reply.mjs";
+import { admitPinnedPortableNode } from "./internal/pinned-portable-node.mjs";
 
 const WORKER = fileURLToPath(new URL("./fixture-current-worker.mjs", import.meta.url));
 
@@ -70,17 +71,18 @@ export function bindObservedChild(child, binding, options) {
   };
 }
 
-export function startObservedFixture(root, scope) {
-  if (!supportedRuntime()) throw Error("INCOMPATIBLE");
-  let binding;
+function observedBinding(root, scope) {
   try {
-    binding = currentFixtureBinding(root, scope);
+    return currentFixtureBinding(root, scope);
   } catch {
     throw Error("BAD_REQUEST");
   }
+}
+
+function startBoundObserved(root, binding, executable) {
   try {
     return bindObservedChild(
-      spawn(process.execPath, [WORKER, root, scope, binding.token], {
+      spawn(executable, [WORKER, root, binding.scope, binding.token], {
         env: { LANG: "C.UTF-8" },
         cwd: root,
         stdio: ["pipe", "pipe", "ignore"],
@@ -91,4 +93,22 @@ export function startObservedFixture(root, scope) {
   } catch {
     throw Error("CHILD_EXIT");
   }
+}
+
+export function startObservedFixture(root, scope) {
+  if (!supportedRuntime()) throw Error("INCOMPATIBLE");
+  return startBoundObserved(root, observedBinding(root, scope), process.execPath);
+}
+
+// Public-only factory for a future separately admitted synthetic host harness.
+// This neither qualifies nor activates Obsidian and is not a user path selector.
+export async function prepareObservedLauncher(root, executable) {
+  const binding = observedBinding(root, "public");
+  const runtime = await admitPinnedPortableNode(executable);
+  binding.verify();
+  return () => {
+    runtime.verify();
+    binding.verify();
+    return startBoundObserved(root, binding, runtime.executable);
+  };
 }

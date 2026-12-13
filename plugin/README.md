@@ -30,6 +30,18 @@ The future separately admitted synthetic host harness can use
 `registerObservedPilot(Modal, plugin, vaultRoot, start)` from
 `tools/synthetic-plugin-fixture/observed-pilot.cjs`. Its trusted session
 factory must bind the same synthetic source directory and public scope.
+For the prepared external worker, the separately admitted host harness can
+await `prepareObservedLauncher(root, executable)` from
+`tools/fixture-current-client.mjs` and supply the returned synchronous factory.
+The executable is an out-of-band trusted path to the exact signed Linux x64
+Node 22.24.0 archive member, not a Vault setting or PATH lookup. The shared
+launcher verifies canonical file identity and the pinned digest once, then
+rechecks that identity and the bound public catalog/index authority before
+each launch. No old host or arbitrary executable is accepted; the harness
+must own the immutable runtime path. This preparation does not establish a
+host admission policy or hostile-filesystem isolation. The existing worker
+still verifies its runtime and scope on startup. The profile remains disabled.
+
 The controller registers the existing modal through one command and
 invalidates results on standard Vault modify/create/delete/rename events.
 Retirement must be wired to plugin unload. This adapter does not authorize
