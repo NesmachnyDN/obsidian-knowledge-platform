@@ -73,3 +73,61 @@ profile or any real Vault. The automated test owns and removes its
 fresh synthetic root. Actual plugin installation, disable/uninstall,
 runtime-qualified host activation and restoration of a previous host
 profile remain separate required acceptance work.
+
+## Disposable Markdown discovery pilot
+
+The next source-level increment uses ordinary Markdown paths and a durable
+identity catalogue, still **without Obsidian activation or a real Vault**.
+On the approved portable runtime, from the reviewed checkout:
+
+```sh
+node tools/markdown-pilot.mjs --prepare
+```
+
+This returns a newly owned private synthetic root, a `sources` directory with
+one sample ADR, `identity.json` and one derived `index.sqlite`. Substitute
+that returned root for `ROOT` below. Add or edit only synthetic Markdown in
+`sources`, then run:
+
+```sh
+node tools/markdown-pilot.mjs --refresh ROOT
+printf '%s\n' '{"term":"REQ-17","predicate":{"key":"kind","type":"string","value":"adr"},"limit":5}' |
+  node tools/markdown-pilot.mjs --search ROOT
+```
+
+Search observes current revisions and returns only matching indexed evidence
+from the admitted catalogue. Unregistered files are excluded until refresh;
+stale or missing revisions do not return hits. Refresh discovers visible
+regular `.md` files recursively, preserves exact spelling, assigns UUIDv4 to
+new paths and retires absent bindings. It excludes hidden subtrees and other
+formats, refuses visible links and malformed candidates, and limits visited
+entries to 10,000, depth to 32, originals to 64 KiB each / 32 MiB total, and the
+catalogue to 16 MiB. The existing relative path bounds apply. A visible
+replacement-character filename is refused conservatively.
+
+For an intentional rename, move the synthetic file yourself, then run
+`node tools/markdown-pilot.mjs --move ROOT 'old/path.md' 'new/path.md'` before
+ordinary refresh. The old path must be absent and the new path present and
+unassigned. The explicit owner assertion preserves the UUID; unchanged
+committed evidence retains its row identity, while changed revisions are
+reprocessed. Unannounced moves and observed deletion/reappearance get new IDs;
+identical bytes alone never establish identity. Replacing a file between scans
+without observed deletion is treated as an edit. Run only one owner operation
+at a time on a quiescent synthetic tree; no concurrent writer, filesystem
+sandbox, hostile snapshot or power-loss durability claim is made.
+
+`identity.json` holds active UUID/path coordinates only. It is not a second
+search store and **must be retained** independently of the rebuildable index.
+Each changed catalogue is written through a same-directory temporary file,
+flushed and atomically replaced before derived reconciliation. If interrupted
+after publication, a subsequent refresh reconciles the recorded authority
+and reuses matching evidence. Finish that recovery before a new explicit move.
+A missing index can be recreated from the retained catalogue and originals;
+a missing or malformed catalogue, unknown index or orphan sidecar is refused,
+not silently recreated or deleted. If an interrupted extraction leaves a live
+or orphaned admission claim, use the existing exact-generation recovery
+procedure after verifying the owner has exited; do not steal the claim. Any
+retained interrupted temporary file requires owner classification before
+cleanup. Preserve all originals and identity metadata before retiring the
+owned synthetic root. This is engineering coverage of discovery and identity,
+not operational host/runtime, representative resource, or P1 phase acceptance.

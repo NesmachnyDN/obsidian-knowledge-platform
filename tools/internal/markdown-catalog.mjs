@@ -1,0 +1,103 @@
+// Owner-held identity metadata only; derived search/evidence remains in SQLite.
+import { randomUUID } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  fsyncSync,
+  lstatSync,
+  openSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { exact } from "../../core/evidence-shape.mjs";
+import { MAX_SOURCES } from "../../core/lexical.mjs";
+import { MARKDOWN_COORDINATES } from "../../core/source-coordinates.mjs";
+import { readInventoryFile } from "../fixture-inventory.mjs";
+
+const MAX_CATALOG_BYTES = 16 * 1024 * 1024;
+
+function validate(value) {
+  if (
+    !exact(value, ["version", "sources"]) ||
+    value.version !== 1 ||
+    !Array.isArray(value.sources) ||
+    value.sources.length > MAX_SOURCES
+  )
+    throw Error("invalid-markdown-catalog");
+  const ids = new Set(),
+    paths = new Set();
+  for (const entry of value.sources) {
+    if (
+      !exact(entry, ["id", "pathKey"]) ||
+      !MARKDOWN_COORDINATES.id(entry.id) ||
+      !MARKDOWN_COORDINATES.path(entry.pathKey) ||
+      ids.has(entry.id) ||
+      paths.has(entry.pathKey)
+    )
+      throw Error("invalid-markdown-catalog");
+    ids.add(entry.id);
+    paths.add(entry.pathKey);
+  }
+  return value.sources;
+}
+
+export function loadCatalog(path) {
+  const device = lstatSync(dirname(path), { bigint: true }).dev;
+  const max = Math.min(MAX_CATALOG_BYTES, lstatSync(path).size);
+  const { bytes } = readInventoryFile(path, device, max);
+  return validate(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+}
+
+// A single owner commits the complete catalogue before derived reconciliation.
+// Normal process interruption cannot expose a partially written JSON document.
+export function saveCatalog(path, sources) {
+  const value = { version: 1, sources };
+  validate(value);
+  const bytes = Buffer.from(JSON.stringify(value) + "\n");
+  if (bytes.length > MAX_CATALOG_BYTES) throw Error("catalog-byte-limit");
+  const temporary = path + "." + randomUUID();
+  const fd = openSync(temporary, "wx", 0o600);
+  let published = false;
+  try {
+    try {
+      writeFileSync(fd, bytes);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temporary, path);
+    published = true;
+    const dir = openSync(dirname(path), constants.O_RDONLY | constants.O_DIRECTORY);
+    try {
+      fsyncSync(dir);
+    } finally {
+      closeSync(dir);
+    }
+  } finally {
+    if (!published) unlinkSync(temporary);
+  }
+}
+
+export function reconcileCatalog(previous, files, move) {
+  const byPath = new Map(previous.map((entry) => [entry.pathKey, entry.id]));
+  if (move !== undefined) {
+    if (
+      !exact(move, ["from", "to"]) ||
+      !byPath.has(move.from) ||
+      byPath.has(move.to) ||
+      files.has(move.from) ||
+      !files.has(move.to)
+    )
+      throw Error("invalid-markdown-move");
+    byPath.set(move.to, byPath.get(move.from));
+    byPath.delete(move.from);
+  }
+  const sources = [...files.keys()].sort().map((pathKey) => ({
+    id: byPath.get(pathKey) ?? randomUUID(),
+    pathKey,
+  }));
+  return { sources, changed: !isDeepStrictEqual(previous, sources) };
+}

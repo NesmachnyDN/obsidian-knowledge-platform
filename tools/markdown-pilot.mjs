@@ -1,0 +1,201 @@
+// Dedicated public synthetic pilot. The host and the real Vault are not admitted.
+import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { persistentMarkdownView } from "../core/fixture-lifecycle.mjs";
+import { MD_PROFILE } from "../core/extraction-profile.mjs";
+import { supportedRuntime, validSearch, MAX_REQUEST_BYTES } from "./fixture-child-protocol.mjs";
+import { collect } from "./fixture-search.mjs";
+import { loadCatalog, reconcileCatalog, saveCatalog } from "./internal/markdown-catalog.mjs";
+import { observeMarkdown } from "./markdown-inventory.mjs";
+
+function ownedStat(path, device, directory, optional = false) {
+  let stat;
+  try {
+    stat = lstatSync(path);
+  } catch (error) {
+    if (optional && error.code === "ENOENT") return null;
+    throw error;
+  }
+  if (
+    stat.uid !== process.getuid() ||
+    (stat.mode & 0o077) !== 0 ||
+    stat.dev !== device ||
+    realpathSync(path) !== path ||
+    (directory ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1)
+  )
+    throw Error("invalid-pilot-coordinate");
+  return stat;
+}
+
+function pilotPaths(root) {
+  if (
+    typeof root !== "string" ||
+    resolve(root) !== root ||
+    dirname(root) !== "/tmp" ||
+    !/^okp-markdown-pilot-[A-Za-z0-9]+$/u.test(basename(root))
+  )
+    throw Error("invalid-pilot-root");
+  const device = lstatSync(root).dev;
+  ownedStat(root, device, true);
+  const sources = join(root, "sources"),
+    catalog = join(root, "identity.json"),
+    db = join(root, "index.sqlite");
+  ownedStat(sources, device, true);
+  ownedStat(catalog, device, false);
+  const exists = Boolean(ownedStat(db, device, false, true));
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    if (ownedStat(db + suffix, device, false, true) && !exists) throw Error("orphan-index-sidecar");
+  }
+  return { root, sources, catalog, db, exists };
+}
+
+function currentPlan(sources, observed) {
+  const bound = new Set(sources.map((entry) => entry.pathKey));
+  return {
+    sources: sources.map((entry) => ({
+      ...entry,
+      profile: MD_PROFILE,
+      revision: observed.files.get(entry.pathKey)?.revision ?? null,
+    })),
+    excluded:
+      observed.excluded + [...observed.files.keys()].filter((path) => !bound.has(path)).length,
+  };
+}
+
+// The authoritative catalogue may be ahead of the rebuildable index after an
+// interrupted refresh. Retire obsolete rows and reconcile moves before adding
+// newly assigned paths; unchanged compatible evidence is never re-extracted.
+function retireAndMove(view, indexed, desired, read, changes) {
+  const moved = new Set();
+  for (const row of indexed) {
+    if (!desired.has(row.id)) {
+      if (!view.remove(row.id, row.generation)) throw Error("refresh-not-ready");
+      changes.removed++;
+    }
+  }
+  for (const row of indexed) {
+    const target = desired.get(row.id);
+    if (!target || target.pathKey === row.pathKey) continue;
+    if (target.revision === row.revision && row.outcome !== "pending") {
+      if (!view.rename(row.id, row.generation, target.pathKey, read))
+        throw Error("refresh-not-ready");
+      moved.add(row.id);
+      changes.moved++;
+    } else if (!view.remove(row.id, row.generation)) throw Error("refresh-not-ready");
+  }
+  return moved;
+}
+
+function reconcileIndex(view, indexed, plan, read) {
+  const desired = new Map(plan.sources.map((entry) => [entry.id, entry]));
+  const changes = { processed: 0, unchanged: 0, removed: 0, moved: 0 };
+  const moved = retireAndMove(view, indexed, desired, read, changes);
+  const pending = [];
+  for (const entry of plan.sources) {
+    const { generation, outcome } = view.stage(
+      entry.id,
+      entry.revision,
+      entry.profile,
+      entry.pathKey,
+    );
+    if (outcome === "pending") pending.push({ id: entry.id, generation });
+    else if (!moved.has(entry.id)) changes.unchanged++;
+  }
+  // Retire changed revisions before applying any new content, so obsolete
+  // indexed bytes cannot prevent an otherwise within-budget refresh.
+  for (const { id, generation } of pending) {
+    if (!view.replace(id, generation, read)) throw Error("refresh-not-ready");
+    changes.processed++;
+  }
+  return changes;
+}
+
+export function refreshMarkdownPilot(root, move) {
+  const paths = pilotPaths(root);
+  const previous = loadCatalog(paths.catalog);
+  const observed = observeMarkdown(paths.sources);
+  const next = reconcileCatalog(previous, observed.files, move);
+  const plan = currentPlan(next.sources, observed);
+  const view = persistentMarkdownView(paths.db, "public", { create: !paths.exists });
+  try {
+    const indexed = view.indexedSources();
+    const before = new Map(previous.map((entry) => [entry.id, entry.pathKey]));
+    if (move !== undefined && indexed.some((row) => before.get(row.id) !== row.pathKey))
+      throw Error("refresh-before-move");
+    observed.verify();
+    if (next.changed) saveCatalog(paths.catalog, next.sources);
+    const changes = reconcileIndex(view, indexed, plan, observed.read);
+    const summary = view.current(plan).summary;
+    observed.verify();
+    return { changes, summary };
+  } finally {
+    view.close();
+  }
+}
+
+export function searchMarkdownPilot(root, query) {
+  if (!validSearch(query)) throw Error("invalid-query");
+  const paths = pilotPaths(root);
+  const catalog = loadCatalog(paths.catalog);
+  const observed = observeMarkdown(paths.sources);
+  const view = persistentMarkdownView(paths.db, "public");
+  try {
+    view.indexedSources();
+    const result = view.current(currentPlan(catalog, observed), query);
+    observed.verify();
+    return result;
+  } finally {
+    view.close();
+  }
+}
+
+export function prepareMarkdownPilot() {
+  const root = mkdtempSync("/tmp/okp-markdown-pilot-");
+  try {
+    const sources = join(root, "sources");
+    mkdirSync(sources, { mode: 0o700 });
+    mkdirSync(join(sources, ".obsidian"), { mode: 0o700 });
+    writeFileSync(join(sources, ".obsidian", "community-plugins.json"), "[]\n", {
+      flag: "wx",
+      mode: 0o600,
+    });
+    mkdirSync(join(sources, "Архитектура"), { mode: 0o700 });
+    writeFileSync(
+      join(sources, "Архитектура", "Решение 17.md"),
+      "---\nkind: adr\n---\nРешение REQ-17\n",
+      { flag: "wx", mode: 0o600 },
+    );
+    saveCatalog(join(root, "identity.json"), []);
+    refreshMarkdownPilot(root);
+    return { root, sources, catalog: join(root, "identity.json"), db: join(root, "index.sqlite") };
+  } catch (error) {
+    // Only the fresh owned scratch, before disclosure.
+    rmSync(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+function run(args) {
+  const [action, root, from, to] = args;
+  if (action === "--prepare" && args.length === 1) return prepareMarkdownPilot();
+  if (action === "--refresh" && args.length === 2) return refreshMarkdownPilot(root);
+  if (action === "--move" && args.length === 4) return refreshMarkdownPilot(root, { from, to });
+  if (action === "--search" && args.length === 2) {
+    const query = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(collect(0, MAX_REQUEST_BYTES)),
+    );
+    return searchMarkdownPilot(root, query);
+  }
+  throw Error("invalid-arguments");
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    if (!supportedRuntime()) throw Error("INCOMPATIBLE");
+    process.stdout.write(JSON.stringify(run(process.argv.slice(2))) + "\n");
+  } catch {
+    process.stderr.write("Markdown pilot failed: invalid fixture, request, index or runtime.\n");
+    process.exitCode = 1;
+  }
+}

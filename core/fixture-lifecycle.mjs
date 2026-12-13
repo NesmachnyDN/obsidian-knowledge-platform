@@ -96,17 +96,45 @@ function persistentView(
   let db;
   try {
     db = openLexicalStorage(path, create);
-    return bindPersistentView(db, scope, coordinates, {
+    const view = bindPersistentView(db, scope, coordinates, {
       create,
       boundWriter,
       pdfExtractor,
       docxExtractor,
     });
+    if (coordinates === MARKDOWN_COORDINATES) view.indexedSources = bindMarkdownSources(db, scope);
+    return view;
   } catch (error) {
     db?.close();
     if (create) unlinkSync(path);
     throw error;
   }
+}
+
+// Scoped, bounded coordinates for reconciling a derived index against its owner catalog.
+// This is not a second registry; no excerpts, detail or other scope rows are returned.
+function bindMarkdownSources(db, scope) {
+  const query = db.prepare(
+    "SELECT id,path_key AS pathKey,rev AS revision,profile,outcome,generation FROM source WHERE scope=? ORDER BY id LIMIT ?",
+  );
+  const foreign = db.prepare("SELECT 1 FROM source WHERE scope<>? LIMIT 1");
+  return () => {
+    if (foreign.get(scope)) throw Error("invalid-markdown-index");
+    const rows = query.all(scope, MAX_SOURCES + 1);
+    if (
+      rows.length > MAX_SOURCES ||
+      rows.some(
+        (row) =>
+          !MARKDOWN_COORDINATES.id(row.id) ||
+          !MARKDOWN_COORDINATES.path(row.pathKey) ||
+          row.profile !== MD_PROFILE ||
+          !DIGEST.test(row.revision) ||
+          !GENERATION.test(row.generation),
+      )
+    )
+      throw Error("invalid-markdown-index");
+    return rows;
+  };
 }
 
 // The open/close boundary owns the connection; this binder owns its operations.
