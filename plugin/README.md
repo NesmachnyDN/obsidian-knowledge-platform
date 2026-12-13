@@ -131,3 +131,23 @@ retained interrupted temporary file requires owner classification before
 cleanup. Preserve all originals and identity metadata before retiring the
 owned synthetic root. This is engineering coverage of discovery and identity,
 not operational host/runtime, representative resource, or P1 phase acceptance.
+
+### Resolve a current Markdown hit
+
+The disposable discovery pilot accepts only an exact evidence reference on
+standard input (the five `sourceId`, `revision`, `id`, `start`, `end` fields
+from a search hit):
+
+```sh
+node tools/markdown-pilot.mjs --resolve ROOT < reference.json
+```
+
+The result contains the canonical `hit` and `target` with a relative `path`
+and zero-based UTF-16 editor `from`/`to` coordinates. The CLI does not return
+the entire document. The owning catalogue, not the request, supplies the
+current path; stale revisions, retired IDs, forged ranges and unreconciled
+moves are refused. An internal bounded original projection is shared with the
+existing editor navigation adapter, which rechecks the exact search hit and
+original before selection. Headless modal tests exercise ordinary paths,
+CRLF and astral Unicode. No new host registration, background transport,
+activation, or real Vault admission is provided by this increment.

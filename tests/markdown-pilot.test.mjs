@@ -19,6 +19,7 @@ import { loadCatalog, saveCatalog } from "../tools/internal/markdown-catalog.mjs
 import {
   prepareMarkdownPilot,
   refreshMarkdownPilot,
+  resolveMarkdownPilot,
   searchMarkdownPilot,
 } from "../tools/markdown-pilot.mjs";
 
@@ -249,4 +250,83 @@ test("pilot refuses foreign or fixture index coordinates, and preserves runtime 
     legacy.close();
   }
   assert.throws(() => refreshMarkdownPilot(f.root), /invalid-markdown-index/u);
+});
+
+function evidenceReference({ sourceId, revision, id, start, end }) {
+  return { sourceId, revision, id, start, end };
+}
+
+test("current original resolution verifies exact byte evidence and normalized editor range", (t) => {
+  const f = fixture(t);
+  const path = join(f.sources, initial);
+  const raw = Buffer.from("---\r\nkind: adr\r\n---\r\n\r\nПривет 😀 KEY\r\n");
+  writeFileSync(path, raw);
+  refreshMarkdownPilot(f.root);
+  const hit = search(f, "KEY").hits[0];
+  const ref = evidenceReference(hit);
+  assert.deepEqual([hit.start, hit.end, hit.line], [23, 44, 5]);
+  assert.equal(raw.subarray(hit.start, hit.end).toString("utf8"), "Привет 😀 KEY");
+  const result = resolveMarkdownPilot(f.root, ref);
+  assert.deepEqual(result, {
+    hit,
+    original: {
+      path: initial,
+      text: raw.toString("utf8").replaceAll("\r\n", "\n"),
+      from: { line: 4, ch: 0 },
+      to: { line: 4, ch: 13 },
+    },
+  });
+  const { path: relativePath, from, to } = result.original;
+  const cli = spawnSync(process.execPath, ["tools/markdown-pilot.mjs", "--resolve", f.root], {
+    input: JSON.stringify(ref),
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  if (supportedRuntime()) {
+    assert.equal(cli.status, 0, cli.stderr);
+    assert.deepEqual(JSON.parse(cli.stdout), { hit, target: { path: relativePath, from, to } });
+  } else {
+    assert.equal(cli.status, 1);
+    assert.equal(cli.stdout, "");
+    assert.match(cli.stderr, /Markdown pilot failed/u);
+  }
+  for (const bad of [
+    { ...ref, path: "../private.md" },
+    { ...ref, excerpt: hit.excerpt },
+    { ...ref, sourceId: "g01" },
+    { ...ref, start: -1 },
+    { ...ref, end: 65537 },
+  ])
+    assert.throws(() => resolveMarkdownPilot(f.root, bad), /invalid-evidence-reference/u);
+  for (const bad of [
+    { ...ref, sourceId: "00000000-0000-4000-8000-000000000001" },
+    { ...ref, revision: "a".repeat(64) },
+    { ...ref, id: "h2" },
+    { ...ref, end: ref.end - 1 },
+  ])
+    assert.throws(() => resolveMarkdownPilot(f.root, bad), /evidence-unavailable/u);
+  writeFileSync(path, "changed KEY\n");
+  assert.throws(() => resolveMarkdownPilot(f.root, ref), /evidence-unavailable/u);
+});
+
+test("resolver follows only reconciled moves and refuses catalogue-only retirement with unchanged bytes", (t) => {
+  const f = fixture(t);
+  const hit = search(f, "REQ-17").hits[0];
+  const ref = evidenceReference(hit);
+  const nextPath = "Перемещено.md";
+  renameSync(join(f.sources, initial), join(f.sources, nextPath));
+  assert.throws(() => resolveMarkdownPilot(f.root, ref), /evidence-unavailable/u);
+  saveCatalog(f.catalog, [{ id: ref.sourceId, pathKey: nextPath }]);
+  assert.throws(() => resolveMarkdownPilot(f.root, ref), /evidence-unavailable/u);
+  refreshMarkdownPilot(f.root);
+  const moved = resolveMarkdownPilot(f.root, ref);
+  assert.equal(moved.original.path, nextPath);
+  assert.deepEqual(moved.hit, { ...hit, sourcePath: nextPath });
+  saveCatalog(f.catalog, []);
+  assert.throws(() => resolveMarkdownPilot(f.root, ref), /evidence-unavailable/u);
+  refreshMarkdownPilot(f.root);
+  assert.throws(() => resolveMarkdownPilot(f.root, ref), /evidence-unavailable/u);
+  assert.notEqual(search(f, "REQ-17").hits[0].sourceId, ref.sourceId);
+  rmSync(f.catalog);
+  assert.throws(() => resolveMarkdownPilot(f.root, ref));
 });

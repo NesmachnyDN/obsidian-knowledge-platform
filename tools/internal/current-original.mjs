@@ -5,8 +5,7 @@ import { sourceDigest } from "../../core/lexical.mjs";
 import { MAX_SOURCE_BYTES } from "../../core/markdown.mjs";
 import { readInventoryFile } from "../fixture-inventory.mjs";
 import { hitValid } from "./current-fixture-reply.mjs";
-
-const normalized = (text) => text.replace(/\r\n|\r/gu, "\n");
+import { markdownEditorTarget } from "./markdown-editor-target.mjs";
 
 // The modal has already re-queried the canonical hit. This additional read
 // binds the editor navigation to the original bytes and the same scope.
@@ -23,10 +22,8 @@ export function bindCurrentOriginal(binding) {
     );
     if (sourceDigest(bytes) !== hit.revision || !matchesMarkdown(bytes, hit))
       throw Error("MISMATCH");
-    const prefix = normalized(bytes.subarray(0, hit.start).toString("utf8")).split("\n");
-    const from = { line: prefix.length - 1, ch: prefix.at(-1).length };
-    const to = { line: from.line, ch: from.ch + hit.excerpt.length };
+    const target = markdownEditorTarget(path, bytes, hit);
     binding.verify();
-    return { path, text: normalized(bytes.toString("utf8")), from, to };
+    return target;
   };
 }
