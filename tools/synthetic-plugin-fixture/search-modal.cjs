@@ -135,14 +135,13 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
           ? "No current matches."
           : "No results.";
       for (const hit of hits) {
+        const path =
+          observed && response.summary.basis === "trusted-markdown-plan"
+            ? hit.sourcePath
+            : (observed ? (hit.sourcePath ?? hit.sourceId) : hit.sourceId) + ".md";
         const row = this.results.createEl("li");
         const button = row.createEl("button", {
-          text:
-            (observed ? (hit.sourcePath ?? hit.sourceId) : hit.sourceId) +
-            ".md:" +
-            hit.line +
-            " — " +
-            hit.excerpt,
+          text: path + ":" + hit.line + " — " + hit.excerpt,
           attr: { type: "button" },
         });
         button.addEventListener("click", () => {

@@ -8,7 +8,7 @@ import { docxLocator } from "./docx-evidence.mjs";
 import { pdfLocator } from "./evidence-locator.mjs";
 import { MAX_SOURCE_BYTES } from "./markdown.mjs";
 
-function validMarkdownReference(ref, coordinates) {
+export function validMarkdownReference(ref, coordinates = FIXTURE_COORDINATES) {
   return (
     exact(ref, ["sourceId", "revision", "id", "start", "end"]) &&
     coordinates.id(ref.sourceId) &&

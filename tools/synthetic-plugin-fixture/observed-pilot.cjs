@@ -4,11 +4,14 @@ const { checkedFixtureRoot } = require("../fixture-child-protocol.mjs");
 const { createObservedSearchModal } = require("./observed-search-modal.cjs");
 
 async function navigateOriginal(app, session, hit, current, recheck) {
-  const check = () => {
+  const check = async () => {
     if (!current()) throw Error("REVOKED");
-    return session.original(hit);
+    const target = await session.original(hit);
+    if (!current()) throw Error("REVOKED");
+    return target;
   };
-  const original = check();
+  const original = await check();
+  if (!current()) throw Error("REVOKED");
   const leaf = app.workspace.getLeaf(false);
   await leaf.setViewState({
     type: "markdown",
@@ -16,9 +19,10 @@ async function navigateOriginal(app, session, hit, current, recheck) {
     active: true,
   });
   await recheck();
-  const latest = check();
+  const latest = await check();
   const editor = leaf.view.editor;
   if (
+    !current() ||
     !isDeepStrictEqual(original, latest) ||
     leaf.view.file?.path !== original.path ||
     editor.getValue().replace(/\r\n|\r/gu, "\n") !== original.text ||
@@ -102,4 +106,4 @@ function registerObservedPilot(Modal, plugin, vaultRoot, start) {
   };
 }
 
-module.exports = { registerObservedPilot };
+module.exports = { registerObservedPilot, navigateOriginal };

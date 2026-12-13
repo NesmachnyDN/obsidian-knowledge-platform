@@ -4,6 +4,10 @@ import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { persistentMarkdownView } from "../core/fixture-lifecycle.mjs";
 import { MD_PROFILE } from "../core/extraction-profile.mjs";
+import { validMarkdownReference } from "../core/original-resolver.mjs";
+import { MARKDOWN_COORDINATES } from "../core/source-coordinates.mjs";
+import { unchanged } from "./fixture-inventory.mjs";
+import { markdownEditorTarget } from "./internal/markdown-editor-target.mjs";
 import { supportedRuntime, validSearch, MAX_REQUEST_BYTES } from "./fixture-child-protocol.mjs";
 import { collect } from "./fixture-search.mjs";
 import { loadCatalog, reconcileCatalog, saveCatalog } from "./internal/markdown-catalog.mjs";
@@ -134,20 +138,54 @@ export function refreshMarkdownPilot(root, move) {
   }
 }
 
-export function searchMarkdownPilot(root, query) {
-  if (!validSearch(query)) throw Error("invalid-query");
+// A read operation has one authoritative catalogue observation, one source
+// observation and one canonical view. Recheck authority before returning data.
+function withObservedView(root, consume) {
   const paths = pilotPaths(root);
+  const stat = lstatSync(paths.catalog, { bigint: true });
   const catalog = loadCatalog(paths.catalog);
+  unchanged(stat, lstatSync(paths.catalog, { bigint: true }));
   const observed = observeMarkdown(paths.sources);
   const view = persistentMarkdownView(paths.db, "public");
   try {
-    view.indexedSources();
-    const result = view.current(currentPlan(catalog, observed), query);
+    const indexed = view.indexedSources();
+    const result = consume(view, catalog, observed, indexed);
     observed.verify();
+    unchanged(stat, lstatSync(paths.catalog, { bigint: true }));
+    pilotPaths(root);
     return result;
   } finally {
     view.close();
   }
+}
+
+export function searchMarkdownPilot(root, query) {
+  if (!validSearch(query)) throw Error("invalid-query");
+  return withObservedView(root, (view, catalog, observed) =>
+    view.current(currentPlan(catalog, observed), query),
+  );
+}
+
+export function resolveMarkdownPilot(root, reference) {
+  if (!validMarkdownReference(reference, MARKDOWN_COORDINATES))
+    throw Error("invalid-evidence-reference");
+  return withObservedView(root, (view, catalog, observed, indexed) => {
+    const admitted = catalog.find((row) => row.id === reference.sourceId);
+    const row = indexed.find((entry) => entry.id === reference.sourceId);
+    if (
+      !admitted ||
+      row?.pathKey !== admitted.pathKey ||
+      observed.files.get(admitted.pathKey)?.revision !== reference.revision
+    )
+      throw Error("evidence-unavailable");
+    let bytes;
+    const hit = view.resolve(reference, (path, max) => {
+      if (path !== admitted.pathKey) throw Error("evidence-unavailable");
+      bytes = observed.read(path, max);
+      return bytes;
+    });
+    return { hit, original: markdownEditorTarget(admitted.pathKey, bytes, hit) };
+  });
 }
 
 export function prepareMarkdownPilot() {
@@ -181,11 +219,16 @@ function run(args) {
   if (action === "--prepare" && args.length === 1) return prepareMarkdownPilot();
   if (action === "--refresh" && args.length === 2) return refreshMarkdownPilot(root);
   if (action === "--move" && args.length === 4) return refreshMarkdownPilot(root, { from, to });
-  if (action === "--search" && args.length === 2) {
-    const query = JSON.parse(
+  if ((action === "--search" || action === "--resolve") && args.length === 2) {
+    const input = JSON.parse(
       new TextDecoder("utf-8", { fatal: true }).decode(collect(0, MAX_REQUEST_BYTES)),
     );
-    return searchMarkdownPilot(root, query);
+    if (action === "--search") return searchMarkdownPilot(root, input);
+    const {
+      hit,
+      original: { path, from, to },
+    } = resolveMarkdownPilot(root, input);
+    return { hit, target: { path, from, to } };
   }
   throw Error("invalid-arguments");
 }

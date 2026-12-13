@@ -7,7 +7,17 @@ import { test } from "node:test";
 
 import { preparePilot } from "../tools/pilot-stage.mjs";
 import { FIXTURES, supportedRuntime } from "../tools/fixture-child-protocol.mjs";
-import { registerObservedPilot } from "../tools/synthetic-plugin-fixture/observed-pilot.cjs";
+import {
+  navigateOriginal,
+  registerObservedPilot,
+} from "../tools/synthetic-plugin-fixture/observed-pilot.cjs";
+import { createObservedSearchModal } from "../tools/synthetic-plugin-fixture/observed-search-modal.cjs";
+import {
+  prepareMarkdownPilot,
+  refreshMarkdownPilot,
+  resolveMarkdownPilot,
+  searchMarkdownPilot,
+} from "../tools/markdown-pilot.mjs";
 import { persistentFixtureView } from "../core/fixture-lifecycle.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
 import { Modal } from "./support/modal-test-double.mjs";
@@ -300,4 +310,93 @@ test("index-only revocation during editor opening suppresses selection even with
   assert.deepEqual(readFileSync(join(f.sources, "g18.md")), raw);
   h.modal.close();
   await c.exited;
+});
+
+// Headless test peer only. Do not register this synchronous file-backed test
+// adapter in Obsidian; the actual background transport remains unadmitted.
+function markdownModal(t) {
+  const f = prepareMarkdownPilot();
+  t.after(() => rmSync(f.root, { recursive: true, force: true }));
+  const h = hostHarness(f);
+  const exit = Promise.withResolvers();
+  const session = {
+    ready: Promise.resolve(),
+    exited: exit.promise,
+    async search(query) {
+      return searchMarkdownPilot(f.root, query);
+    },
+    async original({ sourceId, revision, id, start, end }) {
+      return resolveMarkdownPilot(f.root, { sourceId, revision, id, start, end }).original;
+    },
+    revoke() {
+      exit.resolve();
+    },
+  };
+  const modal = createObservedSearchModal(
+    h.CaptureModal,
+    h.plugin.app,
+    session,
+    (hit, current, recheck) => navigateOriginal(h.plugin.app, session, hit, current, recheck),
+    () => {},
+  );
+  modal.open();
+  modal.input.value = "KEY";
+  const path = join(f.sources, "Архитектура/Решение 17.md");
+  writeFileSync(path, "---\r\nkind: adr\r\n---\r\n\r\nПривет 😀 KEY\r\n");
+  refreshMarkdownPilot(f.root);
+  return { f, h, modal, session, path };
+}
+
+test("ordinary Markdown modal reuses canonical search and selects the exact normalized editor range", async (t) => {
+  const { f, h, modal, session } = markdownModal(t);
+  await modal.search();
+  const expected = searchMarkdownPilot(f.root, { term: "KEY", predicate: null, limit: 5 });
+  assert.deepEqual(modal.hits, expected.hits);
+  assert.equal(
+    modal.results.children[0].children[0].textContent,
+    "Архитектура/Решение 17.md:5 — Привет 😀 KEY",
+  );
+  await modal.select(modal.hits[0]);
+  assert.deepEqual(h.opened, [
+    {
+      type: "markdown",
+      state: { file: "Архитектура/Решение 17.md", mode: "source" },
+      active: true,
+    },
+  ]);
+  assert.deepEqual(h.selected, [{ from: { line: 4, ch: 0 }, to: { line: 4, ch: 13 } }]);
+  assert.equal(modal.closed, true);
+  await session.exited;
+});
+
+test("async original revocation and changed original during editor open never select stale evidence", async (t) => {
+  const { h, modal, session, path } = markdownModal(t);
+  await modal.search();
+  const hit = modal.hits[0];
+  const original = session.original;
+  const started = Promise.withResolvers(),
+    delayed = Promise.withResolvers();
+  session.original = async (value) => {
+    const result = await original(value);
+    started.resolve();
+    await delayed.promise;
+    return result;
+  };
+  const selecting = modal.select(hit);
+  await started.promise;
+  modal.invalidate();
+  delayed.resolve();
+  await selecting;
+  assert.deepEqual(h.opened, []);
+  assert.deepEqual(h.selected, []);
+  session.original = original;
+  await modal.search();
+  h.afterOpen = async () => writeFileSync(path, "changed KEY\n");
+  await modal.select(modal.hits[0]);
+  assert.equal(h.opened.length, 1);
+  assert.deepEqual(h.selected, []);
+  assert.deepEqual(modal.hits, []);
+  assert.equal(modal.status.textContent, "Result unavailable. Search again.");
+  modal.close();
+  await session.exited;
 });
