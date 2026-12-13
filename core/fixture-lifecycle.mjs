@@ -105,7 +105,6 @@ function persistentView(
       pdfExtractor,
       docxExtractor,
     });
-    if (coordinates === MARKDOWN_COORDINATES) view.indexedSources = bindMarkdownSources(db, scope);
     return view;
   } catch (error) {
     db?.close();
@@ -114,14 +113,14 @@ function persistentView(
   }
 }
 
-// Scoped, bounded coordinates for reconciling a derived index against its owner catalog.
-// This is not a second registry; no excerpts, detail or other scope rows are returned.
+// One strict Markdown index policy for both metadata reconciliation and current
+// coverage. The latter runs in the same read transaction as eligible search.
 function bindMarkdownSources(db, scope) {
-  const query = db.prepare(
-    "SELECT id,path_key AS pathKey,rev AS revision,profile,outcome,generation FROM source WHERE scope=? ORDER BY id LIMIT ?",
-  );
+  const columns = "id,path_key AS pathKey,rev AS revision,profile,outcome,generation";
+  const indexed = db.prepare(`SELECT ${columns} FROM source WHERE scope=? ORDER BY id LIMIT ?`);
+  const coverage = db.prepare(`SELECT ${columns},detail FROM source WHERE scope=? LIMIT ?`);
   const foreign = db.prepare("SELECT 1 FROM source WHERE scope<>? LIMIT 1");
-  return () => {
+  function checked(query) {
     if (foreign.get(scope)) throw Error("invalid-markdown-index");
     const rows = query.all(scope, MAX_SOURCES + 1);
     if (
@@ -137,7 +136,8 @@ function bindMarkdownSources(db, scope) {
     )
       throw Error("invalid-markdown-index");
     return rows;
-  };
+  }
+  return { indexed: () => checked(indexed), coverage: () => checked(coverage) };
 }
 
 // The open/close boundary owns the connection; this binder owns its operations.
@@ -149,6 +149,7 @@ function bindPersistentView(
 ) {
   const fence = bindFixtureWriter(db, scope, create, boundWriter);
   const storage = bindStorage(db);
+  const markdown = coordinates === MARKDOWN_COORDINATES ? bindMarkdownSources(db, scope) : null;
   const read = lexicalReader(storage, (entry) => entry.scope === scope, coordinates);
   function snapshot(id, generation, requireExtractor = false) {
     checkSourceId(id, coordinates);
@@ -212,7 +213,7 @@ function bindPersistentView(
   }
   Object.assign(read, {
     resolve: bindOriginalResolver(db, storage, read, boundWriter, coordinates),
-    current: bindCurrentCoverage(db, storage, scope, boundWriter, coordinates),
+    current: bindCurrentCoverage(db, storage, scope, boundWriter, coordinates, markdown?.coverage),
     ...bindFixtureMaintenance(db, scope, boundWriter),
   });
   const view = {
@@ -226,6 +227,7 @@ function bindPersistentView(
   };
   if (coordinates === MARKDOWN_COORDINATES)
     Object.assign(view, {
+      indexedSources: markdown.indexed,
       stageMany: staging.stageMany,
       replaceMany: extraction.replaceMany,
     });

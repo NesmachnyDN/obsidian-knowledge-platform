@@ -73,7 +73,11 @@ function classify(entry, row) {
   if (entry.revision === null)
     return { outcome: "pending", freshness: "unverified", reason: "revision-unverified" };
   if (!row) return { outcome: "pending", freshness: "unverified", reason: "index-missing" };
-  if (row.rev !== entry.revision || row.path_key !== entry.pathKey || row.profile !== entry.profile)
+  if (
+    row.revision !== entry.revision ||
+    row.pathKey !== entry.pathKey ||
+    row.profile !== entry.profile
+  )
     return { outcome: "pending", freshness: "stale", reason: "identity-mismatch" };
   if (row.outcome === "pending")
     return { outcome: "pending", freshness: "unverified", reason: "processing-pending" };
@@ -95,31 +99,32 @@ export function completeWithinPlan(planned, unplanned, outcomes, freshness) {
   );
 }
 
-function summarize(plan, rows, basis) {
+function summarize(plan, rows, basis, includeSources) {
   const indexed = new Map(rows.map((row) => [row.id, row]));
   const counts = Object.fromEntries(CURRENT_OUTCOMES.map((outcome) => [outcome, 0]));
   const fresh = Object.fromEntries(CURRENT_FRESHNESS.map((state) => [state, 0]));
   const eligible = new Set();
-  const sources = Array.from(plan.sources, (entry) => {
+  const sources = [];
+  for (const entry of plan.sources) {
     const status = classify(entry, indexed.get(entry.id));
     counts[status.outcome]++;
     fresh[status.freshness]++;
     if (status.freshness === "current" && ["complete", "partial"].includes(status.outcome))
       eligible.add(entry.id);
-    return { ...entry, ...status };
-  });
+    if (includeSources) sources.push({ ...entry, ...status });
+  }
   const unplanned = rows.filter((row) => !plan.ids.has(row.id)).length;
   return {
     sources,
     eligible,
     summary: {
       basis,
-      planned: sources.length,
+      planned: plan.sources.length,
       excluded: plan.excluded,
       unplanned,
       outcomes: counts,
       freshness: fresh,
-      completeWithinPlan: completeWithinPlan(sources.length, unplanned, counts, fresh),
+      completeWithinPlan: completeWithinPlan(plan.sources.length, unplanned, counts, fresh),
     },
   };
 }
@@ -130,10 +135,14 @@ export function bindCurrentCoverage(
   scope,
   boundWriter,
   coordinates = FIXTURE_COORDINATES,
+  readRows,
 ) {
-  const rows = db.prepare(
-    "SELECT id,path_key,rev,profile,outcome,detail FROM source WHERE scope=?",
-  );
+  if (!readRows) {
+    const rows = db.prepare(
+      "SELECT id,path_key AS pathKey,rev AS revision,profile,outcome,detail FROM source WHERE scope=?",
+    );
+    readRows = () => rows.all(scope);
+  }
   return (input, query = null) => {
     if (boundWriter) throw Error("invalid-binding");
     const plan = checkedPlan(input, coordinates);
@@ -141,7 +150,12 @@ export function bindCurrentCoverage(
       throw Error("invalid-current-query");
     db.exec("BEGIN");
     try {
-      const { sources, eligible, summary } = summarize(plan, rows.all(scope), coordinates.basis);
+      const { sources, eligible, summary } = summarize(
+        plan,
+        readRows(),
+        coordinates.basis,
+        query === null,
+      );
       if (query === null) return { summary, sources };
       const read = lexicalReader(
         storage,

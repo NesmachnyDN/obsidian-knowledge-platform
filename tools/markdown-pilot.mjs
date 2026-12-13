@@ -150,8 +150,7 @@ function withObservedView(root, consume) {
   const observed = observeMarkdown(paths.sources);
   const view = persistentMarkdownView(paths.db, "public");
   try {
-    const indexed = view.indexedSources();
-    const result = consume(view, catalog, observed, indexed);
+    const result = consume(view, catalog, observed);
     observed.verify();
     unchanged(stat, lstatSync(paths.catalog, { bigint: true }));
     pilotPaths(root);
@@ -171,9 +170,9 @@ export function searchMarkdownPilot(root, query) {
 export function resolveMarkdownPilot(root, reference) {
   if (!validMarkdownReference(reference, MARKDOWN_COORDINATES))
     throw Error("invalid-evidence-reference");
-  return withObservedView(root, (view, catalog, observed, indexed) => {
+  return withObservedView(root, (view, catalog, observed) => {
     const admitted = catalog.find((row) => row.id === reference.sourceId);
-    const row = indexed.find((entry) => entry.id === reference.sourceId);
+    const row = view.indexedSources().find((entry) => entry.id === reference.sourceId);
     if (
       !admitted ||
       row?.pathKey !== admitted.pathKey ||
