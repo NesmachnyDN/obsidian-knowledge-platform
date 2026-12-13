@@ -20,7 +20,7 @@ import { bindCurrentCoverage } from "./current-coverage.mjs";
 import { bindFixtureMaintenance } from "./fixture-repair.mjs";
 import { bindFixtureAdmission } from "./fixture-admission.mjs";
 import { bindFixtureWriter } from "./shared-fixture-binding.mjs";
-import { bindOriginalResolver } from "./original-resolver.mjs";
+import { bindOriginalResolver, validMarkdownReference } from "./original-resolver.mjs";
 import { parseMarkdown } from "./markdown.mjs";
 import { FIXTURE_COORDINATES, MARKDOWN_COORDINATES } from "./source-coordinates.mjs";
 import { exact } from "./evidence-shape.mjs";
@@ -86,6 +86,40 @@ export function persistentMarkdownView(path, scope, { create = false } = {}) {
   return persistentView(path, scope, MARKDOWN_COORDINATES, { create });
 }
 
+// A trusted, read-only current-evidence capability, not a discovery adapter.
+// Do not expose raw search/describe or any mutation/maintenance operations.
+export function readMarkdownView(path, scope) {
+  preparePath(path, scope, false);
+  const db = openLexicalStorage(path, false, { readOnly: true });
+  try {
+    bindFixtureWriter(db, scope, false, undefined);
+    if (db.prepare("PRAGMA journal_mode").get().journal_mode !== "wal")
+      throw Error("invalid-markdown-index");
+    const markdown = bindMarkdownSources(db, scope);
+    const { current, resolve } = bindReadOperations(
+      db,
+      bindStorage(db),
+      scope,
+      undefined,
+      MARKDOWN_COORDINATES,
+      markdown,
+    );
+    return {
+      current,
+      resolve(reference, readSource) {
+        if (!validMarkdownReference(reference, MARKDOWN_COORDINATES))
+          throw Error("invalid-evidence-reference");
+        markdown.indexed();
+        return resolve(reference, readSource);
+      },
+      close: () => db.close(),
+    };
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
 function persistentView(
   path,
   scope,
@@ -140,6 +174,15 @@ function bindMarkdownSources(db, scope) {
   return { indexed: () => checked(indexed), coverage: () => checked(coverage) };
 }
 
+function bindReadOperations(db, storage, scope, boundWriter, coordinates, markdown) {
+  const read = lexicalReader(storage, (entry) => entry.scope === scope, coordinates);
+  return {
+    ...read,
+    resolve: bindOriginalResolver(db, storage, read, boundWriter, coordinates),
+    current: bindCurrentCoverage(db, storage, scope, boundWriter, coordinates, markdown?.coverage),
+  };
+}
+
 // The open/close boundary owns the connection; this binder owns its operations.
 function bindPersistentView(
   db,
@@ -150,7 +193,7 @@ function bindPersistentView(
   const fence = bindFixtureWriter(db, scope, create, boundWriter);
   const storage = bindStorage(db);
   const markdown = coordinates === MARKDOWN_COORDINATES ? bindMarkdownSources(db, scope) : null;
-  const read = lexicalReader(storage, (entry) => entry.scope === scope, coordinates);
+  const read = bindReadOperations(db, storage, scope, boundWriter, coordinates, markdown);
   function snapshot(id, generation, requireExtractor = false) {
     checkSourceId(id, coordinates);
     checkGeneration(generation);
@@ -211,13 +254,9 @@ function bindPersistentView(
       db.exec("UPDATE fixture_binding SET epoch=NULL WHERE singleton=1");
     });
   }
-  Object.assign(read, {
-    resolve: bindOriginalResolver(db, storage, read, boundWriter, coordinates),
-    current: bindCurrentCoverage(db, storage, scope, boundWriter, coordinates, markdown?.coverage),
-    ...bindFixtureMaintenance(db, scope, boundWriter),
-  });
   const view = {
     ...read,
+    ...bindFixtureMaintenance(db, scope, boundWriter),
     stage: staging.stage,
     replace: extraction.replace,
     remove,

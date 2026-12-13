@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  existsSync,
   linkSync,
   mkdirSync,
   readFileSync,
@@ -12,7 +13,11 @@ import {
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { persistentFixtureView, persistentMarkdownView } from "../core/fixture-lifecycle.mjs";
+import {
+  persistentFixtureView,
+  persistentMarkdownView,
+  readMarkdownView,
+} from "../core/fixture-lifecycle.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
 import { MD_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
 import { supportedRuntime } from "../tools/fixture-child-protocol.mjs";
@@ -31,6 +36,11 @@ function fixture(t) {
   t.after(() => rmSync(f.root, { recursive: true, force: true }));
   return f;
 }
+// Only the test's owned disposable derived index, after every connection closes.
+function discardDerived(f) {
+  for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(f.db + suffix, { force: true });
+}
+
 function identities(f) {
   return new Map(loadCatalog(f.catalog).map((row) => [row.pathKey, row.id]));
 }
@@ -133,6 +143,15 @@ test("catalogue-first interruption is recoverable and a lost derived index rebui
   assert.equal(rowId(f, id), row);
   assert.equal(search(f, "REQ-17").hits[0].sourceId, id);
   rmSync(f.db);
+  // Read-only SQLite may retain WAL/SHM. Force a deterministic orphan witness
+  // if this SQLite build cleaned them; never treat orphan state as rebuildable.
+  if (!existsSync(f.db + "-wal") && !existsSync(f.db + "-shm"))
+    writeFileSync(f.db + "-wal", "", { flag: "wx", mode: 0o600 });
+  const authority = readFileSync(f.catalog);
+  assert.throws(() => search(f, "REQ-17"), /orphan-index-sidecar/u);
+  assert.throws(() => refreshMarkdownPilot(f.root), /orphan-index-sidecar/u);
+  assert.deepEqual(readFileSync(f.catalog), authority);
+  discardDerived(f);
   assert.throws(() => search(f, "REQ-17"));
   assert.equal(refreshMarkdownPilot(f.root).changes.processed, 1);
   assert.equal(search(f, "REQ-17").hits[0].sourceId, id);
@@ -243,7 +262,7 @@ test("pilot refuses foreign or fixture index coordinates, and preserves runtime 
   }
   assert.throws(() => refreshMarkdownPilot(f.root), /invalid-markdown-index/u);
   assert.throws(() => search(f, "REQ-17"), /invalid-markdown-index/u);
-  rmSync(f.db);
+  discardDerived(f);
   const legacy = persistentFixtureView(f.db, "public", { create: true });
   try {
     legacy.stage("g01", "a".repeat(64));
@@ -400,6 +419,7 @@ test("coverage refuses malformed or foreign unplanned rows even for nonmatching 
   const id = "00000000-0000-4000-8000-000000000001";
   const view = persistentMarkdownView(f.db, "public");
   const sql = new DatabaseSync(f.db);
+  const reader = readMarkdownView(f.db, "public");
   try {
     view.stage(id, "a".repeat(64), MD_PROFILE, "Unplanned.md");
     const base = sql.prepare("SELECT * FROM source WHERE id=?").get(id);
@@ -429,13 +449,112 @@ test("coverage refuses malformed or foreign unplanned rows even for nonmatching 
       assert.throws(() => view.current(plan), /invalid-markdown-index/u);
       assert.throws(() => search(f, "NEVER-MATCH"), /invalid-markdown-index/u);
       assert.throws(() => resolveMarkdownPilot(f.root, ref), /invalid-markdown-index/u);
+      assert.throws(
+        () => reader.resolve(ref, () => assert.fail("invalid index must not read")),
+        /invalid-markdown-index/u,
+      );
       sql
         .prepare(`UPDATE source SET ${field}=? WHERE id=?`)
         .run(base[field], field === "id" ? invalid : id);
       assert.equal(view.current(plan, q("REQ-17")).hits.length, 1);
+      assert.equal(reader.current(plan, q("REQ-17")).hits.length, 1);
     }
   } finally {
+    reader.close();
     sql.close();
     view.close();
   }
+});
+
+test("Markdown pilot read capability is SQLite read-only and preserves canonical parity", (t) => {
+  const f = fixture(t);
+  const raw = readFileSync(join(f.sources, initial));
+  const id = identities(f).get(initial);
+  const plan = {
+    sources: [{ id, pathKey: initial, revision: sourceDigest(raw), profile: MD_PROFILE }],
+    excluded: 1,
+  };
+  const writer = persistentMarkdownView(f.db, "public");
+  let report, result;
+  try {
+    report = writer.current(plan);
+    result = writer.current(plan, q("REQ-17"));
+  } finally {
+    writer.close();
+  }
+  const dbBefore = sourceDigest(readFileSync(f.db));
+  const catalogBefore = sourceDigest(readFileSync(f.catalog));
+  // Inspect the actual connection used by the capability. A write attempt is
+  // enclosed in a rollback transaction so a regression cannot leave test data.
+  let attempts = 0;
+  const prepare = DatabaseSync.prototype.prepare;
+  const probe = t.mock.method(DatabaseSync.prototype, "prepare", function (sql) {
+    if (sql === "PRAGMA journal_mode") {
+      this.exec("BEGIN");
+      try {
+        assert.throws(() => this.exec("CREATE TABLE readonly_probe(x)"), /readonly|read-only/u);
+        attempts++;
+      } finally {
+        this.exec("ROLLBACK");
+      }
+    }
+    return prepare.call(this, sql);
+  });
+  const view = readMarkdownView(f.db, "public");
+  try {
+    assert.deepEqual(Object.keys(view).sort(), ["close", "current", "resolve"]);
+    assert.deepEqual(view.current(plan), report);
+    assert.deepEqual(view.current(plan, q("REQ-17")), result);
+    const hit = result.hits[0];
+    assert.deepEqual(
+      view.resolve(evidenceReference(hit), (path) => {
+        assert.equal(path, initial);
+        return raw;
+      }),
+      hit,
+    );
+    assert.throws(
+      () =>
+        view.resolve(
+          {
+            sourceId: id,
+            revision: sourceDigest(raw),
+            id: "p1l1",
+            profile: PDF_PROFILE,
+            locator: { page: 1, line: 1 },
+          },
+          () => assert.fail("non-Markdown read"),
+        ),
+      /invalid-evidence-reference/u,
+    );
+    assert.deepEqual(search(f, "REQ-17"), result);
+    assert.deepEqual(resolveMarkdownPilot(f.root, evidenceReference(hit)).hit, hit);
+    assert.equal(attempts, 3);
+  } finally {
+    view.close();
+    probe.mock.restore();
+  }
+  assert.equal(sourceDigest(readFileSync(f.db)), dbBefore);
+  assert.equal(sourceDigest(readFileSync(f.catalog)), catalogBefore);
+});
+
+test("read capability rejects a bound or non-WAL index and never creates a missing database", (t) => {
+  const f = fixture(t);
+  const catalogBefore = readFileSync(f.catalog);
+  const sql = new DatabaseSync(f.db);
+  try {
+    sql.exec("CREATE TABLE fixture_binding(singleton INTEGER)");
+    assert.throws(() => readMarkdownView(f.db, "public"), /invalid-binding/u);
+    assert.throws(() => search(f, "REQ-17"), /invalid-binding/u);
+    sql.exec("DROP TABLE fixture_binding");
+    assert.equal(sql.prepare("PRAGMA journal_mode=DELETE").get().journal_mode, "delete");
+  } finally {
+    sql.close();
+  }
+  assert.throws(() => readMarkdownView(f.db, "public"), /invalid-markdown-index/u);
+  assert.throws(() => search(f, "REQ-17"), /invalid-markdown-index/u);
+  discardDerived(f);
+  assert.throws(() => readMarkdownView(f.db, "public"));
+  assert(!existsSync(f.db));
+  assert.deepEqual(readFileSync(f.catalog), catalogBefore);
 });

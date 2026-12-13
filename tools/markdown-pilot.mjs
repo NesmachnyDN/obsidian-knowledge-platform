@@ -2,7 +2,11 @@
 import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { MAX_MARKDOWN_BATCH, persistentMarkdownView } from "../core/fixture-lifecycle.mjs";
+import {
+  MAX_MARKDOWN_BATCH,
+  persistentMarkdownView,
+  readMarkdownView,
+} from "../core/fixture-lifecycle.mjs";
 import { MD_PROFILE } from "../core/extraction-profile.mjs";
 import { validMarkdownReference } from "../core/original-resolver.mjs";
 import { MARKDOWN_COORDINATES } from "../core/source-coordinates.mjs";
@@ -148,7 +152,7 @@ function withObservedView(root, consume) {
   const catalog = loadCatalog(paths.catalog);
   unchanged(stat, lstatSync(paths.catalog, { bigint: true }));
   const observed = observeMarkdown(paths.sources);
-  const view = persistentMarkdownView(paths.db, "public");
+  const view = readMarkdownView(paths.db, "public");
   try {
     const result = consume(view, catalog, observed);
     observed.verify();
@@ -172,12 +176,7 @@ export function resolveMarkdownPilot(root, reference) {
     throw Error("invalid-evidence-reference");
   return withObservedView(root, (view, catalog, observed) => {
     const admitted = catalog.find((row) => row.id === reference.sourceId);
-    const row = view.indexedSources().find((entry) => entry.id === reference.sourceId);
-    if (
-      !admitted ||
-      row?.pathKey !== admitted.pathKey ||
-      observed.files.get(admitted.pathKey)?.revision !== reference.revision
-    )
+    if (!admitted || observed.files.get(admitted.pathKey)?.revision !== reference.revision)
       throw Error("evidence-unavailable");
     let bytes;
     const hit = view.resolve(reference, (path, max) => {
