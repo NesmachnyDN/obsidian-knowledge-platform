@@ -1,0 +1,133 @@
+// Owned flat Linux synthetic fixture inventory; the external catalog is the
+// authority for logical identity and scope, never a path/hash inference.
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  opendirSync,
+  readlinkSync,
+  realpathSync,
+} from "node:fs";
+import { join } from "node:path";
+import { exact } from "../core/evidence-shape.mjs";
+import { MD_PROFILE } from "../core/extraction-profile.mjs";
+import { isFixtureId, MAX_CORPUS_BYTES, MAX_SOURCES, sourceDigest } from "../core/lexical.mjs";
+import { MAX_SOURCE_BYTES } from "../core/markdown.mjs";
+import { readFixtureFile } from "./fixture-search.mjs";
+
+function scopedCatalog(catalog, scope) {
+  if (
+    !["public", "restricted"].includes(scope) ||
+    !Array.isArray(catalog) ||
+    catalog.length > MAX_SOURCES
+  )
+    throw Error("invalid-fixture-catalog");
+  const ids = new Set(),
+    paths = new Set(),
+    admitted = new Map();
+  for (const entry of catalog) {
+    if (
+      !exact(entry, ["id", "pathKey", "scope", "extension"]) ||
+      !isFixtureId(entry.id) ||
+      !isFixtureId(entry.pathKey) ||
+      !["public", "restricted"].includes(entry.scope) ||
+      typeof entry.extension !== "string" ||
+      !/^\.[a-z0-9]{1,8}$/u.test(entry.extension) ||
+      ids.has(entry.id) ||
+      paths.has(entry.pathKey)
+    )
+      throw Error("invalid-fixture-catalog");
+    ids.add(entry.id);
+    paths.add(entry.pathKey);
+    if (entry.scope === scope) admitted.set(entry.pathKey + entry.extension, { ...entry });
+  }
+  return admitted;
+}
+
+function sameStat(a, b) {
+  return ["dev", "ino", "mode", "nlink", "size", "mtimeNs", "ctimeNs"].every(
+    (key) => a[key] === b[key],
+  );
+}
+
+function unchanged(expected, actual) {
+  if (!sameStat(expected, actual)) throw Error("fixture-inventory-changed");
+}
+
+function entries(root, admitted) {
+  const seen = new Set();
+  let total = 0,
+    excluded = 0;
+  const dir = opendirSync(root);
+  try {
+    for (;;) {
+      const entry = dir.readSync();
+      if (!entry) break;
+      if (++total > MAX_SOURCES) throw Error("source-count-limit");
+      if (admitted.has(entry.name)) seen.add(entry.name);
+      else excluded++;
+    }
+  } finally {
+    dir.closeSync();
+  }
+  if (admitted.size + excluded > MAX_SOURCES) throw Error("source-count-limit");
+  return { seen, excluded };
+}
+
+function observe(root, rootStat, admitted) {
+  const { seen, excluded } = entries(root, admitted);
+  const proofs = new Map();
+  let total = 0;
+  const sources = [];
+  for (const [name, entry] of admitted) {
+    const profile = entry.extension === ".md" ? MD_PROFILE : null;
+    let revision = null;
+    if (profile !== null && seen.has(name)) {
+      const path = join(root, name);
+      const stat = lstatSync(path, { bigint: true });
+      if (!stat.isFile() || stat.nlink !== 1n || stat.dev !== rootStat.dev)
+        throw Error("invalid-fixture-file");
+      const bytes = readFixtureFile(
+        path,
+        Math.min(MAX_SOURCE_BYTES, MAX_CORPUS_BYTES - total),
+        (actual) => unchanged(stat, actual),
+      );
+      unchanged(stat, lstatSync(path, { bigint: true }));
+      if (BigInt(bytes.length) !== stat.size) throw Error("fixture-inventory-changed");
+      total += bytes.length;
+      revision = sourceDigest(bytes);
+      proofs.set(path, stat);
+    }
+    sources.push({ id: entry.id, pathKey: entry.pathKey, revision, profile });
+  }
+  return { plan: { sources, excluded }, proofs };
+}
+
+// Synchronous observer and consumer; final recheck before any result is returned.
+// This is not an atomic snapshot against a hostile concurrent filesystem writer.
+export function withFixturePlan(directory, scope, catalog, consume) {
+  const admitted = scopedCatalog(catalog, scope);
+  const canonical = realpathSync(directory);
+  const fd = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    const root = "/proc/self/fd/" + fd;
+    const stat = fstatSync(fd, { bigint: true });
+    function verifyRoot() {
+      if (readlinkSync(root) !== canonical || realpathSync(directory) !== canonical)
+        throw Error("fixture-inventory-changed");
+      unchanged(stat, fstatSync(fd, { bigint: true }));
+      unchanged(stat, lstatSync(canonical, { bigint: true }));
+    }
+    verifyRoot();
+    const { plan, proofs } = observe(root, stat, admitted);
+    verifyRoot();
+    const result = consume(plan);
+    for (const [path, proof] of proofs) unchanged(proof, lstatSync(path, { bigint: true }));
+    verifyRoot();
+    return result;
+  } finally {
+    closeSync(fd);
+  }
+}

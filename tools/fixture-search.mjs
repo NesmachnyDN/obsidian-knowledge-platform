@@ -19,6 +19,22 @@ export function collect(fd, maxBytes) {
   return buffer.subarray(0, length);
 }
 
+// The caller binds the trusted path; optional descriptor verification is used
+// by the inventory observer. All fixture reads share the same bounded I/O.
+export function readFixtureFile(path, maxBytes, verify) {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const file = fstatSync(fd, { bigint: true });
+    if (!file.isFile() || file.size > maxBytes) throw Error("invalid-fixture-file");
+    verify?.(file);
+    const raw = collect(fd, maxBytes);
+    if (verify) verify(fstatSync(fd, { bigint: true }));
+    return raw;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export function fixtureReader(directory, profile = MD_PROFILE) {
   const extension = new Map([
     [MD_PROFILE, ".md"],
@@ -29,17 +45,7 @@ export function fixtureReader(directory, profile = MD_PROFILE) {
   const root = realpathSync(directory);
   return (id, maxBytes) => {
     if (!isFixtureId(id)) throw Error("invalid-source-id");
-    const fd = openSync(
-      join(root, id + extension),
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
-    try {
-      const file = fstatSync(fd);
-      if (!file.isFile() || file.size > maxBytes) throw Error("invalid-fixture-file");
-      return collect(fd, maxBytes);
-    } finally {
-      closeSync(fd);
-    }
+    return readFixtureFile(join(root, id + extension), maxBytes);
   };
 }
 

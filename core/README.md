@@ -203,3 +203,42 @@ This explicit mode admits only current requests (3 MiB input cap); ordinary
 lifecycle mode retains its 4 KiB cap. Query responses omit the per-source
 inventory. Physical discovery, durable identity authority, host transport,
 actual UI freshness and operational acceptance are separate remaining work.
+
+## Owned flat synthetic source inventory
+
+The Linux fixture adapter `withFixturePlan(directory, scope, catalog, consume)`
+constructs the current plan from the actual admitted Markdown bytes. Its
+trusted external catalog contains exactly `{id,pathKey,scope,extension}`
+per entry. It does not infer a logical ID from a path, inode or digest.
+An explicit catalog rename preserves the logical ID; replaying the catalog
+after retiring the derived index reconstructs the same source identity.
+The catalog must be retained by the fixture authority; this is not yet a
+product-owned durable registry or automatic rename detector.
+
+The adapter enumerates only a flat, separately owned synthetic directory,
+bounded to 10,000 catalog and physical entries (including excluded and
+missing admitted sources in the plan), and reads only scoped catalog
+Markdown paths. Unmapped and other-scope physical entries contribute an
+excluded count, not names or content. Missing admitted Markdown has an
+unverified revision; non-Markdown entries are unsupported in this adapter
+because it has no qualified binary route. The existing binary admission
+and direct plan API are unchanged. Only regular single-link same-device
+Markdown files, <=64 KiB each and <=32 MiB admitted bytes, are read.
+Unsafe or unstable observations fail the request, rather than silently
+serving stale data.
+
+The opened directory descriptor anchors the scan and reads; root identity
+and metadata and admitted file metadata are checked before/after reads
+and after the synchronous consumer. This detects observed changes but
+is not an atomic filesystem snapshot or security guarantee against a
+hostile concurrent writer. No recursive traversal, symlink resolution at
+the file, extraction, publication, second index or real Vault permission.
+The scope/catalog and owned synthetic root are trusted inputs, not an
+authentication mechanism.
+
+CLI: use the existing `--synthetic-current-db INDEX.sqlite` mode with
+`{"action":"discover-current","scope":"public","root":"SYNTHETIC_ROOT","catalog":[{"id":"g01","pathKey":"g01","scope":"public","extension":".md"}],"query":null}`.
+A query uses the exact existing current-plan query shape. The result is
+returned only after the inventory recheck. This bounded observation is
+deliberately separate from routine cached-plan search; future host event
+integration must establish and invalidate its authority before reuse.

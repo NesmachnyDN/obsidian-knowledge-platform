@@ -7,9 +7,11 @@ import { join } from "node:path";
 
 import { persistentFixtureView } from "../core/fixture-lifecycle.mjs";
 import { checkedRead, isFixtureId, sourceDigest } from "../core/lexical.mjs";
+import { MD_PROFILE } from "../core/extraction-profile.mjs";
+import { withFixturePlan } from "../tools/fixture-inventory.mjs";
 import { fixtureReader } from "../tools/fixture-search.mjs";
 import { supportedRuntime } from "../tools/fixture-child-protocol.mjs";
-import { gold } from "./support/p1a-oracle.mjs";
+import { gold, query } from "./support/p1a-oracle.mjs";
 import {
   cleanupIndex,
   expectedHits,
@@ -25,13 +27,17 @@ function checkManifest(read, sources, size) {
   assert.equal(new Set(sources.map((source) => source.id)).size, size);
   const digest = createHash("sha256");
   let bytes = 0;
+  const revisions = new Map();
   for (const { id, scope } of sources) {
     assert(isFixtureId(id) && ["public", "restricted"].includes(scope));
     const raw = checkedRead(read, id);
-    digest.update(id + ".md\0" + scope + "\0" + sourceDigest(raw) + "\n");
+    const revision = sourceDigest(raw);
+    revisions.set(id, revision);
+    digest.update(id + ".md\0" + scope + "\0" + revision + "\n");
     bytes += raw.length;
   }
   assert.deepEqual({ sha256: digest.digest("hex"), bytes }, gold("manifest")[size]);
+  return revisions;
 }
 
 function build(db, scope, entries, read) {
@@ -52,9 +58,37 @@ function build(db, scope, entries, read) {
   }
 }
 
+function checkDiscovery(view, root, catalog, scope, expected, cases, timing) {
+  const plan = timing("discoverCoverage", () =>
+    withFixturePlan(root, scope, catalog, (observed) => {
+      assert.deepEqual(observed, expected);
+      const report = view.current(observed);
+      assert.equal(report.summary.planned, expected.sources.length);
+      assert.equal(report.summary.excluded, expected.excluded);
+      assert.equal(report.summary.freshness.current, expected.sources.length);
+      assert.equal(report.summary.unplanned, 0);
+      return observed;
+    }),
+  );
+  const item = cases[0];
+  const q = query(item);
+  timing("discoverCurrent", () =>
+    withFixturePlan(root, scope, catalog, (observed) => {
+      assert.deepEqual(observed, plan);
+      const result = view.current(observed, {
+        term: q.term,
+        predicate: q.predicate ?? null,
+        limit: 20,
+      });
+      assert.deepEqual(result.hits, expectedHits(view, item));
+      assert.equal(result.summary.freshness.current, expected.sources.length);
+    }),
+  );
+}
+
 function trial(root, sources, scope, size, number) {
   const read = fixtureReader(root);
-  checkManifest(read, sources, size);
+  const revisions = checkManifest(read, sources, size);
   const cases = gold("oracle").cases.filter((row) => row[1] === scope);
   const entries = sources.filter((row) => row.scope === scope);
   const scratch = mkdtempSync(join(tmpdir(), "okp-resource-"));
@@ -64,6 +98,17 @@ function trial(root, sources, scope, size, number) {
   try {
     view = timing("build", () => build(db, scope, entries, read));
     timing("gold", () => checkGold(view, cases));
+    const catalog = sources.map(({ id, scope }) => ({ id, pathKey: id, scope, extension: ".md" }));
+    const expected = {
+      sources: entries.map(({ id }) => ({
+        id,
+        pathKey: id,
+        revision: revisions.get(id),
+        profile: MD_PROFILE,
+      })),
+      excluded: size - entries.length,
+    };
+    checkDiscovery(view, root, catalog, scope, expected, cases, timing);
     const warm = timing("warm", () => warmQueries(view, cases));
     view.close();
     view = undefined;
