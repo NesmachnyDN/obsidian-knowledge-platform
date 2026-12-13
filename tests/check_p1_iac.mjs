@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { persistentFixtureView } from "../core/fixture-lifecycle.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
 import { fixtureReader } from "../tools/fixture-search.mjs";
+import { checkPackageIsolation } from "./support/p1-iac-isolation.mjs";
 
 const oracleBytes = readFileSync(process.argv[2]);
 assert.equal(
@@ -83,9 +84,22 @@ function originalAndRename(context) {
     ],
   });
   receipt("IAC-02-03", "PASS extraction only, no semantic qualification fields");
+  checkPackageIsolation(
+    {
+      root,
+      db,
+      reader,
+      term,
+      reference: historical,
+      expected,
+      raw: original,
+      cli: (action, args) => cli(db, root, action, args),
+    },
+    process.argv[3],
+  );
   receipt(
     "IAC-02-02",
-    "PARTIAL absent KMM: exact baseline; no semantic admission in P1, package variants not exercised",
+    "PASS bounded P1 lexical isolation for all five variants plus inert research control; semantic operation denied, actual KMM validation remains pre-P2",
   );
   renameSync(join(root, "g01.md"), join(root, "g02.md"));
   const moved = writer.rename(id, first.generation, "g02", read);

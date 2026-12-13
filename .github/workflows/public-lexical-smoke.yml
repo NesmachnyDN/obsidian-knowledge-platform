@@ -120,6 +120,20 @@ jobs:
           export PATH="$work/bootstrap/bin:$PATH"
           fetch "https://raw.githubusercontent.com/NesmachnyDN/knowledge-metamodel/0ba1de759447b443c28405ab0c7d7773e5350b84/docs/integration/okp-oracle.json" "$work/kmm-oracle.json" 32768
           echo "b13fb6ce8756e0fc23da609b1583c50fb4d5e930d4f0b18cdf03d4d3d2b5cf59  $work/kmm-oracle.json" | sha256sum -c
+          if [ "$GITHUB_REF_NAME" = chore/okp-public-smoke-run ]; then
+            mkdir "$work/kmm-package"
+            package_url="https://raw.githubusercontent.com/NesmachnyDN/knowledge-metamodel/cf32564e46f40ac5190df8311bce6071e77ddf89/model/p1-resource-identity"
+            for member in manifest.json typed-core.json synthetic-profile.json profile-base.json; do
+              fetch "$package_url/$member" "$work/kmm-package/$member" 32768
+            done
+            (cd "$work/kmm-package"; sha256sum -c <<'PINS'
+          d7f4d833d968709f571708a9a32d93557fe2889ea9d6c16dc4f8930edcabcd57  manifest.json
+          5b7ecb9162b8c9e02154a2dc481738fc69dc901b4e46b58b1226c2ae79ce0ce1  typed-core.json
+          8a0eb2dc98d057f4b3d31bebb06b72685a14994373c9b4de2a8cb82057959b21  synthetic-profile.json
+          27450ad8aceb64f90bcb3e4032b2bbbe0b3ed61d6382ee2166ff18d8f39e0242  profile-base.json
+          PINS
+            )
+          fi
           cd "$work/src"
           sha256sum package-lock.json uv.lock
           npm ci --omit=dev --ignore-scripts --no-audit --no-fund
@@ -185,7 +199,7 @@ jobs:
           node --experimental-strip-types --test --test-concurrency=2 | tee "$WORK/worker-tests.log"
           grep -F 'Node 22.24.0 / SQLite 3.54.1; pinned public launcher' "$WORK/worker-tests.log"
           grep -F 'Node 22.24.0 / SQLite 3.54.1 via pinned stdio worker' "$WORK/worker-tests.log"
-          node tests/check_p1_iac.mjs "$WORK/kmm-oracle.json"
+          node tests/check_p1_iac.mjs "$WORK/kmm-oracle.json" "$WORK/kmm-package"
           echo "Pinned fork/stdio worker and CLI parity plus existing synthetic suite PASS"
           VERIFY
           sudo -n systemd-run --unit="$unit" --wait --collect --pipe --quiet \
