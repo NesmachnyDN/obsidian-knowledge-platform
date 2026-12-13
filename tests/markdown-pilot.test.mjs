@@ -558,3 +558,70 @@ test("read capability rejects a bound or non-WAL index and never creates a missi
   assert(!existsSync(f.db));
   assert.deepEqual(readFileSync(f.catalog), catalogBefore);
 });
+
+test("refresh does not stage verified unchanged rows, but processes pending and changed revisions", (t) => {
+  const f = fixture(t);
+  const other = "Other.md";
+  writeFileSync(join(f.sources, other), "OTHER-17\n");
+  refreshMarkdownPilot(f.root);
+  const before = metadata(f);
+  const id = identities(f).get(initial);
+  const originalRow = rowId(f, id);
+  const exec = DatabaseSync.prototype.exec;
+  let writes = 0;
+  const probe = t.mock.method(DatabaseSync.prototype, "exec", function (sql) {
+    if (sql === "BEGIN IMMEDIATE") writes++;
+    return exec.call(this, sql);
+  });
+  try {
+    const same = refreshMarkdownPilot(f.root);
+    assert.deepEqual(same.changes, { processed: 0, unchanged: 2, removed: 0, moved: 0 });
+    assert.equal(writes, 0);
+    assert.deepEqual(metadata(f), before);
+    assert.equal(rowId(f, id), originalRow);
+    const raw = Buffer.from("PENDING-17\n");
+    writeFileSync(join(f.sources, other), raw);
+    const writer = persistentMarkdownView(f.db, "public");
+    try {
+      const otherId = identities(f).get(other);
+      const pending = writer.stage(otherId, sourceDigest(raw), MD_PROFILE, other);
+      assert.equal(pending.outcome, "pending");
+      assert.equal(search(f, "OTHER-17").hits.length, 0);
+      // A matching pending revision with an active claim must not be skipped
+      // or stolen. The exact owner can still complete its original claim.
+      assert(
+        writer.replace(otherId, pending.generation, () => {
+          assert.throws(() => refreshMarkdownPilot(f.root), /refresh-not-ready/u);
+          assert.equal(search(f, "PENDING-17").hits.length, 0);
+          return raw;
+        }),
+      );
+      const next = Buffer.from("RECOVER-17\n");
+      writeFileSync(join(f.sources, other), next);
+      const vacant = writer.stage(otherId, sourceDigest(next), MD_PROFILE, other);
+      writes = 0;
+      const recovered = refreshMarkdownPilot(f.root);
+      assert.deepEqual(recovered.changes, { processed: 1, unchanged: 1, removed: 0, moved: 0 });
+      assert.equal(writes, 3);
+      assert.equal(metadata(f).find((row) => row.id === otherId).generation, vacant.generation);
+      assert.equal(search(f, "RECOVER-17").hits[0].sourceId, otherId);
+    } finally {
+      writer.close();
+    }
+    assert.deepEqual(
+      metadata(f).find((row) => row.id === id),
+      before.find((row) => row.id === id),
+    );
+    assert.equal(rowId(f, id), originalRow);
+    writes = 0;
+    const moved = "Moved.md";
+    renameSync(join(f.sources, initial), join(f.sources, moved));
+    const renamed = refreshMarkdownPilot(f.root, { from: initial, to: moved });
+    assert.deepEqual(renamed.changes, { processed: 0, unchanged: 1, removed: 0, moved: 1 });
+    assert.equal(writes, 1);
+    assert.equal(rowId(f, id), originalRow);
+    assert.equal(search(f, "REQ-17").hits[0].sourcePath, moved);
+  } finally {
+    probe.mock.restore();
+  }
+});
