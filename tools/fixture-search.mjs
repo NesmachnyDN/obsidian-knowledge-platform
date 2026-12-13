@@ -2,6 +2,7 @@ import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } fro
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { DOCX_PROFILE, MD_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
 import { buildLexicalView, isFixtureId } from "../core/lexical.mjs";
 
 const MAX_PLAN_BYTES = 1024 * 1024;
@@ -18,12 +19,18 @@ export function collect(fd, maxBytes) {
   return buffer.subarray(0, length);
 }
 
-export function fixtureReader(directory) {
+export function fixtureReader(directory, profile = MD_PROFILE) {
+  const extension = new Map([
+    [MD_PROFILE, ".md"],
+    [PDF_PROFILE, ".pdf"],
+    [DOCX_PROFILE, ".docx"],
+  ]).get(profile);
+  if (!extension) throw Error("invalid-fixture-profile");
   const root = realpathSync(directory);
   return (id, maxBytes) => {
     if (!isFixtureId(id)) throw Error("invalid-source-id");
     const fd = openSync(
-      join(root, id + ".md"),
+      join(root, id + extension),
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
     try {

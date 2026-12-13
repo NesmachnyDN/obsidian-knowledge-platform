@@ -20,7 +20,7 @@ import { bindStorage, openLexicalStorage, transaction } from "./lexical-storage.
 import { bindFixtureMaintenance } from "./fixture-repair.mjs";
 import { bindFixtureAdmission } from "./fixture-admission.mjs";
 import { bindFixtureWriter } from "./shared-fixture-binding.mjs";
-import { bindMarkdownResolver } from "./markdown-resolver.mjs";
+import { bindOriginalResolver } from "./original-resolver.mjs";
 import { parseMarkdown } from "./markdown.mjs";
 
 const DIGEST = /^[0-9a-f]{64}$/u;
@@ -197,7 +197,7 @@ export function persistentFixtureView(
       });
     }
     Object.assign(read, {
-      resolve: bindMarkdownResolver(db, storage, read, boundWriter),
+      resolve: bindOriginalResolver(db, storage, read, boundWriter),
       ...bindFixtureMaintenance(db, scope, boundWriter),
     });
     return { ...read, stage, replace, remove, rename, revoke, close: () => db.close() };

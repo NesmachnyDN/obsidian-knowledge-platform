@@ -9,6 +9,7 @@ import { persistentFixtureView } from "../core/fixture-lifecycle.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
 import { supportedRuntime } from "../tools/fixture-child-protocol.mjs";
 
+import { checkOriginal } from "./support/typed-original.mjs";
 import { nativePdfExtractor, checkPdfAnchors } from "./support-pdf-mixed.mjs";
 import { checkDocxMixed, docxExtractor } from "./support-docx-mixed.mjs";
 
@@ -128,6 +129,9 @@ try {
     });
   }
   checkQueries(view);
+  const pdfHit = view.search("PAGE-TWO-42")[0];
+  assert.equal(pdfHit.locator.page, 2);
+  checkOriginal(view, cli, pdfHit, read("g04"), ".pdf");
   checkDocxMixed(view, restricted, cli, mdHit);
   const columnsHits = view.search("COLUMN-LEFT-1");
   const renamed = view.rename("g04", columns, "g08", () => read("g04"));
@@ -137,6 +141,7 @@ try {
     view.search("COLUMN-LEFT-1"),
     columnsHits.map((hit) => ({ ...hit, sourcePath: "g08" })),
   );
+  checkOriginal(view, cli, view.search("COLUMN-LEFT-1")[0], read("g04"), ".pdf");
   assert.equal(view.replace("g04", columns, denied), false);
   assert.equal(view.remove("g04", renamed.generation), true);
   assert.deepEqual(view.search("COLUMN-LEFT-1"), []);

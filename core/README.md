@@ -118,15 +118,22 @@ optional physical cell range, and text/heading/list/furniture label. No PDF page
 or invented byte range is assigned. No general DOCX worker, arbitrary Vault
 access, migration or actual Obsidian navigation is authorized by this slice.
 
-## Current Markdown evidence resolution
+## Current original evidence resolution
 
 The internal synthetic lifecycle view and CLI share a current-only resolver.
 The fixture CLI action `resolve` accepts a `reference` with exactly
 `sourceId`, `revision`, `id`, `start`, `end`, plus the existing
-trusted synthetic root and scope. No path or excerpt is accepted from the
-reference. A scoped committed unit and its generation are read in one SQLite
-snapshot. The exact original byte digest and half-open byte range are checked
-against the canonical excerpt, then a fresh snapshot must still match.
+trusted synthetic root and scope. Binary references instead contain exactly
+`sourceId`, `revision`, `id`, `profile`, `locator`. PDF and DOCX locators
+must pass the existing typed validators and exactly match the canonical
+admitted unit. No path or excerpt is accepted from the reference. A scoped committed unit and its generation are read in one SQLite
+snapshot. The exact original byte digest is checked; Markdown additionally checks its
+half-open byte range and original line against the canonical excerpt.
+The fixed profile-to-extension mapping selects the binary original in the
+trusted synthetic root. A fresh snapshot must still match. Binary resolution
+authenticates the admitted locator against the exact original revision; it
+does not reconstruct the locator or independently authenticate a corrupted
+canonical index.
 A rename that completed before resolution uses the new bound path; rename,
 revision change, deletion or deletion/recreation during resolution refuses.
 No parser is invoked or second index created. Read failures are redacted by
