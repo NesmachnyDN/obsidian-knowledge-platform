@@ -90,3 +90,36 @@ node tests/check_p1_iac.mjs "$scratch/oracle.json" "$scratch/package"
 Local engineering results do not establish qualified runtime acceptance;
 the separately reviewed optional public lexical workflow runs the same
 witness on its exact supported patched pair with network denied.
+
+## Canonical Markdown pilot representation
+
+The separately callable `tests/check_p1_markdown_iac.mjs` consumes the same
+pinned oracle through the shared bounded loader. Unlike the fixed-ID witness,
+it uses `prepareMarkdownPilot`, the actual owner-held UUID catalogue,
+`refreshMarkdownPilot`, `searchMarkdownPilot` and `resolveMarkdownPilot`.
+The canonical oracle paths are used unchanged; its conceptual source URN is
+mapped to the UUID allocated by the pilot. Reconciled rename preserves that
+UUID and the revision/unit/locator tuple. Identical bytes at an independent
+path have a distinct UUID. On edit, r1 is not returned for the changed source
+before or after refresh, and the retained external reference is unchanged.
+Deletion, explicit disposal of the entire owned derived index with all
+connections closed, rebuilding from the surviving catalogue and originals,
+and recreation at a formerly occupied path are checked. Stale and deleted
+references cannot resolve from another same-byte source. The extraction
+coverage result contains no knowledge qualification fields.
+
+This extends the representation evidence for IAC-01-01/02/03/04/06 and
+IAC-02-03, not the other IAC cases. It does not claim general historical
+retention, power-loss durability, actual Obsidian/CLI runtime parity,
+external consumer acceptance or PHASE_CLOSE. The existing fixed-ID,
+concurrent admission, package-isolation and binary witnesses remain required.
+No workflow trigger or product dependency is added. Reproduce separately
+on an engineering checkout with the pinned oracle:
+
+```sh
+scratch=$(mktemp -d)
+trap 'rm -f -- "$scratch/oracle.json"; rmdir -- "$scratch"' EXIT
+git -C ../knowledge-metamodel show \
+  0ba1de759447b443c28405ab0c7d7773e5350b84:docs/integration/okp-oracle.json > "$scratch/oracle.json"
+node tests/check_p1_markdown_iac.mjs "$scratch/oracle.json"
+```
