@@ -183,3 +183,11 @@ orphan sidecars remains a hard refusal, not an automatic deletion or rebuild.
 Only after independently verifying all holders are closed and classifying the
 entire derived index as disposable may its owned DB and known sidecars be
 retired together; preserve the authoritative identity catalogue and originals.
+
+An unchanged refresh still observes and hashes the complete admitted tree.
+Rows with an exact matching ID, path and revision and a nonpending outcome
+reuse the checked index metadata without reopening a staging transaction.
+Pending, new and changed revisions retain the existing durable admission path;
+verified unchanged renames retain their existing evidence. This optimization
+relies on the same single quiescent owner contract, not on file timestamps,
+watcher completeness or concurrent-writer safety.

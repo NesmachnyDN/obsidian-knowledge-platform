@@ -95,20 +95,40 @@ function retireAndMove(view, indexed, desired, read, changes) {
   return moved;
 }
 
+// The complete physical observation and checked indexed metadata already
+// establish unchanged revisions for this quiescent owner operation. Pending
+// sources still need normal durable admission, even with the same digest.
+function stageTargets(indexed, sources, moved, changes) {
+  const previous = new Map(indexed.map((row) => [row.id, row]));
+  return sources.filter((entry) => {
+    if (moved.has(entry.id)) return false;
+    const row = previous.get(entry.id);
+    if (
+      row?.pathKey !== entry.pathKey ||
+      row.revision !== entry.revision ||
+      row.outcome === "pending"
+    )
+      return true;
+    changes.unchanged++;
+    return false;
+  });
+}
+
 function reconcileIndex(view, indexed, plan, read) {
   const desired = new Map(plan.sources.map((entry) => [entry.id, entry]));
   const changes = { processed: 0, unchanged: 0, removed: 0, moved: 0 };
   const moved = retireAndMove(view, indexed, desired, read, changes);
+  const targets = stageTargets(indexed, plan.sources, moved, changes);
   const pending = [];
-  for (let offset = 0; offset < plan.sources.length; offset += MAX_MARKDOWN_BATCH) {
-    const group = plan.sources.slice(offset, offset + MAX_MARKDOWN_BATCH);
+  for (let offset = 0; offset < targets.length; offset += MAX_MARKDOWN_BATCH) {
+    const group = targets.slice(offset, offset + MAX_MARKDOWN_BATCH);
     const staged = view.stageMany(
       group.map(({ id, revision, pathKey }) => ({ id, revision, pathKey })),
     );
     staged.forEach(({ generation, outcome }, i) => {
       const { id } = group[i];
       if (outcome === "pending") pending.push({ id, generation });
-      else if (!moved.has(id)) changes.unchanged++;
+      else changes.unchanged++;
     });
   }
   // Retire changed revisions before applying any new content, so obsolete
