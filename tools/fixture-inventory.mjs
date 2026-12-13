@@ -77,6 +77,18 @@ function entries(root, admitted) {
   return { seen, excluded };
 }
 
+// Shared bounded original-file read and descriptor identity check. The caller
+// binds the trusted directory and admitted filename before invoking this helper.
+export function readInventoryFile(path, device, maxBytes) {
+  const stat = lstatSync(path, { bigint: true });
+  if (!stat.isFile() || stat.nlink !== 1n || stat.dev !== device)
+    throw Error("invalid-fixture-file");
+  const bytes = readFixtureFile(path, maxBytes, (actual) => unchanged(stat, actual));
+  unchanged(stat, lstatSync(path, { bigint: true }));
+  if (BigInt(bytes.length) !== stat.size) throw Error("fixture-inventory-changed");
+  return { bytes, stat };
+}
+
 function observe(root, rootStat, admitted) {
   const { seen, excluded } = entries(root, admitted);
   const proofs = new Map();
@@ -87,16 +99,11 @@ function observe(root, rootStat, admitted) {
     let revision = null;
     if (profile !== null && seen.has(name)) {
       const path = join(root, name);
-      const stat = lstatSync(path, { bigint: true });
-      if (!stat.isFile() || stat.nlink !== 1n || stat.dev !== rootStat.dev)
-        throw Error("invalid-fixture-file");
-      const bytes = readFixtureFile(
+      const { bytes, stat } = readInventoryFile(
         path,
+        rootStat.dev,
         Math.min(MAX_SOURCE_BYTES, MAX_CORPUS_BYTES - total),
-        (actual) => unchanged(stat, actual),
       );
-      unchanged(stat, lstatSync(path, { bigint: true }));
-      if (BigInt(bytes.length) !== stat.size) throw Error("fixture-inventory-changed");
       total += bytes.length;
       revision = sourceDigest(bytes);
       proofs.set(path, stat);

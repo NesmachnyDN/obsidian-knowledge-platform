@@ -36,11 +36,14 @@ function createObservedSearchModal(Modal, app, session, navigate, dismissed) {
       return session.search(query);
     },
     async open(hit, current) {
-      if (!current()) throw Error("REVOKED");
-      const fresh = await this.search(current);
-      if (!current() || !fresh.hits.some((row) => isDeepStrictEqual(row, hit)))
-        throw Error("REVOKED");
-      await navigate(hit, current);
+      const recheck = async () => {
+        if (!current()) throw Error("REVOKED");
+        const fresh = await this.search(current);
+        if (!current() || !fresh.hits.some((row) => isDeepStrictEqual(row, hit)))
+          throw Error("REVOKED");
+      };
+      await recheck();
+      await navigate(hit, current, recheck);
     },
     async stopFixture() {
       session.revoke();

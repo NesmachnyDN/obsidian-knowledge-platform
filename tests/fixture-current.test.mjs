@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { performance } from "node:perf_hooks";
 
@@ -18,8 +17,8 @@ import {
 import { observedReply } from "../tools/internal/current-fixture-reply.mjs";
 import { frameReader, encodeFrame } from "../tools/internal/fixture-stdio-frames.mjs";
 
-const worker = fileURLToPath(new URL("../tools/fixture-current-worker.mjs", import.meta.url));
-const peer = fileURLToPath(new URL("./support/fixture-current-test-peer.mjs", import.meta.url));
+import { worker, launch, bindingFor, session, cli } from "./support/observed-session.mjs";
+
 const q = { term: "TOKEN", predicate: null, limit: 5 };
 const bytes = Buffer.from("TOKEN\n");
 const revision = sourceDigest(bytes);
@@ -65,50 +64,6 @@ function setup(
     return generation;
   }
   return { root, sources, db, manifest, catalog, writer, restricted, add, writeCatalog };
-}
-function launch(t, binding, path = supportedRuntime() ? worker : peer, args = []) {
-  const child = spawn(
-    process.execPath,
-    [...args, path, binding.root, binding.scope, binding.token],
-    {
-      env: { LANG: "C.UTF-8" },
-      stdio: ["pipe", "pipe", "ignore"],
-      shell: false,
-    },
-  );
-  t.after(() => child.kill("SIGKILL"));
-  return child;
-}
-function bindingFor(root, scope = "public") {
-  return { ...currentFixtureBinding(root, scope), root };
-}
-function session(t, root, scope = "public") {
-  if (supportedRuntime()) {
-    const client = startObservedFixture(root, scope);
-    t.after(() => client.revoke());
-    return client;
-  }
-  const b = bindingFor(root, scope);
-  return bindObservedChild(launch(t, b), b, { expectedRuntime: actualRuntime() });
-}
-function cli(f, scope = "public", query = q) {
-  return JSON.parse(
-    execFileSync(
-      process.execPath,
-      ["tools/fixture-lifecycle.mjs", "--synthetic-current-db", f.db],
-      {
-        input: JSON.stringify({
-          action: "discover-current",
-          root: f.sources,
-          scope,
-          catalog: f.catalog,
-          query,
-        }),
-        stdio: ["pipe", "pipe", "pipe"],
-        timeout: 5000,
-      },
-    ),
-  );
 }
 function watch(child) {
   const frames = [];
@@ -433,4 +388,59 @@ test("observed modal with real child displays current coverage and prevents stal
   await done.promise;
   await c.exited;
   t.diagnostic("OBSERVED_MODAL " + JSON.stringify({ pinned: supportedRuntime(), wallMs }));
+});
+
+test("original access requires last validated canonical evidence and refuses stale bytes, wrong scope and retired sessions", async (t) => {
+  const f = setup(t);
+  const raw = Buffer.from("---\r\nkind: adr\r\n---\r\nРусский TOKEN 😀\r\n");
+  f.add("g01", raw);
+  f.add("g02");
+  const c = session(t, f.root);
+  await c.ready;
+  const expected = cli(f).hits[0];
+  assert.throws(() => c.original(expected), /MISMATCH/u);
+  const result = await c.search(q);
+  const hit = result.hits[0];
+  assert.deepEqual(hit, expected);
+  assert.deepEqual(c.original(hit), {
+    path: "g21.md",
+    text: raw.toString().replace(/\r\n/gu, "\n"),
+    from: { line: 3, ch: 0 },
+    to: { line: 3, ch: "Русский TOKEN 😀".length },
+  });
+  const falseHit = { ...hit, id: "h2" };
+  assert.throws(() => c.original(falseHit), /MISMATCH/u);
+  assert.throws(() => c.original({ ...hit, sourceId: "g02", sourcePath: "g02" }), /MISMATCH/u);
+  result.hits[0].excerpt = "forged";
+  assert.throws(() => c.original(result.hits[0]), /MISMATCH/u);
+  assert.deepEqual(c.original(expected).path, "g21.md");
+  writeFileSync(join(f.sources, "g21.md"), "changed\n");
+  assert.throws(() => c.original(expected), /MISMATCH/u);
+  writeFileSync(join(f.sources, "g21.md"), raw);
+  await c.search({ ...q, term: "absent" });
+  assert.throws(() => c.original(expected), /MISMATCH/u);
+  await c.search(q);
+  c.revoke();
+  assert.throws(() => c.original(expected), /REVOKED/u);
+  await c.exited;
+});
+
+test("original access rejects catalog change and unsafe physical file despite previously valid hit", async (t) => {
+  const f = setup(t);
+  f.add("g01");
+  const c = session(t, f.root);
+  await c.ready;
+  const {
+    hits: [hit],
+  } = await c.search(q);
+  const path = join(f.sources, "g21.md");
+  rmSync(path);
+  symlinkSync(join(f.sources, "absent"), path);
+  assert.throws(() => c.original(hit), /invalid-fixture-file/u);
+  rmSync(path);
+  writeFileSync(path, bytes);
+  f.catalog[0].scope = "restricted";
+  f.writeCatalog();
+  assert.throws(() => c.original(hit), /REVOKED/u);
+  await c.exited;
 });
