@@ -1,0 +1,193 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { actualRuntime, MAX_RESPONSE_BYTES, VERSION } from "../tools/fixture-child-protocol.mjs";
+import { bindOwnedFixtureChild } from "../tools/internal/fixture-child-session.mjs";
+import { markdownObservedReply } from "../tools/internal/current-fixture-reply.mjs";
+import { bindMarkdownReadChannel } from "../tools/internal/markdown-read-channel.mjs";
+import { loadCatalog, saveCatalog } from "../tools/internal/markdown-catalog.mjs";
+import {
+  bindMarkdownPilotAuthority,
+  prepareMarkdownPilot,
+  refreshMarkdownPilot,
+  searchMarkdownPilot,
+} from "../tools/markdown-pilot.mjs";
+
+const initial = "Архитектура/Решение 17.md";
+const q = (term) => ({ term, predicate: null, limit: 5 });
+function fixture(t) {
+  const f = prepareMarkdownPilot();
+  t.after(() => rmSync(f.root, { recursive: true, force: true }));
+  return f;
+}
+
+// Deliberately an in-memory owned transport, not an executable or host test.
+function peer(t, root) {
+  const worker = new EventEmitter();
+  const child = new EventEmitter();
+  const replies = [];
+  const signals = [];
+  let closed = false;
+  worker.send = (reply, flushed) => {
+    replies.push(structuredClone(reply));
+    queueMicrotask(() => {
+      if (!closed) child.emit("message", reply);
+      flushed?.();
+    });
+  };
+  worker.disconnect = () => {
+    if (closed) return;
+    closed = true;
+    worker.emit("disconnect");
+    child.emit("close");
+  };
+  child.send = (message) =>
+    queueMicrotask(() => {
+      if (!closed) worker.emit("message", message);
+    });
+  child.kill = (signal) => {
+    signals.push(signal);
+    worker.disconnect();
+  };
+  t.after(worker.disconnect);
+  return { worker, child, replies, signals, start: () => bindMarkdownReadChannel(worker, root) };
+}
+function session(t, f) {
+  const p = peer(t, f.root);
+  const c = bindOwnedFixtureChild(p.child, "public", {
+    expectedRuntime: actualRuntime(),
+    validateReply: markdownObservedReply(loadCatalog(f.catalog)),
+    resultOf: (message) => message.result,
+  });
+  p.start();
+  return { ...p, c };
+}
+
+test("owned Markdown channel reuses real current search, stale denial, refresh and close", async (t) => {
+  const f = fixture(t);
+  const { c, replies } = session(t, f);
+  await c.ready;
+  const before = searchMarkdownPilot(f.root, q("REQ-17"));
+  assert.deepEqual(await c.search(q("REQ-17")), before);
+  assert.equal(before.hits[0].sourcePath, initial);
+  const path = join(f.sources, initial);
+  writeFileSync(path, "UPDATED-17\n");
+  const stale = await c.search(q("REQ-17"));
+  assert.equal(stale.summary.freshness.stale, 1);
+  assert.deepEqual(stale.hits, []);
+  refreshMarkdownPilot(f.root);
+  const fresh = await c.search(q("UPDATED-17"));
+  assert.deepEqual(fresh, searchMarkdownPilot(f.root, q("UPDATED-17")));
+  assert.equal(fresh.hits[0].sourceId, before.hits[0].sourceId);
+  await assert.rejects(c.search({ ...q("UPDATED-17"), path: path }), /BAD_REQUEST/u);
+  await c.close();
+  await c.exited;
+  assert.equal(replies.at(-1).closed, true);
+  await assert.rejects(c.search(q("UPDATED-17")), /CLOSED/u);
+});
+
+test("channel rejects raw paths, replay and oversized result without truncation", async (t) => {
+  const f = fixture(t);
+  writeFileSync(join(f.sources, initial), "LARGE-17 " + "x".repeat(65520) + "\n");
+  refreshMarkdownPilot(f.root);
+  const expected = searchMarkdownPilot(f.root, q("LARGE-17"));
+  assert.equal(expected.hits.length, 1);
+  assert(
+    Buffer.byteLength(JSON.stringify({ v: VERSION, id: 2, ok: true, result: expected })) >
+      MAX_RESPONSE_BYTES,
+  );
+  const p = peer(t, f.root);
+  p.start();
+  const send = (packet) => p.worker.emit("message", { v: VERSION, ...packet });
+  send({ id: 1, op: "search", input: { ...q("LARGE-17"), scope: "restricted" } });
+  send({ id: 2, op: "search", input: q("LARGE-17") });
+  send({ id: 2, op: "search", input: q("absent") });
+  assert.deepEqual(
+    p.replies.slice(1),
+    [1, 2, 2].map((id) => ({ v: VERSION, id, ok: false, error: "BAD_REQUEST" })),
+  );
+  send({ id: 3, op: "search", input: q("absent") });
+  assert.deepEqual(p.replies.at(-1).result.hits, []);
+  send({ id: 4, op: "close" });
+  send({ id: 5, op: "search", input: q("LARGE-17") });
+  assert.equal(p.replies.at(-1).closed, true);
+});
+
+test("Markdown reply policy binds exact catalogue coordinates, counts and frame budget", (t) => {
+  const f = fixture(t);
+  const rows = loadCatalog(f.catalog);
+  const validate = markdownObservedReply(rows);
+  const good = { v: VERSION, id: 1, ok: true, result: searchMarkdownPilot(f.root, q("REQ-17")) };
+  const valid = (msg) => validate(msg, "search", 1, "public", 5);
+  assert(valid(good));
+  for (const change of [
+    (r) => {
+      r.hits[0].sourceId = "00000000-0000-4000-8000-000000000001";
+    },
+    (r) => {
+      r.hits[0].sourcePath = "Other.md";
+    },
+    (r) => {
+      delete r.hits[0].sourcePath;
+    },
+    (r) => {
+      r.hits[0].end++;
+    },
+    (r) => {
+      r.summary.basis = "trusted-synthetic-plan";
+    },
+    (r) => {
+      r.summary.planned++;
+    },
+    (r) => {
+      r.summary.outcomes.complete++;
+    },
+    (r) => {
+      r.summary.completeWithinPlan = false;
+    },
+    (r) => {
+      r.hits[0].excerpt = "x".repeat(65536);
+      r.hits[0].start = 0;
+      r.hits[0].end = 65536;
+    },
+  ]) {
+    const forged = structuredClone(good);
+    change(forged.result);
+    assert(!valid(forged));
+  }
+  assert(!valid(null));
+  assert(!validate(good, "search", 1, "restricted", 5));
+  assert(!validate(good, "unknown", 1, "public", 5));
+  assert.throws(() => markdownObservedReply([...rows, ...rows]), /invalid-markdown-catalog/u);
+  rows[0].pathKey = "Other.md";
+  assert(valid(good));
+});
+
+test("authority replacement refuses and permanently retires the bound reader", async (t) => {
+  const f = fixture(t);
+  const { c } = session(t, f);
+  await c.ready;
+  assert.equal((await c.search(q("REQ-17"))).hits.length, 1);
+  saveCatalog(f.catalog, loadCatalog(f.catalog)); // same bytes, new inode
+  await assert.rejects(c.search(q("REQ-17")), /BAD_REQUEST/u);
+  await c.close();
+  const b = bindMarkdownPilotAuthority(f.root);
+  const previous = f.sources + "-previous";
+  renameSync(f.sources, previous);
+  assert.throws(b.verify, /REVOKED/u);
+  renameSync(previous, f.sources);
+  assert.throws(b.verify, /REVOKED/u);
+  const next = bindMarkdownPilotAuthority(f.root);
+  const index = readFileSync(f.db);
+  renameSync(f.db, f.db + "-previous");
+  writeFileSync(f.db, index, { mode: 0o600 });
+  assert.throws(next.verify, /REVOKED/u);
+  const last = bindMarkdownPilotAuthority(f.root);
+  last.close();
+  assert.throws(last.verify, /REVOKED/u);
+  const invalid = peer(t, f.root + "-missing");
+  invalid.start();
+  assert.deepEqual(invalid.replies, [{ v: VERSION, id: 0, ok: false, error: "BAD_REQUEST" }]);
+});

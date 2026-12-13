@@ -14,7 +14,12 @@ import { unchanged } from "./fixture-inventory.mjs";
 import { markdownEditorTarget } from "./internal/markdown-editor-target.mjs";
 import { supportedRuntime, validSearch, MAX_REQUEST_BYTES } from "./fixture-child-protocol.mjs";
 import { collect } from "./fixture-search.mjs";
-import { loadCatalog, reconcileCatalog, saveCatalog } from "./internal/markdown-catalog.mjs";
+import {
+  loadCatalog,
+  observeCatalog,
+  reconcileCatalog,
+  saveCatalog,
+} from "./internal/markdown-catalog.mjs";
 import { observeMarkdown } from "./markdown-inventory.mjs";
 
 function ownedStat(path, device, directory, optional = false) {
@@ -56,6 +61,56 @@ function pilotPaths(root) {
     if (ownedStat(db + suffix, device, false, true) && !exists) throw Error("orphan-index-sidecar");
   }
   return { root, sources, catalog, db, exists };
+}
+
+// Bind a quiescent synthetic read channel to one catalogue and the same owned
+// directory/index identities. No persistent connection or cached revisions.
+export function bindMarkdownPilotAuthority(root) {
+  function coordinates() {
+    const paths = pilotPaths(root);
+    if (!paths.exists) throw Error("invalid-pilot-coordinate");
+    return [paths.root, paths.sources, paths.db].map((path) => {
+      const { dev, ino } = lstatSync(path, { bigint: true });
+      return `${dev}:${ino}`;
+    });
+  }
+  const before = coordinates();
+  const catalog = join(root, "identity.json");
+  const initial = observeCatalog(catalog);
+  let retired = false;
+  function checkCoordinates() {
+    if (coordinates().some((value, i) => value !== before[i])) throw Error("REVOKED");
+    unchanged(initial.stat, lstatSync(catalog, { bigint: true }));
+  }
+  function verify() {
+    if (retired) throw Error("REVOKED");
+    try {
+      checkCoordinates();
+      const actual = observeCatalog(catalog);
+      unchanged(initial.stat, actual.stat);
+      if (initial.digest !== actual.digest) throw Error("REVOKED");
+      checkCoordinates();
+    } catch {
+      retired = true;
+      throw Error("REVOKED");
+    }
+  }
+  verify();
+  return {
+    sources: Object.freeze(initial.sources.map((row) => Object.freeze(row))),
+    verify,
+    search(term, predicate, limit) {
+      verify();
+      try {
+        return searchMarkdownPilot(root, { term, predicate, limit });
+      } finally {
+        verify();
+      }
+    },
+    close() {
+      retired = true;
+    },
+  };
 }
 
 function currentPlan(sources, observed) {
