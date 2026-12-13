@@ -85,15 +85,26 @@ export function warmQueries(view, cases) {
   const sorted = [...rawMs].sort((a, b) => a - b);
   return { rawMs, p50Ms: sorted[49], p95Ms: sorted[94] };
 }
-export function coldCli(db, scope, item) {
-  const request = { action: "search", scope, ...query(item) };
-  const hits = JSON.parse(
-    execFileSync(process.execPath, ["tools/fixture-lifecycle.mjs", "--synthetic-db", db], {
+export function coldCli(db, scope, item, plan) {
+  const q = query(item);
+  const request = plan
+    ? {
+        action: "current",
+        scope,
+        plan,
+        query: { term: q.term, predicate: q.predicate ?? null, limit: 20 },
+      }
+    : { action: "search", scope, ...q };
+  const mode = plan ? "--synthetic-current-db" : "--synthetic-db";
+  const result = JSON.parse(
+    execFileSync(process.execPath, ["tools/fixture-lifecycle.mjs", mode, db], {
       input: JSON.stringify(request),
       timeout: 10000,
       stdio: ["pipe", "pipe", "pipe"],
     }),
   );
+  if (plan) assert.equal(result.summary.freshness.current, plan.sources.length);
+  const hits = plan ? result.hits : result;
   assert.deepEqual(
     hits.map(({ sourceId, id }) => sourceId + ":" + id),
     item[3],

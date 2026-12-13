@@ -17,6 +17,7 @@ import {
   sourceDigest,
 } from "./lexical.mjs";
 import { bindStorage, openLexicalStorage, transaction } from "./lexical-storage.mjs";
+import { bindCurrentCoverage } from "./current-coverage.mjs";
 import { bindFixtureMaintenance } from "./fixture-repair.mjs";
 import { bindFixtureAdmission } from "./fixture-admission.mjs";
 import { bindFixtureWriter } from "./shared-fixture-binding.mjs";
@@ -204,6 +205,7 @@ export function persistentFixtureView(
     }
     Object.assign(read, {
       resolve: bindOriginalResolver(db, storage, read, boundWriter),
+      current: bindCurrentCoverage(db, storage, scope, boundWriter),
       ...bindFixtureMaintenance(db, scope, boundWriter),
     });
     return { ...read, stage, replace, remove, rename, revoke, close: () => db.close() };

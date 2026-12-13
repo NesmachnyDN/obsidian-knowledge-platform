@@ -46,6 +46,11 @@ const binary = new Map(authority.binary.map((entry) => [entry.id, entry]));
 const scope = "public";
 const noRead = () => assert.fail("unexpected source read");
 
+function profileOf(id) {
+  const name = binary.get(id)?.name;
+  return name ? (name.endsWith(".pdf") ? PDF_PROFILE : DOCX_PROFILE) : MD_PROFILE;
+}
+
 function bindInputs(root, mdIds, size) {
   const md = fixtureReader(root);
   const mdSet = new Set(mdIds);
@@ -70,16 +75,20 @@ function bindInputs(root, mdIds, size) {
   function verify() {
     const digest = createHash("sha256");
     let bytes = 0;
+    const sources = [];
     for (const id of ids) {
       const ext = binary.get(id)?.name.split(".").at(-1) ?? "md";
       const raw = checkedRead(read, id);
-      digest.update(id + "." + ext + "\0public\0" + sourceDigest(raw) + "\n");
+      const revision = sourceDigest(raw);
+      digest.update(id + "." + ext + "\0public\0" + revision + "\n");
       bytes += raw.length;
+      sources.push({ id, pathKey: id, revision, profile: profileOf(id) });
     }
     assert.deepEqual(
       { sha256: digest.digest("hex"), bytes, markdown: mdIds.length },
       authority.corpora[size],
     );
+    return { sources, excluded: 0 };
   }
   return { ids, read, verify };
 }
@@ -128,9 +137,7 @@ function build(db, inputs, counts) {
   try {
     for (const id of inputs.ids) {
       const raw = checkedRead(inputs.read, id);
-      const name = binary.get(id)?.name;
-      const profile = name ? (name.endsWith(".pdf") ? PDF_PROFILE : DOCX_PROFILE) : MD_PROFILE;
-      const stage = view.stage(id, sourceDigest(raw), profile);
+      const stage = view.stage(id, sourceDigest(raw), profileOf(id));
       assert.equal(
         view.replace(id, stage.generation, () => raw),
         true,
@@ -153,7 +160,7 @@ function damage(db) {
 }
 function trial(root, ids, size, number) {
   const inputs = bindInputs(root, ids, size);
-  inputs.verify();
+  const currentPlan = inputs.verify();
   const scratch = mkdtempSync(join(tmpdir(), "okp-mixed-resource-"));
   const db = join(scratch, "fixture.sqlite");
   const { timing, finish } = startResourceTrial(db);
@@ -165,17 +172,46 @@ function trial(root, ids, size, number) {
       checkGold(view, cases);
       checkNative(view);
     });
-    const warm = timing("warm", () =>
-      warmQueries(view, [
-        ...cases,
-        ["COLUMN-LEFT-1", "public", "any", ["g91:p1l1"]],
-        ["REQ-DOC-43", "public", "any", ["g96:word/document.xml:0.2"]],
-        ["REQ-EX-1010", "public", "any", []],
-      ]),
+    const warmCases = [
+      ...cases,
+      ["COLUMN-LEFT-1", "public", "any", ["g91:p1l1"]],
+      ["REQ-DOC-43", "public", "any", ["g96:word/document.xml:0.2"]],
+      ["REQ-EX-1010", "public", "any", []],
+    ];
+    const warm = timing("warm", () => warmQueries(view, warmCases));
+    timing("currentCoverage", () => {
+      const report = view.current(currentPlan);
+      assert.equal(report.summary.planned, size);
+      assert.equal(report.summary.freshness.current, size);
+      assert.equal(report.summary.unplanned, 0);
+      assert.equal(report.summary.completeWithinPlan, false);
+      for (const entry of authority.binary) {
+        const status = report.sources.find((source) => source.id === entry.id);
+        const desc = view.describe(entry.id);
+        assert.equal(status.outcome, desc.outcome);
+        assert.deepEqual(status.reason ?? status.reasons, desc.reason ?? desc.reasons);
+      }
+    });
+    const currentWarm = timing("currentWarm", () =>
+      warmQueries(
+        {
+          search(term, predicate) {
+            const result = view.current(currentPlan, {
+              term,
+              predicate: predicate ?? null,
+              limit: 20,
+            });
+            assert.equal(result.summary.freshness.current, size);
+            return result.hits;
+          },
+        },
+        warmCases,
+      ),
     );
     view.close();
     view = undefined;
     timing("coldCliFirstQuery", () => coldCli(db, scope, cases[0]));
+    timing("coldCurrentCli", () => coldCli(db, scope, cases[0], currentPlan));
     view = timing("open", () => persistentFixtureView(db, scope));
     const nativeBefore = authority.binary.map((e) => view.describe(e.id));
     updateAndDelete(view, root, scope, inputs.read, timing);
@@ -226,6 +262,7 @@ function trial(root, ids, size, number) {
         judgments: cases.length,
         ...receipt,
         warm,
+        currentWarm,
       }),
     );
   } finally {

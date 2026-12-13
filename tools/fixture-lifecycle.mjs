@@ -4,6 +4,7 @@ import { persistentFixtureView } from "../core/fixture-lifecycle.mjs";
 import { collect, fixtureReader } from "./fixture-search.mjs";
 
 const MAX_REQUEST_BYTES = 4096;
+const MAX_CURRENT_BYTES = 3 * 1024 * 1024;
 
 export function runLifecycleRequest(path, request) {
   const view = persistentFixtureView(path, request.scope, { create: request.action === "init" });
@@ -31,6 +32,8 @@ export function runLifecycleRequest(path, request) {
         return view.resolve(request.reference, (id, max, profile) =>
           fixtureReader(request.root, profile)(id, max),
         );
+      case "current":
+        return view.current(request.plan, request.query);
       case "repair":
         return view.repair();
       case "integrity":
@@ -45,18 +48,16 @@ export function runLifecycleRequest(path, request) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    if (process.argv.length !== 4 || process.argv[2] !== "--synthetic-db")
+    const current = process.argv[2] === "--synthetic-current-db";
+    if (process.argv.length !== 4 || (!current && process.argv[2] !== "--synthetic-db"))
       throw Error("invalid-arguments");
-    process.stdout.write(
-      JSON.stringify(
-        runLifecycleRequest(
-          process.argv[3],
-          JSON.parse(
-            new TextDecoder("utf-8", { fatal: true }).decode(collect(0, MAX_REQUEST_BYTES)),
-          ),
-        ),
-      ) + "\n",
+    const request = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(
+        collect(0, current ? MAX_CURRENT_BYTES : MAX_REQUEST_BYTES),
+      ),
     );
+    if (current !== (request.action === "current")) throw Error("invalid-action");
+    process.stdout.write(JSON.stringify(runLifecycleRequest(process.argv[3], request)) + "\n");
   } catch (error) {
     const message =
       error?.code === "FIXTURE_ADMISSION_RECOVERY_REQUIRED"

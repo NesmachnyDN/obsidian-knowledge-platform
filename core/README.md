@@ -168,3 +168,38 @@ canonical profile's fixed extension in the synthetic CLI. A deletion
 during extraction fences that claim, even when requested by a CLI with no
 binary converter. No filesystem discovery, new schema, or production
 watcher is implied.
+
+## Current-plan coverage and search
+
+The unbound synthetic lifecycle view exposes `current(plan, query = null)`.
+The trusted caller supplies the current authorized inventory as
+`{sources:[{id,pathKey,revision,profile}],excluded}` (at most 10,000 total
+including the caller-supplied excluded count). A null revision means
+unverified bytes; a null profile means no qualified route. This is not a
+filesystem scan, source registry, or independent proof of current bytes.
+Existing fixed-bound IPC is unchanged and refuses this operation.
+
+Within one SQLite read snapshot, compare exact logical ID, path key, revision
+and profile against scoped canonical source metadata. Return per-source
+processing outcomes (pending, complete, partial, empty, failed, unsupported)
+and separate freshness (current, stale, unverified). Current partial/failed
+diagnostics are typed reason codes, never excerpt or path from a stale row.
+Missing, pending, unknown, mismatched and unsupported entries cannot contribute
+hits. Scoped index-only rows are counted as unplanned, not disclosed. The
+summary's `completeWithinPlan` concerns extraction coverage of a nonempty
+authorized plan only (no unplanned rows, all current complete/empty); it
+does not certify FTS integrity, actual Vault discovery or excluded content.
+
+With a query `{term,predicate,limit}`, return summary and ordered hits using
+the same lexical reader, admitting only matching current complete/partial IDs
+before the result limit. Coverage and hits use the same snapshot. No original
+read, extraction, new schema or second index; existing low-level search remains
+index-relative, not a current-plan guarantee. This is a bounded fixture API,
+not an actual host UI or authorization interface.
+
+CLI: `node tools/fixture-lifecycle.mjs --synthetic-current-db INDEX.sqlite`
+with JSON stdin `{"action":"current","scope":"public","plan":{...},"query":null}`.
+This explicit mode admits only current requests (3 MiB input cap); ordinary
+lifecycle mode retains its 4 KiB cap. Query responses omit the per-source
+inventory. Physical discovery, durable identity authority, host transport,
+actual UI freshness and operational acceptance are separate remaining work.

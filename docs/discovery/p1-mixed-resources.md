@@ -28,3 +28,16 @@ Native peers retain per-process CPU and file limits and bounded output; the
 Node parent needs room for the full index. The container retains its memory,
 swap, CPU, PID, scratch, and time limits. No production host budget verdict,
 general DOCX security claim, or phase closure follows from these trials alone.
+
+### Current-plan characterization
+
+The existing full-count mixed corpus witness also characterizes the bounded
+current-plan projection: reuse the exact verified original manifest digests
+and pinned profiles as a trusted plan, verify current source count and
+native outcomes/diagnostics (including partial and failed), then measure
+100 current-plan queries on the same ordered golden cases, full coverage
+projection, and a fresh CLI current-plan query. Report these as separate
+phases and raw current-query samples; aggregate CPU now includes these
+additional operations, so it is not the previous workload's CPU metric.
+The plan is supplied by the test authority, not filesystem discovery by
+the search operation. No new parser calls, storage or UI qualification.
