@@ -170,3 +170,16 @@ recovery. Verify the holder has exited, then invalidate each affected exact
 generation using the established lifecycle recovery procedure; never steal
 claims or delete the authoritative identity catalogue. This change does not
 make the entire refresh atomic and does not qualify concurrent pilot owners.
+
+### Read-only index access
+
+Search and original navigation open the existing canonical unbound WAL index
+read-only. Refresh remains the writer; no additional index is introduced.
+Every request still observes and hashes the actual source tree, checks the
+catalogue and verifies the observation before returning data. Host events
+only invalidate displayed results; they are not proof that no file changed.
+SQLite read-only access may retain `-wal`/`-shm` files. A missing main DB with
+orphan sidecars remains a hard refusal, not an automatic deletion or rebuild.
+Only after independently verifying all holders are closed and classifying the
+entire derived index as disposable may its owned DB and known sidecars be
+retired together; preserve the authoritative identity catalogue and originals.

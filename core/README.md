@@ -118,6 +118,16 @@ and no CLI/IPC or Obsidian activation is added. Only Markdown extraction is
 available through this new entry point. Actual discovery, scope binding and
 operational qualification remain separate.
 
+The internal `readMarkdownView(path, scope)` opens the same unbound WAL index
+with SQLite read-only access. It exposes current coverage/search, current
+original resolution and close, not raw search, index metadata or
+writer/maintenance operations. It shares the persistent view's read binders
+and checks all index coordinates before resolving a Markdown reference.
+The caller still supplies the trusted current plan and original-reader
+admission.
+SQLite may create or retain WAL/SHM sidecars even on a read-only connection;
+this is not a filesystem-immutable or hostile-storage security boundary.
+
 ## Sentence punctuation and exact technical identifiers
 
 The same Unicode61 FTS5 tokenizer retains `-_.` inside technical tokens.
