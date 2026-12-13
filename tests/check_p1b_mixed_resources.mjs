@@ -189,7 +189,12 @@ function trial(root, ids, size, number) {
         const status = report.sources.find((source) => source.id === entry.id);
         const desc = view.describe(entry.id);
         assert.equal(status.outcome, desc.outcome);
-        assert.deepEqual(status.reason ?? status.reasons, desc.reason ?? desc.reasons);
+        if (desc.outcome === "complete") {
+          assert.deepEqual(desc.reasons, []);
+          assert(!Object.hasOwn(status, "reason") && !Object.hasOwn(status, "reasons"));
+        } else {
+          assert.deepEqual(status.reason ?? status.reasons, desc.reason ?? desc.reasons);
+        }
       }
     });
     const currentWarm = timing("currentWarm", () =>
