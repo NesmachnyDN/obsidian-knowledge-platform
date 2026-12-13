@@ -1,7 +1,8 @@
 // Plan-relative freshness, not physical discovery or a second canonical store.
 import { exact } from "./evidence-shape.mjs";
 import { MD_PROFILE, PDF_PROFILE, DOCX_PROFILE } from "./extraction-profile.mjs";
-import { isFixtureId, lexicalReader, MAX_SOURCES } from "./lexical.mjs";
+import { lexicalReader, MAX_SOURCES } from "./lexical.mjs";
+import { FIXTURE_COORDINATES } from "./source-coordinates.mjs";
 
 const profiles = new Set([MD_PROFILE, PDF_PROFILE, DOCX_PROFILE, null]);
 export const CURRENT_OUTCOMES = Object.freeze([
@@ -14,7 +15,7 @@ export const CURRENT_OUTCOMES = Object.freeze([
 ]);
 export const CURRENT_FRESHNESS = Object.freeze(["current", "stale", "unverified"]);
 
-function checkedPlan(plan) {
+function checkedPlan(plan, coordinates) {
   if (
     !exact(plan, ["sources", "excluded"]) ||
     !Array.isArray(plan.sources) ||
@@ -28,8 +29,8 @@ function checkedPlan(plan) {
   const sources = Array.from(plan.sources, (entry) => {
     if (
       !exact(entry, ["id", "pathKey", "revision", "profile"]) ||
-      !isFixtureId(entry.id) ||
-      !isFixtureId(entry.pathKey) ||
+      !coordinates.id(entry.id) ||
+      !coordinates.path(entry.pathKey) ||
       (entry.revision !== null &&
         (typeof entry.revision !== "string" || !/^[0-9a-f]{64}$/u.test(entry.revision))) ||
       !profiles.has(entry.profile) ||
@@ -94,7 +95,7 @@ export function completeWithinPlan(planned, unplanned, outcomes, freshness) {
   );
 }
 
-function summarize(plan, rows) {
+function summarize(plan, rows, basis) {
   const indexed = new Map(rows.map((row) => [row.id, row]));
   const counts = Object.fromEntries(CURRENT_OUTCOMES.map((outcome) => [outcome, 0]));
   const fresh = Object.fromEntries(CURRENT_FRESHNESS.map((state) => [state, 0]));
@@ -112,7 +113,7 @@ function summarize(plan, rows) {
     sources,
     eligible,
     summary: {
-      basis: "trusted-synthetic-plan",
+      basis,
       planned: sources.length,
       excluded: plan.excluded,
       unplanned,
@@ -123,22 +124,29 @@ function summarize(plan, rows) {
   };
 }
 
-export function bindCurrentCoverage(db, storage, scope, boundWriter) {
+export function bindCurrentCoverage(
+  db,
+  storage,
+  scope,
+  boundWriter,
+  coordinates = FIXTURE_COORDINATES,
+) {
   const rows = db.prepare(
     "SELECT id,path_key,rev,profile,outcome,detail FROM source WHERE scope=?",
   );
   return (input, query = null) => {
     if (boundWriter) throw Error("invalid-binding");
-    const plan = checkedPlan(input);
+    const plan = checkedPlan(input, coordinates);
     if (query !== null && !exact(query, ["term", "predicate", "limit"]))
       throw Error("invalid-current-query");
     db.exec("BEGIN");
     try {
-      const { sources, eligible, summary } = summarize(plan, rows.all(scope));
+      const { sources, eligible, summary } = summarize(plan, rows.all(scope), coordinates.basis);
       if (query === null) return { summary, sources };
       const read = lexicalReader(
         storage,
         (entry) => entry.scope === scope && eligible.has(entry.id),
+        coordinates,
       );
       return { summary, hits: read.search(query.term, query.predicate, query.limit) };
     } finally {

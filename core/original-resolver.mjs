@@ -1,16 +1,17 @@
 // Current-only evidence resolution over the existing scoped derived view.
 import { isDeepStrictEqual } from "node:util";
 import { exact } from "./evidence-shape.mjs";
-import { checkedRead, isFixtureId, sourceDigest } from "./lexical.mjs";
+import { checkedRead, sourceDigest } from "./lexical.mjs";
+import { FIXTURE_COORDINATES } from "./source-coordinates.mjs";
 import { DOCX_PROFILE, MD_PROFILE, PDF_PROFILE } from "./extraction-profile.mjs";
 import { docxLocator } from "./docx-evidence.mjs";
 import { pdfLocator } from "./evidence-locator.mjs";
 import { MAX_SOURCE_BYTES } from "./markdown.mjs";
 
-function validMarkdownReference(ref) {
+function validMarkdownReference(ref, coordinates) {
   return (
     exact(ref, ["sourceId", "revision", "id", "start", "end"]) &&
-    isFixtureId(ref.sourceId) &&
+    coordinates.id(ref.sourceId) &&
     typeof ref.revision === "string" &&
     /^[0-9a-f]{64}$/u.test(ref.revision) &&
     typeof ref.id === "string" &&
@@ -23,11 +24,11 @@ function validMarkdownReference(ref) {
   );
 }
 
-function checkedReference(ref) {
-  if (validMarkdownReference(ref)) return { ...ref };
+function checkedReference(ref, coordinates) {
+  if (validMarkdownReference(ref, coordinates)) return { ...ref };
   if (
     !exact(ref, ["sourceId", "revision", "id", "profile", "locator"]) ||
-    !isFixtureId(ref.sourceId) ||
+    !coordinates.id(ref.sourceId) ||
     typeof ref.revision !== "string" ||
     !/^[0-9a-f]{64}$/u.test(ref.revision)
   )
@@ -88,7 +89,13 @@ export function matchesMarkdown(raw, hit) {
 
 // A fresh read transaction binds the description and its generation to one
 // committed snapshot. No database lock is held during the original-file read.
-export function bindOriginalResolver(db, storage, view, boundWriter) {
+export function bindOriginalResolver(
+  db,
+  storage,
+  view,
+  boundWriter,
+  coordinates = FIXTURE_COORDINATES,
+) {
   function snapshot(ref) {
     db.exec("BEGIN");
     try {
@@ -101,7 +108,7 @@ export function bindOriginalResolver(db, storage, view, boundWriter) {
   return (reference, readSource) => {
     // The existing fixed-bound worker has its own admission protocol.
     if (boundWriter) throw Error("invalid-binding");
-    const ref = checkedReference(reference);
+    const ref = checkedReference(reference, coordinates);
     const first = snapshot(ref);
     const { hit } = first;
     const raw = Buffer.from(
