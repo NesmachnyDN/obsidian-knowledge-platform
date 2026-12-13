@@ -156,3 +156,15 @@ retry can repair the index. This does not certify canonical content
 against originals, repair damaged canonical tables, provide a product
 maintenance scheduler or make a damaged live host ready for queries.
 Fixed-bound worker/IPC maintenance is not enabled.
+
+## Revocation independent of extraction availability
+
+The scoped generation fence for rename and delete does not require the
+original extractor to be installed. Stage and extraction admission still
+require an available exact profile; a missing converter must not prevent
+explicit invalidation of already committed or pending evidence. Rename
+verifies the exact original digest at the new trusted path using the
+canonical profile's fixed extension in the synthetic CLI. A deletion
+during extraction fences that claim, even when requested by a CLI with no
+binary converter. No filesystem discovery, new schema, or production
+watcher is implied.
