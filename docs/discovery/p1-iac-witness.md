@@ -21,19 +21,19 @@ identity registry.
 
 ## Observations
 
-| Case      | Expected bounded observation / outstanding limit                                                                                                        |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| IAC-01-01 | Exact current oracle excerpt and original digest/locator; real CLI                                                                                      |
-| IAC-01-02 | Same mapped identity/revision/unit and original locator after rename                                                                                    |
-| IAC-01-03 | Distinct mapped logical ID with identical bytes                                                                                                         |
-| IAC-01-04 | Current r2, old r1 excluded; caller-retained reference and stable current identity after full derived loss; product retention policy remains open       |
-| IAC-01-05 | Wrong revision digest refused; no committed evidence                                                                                                    |
-| IAC-01-06 | Current-only resolution refuses stale or missing original revision; no fabricated excerpt                                                               |
-| IAC-01-07 | Removal during outstanding extraction prevents commit                                                                                                   |
-| IAC-02-01 | Two independent DB connections, one admitted read and canonical unit; existing actual concurrent process barrier remains a separate required regression |
-| IAC-02-02 | Absent KMM lexical baseline; actual invalid package variants/semantic admission not implemented or exercised                                            |
-| IAC-02-03 | Extraction completeness has no knowledge qualification fields                                                                                           |
-| IAC-02-04 | Existing separate hosted image-only PDF oracle; no new extraction here                                                                                  |
+| Case      | Expected bounded observation / outstanding limit                                                                                                                                            |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IAC-01-01 | Exact current oracle excerpt and original digest/locator; real CLI                                                                                                                          |
+| IAC-01-02 | Same mapped identity/revision/unit and original locator after rename                                                                                                                        |
+| IAC-01-03 | Distinct mapped logical ID with identical bytes                                                                                                                                             |
+| IAC-01-04 | Current r2, old r1 excluded; caller-retained reference and stable current identity after full derived loss; product retention policy remains open                                           |
+| IAC-01-05 | Wrong revision digest refused; no committed evidence                                                                                                                                        |
+| IAC-01-06 | Current-only resolution refuses stale or missing original revision; no fabricated excerpt                                                                                                   |
+| IAC-01-07 | Removal during outstanding extraction prevents commit                                                                                                                                       |
+| IAC-02-01 | Two independent DB connections, one admitted read and canonical unit; existing actual concurrent process barrier remains a separate required regression                                     |
+| IAC-02-02 | All five package variants plus unchanged inert research control preserve ordered lexical/locator baseline; attempted unsupported semantic operation refused; no variant-specific validation |
+| IAC-02-03 | Extraction completeness has no knowledge qualification fields                                                                                                                               |
+| IAC-02-04 | Existing separate hosted image-only PDF oracle; no new extraction here                                                                                                                      |
 
 A later bounded recovery witness writes the caller-owned r1 reference before
 the edit, then an explicit current identity/path/revision/scope map outside
@@ -53,16 +53,38 @@ The synthetic CLI never accepts paths from the reference, nor a historical
 fallback. No real Vault, actual host, storage migration or KMM semantic
 implementation is authorized. This is not a full IAC or PHASE_CLOSE verdict.
 
+## P1 package isolation
+
+The four exact research-package files from the counterpart commit above are
+supplied as inert test data and checked against independent SHA-256 pins.
+The five canonical negative cases (absent, malformed manifest, incompatible
+declared version, tampered member, unsupported declared dialect) and an
+unchanged research control use a separately frozen mutation recipe. The
+unsupported dialect mutation also updates the member digest in the manifest.
+A restricted same-byte source is admitted during the witness; authorized
+ordered results and exact current original resolution must remain unchanged.
+The existing CLI receives the inert package path as unused metadata and
+rejects an attempted unsupported semantic operation. Canonical source/evidence
+rows, schema and input bytes must stay identical. This tests the P1
+no-semantic-entrypoint boundary, not a package validator, variant-specific
+rejection reasons, actual KMM conformance or a new configuration interface.
+IAC-03/04/05 remain mandatory before P2.
+
 ## Reproduce
 
 Run existing `make accept` and supply the immutable oracle separately:
 
 ```sh
-oracle=$(mktemp)
-trap 'rm -f -- "$oracle"' EXIT
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+mkdir "$scratch/package"
 git -C ../knowledge-metamodel show \
-  0ba1de759447b443c28405ab0c7d7773e5350b84:docs/integration/okp-oracle.json > "$oracle"
-node tests/check_p1_iac.mjs "$oracle"
+  0ba1de759447b443c28405ab0c7d7773e5350b84:docs/integration/okp-oracle.json > "$scratch/oracle.json"
+for member in manifest.json typed-core.json synthetic-profile.json profile-base.json; do
+  git -C ../knowledge-metamodel show \
+    "cf32564e46f40ac5190df8311bce6071e77ddf89:model/p1-resource-identity/$member" > "$scratch/package/$member"
+done
+node tests/check_p1_iac.mjs "$scratch/oracle.json" "$scratch/package"
 ```
 
 Local engineering results do not establish qualified runtime acceptance;
