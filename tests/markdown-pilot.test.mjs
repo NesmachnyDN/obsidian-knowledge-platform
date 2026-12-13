@@ -14,6 +14,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { persistentFixtureView, persistentMarkdownView } from "../core/fixture-lifecycle.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
+import { MD_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
 import { supportedRuntime } from "../tools/fixture-child-protocol.mjs";
 import { loadCatalog, saveCatalog } from "../tools/internal/markdown-catalog.mjs";
 import {
@@ -329,4 +330,112 @@ test("resolver follows only reconciled moves and refuses catalogue-only retireme
   assert.notEqual(search(f, "REQ-17").hits[0].sourceId, ref.sourceId);
   rmSync(f.catalog);
   assert.throws(() => resolveMarkdownPilot(f.root, ref));
+});
+
+test("single canonical coverage scan preserves complete reports and current search parity", (t) => {
+  const f = fixture(t);
+  const partial = "Partial.md",
+    empty = "Empty.md",
+    stale = "Stale.md",
+    missing = "Missing.md";
+  writeFileSync(join(f.sources, partial), "---\nvalue: {nested: 2}\n---\nREQ-17\n");
+  writeFileSync(join(f.sources, empty), "  \n");
+  writeFileSync(join(f.sources, stale), "REQ-17\n");
+  writeFileSync(join(f.sources, missing), "REQ-17\n");
+  refreshMarkdownPilot(f.root);
+  writeFileSync(join(f.sources, stale), "Changed\n");
+  rmSync(join(f.sources, missing));
+  const unplanned = "00000000-0000-4000-8000-000000000001";
+  const view = persistentMarkdownView(f.db, "public");
+  try {
+    view.stage(unplanned, "a".repeat(64), MD_PROFILE, "Not registered.md");
+    const plan = {
+      sources: loadCatalog(f.catalog).map((entry) => ({
+        ...entry,
+        profile: MD_PROFILE,
+        revision:
+          entry.pathKey === missing
+            ? null
+            : sourceDigest(readFileSync(join(f.sources, entry.pathKey))),
+      })),
+      excluded: 1,
+    };
+    const report = view.current(plan);
+    const result = view.current(plan, q("REQ-17"));
+    assert.deepEqual(result, search(f, "REQ-17"));
+    assert.deepEqual(result.summary, report.summary);
+    assert(!Object.hasOwn(result, "sources"));
+    assert.deepEqual(report.summary.outcomes, {
+      pending: 2,
+      complete: 1,
+      partial: 1,
+      empty: 1,
+      failed: 0,
+      unsupported: 0,
+    });
+    assert.deepEqual(report.summary.freshness, { current: 3, stale: 1, unverified: 1 });
+    assert.equal(report.summary.unplanned, 1);
+    assert.equal(report.sources.length, 5);
+    assert.equal(
+      report.sources.find((row) => row.pathKey === partial).reason,
+      "unsupported-property",
+    );
+    assert.equal(report.sources.find((row) => row.pathKey === stale).reason, "identity-mismatch");
+    assert.equal(
+      report.sources.find((row) => row.pathKey === missing).reason,
+      "revision-unverified",
+    );
+    assert.deepEqual(
+      new Set(result.hits.map((hit) => hit.sourcePath)),
+      new Set([initial, partial]),
+    );
+    assert(!Object.hasOwn(view.indexedSources()[0], "detail"));
+  } finally {
+    view.close();
+  }
+});
+
+test("coverage refuses malformed or foreign unplanned rows even for nonmatching queries and releases its read transaction", (t) => {
+  const f = fixture(t);
+  const id = "00000000-0000-4000-8000-000000000001";
+  const view = persistentMarkdownView(f.db, "public");
+  const sql = new DatabaseSync(f.db);
+  try {
+    view.stage(id, "a".repeat(64), MD_PROFILE, "Unplanned.md");
+    const base = sql.prepare("SELECT * FROM source WHERE id=?").get(id);
+    const plan = {
+      sources: [
+        {
+          id: identities(f).get(initial),
+          pathKey: initial,
+          profile: MD_PROFILE,
+          revision: sourceDigest(readFileSync(join(f.sources, initial))),
+        },
+      ],
+      excluded: 1,
+    };
+    const ref = evidenceReference(search(f, "REQ-17").hits[0]);
+    for (const [field, invalid] of [
+      ["id", "g01"],
+      ["path_key", "../bad.md"],
+      ["rev", "bad"],
+      ["profile", PDF_PROFILE],
+      ["generation", "bad"],
+      ["scope", "restricted"],
+    ]) {
+      // Field names are a fixed local test list; this models a corrupted/unplanned index row.
+      sql.prepare(`UPDATE source SET ${field}=? WHERE id=?`).run(invalid, id);
+      assert.throws(() => view.current(plan, q("NEVER-MATCH")), /invalid-markdown-index/u);
+      assert.throws(() => view.current(plan), /invalid-markdown-index/u);
+      assert.throws(() => search(f, "NEVER-MATCH"), /invalid-markdown-index/u);
+      assert.throws(() => resolveMarkdownPilot(f.root, ref), /invalid-markdown-index/u);
+      sql
+        .prepare(`UPDATE source SET ${field}=? WHERE id=?`)
+        .run(base[field], field === "id" ? invalid : id);
+      assert.equal(view.current(plan, q("REQ-17")).hits.length, 1);
+    }
+  } finally {
+    sql.close();
+    view.close();
+  }
 });
