@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { checkOriginal } from "./support/typed-original.mjs";
 import { DOCX_PROFILE } from "../core/extraction-profile.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
 
@@ -103,12 +104,17 @@ export function checkDocxMixed(view, restricted, cli, mdHit) {
   const nestedHits = view.search("REQ-DOC-43");
   assert.equal(nestedHits.length, 1);
   assert.equal(nestedHits[0].excerpt, "REQ-DOC-43: Exact evidence.");
+  checkOriginal(view, cli, nestedHits[0], nested, ".docx");
+  const merged = view.search("Merged unique value")[0];
+  assert.deepEqual(merged.locator.cellRange, [1, 2, 0, 2]);
+  checkOriginal(view, cli, merged, nested, ".docx");
   const moved = view.rename("g11", c, "g12", () => nested);
   assert.equal(moved.outcome, "complete");
   assert.deepEqual(
     view.search("REQ-DOC-43"),
     nestedHits.map((h) => ({ ...h, sourcePath: "g12" })),
   );
+  checkOriginal(view, cli, view.search("REQ-DOC-43")[0], nested, ".docx");
   assert.equal(view.replace("g11", c, noRead), false);
   assert.equal(view.remove("g11", moved.generation), true);
   assert.equal(view.remove("g09", a), true);
