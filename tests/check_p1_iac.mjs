@@ -9,27 +9,13 @@ import { persistentFixtureView } from "../core/fixture-lifecycle.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
 import { fixtureReader } from "../tools/fixture-search.mjs";
 import { checkPackageIsolation } from "./support/p1-iac-isolation.mjs";
+import { loadIacOracle } from "./support/p1-iac-oracle.mjs";
 
-const oracleBytes = readFileSync(process.argv[2]);
-assert.equal(
-  sourceDigest(oracleBytes),
-  "b13fb6ce8756e0fc23da609b1583c50fb4d5e930d4f0b18cdf03d4d3d2b5cf59",
-);
-const oracle = JSON.parse(oracleBytes);
-assert.equal(oracle.contract_revision, "0.1.0-draft.1");
+const oracle = loadIacOracle(process.argv[2]);
 const [r1, r2] = oracle.fixture.revisions;
 const term = oracle.fixture.lexical_query;
 const original = Buffer.from(r1.utf8);
 const changed = Buffer.from(r2.utf8);
-assert.equal(sourceDigest(original), r1.sha256);
-assert.equal(sourceDigest(changed), r2.sha256);
-assert.deepEqual(oracle.fixture.expected_baseline_hits, [
-  {
-    source_id: oracle.fixture.source_id,
-    revision: r1.revision,
-    locator: r1.locator,
-  },
-]);
 
 // The immutable conceptual fixture IDs are mapped to the existing synthetic
 // ID/path keys, not introduced as a second product identity scheme.
