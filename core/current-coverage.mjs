@@ -1,0 +1,136 @@
+// Plan-relative freshness, not physical discovery or a second canonical store.
+import { exact } from "./evidence-shape.mjs";
+import { MD_PROFILE, PDF_PROFILE, DOCX_PROFILE } from "./extraction-profile.mjs";
+import { isFixtureId, lexicalReader, MAX_SOURCES } from "./lexical.mjs";
+
+const profiles = new Set([MD_PROFILE, PDF_PROFILE, DOCX_PROFILE, null]);
+const outcomes = ["pending", "complete", "partial", "empty", "failed", "unsupported"];
+const freshness = ["current", "stale", "unverified"];
+
+function checkedPlan(plan) {
+  if (
+    !exact(plan, ["sources", "excluded"]) ||
+    !Array.isArray(plan.sources) ||
+    !Number.isSafeInteger(plan.excluded) ||
+    plan.excluded < 0 ||
+    plan.sources.length + plan.excluded > MAX_SOURCES
+  )
+    throw Error("invalid-current-plan");
+  const ids = new Set(),
+    paths = new Set();
+  const sources = Array.from(plan.sources, (entry) => {
+    if (
+      !exact(entry, ["id", "pathKey", "revision", "profile"]) ||
+      !isFixtureId(entry.id) ||
+      !isFixtureId(entry.pathKey) ||
+      (entry.revision !== null &&
+        (typeof entry.revision !== "string" || !/^[0-9a-f]{64}$/u.test(entry.revision))) ||
+      !profiles.has(entry.profile) ||
+      ids.has(entry.id) ||
+      paths.has(entry.pathKey)
+    )
+      throw Error("invalid-current-source");
+    ids.add(entry.id);
+    paths.add(entry.pathKey);
+    return { ...entry };
+  });
+  return { sources, excluded: plan.excluded, ids };
+}
+
+function reasonCode(value) {
+  return typeof value === "string" && /^[a-z][a-z0-9-]{0,63}$/u.test(value);
+}
+
+function diagnostics(row) {
+  const { reason, reasons } = JSON.parse(row.detail);
+  if (reasonCode(reason) && reasons === undefined) return { reason };
+  if (
+    reason === undefined &&
+    Array.isArray(reasons) &&
+    reasons.length > 0 &&
+    reasons.length <= 16 &&
+    reasons.every(reasonCode)
+  )
+    return { reasons };
+  throw Error("invalid-current-diagnostics");
+}
+
+function classify(entry, row) {
+  if (entry.profile === null)
+    return {
+      outcome: "unsupported",
+      freshness: row ? "stale" : "unverified",
+      reason: "no-supported-profile",
+    };
+  if (entry.revision === null)
+    return { outcome: "pending", freshness: "unverified", reason: "revision-unverified" };
+  if (!row) return { outcome: "pending", freshness: "unverified", reason: "index-missing" };
+  if (row.rev !== entry.revision || row.path_key !== entry.pathKey || row.profile !== entry.profile)
+    return { outcome: "pending", freshness: "stale", reason: "identity-mismatch" };
+  if (row.outcome === "pending")
+    return { outcome: "pending", freshness: "unverified", reason: "processing-pending" };
+  if (!["complete", "partial", "empty", "failed"].includes(row.outcome))
+    throw Error("invalid-current-outcome");
+  return {
+    outcome: row.outcome,
+    freshness: "current",
+    ...(["partial", "failed"].includes(row.outcome) ? diagnostics(row) : {}),
+  };
+}
+
+function summarize(plan, rows) {
+  const indexed = new Map(rows.map((row) => [row.id, row]));
+  const counts = Object.fromEntries(outcomes.map((outcome) => [outcome, 0]));
+  const fresh = Object.fromEntries(freshness.map((state) => [state, 0]));
+  const eligible = new Set();
+  const sources = Array.from(plan.sources, (entry) => {
+    const status = classify(entry, indexed.get(entry.id));
+    counts[status.outcome]++;
+    fresh[status.freshness]++;
+    if (status.freshness === "current" && ["complete", "partial"].includes(status.outcome))
+      eligible.add(entry.id);
+    return { ...entry, ...status };
+  });
+  const unplanned = rows.filter((row) => !plan.ids.has(row.id)).length;
+  return {
+    sources,
+    eligible,
+    summary: {
+      basis: "trusted-synthetic-plan",
+      planned: sources.length,
+      excluded: plan.excluded,
+      unplanned,
+      outcomes: counts,
+      freshness: fresh,
+      completeWithinPlan:
+        sources.length > 0 &&
+        unplanned === 0 &&
+        counts.complete + counts.empty === sources.length &&
+        fresh.current === sources.length,
+    },
+  };
+}
+
+export function bindCurrentCoverage(db, storage, scope, boundWriter) {
+  const rows = db.prepare(
+    "SELECT id,path_key,rev,profile,outcome,detail FROM source WHERE scope=?",
+  );
+  return (input, query = null) => {
+    if (boundWriter) throw Error("invalid-binding");
+    const plan = checkedPlan(input);
+    if (query !== null && !exact(query, ["term", "predicate", "limit"]))
+      throw Error("invalid-current-query");
+    db.exec("BEGIN");
+    try {
+      const { sources, eligible, summary } = summarize(plan, rows.all(scope));
+      if (query === null) return { summary, sources };
+      const read = lexicalReader(
+        storage,
+        (entry) => entry.scope === scope && eligible.has(entry.id),
+      );
+      return { summary, hits: read.search(query.term, query.predicate, query.limit) };
+    } finally {
+      db.exec("ROLLBACK");
+    }
+  };
+}
