@@ -1,0 +1,53 @@
+const { isDeepStrictEqual } = require("node:util");
+const { CURRENT_OUTCOMES, CURRENT_FRESHNESS } = require("../../core/current-coverage.mjs");
+const { createSearchModal } = require("./search-modal.cjs");
+
+function counts(keys, values) {
+  return keys.map((key) => key + ": " + values[key]).join(", ");
+}
+
+function coverageText(summary) {
+  return [
+    "Observed synthetic plan at search time — " +
+      (summary.completeWithinPlan ? "complete within plan." : "incomplete within plan."),
+    "Planned: " +
+      summary.planned +
+      "; excluded: " +
+      summary.excluded +
+      "; unplanned: " +
+      summary.unplanned +
+      ".",
+    "Outcomes — " + counts(CURRENT_OUTCOMES, summary.outcomes) + ".",
+    "Freshness — " + counts(CURRENT_FRESHNESS, summary.freshness) + ".",
+  ].join(" ");
+}
+
+// Headless-ready adapter only: the trusted caller supplies the existing
+// validated observed session and an original-verifying navigation callback.
+// No Obsidian host/runtime or watcher is admitted by this module.
+function createObservedSearchModal(Modal, app, session, navigate, dismissed) {
+  const plugin = {
+    app,
+    coverageText,
+    async search(current) {
+      const query = this.query;
+      await session.ready;
+      if (!current()) throw Error("REVOKED");
+      return session.search(query);
+    },
+    async open(hit, current) {
+      if (!current()) throw Error("REVOKED");
+      const fresh = await this.search(current);
+      if (!current() || !fresh.hits.some((row) => isDeepStrictEqual(row, hit)))
+        throw Error("REVOKED");
+      await navigate(hit, current);
+    },
+    async stopFixture() {
+      session.revoke();
+      await session.exited;
+    },
+  };
+  return createSearchModal(Modal, plugin, dismissed, true);
+}
+
+module.exports = { createObservedSearchModal };

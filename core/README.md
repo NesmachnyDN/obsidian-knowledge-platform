@@ -229,7 +229,9 @@ serving stale data.
 
 The opened directory descriptor anchors the scan and reads; root identity
 and metadata and admitted file metadata are checked before/after reads
-and after the synchronous consumer. This detects observed changes but
+and after the synchronous consumer. Admitted directory membership and the
+excluded count are enumerated again after the consumer, independently of
+directory timestamp resolution, without rereading content. This detects observed changes but
 is not an atomic filesystem snapshot or security guarantee against a
 hostile concurrent writer. No recursive traversal, symlink resolution at
 the file, extraction, publication, second index or real Vault permission.
@@ -272,3 +274,35 @@ report crosses this transport. Existing 4 KiB request and 64 KiB response
 frame limits remain; oversize/backpressure fails closed rather than
 truncating. This is a bounded 100-entry witness, not a qualification of
 10,000-source transport or actual Obsidian UI, installation or user Vault.
+
+## Observed-current presentation witness
+
+The existing synthetic search modal has a separate explicit observed mode
+used by `createObservedSearchModal(Modal, app, session, navigate, dismissed)`.
+It consumes the validated observed-child response, displays all canonical
+outcome/freshness counts and planned/excluded/unplanned counts, and labels
+coverage as relative to the synthetic plan at search time. Empty search
+results do not hide incomplete coverage. Results are literal text and use
+the current path alias where present. The old frozen-array modal and its
+historical activation remain compatible.
+
+The caller supplies an owned, already admitted observed session. Closing
+retires the child and waits for exit before dismissal. Query edits and
+explicit `modal.invalidate()` notifications clear both results and
+coverage and fence delayed search/selection responses. The caller must
+deliver source/index-change notifications; changes of scope/authority
+require retirement and a newly admitted session. No watcher or actual
+host event subscription is introduced. Search-time observation is not
+continuous freshness. A selected hit is re-queried and must still match
+its entire canonical evidence before navigation is requested. The
+navigation callback must independently verify original bytes and honor
+the supplied current-generation guard before any actual selection.
+No actual Obsidian navigation or installation is claimed by this headless
+adapter; historical host qualification remains separate.
+
+Tests exercise the existing modal double with controlled responses and
+with the actual observed child and CLI oracle; the pinned portable smoke
+executes the real launcher. The presentation adds bounded text and at
+most five buttons; it performs no renderer extraction or database work.
+Selection adds one explicit background query. Headless roundtrip timing
+is diagnostic only, not a host responsiveness measurement.

@@ -6,49 +6,8 @@ import {
   registerInteractiveSearch,
 } from "../tools/synthetic-plugin-fixture/search-modal.cjs";
 
-class Element {
-  children = [];
-  handlers = {};
-  value = "";
-  textContent = "";
-  disabled = false;
-
-  createEl(tag, options = {}) {
-    const child = new Element();
-    child.tag = tag;
-    child.textContent = options.text ?? "";
-    child.attr = options.attr;
-    this.children.push(child);
-    return child;
-  }
-
-  addEventListener(event, handler) {
-    this.handlers[event] = handler;
-  }
-
-  focus() {
-    this.focused = true;
-  }
-
-  empty() {
-    this.children = [];
-  }
-}
-
-class Modal {
-  contentEl = new Element();
-  setTitle(title) {
-    this.title = title;
-  }
-
-  open() {
-    this.onOpen();
-  }
-
-  close() {
-    this.onClose();
-  }
-}
+import { Modal } from "./support/modal-test-double.mjs";
+import { createObservedSearchModal } from "../tools/synthetic-plugin-fixture/observed-search-modal.cjs";
 
 const first = { sourceId: "g02", line: 2, excerpt: "<b>marker</b>" };
 const second = { sourceId: "g01", line: 4, excerpt: "Новый marker" };
@@ -367,4 +326,166 @@ test("editing any field and reverting during a query discards late results and e
   await pending;
   assert.equal(modal.status.textContent, "");
   assert.equal(calls.length, 5);
+});
+
+const summary = {
+  basis: "trusted-synthetic-plan",
+  planned: 9,
+  excluded: 2,
+  unplanned: 1,
+  outcomes: { complete: 2, partial: 1, empty: 1, failed: 1, pending: 3, unsupported: 1 },
+  freshness: { current: 5, stale: 1, unverified: 3 },
+  completeWithinPlan: false,
+};
+const observedHit = {
+  ...first,
+  sourcePath: "g22",
+  revision: "a".repeat(64),
+  id: "h1",
+  start: 0,
+  end: 13,
+};
+
+function observedSetup(search, navigate = async () => {}) {
+  const calls = [];
+  const exit = Promise.withResolvers();
+  const session = {
+    ready: Promise.resolve(),
+    exited: exit.promise,
+    async search(query) {
+      calls.push(["search", query]);
+      return search();
+    },
+    revoke() {
+      calls.push(["revoke"]);
+      exit.resolve();
+    },
+  };
+  const modal = createObservedSearchModal(
+    Modal,
+    {},
+    session,
+    async (hit, current) => {
+      calls.push(["navigate", hit]);
+      await navigate(hit, current);
+    },
+    () => calls.push(["dismiss"]),
+  );
+  modal.open();
+  modal.input.value = "marker";
+  return { modal, calls };
+}
+
+test("observed presentation shows exact bounded counts and alias even without matches", async () => {
+  let result = { summary, hits: [observedHit] };
+  const { modal } = observedSetup(async () => result);
+  await modal.search();
+  assert.equal(modal.results.children[0].children[0].textContent, "g22.md:2 — <b>marker</b>");
+  assert.equal(modal.coverage.attr.role, "status");
+  assert.equal(
+    modal.coverage.textContent,
+    "Observed synthetic plan at search time — incomplete within plan. Planned: 9; excluded: 2; unplanned: 1. Outcomes — pending: 3, complete: 2, partial: 1, empty: 1, failed: 1, unsupported: 1. Freshness — current: 5, stale: 1, unverified: 3.",
+  );
+  result = { summary, hits: [] };
+  await modal.search();
+  assert.equal(modal.status.textContent, "No current matches.");
+  assert.match(modal.coverage.textContent, /unsupported: 1/u);
+  result = {
+    hits: [],
+    summary: {
+      ...summary,
+      planned: 1,
+      unplanned: 0,
+      completeWithinPlan: true,
+      outcomes: { pending: 0, complete: 1, partial: 0, empty: 0, failed: 0, unsupported: 0 },
+      freshness: { current: 1, stale: 0, unverified: 0 },
+    },
+  };
+  await modal.search();
+  assert.match(modal.coverage.textContent, / — complete within plan\./u);
+  assert.match(modal.coverage.textContent, /excluded: 2/u);
+  modal.invalidate();
+  assert.equal(modal.coverage.textContent, "");
+  assert.deepEqual(modal.hits, []);
+  assert.match(modal.status.textContent, /Search again/u);
+});
+
+test("invalidation discards delayed response and old button; changed selected evidence cannot navigate", async () => {
+  let deferred = Promise.withResolvers();
+  const { modal, calls } = observedSetup(() => deferred.promise);
+  const pending = modal.search();
+  await Promise.resolve();
+  modal.invalidate();
+  deferred.resolve({ summary, hits: [observedHit] });
+  await pending;
+  assert.equal(modal.coverage.textContent, "");
+  assert.deepEqual(modal.hits, []);
+  deferred = Promise.withResolvers();
+  const fresh = modal.search();
+  deferred.resolve({ summary, hits: [observedHit] });
+  await fresh;
+  const old = modal.results.children[0].children[0];
+  deferred = Promise.withResolvers();
+  const selecting = modal.select(observedHit);
+  deferred.resolve({ summary, hits: [{ ...observedHit, revision: "b".repeat(64) }] });
+  await selecting;
+  assert.equal(modal.status.textContent, "Result unavailable. Search again.");
+  assert.equal(modal.coverage.textContent, "");
+  await old.handlers.click();
+  assert.equal(calls.filter(([op]) => op === "navigate").length, 0);
+});
+
+test("observed navigation rechecks exact hit and fences invalidation and close", async () => {
+  let deferred = Promise.withResolvers();
+  const opening = Promise.withResolvers();
+  const { modal, calls } = observedSetup(
+    () => deferred.promise,
+    async (_, current) => {
+      await opening.promise;
+      assert.equal(current(), false);
+    },
+  );
+  const firstSearch = modal.search();
+  deferred.resolve({ summary, hits: [observedHit] });
+  await firstSearch;
+  deferred = Promise.withResolvers();
+  const select = modal.select(observedHit);
+  deferred.resolve({ summary, hits: [observedHit] });
+  // Let the recheck and callback begin before invalidating.
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.filter(([op]) => op === "navigate").length, 1);
+  modal.invalidate();
+  opening.resolve();
+  await select;
+  assert.equal(modal.closed, false);
+  assert.equal(modal.coverage.textContent, "");
+  deferred = Promise.withResolvers();
+  const secondSearch = modal.search();
+  modal.close();
+  deferred.resolve({ summary, hits: [observedHit] });
+  await secondSearch;
+  assert.deepEqual(modal.contentEl.children, []);
+  assert.deepEqual(calls.slice(-2), [["revoke"], ["dismiss"]]);
+});
+
+test("observed input edit or failed search clears coverage; successful selection retires session", async () => {
+  let reject = false;
+  const { modal, calls } = observedSetup(async () => {
+    if (reject) throw Error("private diagnostic");
+    return { summary, hits: [observedHit] };
+  });
+  await modal.search();
+  modal.input.handlers.input();
+  assert.equal(modal.coverage.textContent, "");
+  await modal.search();
+  reject = true;
+  await modal.search();
+  assert.equal(modal.status.textContent, "Search unavailable.");
+  assert.equal(modal.coverage.textContent, "");
+  reject = false;
+  await modal.search();
+  await modal.select(observedHit);
+  await Promise.resolve();
+  assert.equal(modal.closed, true);
+  assert.deepEqual(calls.slice(-3), [["navigate", observedHit], ["revoke"], ["dismiss"]]);
 });

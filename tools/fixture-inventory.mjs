@@ -11,6 +11,7 @@ import {
   realpathSync,
 } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { exact } from "../core/evidence-shape.mjs";
 import { MD_PROFILE } from "../core/extraction-profile.mjs";
 import { isFixtureId, MAX_CORPUS_BYTES, MAX_SOURCES, sourceDigest } from "../core/lexical.mjs";
@@ -102,7 +103,7 @@ function observe(root, rootStat, admitted) {
     }
     sources.push({ id: entry.id, pathKey: entry.pathKey, revision, profile });
   }
-  return { plan: { sources, excluded }, proofs };
+  return { plan: { sources, excluded }, proofs, membership: { seen, excluded } };
 }
 
 // Synchronous observer and consumer; final recheck before any result is returned.
@@ -121,9 +122,13 @@ export function withFixturePlan(directory, scope, catalog, consume) {
       unchanged(stat, lstatSync(canonical, { bigint: true }));
     }
     verifyRoot();
-    const { plan, proofs } = observe(root, stat, admitted);
+    const { plan, proofs, membership } = observe(root, stat, admitted);
     verifyRoot();
     const result = consume(plan);
+    // Directory timestamps can have insufficient granularity for rapid changes.
+    // Recheck the observable membership and excluded count without rereading content.
+    if (!isDeepStrictEqual(entries(root, admitted), membership))
+      throw Error("fixture-inventory-changed");
     for (const [path, proof] of proofs) unchanged(proof, lstatSync(path, { bigint: true }));
     verifyRoot();
     return result;

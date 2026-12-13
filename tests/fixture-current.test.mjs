@@ -386,3 +386,51 @@ test("cancel active observed request retires owned real process and restart work
   assert.deepEqual(await fresh.search(q), cli(f));
   await fresh.close();
 });
+
+test("observed modal with real child displays current coverage and prevents stale navigation", async (t) => {
+  const { Modal } = await import("./support/modal-test-double.mjs");
+  const { createObservedSearchModal } =
+    await import("../tools/synthetic-plugin-fixture/observed-search-modal.cjs");
+  const f = setup(t);
+  f.add("g01");
+  f.add("g02");
+  const c = session(t, f.root);
+  const navigated = [];
+  const done = Promise.withResolvers();
+  const modal = createObservedSearchModal(
+    Modal,
+    {},
+    c,
+    async (hit, current) => {
+      assert(current());
+      navigated.push(hit);
+    },
+    done.resolve,
+  );
+  modal.open();
+  modal.input.value = q.term;
+  const started = performance.now();
+  await modal.search();
+  const wallMs = performance.now() - started;
+  const expected = cli(f);
+  assert.deepEqual(modal.hits, expected.hits);
+  assert.match(modal.coverage.textContent, /complete: 1/u);
+  assert.match(modal.coverage.textContent, /unsupported: 1/u);
+  assert.match(modal.coverage.textContent, /excluded: 1/u);
+  assert.match(modal.results.children[0].children[0].textContent, /^g21\.md:/u);
+  const hit = modal.hits[0];
+  writeFileSync(join(f.sources, "g21.md"), "changed\n");
+  await modal.select(hit);
+  assert.deepEqual(navigated, []);
+  assert.equal(modal.coverage.textContent, "");
+  assert.equal(modal.status.textContent, "Result unavailable. Search again.");
+  await modal.search();
+  assert.deepEqual(modal.hits, []);
+  assert.match(modal.coverage.textContent, /stale: 1/u);
+  modal.invalidate();
+  assert.equal(modal.coverage.textContent, "");
+  modal.close();
+  await done.promise;
+  await c.exited;
+  t.diagnostic("OBSERVED_MODAL " + JSON.stringify({ pinned: supportedRuntime(), wallMs }));
+});
