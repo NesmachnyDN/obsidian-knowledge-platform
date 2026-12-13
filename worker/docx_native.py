@@ -61,19 +61,26 @@ def paragraph_label(node: ET.Element) -> str:
     return "text"
 
 
+def has_mixed_text(node: ET.Element) -> bool:
+    # Element-only containers may contain XML formatting whitespace, not text.
+    return any(
+        (text or "").strip(" \t\r\n") for text in (node.text, *(child.tail for child in node))
+    )
+
+
 def run_text(node: ET.Element) -> tuple[str, bool]:
     pieces = []
-    partial = False
+    partial = has_mixed_text(node)
     for child in node:
         match child.tag:
             case tag if tag == W + "t":
                 pieces.append(child.text or "")
                 partial |= bool(len(child))
-            case tag if tag == W + "tab":
-                pieces.append("\t")
-            case tag if tag == W + "br":
-                pieces.append("\n")
-                partial |= child.get(W + "type", "textWrapping") not in ("textWrapping", "page")
+            case tag if tag in (W + "tab", W + "br"):
+                pieces.append("\t" if tag == W + "tab" else "\n")
+                partial |= bool(len(child)) or has_mixed_text(child)
+                if tag == W + "br":
+                    partial |= child.get(W + "type", "textWrapping") not in ("textWrapping", "page")
             case tag if tag == W + "rPr":
                 continue
             case _:
@@ -83,7 +90,7 @@ def run_text(node: ET.Element) -> tuple[str, bool]:
 
 def paragraph_text(node: ET.Element) -> tuple[str, str, bool]:
     pieces = []
-    partial = False
+    partial = has_mixed_text(node)
     for child in node:
         if child.tag == W + "r":
             text, missed = run_text(child)
