@@ -93,6 +93,39 @@ class DocxControls(unittest.TestCase):
         self.assertEqual(units[0]["excerpt"], "one\tдва\nthree")
         self.assertEqual(units[0]["locator"]["endChar"], len("one\tдва\nthree"))
 
+    def test_unsupported_mixed_run_and_paragraph_content(self) -> None:
+        run = "<w:r><w:t>visible</w:t>{}</w:r>"
+        invalid = (
+            "<w:p>unexpected" + run.format("") + "</w:p>",
+            "<w:p>" + run.format("") + "unexpected</w:p>",
+            "<w:p><w:r>unexpected<w:t>visible</w:t></w:r></w:p>",
+            "<w:p>" + run.format("unexpected") + "</w:p>",
+            "<w:p>" + run.format("<w:tab>unexpected</w:tab>") + "</w:p>",
+            "<w:p>" + run.format("<w:tab><w:t>unexpected</w:t></w:tab>") + "</w:p>",
+            "<w:p>" + run.format("<w:br>unexpected</w:br>") + "</w:p>",
+            "<w:p>" + run.format("<w:br><w:t>unexpected</w:t></w:br>") + "</w:p>",
+        )
+        for malformed in invalid:
+            with self.subTest(malformed=malformed):
+                result = extract(archive(parts(malformed + paragraph("retained"))))
+                self.assertEqual(result["outcome"], "partial")
+                self.assertEqual(result["reasons"], ["unsupported-paragraph-content"])
+                units = result["units"]
+                assert isinstance(units, list)
+                self.assertEqual([u["excerpt"] for u in units], ["retained"])
+                self.assertEqual(units[0]["locator"]["path"], [0, 1])
+
+    def test_formatted_xml_whitespace_preserves_supported_text(self) -> None:
+        body = (
+            '<w:p>\n  <w:r>\n    <w:t xml:space="preserve"> a </w:t>\n'
+            "    <w:tab/>\n    <w:t>б</w:t><w:br/><w:t>c</w:t>\n  </w:r>\n</w:p>"
+        )
+        result = extract(archive(parts(body)))
+        self.assertEqual(result["outcome"], "complete")
+        units = result["units"]
+        assert isinstance(units, list)
+        self.assertEqual([u["excerpt"] for u in units], [" a \tб\nc"])
+
     def test_furniture_and_original_part_identity(self) -> None:
         data = parts(
             paragraph("body")
