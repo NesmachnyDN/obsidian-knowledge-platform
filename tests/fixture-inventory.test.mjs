@@ -251,6 +251,22 @@ test("inventory rechecks file and root after consumer; no result escapes observe
   );
   assert.throws(
     () =>
+      withFixturePlan(root, "public", [...catalog, entry("g03")], () => {
+        renameSync(join(root, "g02.md"), join(root, "g03.md"));
+        return "must not escape";
+      }),
+    /fixture-inventory-changed/u,
+  );
+  assert.throws(
+    () =>
+      withFixturePlan(root, "public", [...catalog, entry("g03"), entry("g04")], () => {
+        renameSync(join(root, "g03.md"), join(root, "g04.md"));
+        return "must not escape";
+      }),
+    /fixture-inventory-changed/u,
+  );
+  assert.throws(
+    () =>
       withFixturePlan(root, "public", catalog, () => {
         renameSync(root, root + "-old");
         mkdirSync(root);

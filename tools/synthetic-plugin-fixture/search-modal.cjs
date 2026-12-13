@@ -29,7 +29,7 @@ function propertyInputs(form) {
   return { key, type, value };
 }
 
-function createSearchModal(Modal, plugin, dismissed) {
+function createSearchModal(Modal, plugin, dismissed, observed = false) {
   return new (class extends Modal {
     onOpen() {
       this.closed = false;
@@ -42,6 +42,7 @@ function createSearchModal(Modal, plugin, dismissed) {
       this.filter = propertyInputs(form);
       this.submit = form.createEl("button", { text: "Search", attr: { type: "submit" } });
       this.status = this.contentEl.createEl("p", { attr: { role: "status" } });
+      if (observed) this.coverage = this.contentEl.createEl("p", { attr: { role: "status" } });
       this.results = this.contentEl.createEl("ol");
       const edited = () => {
         this.generation++;
@@ -61,6 +62,14 @@ function createSearchModal(Modal, plugin, dismissed) {
     clear() {
       this.hits = [];
       this.results.empty();
+      if (observed) this.coverage.textContent = "";
+    }
+
+    invalidate() {
+      if (this.closed) return;
+      this.generation++;
+      this.clear();
+      this.status.textContent = "Sources or access changed. Search again.";
     }
 
     setBusy(value) {
@@ -103,36 +112,57 @@ function createSearchModal(Modal, plugin, dismissed) {
       this.status.textContent = "Searching…";
       plugin.query = query;
       try {
-        const hits = await plugin.search();
+        const response = await plugin.search(current);
         if (!current()) return;
-        this.hits = hits;
-        this.status.textContent = hits.length ? "Select a result." : "No results.";
-        for (const hit of hits) {
-          const row = this.results.createEl("li");
-          const button = row.createEl("button", {
-            text: hit.sourceId + ".md:" + hit.line + " — " + hit.excerpt,
-            attr: { type: "button" },
-          });
-          button.addEventListener("click", () => {
-            if (this.hits === hits) return this.select(hit);
-          });
-        }
+        this.render(response);
       } catch {
-        if (current()) this.status.textContent = "Search unavailable.";
+        if (current()) {
+          this.clear();
+          this.status.textContent = "Search unavailable.";
+        }
       } finally {
         if (!this.closed) this.setBusy(false);
       }
     }
 
+    render(response) {
+      const hits = observed ? response.hits : response;
+      if (observed) this.coverage.textContent = plugin.coverageText(response.summary);
+      this.hits = hits;
+      this.status.textContent = hits.length
+        ? "Select a result."
+        : observed
+          ? "No current matches."
+          : "No results.";
+      for (const hit of hits) {
+        const row = this.results.createEl("li");
+        const button = row.createEl("button", {
+          text:
+            (observed ? (hit.sourcePath ?? hit.sourceId) : hit.sourceId) +
+            ".md:" +
+            hit.line +
+            " — " +
+            hit.excerpt,
+          attr: { type: "button" },
+        });
+        button.addEventListener("click", () => {
+          if (this.hits === hits) return this.select(hit);
+        });
+      }
+    }
+
     async select(hit) {
       if (this.closed || this.busy || !this.hits.includes(hit)) return;
+      const generation = this.generation;
+      const current = () =>
+        !this.closed && this.generation === generation && this.hits.includes(hit);
       this.setBusy(true);
       this.status.textContent = "Opening…";
       try {
-        await plugin.open(hit);
-        if (!this.closed) this.close();
+        await plugin.open(hit, current);
+        if (current()) this.close();
       } catch {
-        if (!this.closed) {
+        if (current()) {
           this.clear();
           this.status.textContent = "Result unavailable. Search again.";
         }
