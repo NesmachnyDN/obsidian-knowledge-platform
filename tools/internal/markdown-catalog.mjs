@@ -60,9 +60,19 @@ export function loadCatalog(path) {
   return decodeCatalog(catalogBytes(path).bytes);
 }
 
+function fingerprint({ bytes, stat }) {
+  return { stat, digest: sourceDigest(bytes) };
+}
+
 export function observeCatalog(path) {
-  const { bytes, stat } = catalogBytes(path);
-  return { sources: decodeCatalog(bytes), stat, digest: sourceDigest(bytes) };
+  const observed = catalogBytes(path);
+  return { sources: decodeCatalog(observed.bytes), ...fingerprint(observed) };
+}
+
+// A previously validated catalogue is unchanged only if its exact bytes and
+// descriptor identity still match; a second decode cannot add evidence.
+export function catalogFingerprint(path) {
+  return fingerprint(catalogBytes(path));
 }
 
 // A single owner commits the complete catalogue before derived reconciliation.

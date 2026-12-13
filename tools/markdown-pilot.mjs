@@ -16,6 +16,7 @@ import { supportedRuntime, validSearch, MAX_REQUEST_BYTES } from "./fixture-chil
 import { collect } from "./fixture-search.mjs";
 import {
   loadCatalog,
+  catalogFingerprint,
   observeCatalog,
   reconcileCatalog,
   saveCatalog,
@@ -86,7 +87,7 @@ export function bindMarkdownPilotAuthority(root) {
     if (retired) throw Error("REVOKED");
     try {
       checkCoordinates();
-      const actual = observeCatalog(catalog);
+      const actual = catalogFingerprint(catalog);
       unchanged(initial.stat, actual.stat);
       if (initial.digest !== actual.digest) throw Error("REVOKED");
       checkCoordinates();
