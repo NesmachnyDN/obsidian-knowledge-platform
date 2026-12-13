@@ -25,18 +25,10 @@ function openFixtureView(root, scope) {
   );
 }
 
-// Used by the pinned executable and test-only generic runtime peer. Not an entry point.
-export function bindTrustedFixtureWorker(
-  channel,
-  root,
-  scope,
-  runtime,
-  suppliedView,
-  resultFields = (hits) => ({ hits }),
-) {
+// Common dispatcher for an already admitted, owned channel. This is not a
+// launcher or runtime admission boundary. The caller supplies the read view.
+export function bindTrustedReadWorker(channel, runtime, open, suppliedView, resultFields) {
   try {
-    if (!["public", "restricted"].includes(scope)) throw Error("invalid-fixture-scope");
-    const directory = checkedFixtureRoot(root);
     let view = suppliedView;
     let last = 0;
     let closing = false;
@@ -58,7 +50,7 @@ export function bindTrustedFixtureWorker(
       try {
         // Startup deliberately performs no source reads. Only a valid search on a ready
         // channel can materialize the already selected synthetic scope.
-        view ??= openFixtureView(directory, scope);
+        view ??= open();
         const { term, predicate, limit } = message.input;
         const result = view.search(term, predicate, limit);
         const reply = { v: VERSION, id, ok: true, ...resultFields(result) };
@@ -74,4 +66,31 @@ export function bindTrustedFixtureWorker(
     suppliedView?.close();
     channel.send(responseError(0, "BAD_REQUEST"), () => channel.disconnect());
   }
+}
+
+// Used by the pinned executable and test-only generic runtime peer. Not an entry point.
+export function bindTrustedFixtureWorker(
+  channel,
+  root,
+  scope,
+  runtime,
+  suppliedView,
+  resultFields = (hits) => ({ hits }),
+) {
+  let directory;
+  try {
+    if (!["public", "restricted"].includes(scope)) throw Error("invalid-fixture-scope");
+    directory = checkedFixtureRoot(root);
+  } catch {
+    suppliedView?.close();
+    channel.send(responseError(0, "BAD_REQUEST"), () => channel.disconnect());
+    return;
+  }
+  bindTrustedReadWorker(
+    channel,
+    runtime,
+    () => openFixtureView(directory, scope),
+    suppliedView,
+    resultFields,
+  );
 }

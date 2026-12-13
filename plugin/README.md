@@ -191,3 +191,24 @@ Pending, new and changed revisions retain the existing durable admission path;
 verified unchanged renames retain their existing evidence. This optimization
 relies on the same single quiescent owner contract, not on file timestamps,
 watcher completeness or concurrent-writer safety.
+
+### Bounded Markdown read channel (source-level)
+
+The internal `bindMarkdownReadChannel` adapter reuses the existing v1
+search/close dispatcher on an already-owned channel. It binds the public
+synthetic pilot directory, index identity and exact catalogue, and executes
+the existing current-only search (full observation and hashing) per request.
+Observed authority replacement permanently retires the bound reader. An
+unchanged catalogue permits a normal source edit and reconciled revision;
+any catalogue replacement requires a new binding. No request selects a path
+or scope. The corresponding `markdownObservedReply` policy validates the
+bound UUID/path coordinates, coverage basis/counts and exact evidence shape.
+A reply exceeding the existing 65,536-byte frame budget is refused in full,
+not truncated or represented as a successful empty search.
+
+This is source-level protocol integration tested on an in-memory owned
+channel against the actual synthetic index. It does not launch a child,
+qualify a runtime, establish cross-process authority, register a host adapter
+or provide filesystem containment. A future admitted host/worker connection
+must establish both ends' authority and recheck it before delivering results;
+no real Vault is admitted. No new cache, store or transport is introduced.

@@ -13,13 +13,13 @@ import {
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { exact } from "../../core/evidence-shape.mjs";
-import { MAX_SOURCES } from "../../core/lexical.mjs";
+import { MAX_SOURCES, sourceDigest } from "../../core/lexical.mjs";
 import { MARKDOWN_COORDINATES } from "../../core/source-coordinates.mjs";
 import { readInventoryFile } from "../fixture-inventory.mjs";
 
 const MAX_CATALOG_BYTES = 16 * 1024 * 1024;
 
-function validate(value) {
+export function validateMarkdownCatalog(value) {
   if (
     !exact(value, ["version", "sources"]) ||
     value.version !== 1 ||
@@ -44,18 +44,42 @@ function validate(value) {
   return value.sources;
 }
 
-export function loadCatalog(path) {
+function catalogBytes(path) {
   const device = lstatSync(dirname(path), { bigint: true }).dev;
   const max = Math.min(MAX_CATALOG_BYTES, lstatSync(path).size);
-  const { bytes } = readInventoryFile(path, device, max);
-  return validate(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+  return readInventoryFile(path, device, max);
+}
+
+function decodeCatalog(bytes) {
+  return validateMarkdownCatalog(
+    JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+  );
+}
+
+export function loadCatalog(path) {
+  return decodeCatalog(catalogBytes(path).bytes);
+}
+
+function fingerprint({ bytes, stat }) {
+  return { stat, digest: sourceDigest(bytes) };
+}
+
+export function observeCatalog(path) {
+  const observed = catalogBytes(path);
+  return { sources: decodeCatalog(observed.bytes), ...fingerprint(observed) };
+}
+
+// A previously validated catalogue is unchanged only if its exact bytes and
+// descriptor identity still match; a second decode cannot add evidence.
+export function catalogFingerprint(path) {
+  return fingerprint(catalogBytes(path));
 }
 
 // A single owner commits the complete catalogue before derived reconciliation.
 // Normal process interruption cannot expose a partially written JSON document.
 export function saveCatalog(path, sources) {
   const value = { version: 1, sources };
-  validate(value);
+  validateMarkdownCatalog(value);
   const bytes = Buffer.from(JSON.stringify(value) + "\n");
   if (bytes.length > MAX_CATALOG_BYTES) throw Error("catalog-byte-limit");
   const temporary = path + "." + randomUUID();

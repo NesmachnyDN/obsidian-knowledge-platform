@@ -1,6 +1,15 @@
-import { exact, VERSION, validLocator, validReply } from "../fixture-child-protocol.mjs";
+import {
+  exact,
+  VERSION,
+  validLocator,
+  validReply,
+  sizeWithin,
+  MAX_RESPONSE_BYTES,
+} from "../fixture-child-protocol.mjs";
 import { MAX_SOURCE_BYTES } from "../../core/markdown.mjs";
 import { MAX_SOURCES } from "../../core/lexical.mjs";
+import { FIXTURE_COORDINATES, MARKDOWN_COORDINATES } from "../../core/source-coordinates.mjs";
+import { validateMarkdownCatalog } from "./markdown-catalog.mjs";
 
 import {
   CURRENT_OUTCOMES,
@@ -17,7 +26,7 @@ function counts(value, keys, total) {
     keys.reduce((sum, key) => sum + value[key], 0) === total
   );
 }
-function validSummary(s, planned) {
+function validSummary(s, planned, basis) {
   return (
     exact(s, [
       "basis",
@@ -28,7 +37,7 @@ function validSummary(s, planned) {
       "freshness",
       "completeWithinPlan",
     ]) &&
-    s.basis === "trusted-synthetic-plan" &&
+    s.basis === basis &&
     s.planned === planned &&
     count(s.excluded) &&
     count(s.unplanned) &&
@@ -61,8 +70,7 @@ export function hitValid(hit, byId) {
   );
 }
 
-export function observedReply(binding) {
-  const byId = new Map([...binding.admitted.values()].map((entry) => [entry.id, entry]));
+function bindReply(byId, basis) {
   return (message, op, id, scope, limit) => {
     if (op === "close" || message.ok === false) return validReply(message, op, id, scope, limit);
     return (
@@ -71,10 +79,31 @@ export function observedReply(binding) {
       message.id === id &&
       message.ok === true &&
       exact(message.result, ["summary", "hits"]) &&
-      validSummary(message.result.summary, byId.size) &&
+      validSummary(message.result.summary, byId.size, basis) &&
       Array.isArray(message.result.hits) &&
       message.result.hits.length <= limit &&
       message.result.hits.every((hit) => hitValid(hit, byId))
     );
   };
+}
+
+export function observedReply(binding) {
+  const byId = new Map([...binding.admitted.values()].map((entry) => [entry.id, entry]));
+  return bindReply(byId, FIXTURE_COORDINATES.basis);
+}
+
+// The caller obtains this catalogue from the owning synthetic authority, never
+// from a response. Capture its coordinates so later caller mutations cannot
+// broaden admission. Framing and full source freshness remain separate checks.
+export function markdownObservedReply(sources) {
+  const rows = validateMarkdownCatalog({ version: 1, sources });
+  const byId = new Map(rows.map(({ id, pathKey }) => [id, { id, pathKey, extension: ".md" }]));
+  const validate = bindReply(byId, MARKDOWN_COORDINATES.basis);
+  return (message, op, id, scope, limit) =>
+    scope === "public" &&
+    ["search", "close"].includes(op) &&
+    message !== null &&
+    typeof message === "object" &&
+    sizeWithin(message, MAX_RESPONSE_BYTES) &&
+    validate(message, op, id, scope, limit);
 }
