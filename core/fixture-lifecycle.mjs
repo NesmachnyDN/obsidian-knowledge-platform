@@ -51,6 +51,14 @@ function checkExtractor(extractor, boundWriter, name) {
     throw Error(`invalid-${name}-extractor`);
 }
 
+function available(profile, pdfExtractor, docxExtractor) {
+  return (
+    profile === MD_PROFILE ||
+    (profile === PDF_PROFILE && typeof pdfExtractor === "function") ||
+    (profile === DOCX_PROFILE && typeof docxExtractor === "function")
+  );
+}
+
 function preparePath(path, scope, create) {
   if (!["public", "restricted"].includes(scope)) throw Error("invalid-scope");
   if (typeof path !== "string" || !path.endsWith(".sqlite")) throw Error("invalid-fixture-db-path");
@@ -76,29 +84,27 @@ export function persistentFixtureView(
     const count = db.prepare("SELECT count(*) AS total FROM source");
     const sum = db.prepare("SELECT coalesce(sum(bytes),0) AS total FROM source");
     const read = lexicalReader(storage, (entry) => entry.scope === scope);
-    function available(profile) {
-      return (
-        profile === MD_PROFILE ||
-        (profile === PDF_PROFILE && typeof pdfExtractor === "function") ||
-        (profile === DOCX_PROFILE && typeof docxExtractor === "function")
-      );
-    }
-    function snapshot(id, generation) {
+    function snapshot(id, generation, requireExtractor = false) {
       checkSourceId(id);
       checkGeneration(generation);
       const source = storage.one(id);
       return source?.scope === scope &&
         source.generation === generation &&
         (!boundWriter || source.path_key === id) &&
-        available(source.profile)
+        (!requireExtractor || available(source.profile, pdfExtractor, docxExtractor))
         ? source
         : null;
     }
-    const admission = bindFixtureAdmission(db, snapshot, fence);
+    const admission = bindFixtureAdmission(
+      db,
+      (id, generation) => snapshot(id, generation, true),
+      fence,
+    );
     function stage(id, revision, profile = MD_PROFILE, pathKey) {
       if (pathKey !== undefined) checkSourceId(pathKey);
       checkSourceId(id);
-      if (!available(profile)) throw Error("unavailable-extraction-profile");
+      if (!available(profile, pdfExtractor, docxExtractor))
+        throw Error("unavailable-extraction-profile");
       if (typeof revision !== "string" || !DIGEST.test(revision)) throw Error("invalid-revision");
       if (
         boundWriter &&
@@ -180,7 +186,7 @@ export function persistentFixtureView(
       }
       const source = eligible();
       if (!source) return false;
-      const raw = checkedRead(readSource, target);
+      const raw = checkedRead((id, max) => readSource(id, max, source.profile), target);
       if (sourceDigest(raw) !== source.rev) throw Error("revision-mismatch");
       return transaction(db, () => {
         if (!eligible()) return false;

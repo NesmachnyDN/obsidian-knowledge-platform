@@ -18,8 +18,8 @@ export function runLifecycleRequest(path, request) {
           fixtureReader(request.root)(id, max),
         );
       case "rename":
-        return view.rename(request.id, request.generation, request.target, (id, max) =>
-          fixtureReader(request.root)(id, max),
+        return view.rename(request.id, request.generation, request.target, (id, max, profile) =>
+          fixtureReader(request.root, profile)(id, max),
         );
       case "delete":
         return view.remove(request.id, request.generation);

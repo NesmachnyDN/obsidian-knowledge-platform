@@ -299,13 +299,13 @@ for (const { profile, extension, unit, outcome } of binaryCases) {
       assert.equal(actualProfile, profile);
       return fixtureReader(root, actualProfile)(id, max);
     };
-    const request = (ref) => ({ action: "resolve", scope: "public", root, reference: ref });
-    const cli = (ref) =>
+    const run = (action, args, scope = "public") =>
       spawnSync(process.execPath, ["tools/fixture-lifecycle.mjs", "--synthetic-db", db], {
-        input: JSON.stringify(request(ref)),
+        input: JSON.stringify({ action, scope, root, ...args }),
         encoding: "utf8",
         timeout: 5000,
       });
+    const cli = (ref) => run("resolve", { reference: ref });
     assert.deepEqual(reader.resolve(reference, read), hit);
     assert.deepEqual(JSON.parse(cli(reference).stdout), hit);
     assert.throws(() => restricted.resolve(reference, denied), /evidence-unavailable/);
@@ -338,15 +338,23 @@ for (const { profile, extension, unit, outcome } of binaryCases) {
     assert.equal(cli(reference).status, 1);
     rmSync(file);
     writeFileSync(file, bytes);
-    const moved = writer.rename("g09", generation, "g10", () => bytes);
-    assert(moved);
+    assert.equal(reader.replace("g09", generation, denied), false);
+    assert.equal(restricted.remove("g09", generation), false);
+    assert.equal(restricted.rename("g09", generation, "g10", denied), false);
     renameSync(file, join(root, "g10" + extension));
+    const moved = JSON.parse(run("rename", { id: "g09", generation, target: "g10" }).stdout);
+    assert(moved);
+    assert.equal(reader.remove("g09", generation), false);
+    assert.equal(reader.rename("g09", generation, "g11", denied), false);
     assert.deepEqual(reader.resolve(reference, read), { ...hit, sourcePath: "g10" });
     assert.deepEqual(JSON.parse(cli(reference).stdout), { ...hit, sourcePath: "g10" });
     assert.throws(
       () =>
         reader.resolve(reference, () => {
-          assert.equal(writer.remove("g09", moved.generation), true);
+          assert.equal(
+            JSON.parse(run("delete", { id: "g09", generation: moved.generation }).stdout),
+            true,
+          );
           const fresh = writer.stage("g09", revision, profile, "g10");
           assert.equal(
             writer.replace("g09", fresh.generation, () => bytes),
@@ -357,6 +365,22 @@ for (const { profile, extension, unit, outcome } of binaryCases) {
       /evidence-unavailable/,
     );
     assert.equal(conversions, 2);
+    const pending = writer.stage("g09", sourceDigest(next), profile);
+    assert.equal(reader.replace("g09", pending.generation, denied), false);
+    assert.equal(
+      writer.replace("g09", pending.generation, () => {
+        assert.equal(
+          JSON.parse(run("delete", { id: "g09", generation: pending.generation }).stdout),
+          true,
+        );
+        return next;
+      }),
+      false,
+    );
+    assert.equal(reader.describe("g09"), null);
+    assert.deepEqual(reader.search(unit.excerpt), []);
+    assert.equal(conversions, 2);
+    assert.equal(reader.integrity(), true);
     assert.throws(() => fixtureReader(root, "unknown"), /invalid-fixture-profile/);
   });
 }
