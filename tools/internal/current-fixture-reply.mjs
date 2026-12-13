@@ -39,7 +39,7 @@ function validSummary(s, planned) {
   );
 }
 
-function hitValid(hit, byId) {
+export function hitValid(hit, byId) {
   const entry = byId.get(hit?.sourceId);
   if (!entry || entry.extension !== ".md") return false;
   const moved = entry.pathKey !== entry.id;

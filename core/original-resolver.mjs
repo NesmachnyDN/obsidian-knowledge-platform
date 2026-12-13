@@ -75,7 +75,7 @@ function current(view, ref) {
   };
 }
 
-function matchesMarkdown(raw, hit) {
+export function matchesMarkdown(raw, hit) {
   return (
     hit.end <= raw.length &&
     raw
