@@ -6,16 +6,13 @@ import { DOCX_PROFILE, PDF_PROFILE, profileFields } from "./extraction-profile.m
 import { bindStorage, openLexicalStorage, transaction } from "./lexical-storage.mjs";
 
 import { MAX_SOURCE_BYTES, parseMarkdown } from "./markdown.mjs";
+import { FIXTURE_COORDINATES, isFixtureId } from "./source-coordinates.mjs";
+export { isFixtureId } from "./source-coordinates.mjs";
 
 export const MAX_SOURCES = 10_000;
 export const MAX_CORPUS_BYTES = 32 * 1024 * 1024;
 const MAX_RESULTS = 20;
 const MAX_QUERY_CHARS = 256;
-const ID = /^(?:g\d{2}|b\d{6})$/u;
-
-export function isFixtureId(id) {
-  return typeof id === "string" && ID.test(id);
-}
 
 function scopeOf(entry) {
   if (!entry || !isFixtureId(entry.id) || !["public", "restricted"].includes(entry.scope))
@@ -94,8 +91,8 @@ function readUnit(row) {
   return row.profile === DOCX_PROFILE ? checkedDocxUnit({ ...unit, label: row.label }) : unit;
 }
 
-function pathFields(id, pathKey) {
-  if (!isFixtureId(pathKey)) throw Error("invalid-fixture-path");
+function pathFields(id, pathKey, coordinates) {
+  if (!coordinates.id(id) || !coordinates.path(pathKey)) throw Error("invalid-fixture-path");
   return id === pathKey ? {} : { sourcePath: pathKey };
 }
 
@@ -106,7 +103,7 @@ function matchExpression(term) {
   return /^\p{L}[\p{L}\p{M}]*$/u.test(term) ? `(${quoted} OR "${term}.")` : quoted;
 }
 
-export function lexicalReader(storage, admit) {
+export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES) {
   function search(term, predicate = null, limit = MAX_RESULTS) {
     validation(term, predicate, limit);
     const hits = [];
@@ -115,7 +112,7 @@ export function lexicalReader(storage, admit) {
       if (predicate === null || matches(JSON.parse(detail).properties, predicate))
         hits.push({
           sourceId: hit.sourceId,
-          ...pathFields(hit.sourceId, hit.path_key),
+          ...pathFields(hit.sourceId, hit.path_key, coordinates),
           revision: hit.revision,
           ...profileFields(hit.profile),
           ...readUnit(hit),
@@ -131,7 +128,7 @@ export function lexicalReader(storage, admit) {
     const { rev, outcome, detail, profile } = source;
     return {
       revision: rev,
-      ...pathFields(id, source.path_key),
+      ...pathFields(id, source.path_key, coordinates),
       outcome,
       ...profileFields(profile),
       ...(outcome === "pending" ? { properties: [] } : JSON.parse(detail)),

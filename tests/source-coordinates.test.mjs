@@ -1,0 +1,185 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { MD_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
+import { persistentFixtureView, persistentMarkdownView } from "../core/fixture-lifecycle.mjs";
+import { sourceDigest } from "../core/lexical.mjs";
+
+const A = "8fa3b79d-87d1-4d49-89ae-42ddf058e11a";
+const B = "fb7af17f-7e55-4c26-bd25-9a9d92ad758c";
+const firstPath = "Архитектура/План решения.md";
+const otherPath = "План решения.md";
+const movedPath = "Archive/Решение 17.md";
+const raw = Buffer.from("Привет TOKEN\n");
+const revision = sourceDigest(raw);
+const query = { term: "TOKEN", predicate: null, limit: 5 };
+const reference = { sourceId: A, revision, id: "h1", start: 0, end: 18 };
+const hit = { ...reference, sourcePath: firstPath, line: 1, excerpt: "Привет TOKEN" };
+
+function context(t) {
+  const root = mkdtempSync("/tmp/okp-coordinates-");
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  return { root, db: join(root, "index.sqlite") };
+}
+function plan(path = firstPath, rev = revision) {
+  return { sources: [{ id: A, pathKey: path, revision: rev, profile: MD_PROFILE }], excluded: 0 };
+}
+function deny() {
+  assert.fail("ineligible source must not read");
+}
+function withView(view, use) {
+  try {
+    return use(view);
+  } finally {
+    view.close();
+  }
+}
+function rowId(db, id) {
+  const read = new DatabaseSync(db, { readOnly: true });
+  try {
+    return read.prepare("SELECT rowid FROM evidence WHERE source=?").get(id).rowid;
+  } finally {
+    read.close();
+  }
+}
+
+test("trusted Markdown coordinates preserve distinct identity, exact Unicode path and evidence across rename and rebuild", (t) => {
+  const { root, db } = context(t);
+  mkdirSync(join(root, "Архитектура"));
+  mkdirSync(join(root, "Archive"));
+  for (const path of [firstPath, otherPath]) writeFileSync(join(root, path), raw);
+  // In this test the owner holds the explicit path allowlist, not the derived DB.
+  const allowed = new Set([firstPath, otherPath]);
+  const read = (path, max) => {
+    assert(allowed.has(path));
+    const bytes = readFileSync(join(root, path));
+    assert(bytes.length <= max);
+    return bytes;
+  };
+  withView(persistentMarkdownView(db, "public", { create: true }), (view) => {
+    const a = view.stage(A, revision, MD_PROFILE, firstPath);
+    const b = view.stage(B, revision, MD_PROFILE, otherPath);
+    assert(view.replace(A, a.generation, read));
+    assert(view.replace(B, b.generation, read));
+    assert.deepEqual(view.search(query.term), [
+      hit,
+      { ...hit, sourceId: B, sourcePath: otherPath },
+    ]);
+    assert.deepEqual(view.resolve(reference, read), hit);
+    const row = rowId(db, A);
+    renameSync(join(root, firstPath), join(root, movedPath));
+    allowed.delete(firstPath);
+    allowed.add(movedPath);
+    const moved = view.rename(A, a.generation, movedPath, read);
+    assert(moved);
+    assert.notEqual(moved.generation, a.generation);
+    assert.equal(rowId(db, A), row);
+    assert.equal(view.replace(A, a.generation, deny), false);
+    assert.equal(view.replace(A, moved.generation, deny), false);
+    assert.equal(view.remove(A, a.generation), false);
+    assert.deepEqual(view.resolve(reference, read), { ...hit, sourcePath: movedPath });
+    assert.deepEqual(view.current(plan(), query).hits, []);
+    const current = view.current(plan(movedPath), query);
+    assert.equal(current.summary.basis, "trusted-markdown-plan");
+    assert.deepEqual(current.hits, [{ ...hit, sourcePath: movedPath }]);
+    assert.equal(view.integrity(), true);
+  });
+  withView(persistentMarkdownView(db, "public"), (view) => {
+    assert.deepEqual(view.resolve(reference, read), { ...hit, sourcePath: movedPath });
+  });
+  // The explicitly owned ID/path mapping remains outside the derived index.
+  for (const suffix of ["", "-wal", "-shm"]) rmSync(db + suffix, { force: true });
+  withView(persistentMarkdownView(db, "public", { create: true }), (view) => {
+    for (const [id, path] of [
+      [A, movedPath],
+      [B, otherPath],
+    ]) {
+      const entry = view.stage(id, revision, MD_PROFILE, path);
+      assert(view.replace(id, entry.generation, read));
+    }
+    assert.deepEqual(view.search(query.term), [
+      { ...hit, sourcePath: movedPath },
+      { ...hit, sourceId: B, sourcePath: otherPath },
+    ]);
+    const changed = Buffer.from("EDITED TOKEN\n");
+    writeFileSync(join(root, movedPath), changed);
+    assert.throws(() => view.resolve(reference, read), /evidence-unavailable/u);
+    const edit = view.stage(A, sourceDigest(changed));
+    assert.deepEqual(view.current(plan(movedPath, sourceDigest(changed)), query).hits, []);
+    assert(view.replace(A, edit.generation, read));
+    assert.throws(() => view.resolve(reference, deny), /evidence-unavailable/u);
+    assert(view.remove(A, edit.generation));
+    assert.equal(view.describe(A), null);
+    assert.deepEqual(
+      view.search(query.term).map((x) => x.sourceId),
+      [B],
+    );
+    assert.equal(view.integrity(), true);
+  });
+});
+
+test("coordinate policy rejects invalid IDs and paths before reading and retains fixture restrictions", (t) => {
+  const { root, db } = context(t);
+  const malformed = ["", "g01", A.toUpperCase(), A.replace("4d49", "7d49"), A + "\n", null];
+  const paths = [
+    "",
+    "/a.md",
+    "../a.md",
+    "a/../b.md",
+    "a//b.md",
+    "a/./b.md",
+    ".obsidian/a.md",
+    "a\\b.md",
+    "C:/a.md",
+    "a\0b.md",
+    "a\nb.md",
+    "\ud800.md",
+    "a.pdf",
+    "a".repeat(253) + ".md",
+    "a/".repeat(512) + "b.md",
+  ];
+  withView(persistentMarkdownView(db, "public", { create: true }), (view) => {
+    for (const id of malformed)
+      assert.throws(() => view.stage(id, revision, MD_PROFILE, firstPath), /invalid-source-id/u);
+    assert.throws(() => view.stage(A, revision), /invalid-source-id/u);
+    for (const path of paths)
+      assert.throws(() => view.stage(A, revision, MD_PROFILE, path), /invalid-source-id/u);
+    assert.throws(
+      () => view.stage(A, revision, PDF_PROFILE, firstPath),
+      /unavailable-extraction-profile/u,
+    );
+    const { generation } = view.stage(A, revision, MD_PROFILE, firstPath);
+    assert(view.replace(A, generation, () => raw));
+    for (const path of paths)
+      assert.throws(() => view.rename(A, generation, path, deny), /invalid-source-id/u);
+    assert.throws(() => view.stage(B, revision, MD_PROFILE, firstPath), /fixture-path-occupied/u);
+    assert.throws(() => view.stage(A, revision, MD_PROFILE, otherPath), /fixture-path-mismatch/u);
+    assert.throws(() => view.current(plan("../a.md")), /invalid-current-source/u);
+    assert.throws(
+      () => view.resolve({ ...reference, sourceId: "g01" }, deny),
+      /invalid-evidence-reference/u,
+    );
+    assert.deepEqual(view.search(query.term), [hit]);
+  });
+  withView(persistentMarkdownView(db, "restricted"), (view) => {
+    assert.deepEqual(view.search(query.term), []);
+    assert.equal(view.describe(A), null);
+    assert.throws(() => view.resolve(reference, deny), /evidence-unavailable/u);
+    assert.throws(() => view.stage(A, revision, MD_PROFILE, firstPath), /fixture-scope-mismatch/u);
+  });
+  withView(
+    persistentFixtureView(join(root, "fixture.sqlite"), "public", { create: true }),
+    (view) => {
+      assert.throws(() => view.stage(A, revision, MD_PROFILE, "g01"), /invalid-source-id/u);
+      assert.throws(() => view.stage("g01", revision, MD_PROFILE, firstPath), /invalid-source-id/u);
+      assert.throws(() => view.current(plan()), /invalid-current-source/u);
+      assert.throws(() => view.resolve(reference, deny), /invalid-evidence-reference/u);
+      const { generation } = view.stage("g01", revision);
+      assert(view.replace("g01", generation, () => raw));
+      assert.throws(() => view.rename("g01", generation, movedPath, deny), /invalid-source-id/u);
+      assert.equal(view.search(query.term)[0].sourceId, "g01");
+    },
+  );
+});

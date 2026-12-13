@@ -93,6 +93,31 @@ identity registry or proof of identity persistence across a derived rebuild.
 A future trusted discovery plan must preserve logical IDs independently of
 paths. No KMM runtime dependency or additional index.
 
+## Trusted Markdown source coordinates
+
+`persistentMarkdownView(path, scope, {create})` is an internal application
+core entry point over the same lifecycle and SQLite format. The caller supplies
+canonical lowercase UUIDv4 logical source IDs and exact relative `.md` paths
+(e.g. `Архитектура/План решения.md`) as explicit path keys. New IDs require an
+explicit path; subsequent staging preserves the current binding. Rename is
+explicit, verifies the same revision and retains canonical evidence. A caller
+may reconstruct the derived DB using the same externally retained ID/path map.
+Search and current evidence resolution report the actual path key; coverage
+is labelled `trusted-markdown-plan`, not actual physical discovery.
+
+Paths are bounded to 1024 UTF-8 bytes and 255 bytes per component, preserve
+case and Unicode spelling without normalization, and reject absolute paths,
+empty or hidden/dot components, backslashes, colons, control characters and
+ill-formed Unicode. These checks define coordinates, not filesystem
+containment or authorization. The owner must bind paths to an approved
+original reader and retain authoritative IDs across rebuild; no arbitrary
+filesystem reads or registry are implemented here. Use only a trusted owned
+index consistently through its chosen view; this is not mixed-mode database
+admission. The existing fixture APIs retain their original ID/path restrictions
+and no CLI/IPC or Obsidian activation is added. Only Markdown extraction is
+available through this new entry point. Actual discovery, scope binding and
+operational qualification remain separate.
+
 ## Sentence punctuation and exact technical identifiers
 
 The same Unicode61 FTS5 tokenizer retains `-_.` inside technical tokens.
