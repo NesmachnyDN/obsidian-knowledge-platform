@@ -17,7 +17,14 @@ function failure(code) {
 export function bindOwnedFixtureChild(
   child,
   scope,
-  { readyMs = 2500, requestMs = 1000, graceMs = 250, expectedRuntime = RUNTIME } = {},
+  {
+    readyMs = 2500,
+    requestMs = 1000,
+    graceMs = 250,
+    expectedRuntime = RUNTIME,
+    validateReply = validReply,
+    resultOf = (message) => message.hits,
+  } = {},
 ) {
   let phase = "starting";
   let id = 0;
@@ -85,7 +92,7 @@ export function bindOwnedFixtureChild(
     if (phase === "starting") return acceptReadiness(message);
     const request = inflight;
     if (request && performance.now() >= request.deadline) return retire("TIMEOUT");
-    if (!request || !validReply(message, request.op, request.id, scope, request.limit))
+    if (!request || !validateReply(message, request.op, request.id, scope, request.limit))
       return retire("BAD_RESPONSE");
     inflight = undefined;
     clearTimeout(request.timer);
@@ -95,7 +102,7 @@ export function bindOwnedFixtureChild(
       // The worker disconnects after the ack. Retire only that owned child if it fails to exit.
       forcedTimer = setTimeout(stopChild, graceMs);
       request.resolve(exit.promise);
-    } else request.resolve(message.hits);
+    } else request.resolve(resultOf(message));
   }
 
   function request(op, input) {

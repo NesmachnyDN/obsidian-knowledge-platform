@@ -144,7 +144,7 @@ export function responseError(id, error) {
   return { v: VERSION, id, ok: false, error };
 }
 
-function validLocator({ id, start, end, line, excerpt }) {
+export function validLocator({ id, start, end, line, excerpt }, maxBytes = MAX_SOURCE_BYTES) {
   return (
     typeof id === "string" &&
     /^h[1-9]\d{0,2}$/u.test(id) &&
@@ -152,10 +152,10 @@ function validLocator({ id, start, end, line, excerpt }) {
     start >= 0 &&
     Number.isSafeInteger(end) &&
     end > start &&
-    end <= MAX_SOURCE_BYTES &&
+    end <= maxBytes &&
     Number.isSafeInteger(line) &&
     line > 0 &&
-    line <= MAX_SOURCE_BYTES &&
+    line <= maxBytes &&
     typeof excerpt === "string" &&
     Buffer.byteLength(excerpt) === end - start
   );

@@ -17,7 +17,7 @@ import { isFixtureId, MAX_CORPUS_BYTES, MAX_SOURCES, sourceDigest } from "../cor
 import { MAX_SOURCE_BYTES } from "../core/markdown.mjs";
 import { readFixtureFile } from "./fixture-search.mjs";
 
-function scopedCatalog(catalog, scope) {
+export function scopedCatalog(catalog, scope) {
   if (
     !["public", "restricted"].includes(scope) ||
     !Array.isArray(catalog) ||

@@ -26,7 +26,14 @@ function openFixtureView(root, scope) {
 }
 
 // Used by the pinned executable and test-only generic runtime peer. Not an entry point.
-export function bindTrustedFixtureWorker(channel, root, scope, runtime, suppliedView) {
+export function bindTrustedFixtureWorker(
+  channel,
+  root,
+  scope,
+  runtime,
+  suppliedView,
+  resultFields = (hits) => ({ hits }),
+) {
   try {
     if (!["public", "restricted"].includes(scope)) throw Error("invalid-fixture-scope");
     const directory = checkedFixtureRoot(root);
@@ -53,8 +60,8 @@ export function bindTrustedFixtureWorker(channel, root, scope, runtime, supplied
         // channel can materialize the already selected synthetic scope.
         view ??= openFixtureView(directory, scope);
         const { term, predicate, limit } = message.input;
-        const hits = view.search(term, predicate, limit);
-        const reply = { v: VERSION, id, ok: true, hits };
+        const result = view.search(term, predicate, limit);
+        const reply = { v: VERSION, id, ok: true, ...resultFields(result) };
         channel.send(
           sizeWithin(reply, MAX_RESPONSE_BYTES) ? reply : responseError(id, "BAD_REQUEST"),
         );

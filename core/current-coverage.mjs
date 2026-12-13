@@ -4,8 +4,15 @@ import { MD_PROFILE, PDF_PROFILE, DOCX_PROFILE } from "./extraction-profile.mjs"
 import { isFixtureId, lexicalReader, MAX_SOURCES } from "./lexical.mjs";
 
 const profiles = new Set([MD_PROFILE, PDF_PROFILE, DOCX_PROFILE, null]);
-const outcomes = ["pending", "complete", "partial", "empty", "failed", "unsupported"];
-const freshness = ["current", "stale", "unverified"];
+export const CURRENT_OUTCOMES = Object.freeze([
+  "pending",
+  "complete",
+  "partial",
+  "empty",
+  "failed",
+  "unsupported",
+]);
+export const CURRENT_FRESHNESS = Object.freeze(["current", "stale", "unverified"]);
 
 function checkedPlan(plan) {
   if (
@@ -78,10 +85,19 @@ function classify(entry, row) {
   };
 }
 
+export function completeWithinPlan(planned, unplanned, outcomes, freshness) {
+  return (
+    planned > 0 &&
+    unplanned === 0 &&
+    outcomes.complete + outcomes.empty === planned &&
+    freshness.current === planned
+  );
+}
+
 function summarize(plan, rows) {
   const indexed = new Map(rows.map((row) => [row.id, row]));
-  const counts = Object.fromEntries(outcomes.map((outcome) => [outcome, 0]));
-  const fresh = Object.fromEntries(freshness.map((state) => [state, 0]));
+  const counts = Object.fromEntries(CURRENT_OUTCOMES.map((outcome) => [outcome, 0]));
+  const fresh = Object.fromEntries(CURRENT_FRESHNESS.map((state) => [state, 0]));
   const eligible = new Set();
   const sources = Array.from(plan.sources, (entry) => {
     const status = classify(entry, indexed.get(entry.id));
@@ -102,11 +118,7 @@ function summarize(plan, rows) {
       unplanned,
       outcomes: counts,
       freshness: fresh,
-      completeWithinPlan:
-        sources.length > 0 &&
-        unplanned === 0 &&
-        counts.complete + counts.empty === sources.length &&
-        fresh.current === sources.length,
+      completeWithinPlan: completeWithinPlan(sources.length, unplanned, counts, fresh),
     },
   };
 }

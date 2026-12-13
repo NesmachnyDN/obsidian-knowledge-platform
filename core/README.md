@@ -242,3 +242,33 @@ A query uses the exact existing current-plan query shape. The result is
 returned only after the inventory recheck. This bounded observation is
 deliberately separate from routine cached-plan search; future host event
 integration must establish and invalidate its authority before reuse.
+
+## Observed-current synthetic background transport
+
+The separate `startObservedFixture(root, scope)` launcher uses the exact
+qualified portable Node/SQLite pair and the existing anonymous framed stdio
+session (one request in flight, request IDs, deadlines, cancellation and
+owned retirement). It does not change the historical frozen or fixed-bound
+IPC. Only a trusted owned `/tmp/okp-child-fixture-*` directory is admitted,
+with fixed `sources/`, `catalog.json` and `index.sqlite` coordinates.
+The catalog has shape `{"catalog":[{id,pathKey,scope,extension}]}`, at most
+100 entries and 16 KiB; the scope, catalog digest and coordinate identities
+are bound out of band to the session. Changes revoke its authority; restart
+explicitly with a new binding. No request can select paths or scope.
+
+The worker opens the existing canonical unbound index read-only, rejects
+fixed-bound indexes, and uses the existing inventory observer and current
+coverage/search in a read snapshot. It performs no extraction or index
+mutation (SQLite can use its ordinary WAL sidecars). The parent validates
+the response envelope, summary counts, scoped IDs, path aliases and
+Markdown locator shape, and rechecks the binding before disclosure.
+The child checks physical bytes through the observer; the parent does not
+independently hash originals or authenticate a hostile child. This is a
+trusted local synthetic session, not a hostile-filesystem atomic snapshot.
+
+The query shape remains `{term,predicate,limit}`, limit <=5, and the separate
+worker returns `{summary,hits}` instead of just hits. No full inventory
+report crosses this transport. Existing 4 KiB request and 64 KiB response
+frame limits remain; oversize/backpressure fails closed rather than
+truncating. This is a bounded 100-entry witness, not a qualification of
+10,000-source transport or actual Obsidian UI, installation or user Vault.
