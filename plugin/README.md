@@ -26,6 +26,23 @@ no plugin directory, host launch, existing Vault modification, runtime
 download or global installation occurs. The profile folder is counted
 as one excluded physical entry by the flat inventory observer.
 
+For explicit maintenance of that same disposable profile, the trusted operator
+can edit or remove its four admitted files and run:
+
+```sh
+node tools/pilot-stage.mjs --refresh /tmp/okp-child-fixture-ROOT
+```
+
+This updates the existing derived index using the shared lifecycle. Committed
+unchanged revisions are not re-extracted, missing files remove their indexed
+evidence, and reappearance creates a new generation under the fixed catalog
+identity. Missing coverage remains unverified. Unknown files are not admitted;
+changing the catalog is not supported. The operation returns change counts and
+current coverage, not source contents. Only the single owner may run maintenance
+on its quiescent synthetic profile; each source commits independently and the
+final observation is rechecked. This is not an atomic multi-source snapshot,
+a real Vault writer, an automatic scheduler, or host/runtime acceptance.
+
 The future separately admitted synthetic host harness can use
 `registerObservedPilot(Modal, plugin, vaultRoot, start)` from
 `tools/synthetic-plugin-fixture/observed-pilot.cjs`. Its trusted session
