@@ -9,6 +9,9 @@ import {
   readMarkdownView,
 } from "../core/fixture-lifecycle.mjs";
 import { MD_PROFILE } from "../core/extraction-profile.mjs";
+import { exact } from "../core/evidence-shape.mjs";
+import { sourceDigest } from "../core/lexical.mjs";
+import { MAX_SOURCE_BYTES } from "../core/markdown.mjs";
 import { validMarkdownReference } from "../core/original-resolver.mjs";
 import { MARKDOWN_COORDINATES } from "../core/source-coordinates.mjs";
 import { unchanged } from "./fixture-inventory.mjs";
@@ -184,11 +187,7 @@ function stageTargets(indexed, sources, moved, changes) {
   });
 }
 
-function reconcileIndex(view, indexed, plan, read) {
-  const desired = new Map(plan.sources.map((entry) => [entry.id, entry]));
-  const changes = { processed: 0, unchanged: 0, removed: 0, moved: 0 };
-  const moved = retireAndMove(view, indexed, desired, read, changes);
-  const targets = stageTargets(indexed, plan.sources, moved, changes);
+function stageAndReplace(view, targets, read, changes) {
   const pending = [];
   for (let offset = 0; offset < targets.length; offset += MAX_MARKDOWN_BATCH) {
     const group = targets.slice(offset, offset + MAX_MARKDOWN_BATCH);
@@ -208,6 +207,14 @@ function reconcileIndex(view, indexed, plan, read) {
     if (!view.replaceMany(group, read)) throw Error("refresh-not-ready");
     changes.processed += group.length;
   }
+}
+
+function reconcileIndex(view, indexed, plan, read) {
+  const desired = new Map(plan.sources.map((entry) => [entry.id, entry]));
+  const changes = { processed: 0, unchanged: 0, removed: 0, moved: 0 };
+  const moved = retireAndMove(view, indexed, desired, read, changes);
+  const targets = stageTargets(indexed, plan.sources, moved, changes);
+  stageAndReplace(view, targets, read, changes);
   return changes;
 }
 
@@ -231,6 +238,69 @@ export function refreshMarkdownPilot(root, move) {
     return { changes, summary };
   } finally {
     view.close();
+  }
+}
+
+// A known-path hint schedules work; it does not prove that the rest of the
+// physical corpus is unchanged. Structural/uncertain state needs full refresh.
+export function refreshChangedMarkdown(root, request) {
+  if (
+    !exact(request, ["paths"]) ||
+    !Array.isArray(request.paths) ||
+    request.paths.length < 1 ||
+    request.paths.length > MAX_MARKDOWN_BATCH ||
+    !Array.from(request.paths).every(MARKDOWN_COORDINATES.path) ||
+    new Set(request.paths).size !== request.paths.length
+  )
+    throw Error("invalid-refresh-hints");
+  const paths = pilotPaths(root);
+  const incomplete = { corpusFreshness: "unverified", completeWithinPlan: false };
+  const required = { status: "reconciliation-required", ...incomplete };
+  if (!paths.exists) return required;
+  const binding = bindMarkdownPilotAuthority(root);
+  let view;
+  try {
+    const byPath = new Map(binding.sources.map(({ id, pathKey }) => [pathKey, id]));
+    const selectedIds = new Set(request.paths.map((path) => byPath.get(path)));
+    if (selectedIds.has(undefined)) return required;
+    const selected = bindSelectedMarkdownReads(paths.sources);
+    view = persistentMarkdownView(paths.db, "public");
+    const indexed = view.indexedSources();
+    if (
+      indexed.length !== byPath.size ||
+      indexed.some(
+        (row) =>
+          byPath.get(row.pathKey) !== row.id ||
+          (row.outcome === "pending" && !selectedIds.has(row.id)),
+      )
+    )
+      return required;
+    const desired = [];
+    try {
+      for (const pathKey of request.paths)
+        desired.push({
+          id: byPath.get(pathKey),
+          pathKey,
+          revision: sourceDigest(selected.read(pathKey, MAX_SOURCE_BYTES)),
+        });
+    } catch (error) {
+      if (error.code === "ENOENT") return required;
+      throw error;
+    }
+    selected.verify();
+    binding.verify();
+    const changes = { processed: 0, unchanged: 0 };
+    const targets = stageTargets(indexed, desired, new Set(), changes);
+    stageAndReplace(view, targets, selected.read, changes);
+    selected.verify();
+    return { status: "updated", ...incomplete, changes };
+  } finally {
+    try {
+      binding.verify();
+    } finally {
+      view?.close();
+      binding.close();
+    }
   }
 }
 
@@ -334,10 +404,14 @@ function run(args) {
   if (action === "--prepare" && args.length === 1) return prepareMarkdownPilot();
   if (action === "--refresh" && args.length === 2) return refreshMarkdownPilot(root);
   if (action === "--move" && args.length === 4) return refreshMarkdownPilot(root, { from, to });
-  if (["--search", "--search-verified", "--resolve"].includes(action) && args.length === 2) {
+  if (
+    ["--search", "--search-verified", "--resolve", "--refresh-changed"].includes(action) &&
+    args.length === 2
+  ) {
     const input = JSON.parse(
       new TextDecoder("utf-8", { fatal: true }).decode(collect(0, MAX_REQUEST_BYTES)),
     );
+    if (action === "--refresh-changed") return refreshChangedMarkdown(root, input);
     if (action === "--search") return searchMarkdownPilot(root, input);
     if (action === "--search-verified") return searchVerifiedMarkdownCandidates(root, input);
     const {

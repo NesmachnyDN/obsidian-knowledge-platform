@@ -253,3 +253,41 @@ quiescent owner may use the pilot. This is not a concurrent-filesystem
 snapshot guarantee or a substitute for accepted operational parity and
 resource gates. Do not silently substitute candidate results for strict
 current coverage; future UI integration must display the distinction.
+
+### Bounded known-path actualization
+
+After changing already registered Markdown originals in the disposable
+profile, the owner can request a selected refresh:
+
+```sh
+printf '%s\n' '{"paths":["Архитектура/Решение 17.md"]}' |
+  node tools/markdown-pilot.mjs --refresh-changed ROOT
+```
+
+The request contains one to sixteen distinct, exact, already registered paths
+within the existing JSON input limit. The operation checks catalogue/index
+membership, hashes only selected originals, rechecks authority and uses the
+same durable generation/admission/extraction transactions as full refresh.
+Unchanged selected revisions incur no staging writes. An `updated` result
+reports only `changes.processed` and `changes.unchanged` for the selection;
+`corpusFreshness` is always `unverified` and `completeWithinPlan` is false.
+The canonical identity catalogue is not changed by this operation.
+
+A missing or unregistered path, missing index without orphan sidecars,
+catalogue/index membership mismatch, or pending revision outside the
+selection returns `status: "reconciliation-required"` without staging.
+Use full `--refresh` for these cases, create/delete events, restart or lost
+notifications; use the existing explicit `--move` for an intentional rename
+when its prerequisites hold. Unsafe paths, invalid index coordinates,
+revoked authority or extraction/claim failure refuse the operation. An
+interrupted or failed staged operation may leave pending generations; use
+the existing reconciliation and exact-generation recovery procedure.
+
+This is the same single quiescent synthetic owner contract, not an automatic
+watcher, concurrent writer or proof that unselected files are unchanged.
+The actual source/index limits remain in force for the data processed; full
+physical corpus membership, byte limits and completeness must be established
+by full reconciliation. The `--search-verified` mode never relies on hints
+as proof of a hit: it checks each selected original independently. The
+strict `--search` and its coverage contract are unchanged. No new store,
+persistent cache, dependency or host activation is introduced.
