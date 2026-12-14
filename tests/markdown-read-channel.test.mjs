@@ -188,6 +188,9 @@ test("authority replacement refuses and permanently retires the bound reader", a
   const last = bindMarkdownPilotAuthority(f.root);
   last.close();
   assert.throws(last.verify, /REVOKED/u);
+  const wrong = peer(t, f.root);
+  bindMarkdownReadChannel(wrong.worker, f.root, "strict", "0".repeat(64));
+  assert.deepEqual(wrong.replies, [{ v: VERSION, id: 0, ok: false, error: "BAD_REQUEST" }]);
   const invalid = peer(t, f.root + "-missing");
   invalid.start();
   assert.deepEqual(invalid.replies, [{ v: VERSION, id: 0, ok: false, error: "BAD_REQUEST" }]);

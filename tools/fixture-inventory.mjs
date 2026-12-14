@@ -16,7 +16,7 @@ import { exact } from "../core/evidence-shape.mjs";
 import { MD_PROFILE } from "../core/extraction-profile.mjs";
 import { isFixtureId, MAX_CORPUS_BYTES, MAX_SOURCES, sourceDigest } from "../core/lexical.mjs";
 import { MAX_SOURCE_BYTES } from "../core/markdown.mjs";
-import { readFixtureFile } from "./fixture-search.mjs";
+import { digestFixtureFile, readFixtureFile } from "./fixture-search.mjs";
 
 export function scopedCatalog(catalog, scope) {
   if (
@@ -79,14 +79,25 @@ function entries(root, admitted) {
 
 // Shared bounded original-file read and descriptor identity check. The caller
 // binds the trusted directory and admitted filename before invoking this helper.
-export function readInventoryFile(path, device, maxBytes) {
+function checkedInventoryFile(path, device, maxBytes, read) {
   const stat = lstatSync(path, { bigint: true });
   if (!stat.isFile() || stat.nlink !== 1n || stat.dev !== device)
     throw Error("invalid-fixture-file");
-  const bytes = readFixtureFile(path, maxBytes, (actual) => unchanged(stat, actual));
+  const { length, ...result } = read(path, maxBytes, (actual) => unchanged(stat, actual));
   unchanged(stat, lstatSync(path, { bigint: true }));
-  if (BigInt(bytes.length) !== stat.size) throw Error("fixture-inventory-changed");
-  return { bytes, stat };
+  if (BigInt(length) !== stat.size) throw Error("fixture-inventory-changed");
+  return { ...result, stat };
+}
+
+export function readInventoryFile(path, device, maxBytes) {
+  return checkedInventoryFile(path, device, maxBytes, (file, max, verify) => {
+    const bytes = readFixtureFile(file, max, verify);
+    return { bytes, length: bytes.length };
+  });
+}
+
+export function digestInventoryFile(path, device, maxBytes) {
+  return checkedInventoryFile(path, device, maxBytes, digestFixtureFile);
 }
 
 function observe(root, rootStat, admitted) {

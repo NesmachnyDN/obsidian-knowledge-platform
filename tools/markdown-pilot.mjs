@@ -69,7 +69,7 @@ function pilotPaths(root) {
 
 // Bind a quiescent synthetic read channel to one catalogue and the same owned
 // directory/index identities. No persistent connection or cached revisions.
-export function bindMarkdownPilotAuthority(root) {
+export function bindMarkdownPilotAuthority(root, expected) {
   function coordinates() {
     const paths = pilotPaths(root);
     if (!paths.exists) throw Error("invalid-pilot-coordinate");
@@ -81,7 +81,17 @@ export function bindMarkdownPilotAuthority(root) {
   const before = coordinates();
   const catalog = join(root, "identity.json");
   const initial = observeCatalog(catalog);
-  let retired = false;
+  const stamp = ["dev", "ino", "size", "mtimeNs", "ctimeNs"].map((key) =>
+    String(initial.stat[key]),
+  );
+  const token = sourceDigest(JSON.stringify([root, "public", before, stamp, initial.digest]));
+  if (expected !== undefined && token !== expected) throw Error("REVOKED");
+  let retired = false,
+    admitted;
+  function retire() {
+    retired = true;
+    admitted = undefined;
+  }
   function checkCoordinates() {
     if (coordinates().some((value, i) => value !== before[i])) throw Error("REVOKED");
     unchanged(initial.stat, lstatSync(catalog, { bigint: true }));
@@ -95,7 +105,7 @@ export function bindMarkdownPilotAuthority(root) {
       if (initial.digest !== actual.digest) throw Error("REVOKED");
       checkCoordinates();
     } catch {
-      retired = true;
+      retire();
       throw Error("REVOKED");
     }
   }
@@ -103,20 +113,28 @@ export function bindMarkdownPilotAuthority(root) {
     return (term, predicate, limit) => {
       verify();
       try {
-        return search(root, { term, predicate, limit });
+        return search({ term, predicate, limit });
       } finally {
         verify();
       }
     };
   }
+  // Catalogue coordinates are immutable for this authority; revisions and
+  // eligibility must still be checked in the canonical index on every query.
+  function verified(query) {
+    if (!validSearch(query)) throw Error("invalid-query");
+    admitted ??= new Map(initial.sources.map(({ id, pathKey }) => [id, pathKey]));
+    return verifiedMarkdownCandidates(root, admitted, query);
+  }
   verify();
   return {
     sourceRoot: join(root, "sources"),
     scope: "public",
+    token,
     sources: Object.freeze(initial.sources.map((row) => Object.freeze(row))),
     verify,
-    search: guardedSearch(searchMarkdownPilot),
-    searchVerified: guardedSearch(searchVerifiedMarkdownCandidates),
+    search: guardedSearch((query) => searchMarkdownPilot(root, query)),
+    searchVerified: guardedSearch(verified),
     original(hit) {
       verify();
       try {
@@ -128,9 +146,7 @@ export function bindMarkdownPilotAuthority(root) {
         verify();
       }
     },
-    close() {
-      retired = true;
-    },
+    close: retire,
   };
 }
 
@@ -336,17 +352,13 @@ export function searchMarkdownPilot(root, query) {
 
 // Explicitly incomplete candidate search. No global current coverage is
 // synthesized from indexed revisions, even when every selected hit verifies.
-export function searchVerifiedMarkdownCandidates(root, query) {
-  if (!validSearch(query)) throw Error("invalid-query");
-  const binding = bindMarkdownPilotAuthority(root);
+function verifiedMarkdownCandidates(root, admitted, query) {
   const paths = pilotPaths(root);
   const selected = bindSelectedMarkdownReads(paths.sources);
   const view = readMarkdownView(paths.db, "public");
   try {
-    const admitted = new Map(binding.sources.map(({ id, pathKey }) => [id, pathKey]));
     const result = view.verifiedCandidates(admitted, query, selected.read);
     selected.verify();
-    binding.verify();
     return {
       basis: "verified-index-candidates",
       corpusFreshness: "unverified",
@@ -355,6 +367,15 @@ export function searchVerifiedMarkdownCandidates(root, query) {
     };
   } finally {
     view.close();
+  }
+}
+
+export function searchVerifiedMarkdownCandidates(root, query) {
+  if (!validSearch(query)) throw Error("invalid-query");
+  const binding = bindMarkdownPilotAuthority(root);
+  try {
+    return binding.searchVerified(query.term, query.predicate, query.limit);
+  } finally {
     binding.close();
   }
 }

@@ -141,15 +141,10 @@ function bindVerifiedCandidates(db, storage, scope, markdown, resolve) {
     let candidates;
     db.exec("BEGIN");
     try {
-      const eligible = new Set(
-        markdown
-          .indexed()
-          .filter(
-            (row) =>
-              admitted.get(row.id) === row.pathKey && ["complete", "partial"].includes(row.outcome),
-          )
-          .map((row) => row.id),
-      );
+      const eligible = new Set();
+      for (const row of markdown.indexedRows())
+        if (admitted.get(row.id) === row.pathKey && ["complete", "partial"].includes(row.outcome))
+          eligible.add(row.id);
       const reader = lexicalReader(
         storage,
         (entry) => entry.scope === scope && eligible.has(entry.id),
@@ -212,24 +207,27 @@ function bindMarkdownSources(db, scope) {
   const indexed = db.prepare(`SELECT ${columns} FROM source WHERE scope=? ORDER BY id LIMIT ?`);
   const coverage = db.prepare(`SELECT ${columns},detail FROM source WHERE scope=? LIMIT ?`);
   const foreign = db.prepare("SELECT 1 FROM source WHERE scope<>? LIMIT 1");
-  function checked(query) {
+  function* checked(query) {
     if (foreign.get(scope)) throw Error("invalid-markdown-index");
-    const rows = query.all(scope, MAX_SOURCES + 1);
-    if (
-      rows.length > MAX_SOURCES ||
-      rows.some(
-        (row) =>
-          !MARKDOWN_COORDINATES.id(row.id) ||
-          !MARKDOWN_COORDINATES.path(row.pathKey) ||
-          row.profile !== MD_PROFILE ||
-          !DIGEST.test(row.revision) ||
-          !GENERATION.test(row.generation),
+    let count = 0;
+    for (const row of query.iterate(scope, MAX_SOURCES + 1)) {
+      if (
+        ++count > MAX_SOURCES ||
+        !MARKDOWN_COORDINATES.id(row.id) ||
+        !MARKDOWN_COORDINATES.path(row.pathKey) ||
+        row.profile !== MD_PROFILE ||
+        !DIGEST.test(row.revision) ||
+        !GENERATION.test(row.generation)
       )
-    )
-      throw Error("invalid-markdown-index");
-    return rows;
+        throw Error("invalid-markdown-index");
+      yield row;
+    }
   }
-  return { indexed: () => checked(indexed), coverage: () => checked(coverage) };
+  return {
+    indexed: () => [...checked(indexed)],
+    coverage: () => [...checked(coverage)],
+    indexedRows: () => checked(indexed),
+  };
 }
 
 function bindReadOperations(db, storage, scope, boundWriter, coordinates, markdown) {
