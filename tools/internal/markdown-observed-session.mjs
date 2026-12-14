@@ -2,11 +2,23 @@
 // Markdown authority. The caller remains responsible for runtime admission.
 import { bindFramedFixtureChild } from "./fixture-stdio-session.mjs";
 import { markdownObservedReply } from "./current-fixture-reply.mjs";
+import {
+  markdownOriginalProtocol,
+  markdownReference,
+  originalTarget,
+} from "./markdown-original-protocol.mjs";
 import { bindObservedSession } from "./observed-session.mjs";
 
-export function bindMarkdownObservedChild(child, binding, options, mode = "strict") {
+export function bindMarkdownObservedChild(
+  child,
+  binding,
+  options,
+  mode = "strict",
+  ownedOriginal = false,
+) {
   const session = bindFramedFixtureChild(child, binding.scope, {
     ...options,
+    ...(ownedOriginal ? { markdownOriginal: markdownOriginalProtocol } : {}),
     validateReply: markdownObservedReply(binding.sources, mode),
     resultOf: (message) => message.result,
   });
@@ -16,7 +28,19 @@ export function bindMarkdownObservedChild(child, binding, options, mode = "stric
       binding,
       binding.sourceRoot,
       binding.scope,
-      mode === "verified" ? binding.originalVerified : binding.original,
+      ownedOriginal
+        ? async (hit) => {
+            try {
+              return originalTarget(await session.original(markdownReference(hit)), hit);
+            } catch (error) {
+              if (error.message !== "BAD_REQUEST") session.revoke();
+              throw error;
+            }
+          }
+        : mode === "verified"
+          ? binding.originalVerified
+          : binding.original,
+      ownedOriginal,
     ),
     searchMode: mode,
   };

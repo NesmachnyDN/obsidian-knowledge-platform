@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { frameReader, encodeFrame } from "./fixture-stdio-frames.mjs";
 
 // Plumbing only. This owns its anonymous streams, not a TCP socket or public IPC endpoint.
-export function fixturePipe(input, output, readLimit, writeLimit) {
+export function fixturePipe(input, output, readLimit, writeLimit, allowBackpressure = false) {
   const events = new EventEmitter();
   let active = true;
   let writing = false;
@@ -39,7 +39,9 @@ export function fixturePipe(input, output, readLimit, writeLimit) {
         if (error) fault();
         else if (active) flushed?.();
       });
-      if (!accepted) fault();
+      if (!accepted && !allowBackpressure) fault();
+      // A false write return is backpressure, not failure. Keep the single
+      // bounded frame outstanding until its callback; a second send faults.
     } catch {
       fault();
     }

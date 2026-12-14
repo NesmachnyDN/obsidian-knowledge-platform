@@ -3,9 +3,9 @@
 import { lstatSync, opendirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { MARKDOWN_COORDINATES } from "../core/source-coordinates.mjs";
-import { MAX_CORPUS_BYTES, MAX_SOURCES, sourceDigest } from "../core/lexical.mjs";
+import { MAX_CORPUS_BYTES, MAX_SOURCES } from "../core/lexical.mjs";
 import { MAX_SOURCE_BYTES } from "../core/markdown.mjs";
-import { readInventoryFile, unchanged } from "./fixture-inventory.mjs";
+import { digestInventoryFile, readInventoryFile, unchanged } from "./fixture-inventory.mjs";
 
 function directoryStat(path, device) {
   const stat = lstatSync(path, { bigint: true });
@@ -35,13 +35,13 @@ function observeDirectory(root, relative, depth, state) {
       } else if (key.endsWith(".md")) {
         if (!entry.isFile() || !MARKDOWN_COORDINATES.path(key))
           throw Error("invalid-markdown-entry");
-        const { bytes, stat } = readInventoryFile(
+        const { digest, stat } = digestInventoryFile(
           join(root, key),
           state.device,
           Math.min(MAX_SOURCE_BYTES, MAX_CORPUS_BYTES - state.bytes),
         );
-        state.bytes += bytes.length;
-        state.files.set(key, { stat, revision: sourceDigest(bytes) });
+        state.bytes += Number(stat.size);
+        state.files.set(key, { stat, revision: digest });
       } else {
         state.excluded++;
       }

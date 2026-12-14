@@ -118,36 +118,36 @@ test("pinned standalone reader matches separate CLI, refresh and exact original 
       assert.deepEqual(first, cli(f.root, mode, query));
       const hit = first.hits[0];
       assert.equal(hit.sourcePath, initial);
-      const original = session.original(hit);
+      const original = await session.original(hit);
       assert.equal(original.path, initial);
       const unrelated = join(f.sources, "Unrelated.md");
       if (mode === "verified") {
         symlinkSync(join(f.sources, "Missing.md"), unrelated);
-        assert.deepEqual(session.original(hit), original);
-        assert.throws(() => session.original({ ...hit, sourcePath: "Unrelated.md" }), /MISMATCH/u);
+        assert.deepEqual(await session.original(hit), original);
+        await assert.rejects(session.original({ ...hit, sourcePath: "Unrelated.md" }), /MISMATCH/u);
       }
       writeFileSync(join(f.sources, initial), "UPDATED-17\n");
       if (mode === "verified") {
-        assert.throws(() => session.original(hit), /evidence-unavailable/u);
+        await assert.rejects(session.original(hit), /BAD_REQUEST/u);
         rmSync(unrelated);
       }
       const stale = await session.search(query);
       assert.deepEqual(stale, cli(f.root, mode, query));
       assert.equal(stale.hits.length, 0);
-      assert.throws(() => session.original(hit), /MISMATCH/u);
+      await assert.rejects(session.original(hit), /MISMATCH/u);
       assert.equal(refreshChangedMarkdown(f.root, { paths: [initial] }).status, "updated");
       const fresh = await session.search(q("UPDATED-17"));
       assert.deepEqual(fresh, cli(f.root, mode, q("UPDATED-17")));
       assert.equal(fresh.hits[0].sourceId, hit.sourceId);
       assert.notEqual(fresh.hits[0].revision, hit.revision);
-      assert.equal(session.original(fresh.hits[0]).text, "UPDATED-17\n");
+      assert.equal((await session.original(fresh.hits[0])).text, "UPDATED-17\n");
       if (mode === "strict") {
         await session.close();
         await session.exited;
         await assert.rejects(session.search(query), /REVOKED/u);
       } else {
         saveCatalog(f.catalog, loadCatalog(f.catalog));
-        assert.throws(() => session.original(fresh.hits[0]), /REVOKED/u);
+        await assert.rejects(session.original(fresh.hits[0]), /REVOKED/u);
         await session.exited;
         await assert.rejects(session.search(query), /REVOKED/u);
       }
@@ -155,5 +155,59 @@ test("pinned standalone reader matches separate CLI, refresh and exact original 
       session.revoke();
       await session.exited;
     }
+  }
+});
+
+test("pinned owned original transfers a full-size note and a hit larger than the request cap", async (t) => {
+  if (!supportedRuntime()) {
+    t.skip("Actual reader requires pinned standalone runtime; refusal covered separately");
+    return;
+  }
+  const f = fixture(t);
+  const lead = "REQ-17 " + 'Ж\\"'.repeat(1600) + "\r\n";
+  const text = lead + "x".repeat(65536 - Buffer.byteLength(lead));
+  writeFileSync(join(f.sources, initial), text);
+  refreshMarkdownPilot(f.root);
+  for (const mode of ["strict", "verified"]) {
+    const session = startObservedMarkdownFixture(f.root, mode);
+    try {
+      await session.ready;
+      const result = await session.search(q("REQ-17"));
+      assert.deepEqual(result, cli(f.root, mode, q("REQ-17")));
+      assert(Buffer.byteLength(JSON.stringify(result.hits[0])) > 4096);
+      const original = await session.original(result.hits[0]);
+      assert.equal(original.text, text.replaceAll("\r\n", "\n"));
+      assert.equal(original.path, initial);
+      await session.close();
+    } finally {
+      session.revoke();
+      await session.exited;
+    }
+  }
+});
+
+test("pinned terminal close cancels an outstanding original and reaps its actual reader", async (t) => {
+  if (!supportedRuntime()) {
+    t.skip("Actual reader requires pinned standalone runtime; refusal covered separately");
+    return;
+  }
+  const f = fixture(t);
+  const session = startObservedMarkdownFixture(f.root, "verified");
+  let deadline;
+  try {
+    await session.ready;
+    const selected = (await session.search(q("REQ-17"))).hits[0];
+    const pending = session.original(selected);
+    const rejected = assert.rejects(pending, /CANCELLED|REVOKED/u);
+    const closing = session.close();
+    const bounded = new Promise((_, reject) => {
+      deadline = setTimeout(() => reject(Error("reader did not retire")), 3000);
+    });
+    await Promise.race([Promise.all([rejected, closing, session.exited]), bounded]);
+    await assert.rejects(session.original(selected), /REVOKED/u);
+  } finally {
+    clearTimeout(deadline);
+    session.revoke();
+    await session.exited;
   }
 });

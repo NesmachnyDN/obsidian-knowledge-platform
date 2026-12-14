@@ -3,7 +3,12 @@ import { bindOwnedFixtureChild } from "./fixture-child-session.mjs";
 import { fixturePipe } from "./fixture-stdio-channel.mjs";
 
 export function bindFramedFixtureChild(child, scope, options) {
-  const channel = fixturePipe(child.stdout, child.stdin, MAX_RESPONSE_BYTES, MAX_REQUEST_BYTES);
+  const channel = fixturePipe(
+    child.stdout,
+    child.stdin,
+    options?.markdownOriginal?.limit ?? MAX_RESPONSE_BYTES,
+    MAX_REQUEST_BYTES,
+  );
   child.on("error", () => channel.emit("error"));
   child.once("close", () => {
     channel.disconnect();

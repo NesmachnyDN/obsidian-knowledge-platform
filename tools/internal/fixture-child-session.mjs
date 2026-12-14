@@ -24,6 +24,7 @@ export function bindOwnedFixtureChild(
     expectedRuntime = RUNTIME,
     validateReply = validReply,
     resultOf = (message) => message.hits,
+    markdownOriginal,
   } = {},
 ) {
   let phase = "starting";
@@ -88,11 +89,23 @@ export function bindOwnedFixtureChild(
 
   function receive(message) {
     if (phase === "closed") return;
-    if (!record(message) || !sizeWithin(message, MAX_RESPONSE_BYTES)) return retire("BAD_RESPONSE");
+    if (
+      !record(message) ||
+      !sizeWithin(
+        message,
+        inflight?.op === "original" ? markdownOriginal.limit : MAX_RESPONSE_BYTES,
+      )
+    )
+      return retire("BAD_RESPONSE");
     if (phase === "starting") return acceptReadiness(message);
     const request = inflight;
     if (request && performance.now() >= request.deadline) return retire("TIMEOUT");
-    if (!request || !validateReply(message, request.op, request.id, scope, request.limit))
+    if (
+      !request ||
+      !(request.op === "original"
+        ? markdownOriginal.validReply(message, request.id)
+        : validateReply(message, request.op, request.id, scope, request.limit))
+    )
       return retire("BAD_RESPONSE");
     inflight = undefined;
     clearTimeout(request.timer);
@@ -102,7 +115,7 @@ export function bindOwnedFixtureChild(
       // The worker disconnects after the ack. Retire only that owned child if it fails to exit.
       forcedTimer = setTimeout(stopChild, graceMs);
       request.resolve(exit.promise);
-    } else request.resolve(resultOf(message));
+    } else request.resolve(request.op === "original" ? message.raw : resultOf(message));
   }
 
   function request(op, input) {
@@ -110,8 +123,9 @@ export function bindOwnedFixtureChild(
     if (phase !== "ready") return Promise.reject(failure("NOT_READY"));
     if (inflight) return Promise.reject(failure("BUSY"));
     const next = id + 1;
-    const message = { v: VERSION, id: next, op, ...(op === "search" ? { input } : {}) };
-    if (!validRequest(message)) return Promise.reject(failure("BAD_REQUEST"));
+    const message = { v: VERSION, id: next, op, ...(op !== "close" ? { input } : {}) };
+    if (!(op === "original" ? markdownOriginal?.validRequest(message) : validRequest(message)))
+      return Promise.reject(failure("BAD_REQUEST"));
     id = next;
     const promise = Promise.withResolvers();
     inflight = {
@@ -144,9 +158,10 @@ export function bindOwnedFixtureChild(
     ready: output.promise,
     exited: exit.promise,
     search: (input) => request("search", input),
+    ...(markdownOriginal ? { original: (input) => request("original", input) } : {}),
     close: () => request("close"),
     cancel() {
-      if (!inflight || inflight.op !== "search") return false;
+      if (!inflight || inflight.op === "close") return false;
       retire("CANCELLED");
       return true;
     },

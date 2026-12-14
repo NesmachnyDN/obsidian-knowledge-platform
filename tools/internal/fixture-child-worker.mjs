@@ -27,16 +27,47 @@ function openFixtureView(root, scope) {
 
 // Common dispatcher for an already admitted, owned channel. This is not a
 // launcher or runtime admission boundary. The caller supplies the read view.
-export function bindTrustedReadWorker(channel, runtime, open, suppliedView, resultFields) {
+export function bindTrustedReadWorker(
+  channel,
+  runtime,
+  open,
+  suppliedView,
+  resultFields,
+  markdownOriginal,
+) {
   try {
     let view = suppliedView;
     let last = 0;
     let closing = false;
-    channel.on("disconnect", () => view?.close());
+    channel.on("disconnect", () => {
+      markdownOriginal?.clear();
+      view?.close();
+    });
+    function respond(message, id) {
+      try {
+        // Startup deliberately performs no source reads. Only a valid search on a ready
+        // channel can materialize the already selected synthetic scope.
+        view ??= open();
+        if (message.op === "original") {
+          channel.send({ v: VERSION, id, ok: true, raw: markdownOriginal.resolve(message.input) });
+          return;
+        }
+        const { term, predicate, limit } = message.input;
+        const result = view.search(term, predicate, limit);
+        const reply = { v: VERSION, id, ok: true, ...resultFields(result) };
+        if (!sizeWithin(reply, MAX_RESPONSE_BYTES)) throw Error("BAD_REQUEST");
+        markdownOriginal?.accept(result.hits);
+        channel.send(reply);
+      } catch {
+        markdownOriginal?.clear();
+        channel.send(responseError(id, "BAD_REQUEST"));
+      }
+    }
     channel.on("message", (message) => {
       if (closing) return;
       const id = Number.isSafeInteger(message?.id) && message.id > 0 ? message.id : 0;
-      if (!validRequest(message) || id <= last) {
+      if (message?.op === "search") markdownOriginal?.clear();
+      if (!(validRequest(message) || markdownOriginal?.validRequest(message)) || id <= last) {
         channel.send(responseError(id, "BAD_REQUEST"));
         return;
       }
@@ -44,22 +75,11 @@ export function bindTrustedReadWorker(channel, runtime, open, suppliedView, resu
       if (message.op === "close") {
         // Closing is terminal on receipt, not after the asynchronous ACK flush.
         closing = true;
+        markdownOriginal?.clear();
         channel.send({ v: VERSION, id, ok: true, closed: true }, () => channel.disconnect());
         return;
       }
-      try {
-        // Startup deliberately performs no source reads. Only a valid search on a ready
-        // channel can materialize the already selected synthetic scope.
-        view ??= open();
-        const { term, predicate, limit } = message.input;
-        const result = view.search(term, predicate, limit);
-        const reply = { v: VERSION, id, ok: true, ...resultFields(result) };
-        channel.send(
-          sizeWithin(reply, MAX_RESPONSE_BYTES) ? reply : responseError(id, "BAD_REQUEST"),
-        );
-      } catch {
-        channel.send(responseError(id, "BAD_REQUEST"));
-      }
+      respond(message, id);
     });
     channel.send({ v: VERSION, id: 0, ok: true, ready: true, ...runtime });
   } catch {
