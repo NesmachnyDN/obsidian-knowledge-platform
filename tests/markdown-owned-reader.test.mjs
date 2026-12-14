@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -118,8 +118,19 @@ test("pinned standalone reader matches separate CLI, refresh and exact original 
       assert.deepEqual(first, cli(f.root, mode, query));
       const hit = first.hits[0];
       assert.equal(hit.sourcePath, initial);
-      assert.equal(session.original(hit).path, initial);
+      const original = session.original(hit);
+      assert.equal(original.path, initial);
+      const unrelated = join(f.sources, "Unrelated.md");
+      if (mode === "verified") {
+        symlinkSync(join(f.sources, "Missing.md"), unrelated);
+        assert.deepEqual(session.original(hit), original);
+        assert.throws(() => session.original({ ...hit, sourcePath: "Unrelated.md" }), /MISMATCH/u);
+      }
       writeFileSync(join(f.sources, initial), "UPDATED-17\n");
+      if (mode === "verified") {
+        assert.throws(() => session.original(hit), /evidence-unavailable/u);
+        rmSync(unrelated);
+      }
       const stale = await session.search(query);
       assert.deepEqual(stale, cli(f.root, mode, query));
       assert.equal(stale.hits.length, 0);
@@ -136,8 +147,9 @@ test("pinned standalone reader matches separate CLI, refresh and exact original 
         await assert.rejects(session.search(query), /REVOKED/u);
       } else {
         saveCatalog(f.catalog, loadCatalog(f.catalog));
-        await assert.rejects(session.search(query), /REVOKED/u);
+        assert.throws(() => session.original(fresh.hits[0]), /REVOKED/u);
         await session.exited;
+        await assert.rejects(session.search(query), /REVOKED/u);
       }
     } finally {
       session.revoke();

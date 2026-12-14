@@ -2,7 +2,15 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { Transform } from "node:stream";
-import { readFileSync, readdirSync, existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  readFileSync,
+  readdirSync,
+  existsSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { test } from "node:test";
@@ -537,6 +545,9 @@ test("verified Markdown modal labels incomplete results and uses selected refres
   assert.notEqual(current.revision, original.revision);
   assert.deepEqual(modal.hits, searchVerifiedMarkdownCandidates(f.root, q).hits);
   assert.match(modal.coverage.textContent, /corpus freshness and completeness unverified/u);
+  const unrelated = join(f.sources, "Unregistered.md");
+  rmSync(unrelated);
+  symlinkSync(join(f.sources, "Missing.md"), unrelated);
   await modal.select(current);
   assert.deepEqual(h.selected, [{ from: { line: 4, ch: 0 }, to: { line: 4, ch: 12 } }]);
   assert(modal.closed);
