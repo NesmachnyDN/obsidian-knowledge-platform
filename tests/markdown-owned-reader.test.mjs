@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { startObservedMarkdownFixture } from "../tools/fixture-current-client.mjs";
+import { supportedRuntime } from "../tools/fixture-child-protocol.mjs";
+import { loadCatalog, saveCatalog } from "../tools/internal/markdown-catalog.mjs";
+import { bindMarkdownObservedChild } from "../tools/internal/markdown-observed-session.mjs";
+import { bindMarkdownPilotAuthority, refreshChangedMarkdown } from "../tools/markdown-pilot.mjs";
+import { fixture, initial, q } from "./support/markdown-pilot.mjs";
+
+function cli(root, mode, query) {
+  return JSON.parse(
+    execFileSync(
+      process.execPath,
+      ["tools/markdown-pilot.mjs", mode === "strict" ? "--search" : "--search-verified", root],
+      { input: JSON.stringify(query), timeout: 5000, stdio: ["pipe", "pipe", "pipe"] },
+    ),
+  );
+}
+
+function rawChild(root, binding, mode, token) {
+  const child = spawn(process.execPath, ["tools/markdown-read-worker.mjs", root, mode, token], {
+    stdio: ["pipe", "pipe", "ignore"],
+    env: { LANG: "C.UTF-8" },
+  });
+  return bindMarkdownObservedChild(child, binding);
+}
+
+test("Markdown authority token binds the physical catalogue, not just its bytes", (t) => {
+  const f = fixture(t);
+  const a = bindMarkdownPilotAuthority(f.root);
+  const b = bindMarkdownPilotAuthority(f.root, a.token);
+  assert.match(a.token, /^[a-f0-9]{64}$/u);
+  assert.equal(a.token, b.token);
+  assert.throws(() => bindMarkdownPilotAuthority(f.root, "0".repeat(64)), /REVOKED/u);
+  b.close();
+  saveCatalog(f.catalog, loadCatalog(f.catalog));
+  assert.throws(a.verify, /REVOKED/u);
+  assert.throws(() => bindMarkdownPilotAuthority(f.root, a.token), /REVOKED/u);
+  const next = bindMarkdownPilotAuthority(f.root);
+  assert.notEqual(next.token, a.token);
+  next.close();
+});
+
+test("standalone Markdown reader refuses unsupported runtime and malformed admission", async (t) => {
+  const f = fixture(t);
+  const binding = bindMarkdownPilotAuthority(f.root);
+  t.after(binding.close);
+  if (!supportedRuntime()) {
+    assert.throws(() => startObservedMarkdownFixture(f.root), /INCOMPATIBLE/u);
+    const child = rawChild(f.root, binding, "strict", binding.token);
+    await assert.rejects(child.ready, /INCOMPATIBLE/u);
+    await child.exited;
+    return;
+  }
+  assert.throws(() => startObservedMarkdownFixture(f.root + "-missing"), /BAD_REQUEST/u);
+  assert.throws(() => startObservedMarkdownFixture(f.root, "unknown"), /BAD_REQUEST/u);
+  for (const [mode, token] of [
+    ["strict", "0".repeat(64)],
+    ["strict", "not-a-token"],
+    ["unknown", binding.token],
+  ]) {
+    const child = rawChild(f.root, binding, mode, token);
+    await assert.rejects(child.ready, /BAD_REQUEST/u);
+    await child.exited;
+  }
+  saveCatalog(f.catalog, loadCatalog(f.catalog));
+  const child = rawChild(f.root, binding, "strict", binding.token);
+  await assert.rejects(child.ready, /BAD_REQUEST/u);
+  await child.exited;
+});
+
+test("pinned standalone reader matches separate CLI, refresh and exact original in both modes", async (t) => {
+  if (!supportedRuntime()) {
+    t.skip("Actual reader requires pinned standalone runtime; refusal covered separately");
+    return;
+  }
+  for (const mode of ["strict", "verified"]) {
+    const f = fixture(t);
+    const session = startObservedMarkdownFixture(f.root, mode);
+    try {
+      await session.ready;
+      assert.equal(session.searchMode, mode);
+      const query = q("REQ-17", { key: "kind", type: "string", value: "adr" });
+      const first = await session.search(query);
+      assert.deepEqual(first, cli(f.root, mode, query));
+      const hit = first.hits[0];
+      assert.equal(hit.sourcePath, initial);
+      assert.equal(session.original(hit).path, initial);
+      writeFileSync(join(f.sources, initial), "UPDATED-17\n");
+      const stale = await session.search(query);
+      assert.deepEqual(stale, cli(f.root, mode, query));
+      assert.equal(stale.hits.length, 0);
+      assert.throws(() => session.original(hit), /MISMATCH/u);
+      assert.equal(refreshChangedMarkdown(f.root, { paths: [initial] }).status, "updated");
+      const fresh = await session.search(q("UPDATED-17"));
+      assert.deepEqual(fresh, cli(f.root, mode, q("UPDATED-17")));
+      assert.equal(fresh.hits[0].sourceId, hit.sourceId);
+      assert.notEqual(fresh.hits[0].revision, hit.revision);
+      assert.equal(session.original(fresh.hits[0]).text, "UPDATED-17\n");
+      if (mode === "strict") {
+        await session.close();
+        await session.exited;
+        await assert.rejects(session.search(query), /REVOKED/u);
+      } else {
+        saveCatalog(f.catalog, loadCatalog(f.catalog));
+        await assert.rejects(session.search(query), /REVOKED/u);
+        await session.exited;
+      }
+    } finally {
+      session.revoke();
+      await session.exited;
+    }
+  }
+});

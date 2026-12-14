@@ -69,7 +69,7 @@ function pilotPaths(root) {
 
 // Bind a quiescent synthetic read channel to one catalogue and the same owned
 // directory/index identities. No persistent connection or cached revisions.
-export function bindMarkdownPilotAuthority(root) {
+export function bindMarkdownPilotAuthority(root, expected) {
   function coordinates() {
     const paths = pilotPaths(root);
     if (!paths.exists) throw Error("invalid-pilot-coordinate");
@@ -81,6 +81,11 @@ export function bindMarkdownPilotAuthority(root) {
   const before = coordinates();
   const catalog = join(root, "identity.json");
   const initial = observeCatalog(catalog);
+  const stamp = ["dev", "ino", "size", "mtimeNs", "ctimeNs"].map((key) =>
+    String(initial.stat[key]),
+  );
+  const token = sourceDigest(JSON.stringify([root, "public", before, stamp, initial.digest]));
+  if (expected !== undefined && token !== expected) throw Error("REVOKED");
   let retired = false;
   function checkCoordinates() {
     if (coordinates().some((value, i) => value !== before[i])) throw Error("REVOKED");
@@ -113,6 +118,7 @@ export function bindMarkdownPilotAuthority(root) {
   return {
     sourceRoot: join(root, "sources"),
     scope: "public",
+    token,
     sources: Object.freeze(initial.sources.map((row) => Object.freeze(row))),
     verify,
     search: guardedSearch(searchMarkdownPilot),
