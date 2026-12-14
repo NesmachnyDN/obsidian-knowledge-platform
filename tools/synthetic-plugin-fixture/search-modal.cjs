@@ -35,7 +35,13 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       this.closed = false;
       this.busy = false;
       this.generation = 0;
-      this.setTitle("OKP synthetic search");
+      this.setTitle(
+        plugin.verified ? "OKP synthetic verified-candidate search" : "OKP synthetic search",
+      );
+      if (plugin.verified)
+        this.contentEl.createEl("p", {
+          text: "Verified candidates only. Corpus freshness and completeness unverified.",
+        });
       const form = this.contentEl.createEl("form");
       const label = form.createEl("label", { text: "Search Markdown fixtures" });
       this.input = label.createEl("input", { attr: { type: "text", maxlength: "256" } });
@@ -127,16 +133,18 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
 
     render(response) {
       const hits = observed ? response.hits : response;
-      if (observed) this.coverage.textContent = plugin.coverageText(response.summary);
+      if (observed) this.coverage.textContent = plugin.coverageText(response);
       this.hits = hits;
       this.status.textContent = hits.length
         ? "Select a result."
-        : observed
-          ? "No current matches."
-          : "No results.";
+        : plugin.verified
+          ? "No verified candidates. Corpus not exhaustively searched."
+          : observed
+            ? "No current matches."
+            : "No results.";
       for (const hit of hits) {
         const path =
-          observed && response.summary.basis === "trusted-markdown-plan"
+          observed && (plugin.verified || response.summary.basis === "trusted-markdown-plan")
             ? hit.sourcePath
             : (observed ? (hit.sourcePath ?? hit.sourceId) : hit.sourceId) + ".md";
         const row = this.results.createEl("li");

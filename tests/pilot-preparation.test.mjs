@@ -23,6 +23,8 @@ import { createObservedSearchModal } from "../tools/synthetic-plugin-fixture/obs
 import {
   prepareMarkdownPilot,
   refreshMarkdownPilot,
+  refreshChangedMarkdown,
+  searchVerifiedMarkdownCandidates,
   bindMarkdownPilotAuthority,
   searchMarkdownPilot,
 } from "../tools/markdown-pilot.mjs";
@@ -326,7 +328,7 @@ test("index-only revocation during editor opening suppresses selection even with
 
 // Owned, in-memory framed streams with asynchronous delivery. No child
 // executable, runtime qualification or Obsidian registration is implied.
-function markdownFramedPeer(t, f) {
+function markdownFramedPeer(t, f, mode, workerMode) {
   const child = new EventEmitter();
   let beforeReply = () => {};
   const stream = (before) =>
@@ -358,10 +360,15 @@ function markdownFramedPeer(t, f) {
   child.kill = close;
   worker.on("disconnect", () => setImmediate(close));
   t.after(close);
-  const session = bindMarkdownObservedChild(child, bindMarkdownPilotAuthority(f.root), {
-    expectedRuntime: actualRuntime(),
-  });
-  bindMarkdownReadChannel(worker, f.root);
+  const session = bindMarkdownObservedChild(
+    child,
+    bindMarkdownPilotAuthority(f.root),
+    {
+      expectedRuntime: actualRuntime(),
+    },
+    mode,
+  );
+  bindMarkdownReadChannel(worker, f.root, workerMode);
   return {
     session,
     onReply(fn) {
@@ -369,14 +376,14 @@ function markdownFramedPeer(t, f) {
     },
   };
 }
-function markdownModal(t) {
+function markdownModal(t, mode = "strict", workerMode = mode) {
   const f = prepareMarkdownPilot();
   t.after(() => rmSync(f.root, { recursive: true, force: true }));
   const h = hostHarness(f);
   const path = join(f.sources, "Архитектура/Решение 17.md");
   writeFileSync(path, "---\r\nkind: adr\r\n---\r\n\r\nПривет 😀 KEY\r\n");
   refreshMarkdownPilot(f.root);
-  const peer = markdownFramedPeer(t, f);
+  const peer = markdownFramedPeer(t, f, mode, workerMode);
   const { session } = peer;
   const modal = createObservedSearchModal(
     h.CaptureModal,
@@ -484,5 +491,81 @@ test("Markdown framed session denies forged and stale hits and revokes before de
   await session.exited;
   assert.throws(() => session.original(updated), /REVOKED/u);
   await assert.rejects(session.search(q), /REVOKED/u);
+  modal.close();
+});
+
+test("verified Markdown modal labels incomplete results and uses selected refresh and guarded navigation", async (t) => {
+  const { f, h, modal, session, path } = markdownModal(t, "verified");
+  assert.match(modal.title, /verified-candidate/u);
+  assert.match(modal.contentEl.children[0].textContent, /completeness unverified/u);
+  modal.filter.key.value = "kind";
+  modal.filter.type.value = "string";
+  modal.filter.value.value = "other";
+  await modal.search();
+  assert.deepEqual(modal.hits, []);
+  assert.equal(
+    modal.status.textContent,
+    "No verified candidates. Corpus not exhaustively searched.",
+  );
+  assert.match(modal.coverage.textContent, /Withheld: 0/u);
+  modal.filter.value.value = "adr";
+  await modal.search();
+  const q = { term: "KEY", predicate: { key: "kind", type: "string", value: "adr" }, limit: 5 };
+  assert.deepEqual(modal.hits, searchVerifiedMarkdownCandidates(f.root, q).hits);
+  assert.equal(
+    modal.results.children[0].children[0].textContent,
+    "Архитектура/Решение 17.md:5 — Привет 😀 KEY",
+  );
+  const original = modal.hits[0];
+  writeFileSync(path, "---\r\nkind: adr\r\n---\r\n\r\nНовый 😀 KEY\r\n");
+  modal.invalidate();
+  await modal.search();
+  assert.deepEqual(modal.hits, []);
+  assert.match(modal.coverage.textContent, /Withheld: 1/u);
+  assert.throws(() => session.original(original), /MISMATCH/u);
+  assert.deepEqual(refreshChangedMarkdown(f.root, { paths: [original.sourcePath] }).changes, {
+    processed: 1,
+    unchanged: 0,
+  });
+  writeFileSync(join(f.sources, "Unregistered.md"), "---\nkind: adr\n---\nKEY\n");
+  await modal.search();
+  assert.equal(modal.hits.length, 1);
+  const current = modal.hits[0];
+  assert.equal(current.sourceId, original.sourceId);
+  assert.notEqual(current.revision, original.revision);
+  assert.deepEqual(modal.hits, searchVerifiedMarkdownCandidates(f.root, q).hits);
+  assert.match(modal.coverage.textContent, /corpus freshness and completeness unverified/u);
+  await modal.select(current);
+  assert.deepEqual(h.selected, [{ from: { line: 4, ch: 0 }, to: { line: 4, ch: 12 } }]);
+  assert(modal.closed);
+  await session.exited;
+});
+
+for (const [mode, workerMode] of [
+  ["verified", "strict"],
+  ["strict", "verified"],
+]) {
+  test(`Markdown modal rejects ${workerMode} replies in ${mode} session`, async (t) => {
+    const { modal, session } = markdownModal(t, mode, workerMode);
+    await modal.search();
+    assert.deepEqual(modal.hits, []);
+    assert.equal(modal.status.textContent, "Search unavailable.");
+    assert.equal(modal.coverage.textContent, "");
+    await session.exited;
+    modal.close();
+  });
+}
+
+test("verified Markdown delivery is retired on catalogue replacement", async (t) => {
+  const { f, modal, session, peer } = markdownModal(t, "verified");
+  await session.ready;
+  peer.onReply(() => {
+    peer.onReply(() => {});
+    saveCatalog(f.catalog, loadCatalog(f.catalog));
+  });
+  await modal.search();
+  assert.deepEqual(modal.hits, []);
+  assert.equal(modal.status.textContent, "Search unavailable.");
+  await session.exited;
   modal.close();
 });

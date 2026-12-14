@@ -13,6 +13,7 @@ import {
   prepareMarkdownPilot,
   refreshMarkdownPilot,
   searchMarkdownPilot,
+  searchVerifiedMarkdownCandidates,
 } from "../tools/markdown-pilot.mjs";
 
 const initial = "Архитектура/Решение 17.md";
@@ -190,4 +191,61 @@ test("authority replacement refuses and permanently retires the bound reader", a
   const invalid = peer(t, f.root + "-missing");
   invalid.start();
   assert.deepEqual(invalid.replies, [{ v: VERSION, id: 0, ok: false, error: "BAD_REQUEST" }]);
+});
+
+test("verified reply policy denies mode confusion, forged completeness and candidate count overflow", (t) => {
+  const f = fixture(t);
+  const rows = loadCatalog(f.catalog);
+  const validate = markdownObservedReply(rows, "verified");
+  const good = {
+    v: VERSION,
+    id: 1,
+    ok: true,
+    result: searchVerifiedMarkdownCandidates(f.root, q("REQ-17")),
+  };
+  const valid = (msg) => validate(msg, "search", 1, "public", 5);
+  assert(valid(good));
+  assert(!markdownObservedReply(rows)(good, "search", 1, "public", 5));
+  assert(!valid({ ...good, result: searchMarkdownPilot(f.root, q("REQ-17")) }));
+  for (const change of [
+    (r) => {
+      r.basis = "trusted-markdown-plan";
+    },
+    (r) => {
+      r.corpusFreshness = "current";
+    },
+    (r) => {
+      r.completeWithinPlan = true;
+    },
+    (r) => {
+      r.withheld = -1;
+    },
+    (r) => {
+      r.withheld = 5;
+    },
+    (r) => {
+      r.withheld = 0.5;
+    },
+    (r) => {
+      r.summary = {};
+    },
+    (r) => {
+      r.hits[0].sourcePath = "Other.md";
+    },
+    (r) => {
+      r.hits[0].end++;
+    },
+    (r) => {
+      r.hits = null;
+    },
+  ]) {
+    const forged = structuredClone(good);
+    change(forged.result);
+    assert(!valid(forged));
+  }
+  assert(!validate(good, "search", 1, "restricted", 5));
+  assert.throws(() => markdownObservedReply(rows, "unknown"), /invalid-search-mode/u);
+  const p = peer(t, f.root);
+  bindMarkdownReadChannel(p.worker, f.root, "unknown");
+  assert.deepEqual(p.replies, [{ v: VERSION, id: 0, ok: false, error: "BAD_REQUEST" }]);
 });

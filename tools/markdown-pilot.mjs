@@ -100,20 +100,24 @@ export function bindMarkdownPilotAuthority(root) {
       throw Error("REVOKED");
     }
   }
+  function guardedSearch(search) {
+    return (term, predicate, limit) => {
+      verify();
+      try {
+        return search(root, { term, predicate, limit });
+      } finally {
+        verify();
+      }
+    };
+  }
   verify();
   return {
     sourceRoot: join(root, "sources"),
     scope: "public",
     sources: Object.freeze(initial.sources.map((row) => Object.freeze(row))),
     verify,
-    search(term, predicate, limit) {
-      verify();
-      try {
-        return searchMarkdownPilot(root, { term, predicate, limit });
-      } finally {
-        verify();
-      }
-    },
+    search: guardedSearch(searchMarkdownPilot),
+    searchVerified: guardedSearch(searchVerifiedMarkdownCandidates),
     original(hit) {
       verify();
       try {
