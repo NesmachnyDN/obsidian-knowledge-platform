@@ -41,6 +41,22 @@ function registerObservedPilot(Modal, plugin, vaultRoot, start) {
     app.vault.adapter.getBasePath() !== vaultRoot
   )
     throw Error("REVOKED");
+  return registerOwnedPilot(Modal, plugin, vaultRoot, start).dispose;
+}
+
+// This adapter is only for the already-owned disposable Markdown pilot.
+// A qualified caller must still supply an admitted session factory.
+function registerManagedMarkdownPilot(Modal, plugin, root, start) {
+  const vaultRoot = join(root, "sources");
+  if (plugin.app.vault.adapter.getBasePath() !== vaultRoot) throw Error("REVOKED");
+  const { bindMarkdownActualization } = require("../internal/markdown-actualization.mjs");
+  const maintenance = bindMarkdownActualization(root);
+  const { dispose, notify } = registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance);
+  return { dispose, uncertain: () => notify("uncertain") };
+}
+
+function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
+  const { app } = plugin;
   let active,
     owned,
     disposed = false;
@@ -59,24 +75,39 @@ function registerObservedPilot(Modal, plugin, vaultRoot, start) {
     );
   }
   plugin.addCommand({
-    id: "observed-search-fixture",
-    name: "Search observed OKP synthetic pilot",
+    id: maintenance ? "managed-markdown-search-fixture" : "observed-search-fixture",
+    name: maintenance ? "Search managed OKP Markdown pilot" : "Search observed OKP synthetic pilot",
     callback() {
       if (owned || !admitted()) return;
       let session;
       try {
+        maintenance?.flush(true);
         session = start();
         owned = session;
-        if (session.sourceRoot !== vaultRoot || session.scope !== "public") throw Error("REVOKED");
+        if (
+          session.sourceRoot !== vaultRoot ||
+          session.scope !== "public" ||
+          (maintenance && session.searchMode !== "verified")
+        )
+          throw Error("REVOKED");
         const guarded = {
           ...session,
+          waitForIdle: Boolean(maintenance),
           async search(query) {
             if (!admitted()) {
+              if (!disposed) maintenance?.hint("uncertain");
               active?.close();
               throw Error("REVOKED");
             }
+            try {
+              if (maintenance && !maintenance.flush(false)) throw Error("RECONCILIATION_REQUIRED");
+            } catch (error) {
+              active?.close();
+              throw error;
+            }
             const result = await session.search(query);
             if (!admitted()) {
+              if (!disposed) maintenance?.hint("uncertain");
               active?.close();
               throw Error("REVOKED");
             }
@@ -98,12 +129,25 @@ function registerObservedPilot(Modal, plugin, vaultRoot, start) {
       }
     },
   });
+  function notify(event, path) {
+    if (!admitted()) {
+      if (!disposed) maintenance?.hint("uncertain");
+      active?.close();
+      return;
+    }
+    active?.invalidate();
+    if (maintenance?.hint(event, path)) active?.close();
+  }
   for (const event of ["modify", "create", "delete", "rename"])
-    plugin.registerEvent(app.vault.on(event, () => active?.invalidate()));
-  return () => {
-    disposed = true;
-    active?.close();
+    plugin.registerEvent(app.vault.on(event, (file) => notify(event, file?.path)));
+  return {
+    notify,
+    dispose() {
+      disposed = true;
+      maintenance?.close();
+      active?.close();
+    },
   };
 }
 
-module.exports = { registerObservedPilot, navigateOriginal };
+module.exports = { registerObservedPilot, registerManagedMarkdownPilot, navigateOriginal };

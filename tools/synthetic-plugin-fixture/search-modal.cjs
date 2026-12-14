@@ -29,11 +29,30 @@ function propertyInputs(form) {
   return { key, type, value };
 }
 
+function setModalBusy(modal, waitForIdle, value) {
+  modal.busy = value;
+  if (waitForIdle) {
+    if (value) {
+      const idle = Promise.withResolvers();
+      modal.idle = idle.promise;
+      modal.finishOperation = idle.resolve;
+    } else {
+      modal.finishOperation?.();
+      modal.finishOperation = undefined;
+    }
+  }
+  if (modal.closed) return;
+  modal.input.disabled = value;
+  modal.submit.disabled = value;
+  for (const field of Object.values(modal.filter)) field.disabled = value;
+}
+
 function createSearchModal(Modal, plugin, dismissed, observed = false) {
   return new (class extends Modal {
     onOpen() {
       this.closed = false;
       this.busy = false;
+      if (plugin.waitForIdle) this.idle = Promise.resolve();
       this.generation = 0;
       this.setTitle(
         plugin.verified ? "OKP synthetic verified-candidate search" : "OKP synthetic search",
@@ -79,10 +98,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
     }
 
     setBusy(value) {
-      this.busy = value;
-      this.input.disabled = value;
-      this.submit.disabled = value;
-      for (const field of Object.values(this.filter)) field.disabled = value;
+      setModalBusy(this, plugin.waitForIdle, value);
     }
 
     fields() {
@@ -127,7 +143,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
           this.status.textContent = "Search unavailable.";
         }
       } finally {
-        if (!this.closed) this.setBusy(false);
+        this.setBusy(false);
       }
     }
 
@@ -174,7 +190,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
           this.status.textContent = "Result unavailable. Search again.";
         }
       } finally {
-        if (!this.closed) this.setBusy(false);
+        this.setBusy(false);
       }
     }
 
@@ -184,7 +200,8 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       this.hits = [];
       this.contentEl.empty();
       // Keep the command occupied until the owned worker has retired.
-      void plugin.stopFixture().then(dismissed, () => {});
+      const stopped = plugin.stopFixture();
+      void (plugin.waitForIdle ? stopped.then(() => this.idle) : stopped).then(dismissed, () => {});
     }
   })(plugin.app);
 }
