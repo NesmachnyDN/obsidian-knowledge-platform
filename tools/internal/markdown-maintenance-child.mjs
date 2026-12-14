@@ -1,0 +1,51 @@
+import { MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES } from "../fixture-child-protocol.mjs";
+import { encodeFrame, frameReader } from "./fixture-stdio-frames.mjs";
+import { validMaintenanceReply } from "./markdown-maintenance-protocol.mjs";
+
+// Own exactly one already-spawned child. Settlement always follows stdio/process close,
+// including failures; an unretired process never releases the owner's writer slot.
+export function ownMaintenanceChild(child, request, timeoutMs = 60_000) {
+  const done = Promise.withResolvers();
+  let failure,
+    reply,
+    received = 0,
+    closed = false;
+  const deadline = performance.now() + timeoutMs;
+  function stop(code) {
+    failure ??= code;
+    if (!closed) child.kill("SIGKILL");
+  }
+  const timer = setTimeout(() => stop("TIMEOUT"), timeoutMs);
+  const reader = frameReader(
+    MAX_RESPONSE_BYTES,
+    (message) => {
+      if (reply || !validMaintenanceReply(message, request)) return stop("BAD_RESPONSE");
+      reply = message;
+      if (message.error) stop(message.error);
+    },
+    () => stop("BAD_RESPONSE"),
+  );
+  child.stdout.on("data", (chunk) => {
+    received += chunk.length;
+    if (performance.now() >= deadline) stop("TIMEOUT");
+    else if (received > MAX_RESPONSE_BYTES + 4) stop("BAD_RESPONSE");
+    else reader.push(chunk);
+  });
+  child.stdout.on("error", () => stop("CHILD_EXIT"));
+  child.stdin.on("error", () => stop("CHILD_EXIT"));
+  child.on("error", () => stop("CHILD_EXIT"));
+  child.once("close", (code, signal) => {
+    closed = true;
+    clearTimeout(timer);
+    reader.end();
+    if (!reply || code !== 0 || signal) failure ??= "CHILD_EXIT";
+    if (failure) done.reject(Error(failure));
+    else done.resolve(reply);
+  });
+  try {
+    child.stdin.end(encodeFrame(request, MAX_REQUEST_BYTES));
+  } catch {
+    stop("BAD_REQUEST");
+  }
+  return { done: done.promise, cancel: () => stop("CLOSED") };
+}

@@ -92,8 +92,11 @@ export function bindMarkdownPilotAuthority(root, expected) {
     retired = true;
     admitted = undefined;
   }
+  function verifyCoordinates() {
+    if (retired || coordinates().some((value, i) => value !== before[i])) throw Error("REVOKED");
+  }
   function checkCoordinates() {
-    if (coordinates().some((value, i) => value !== before[i])) throw Error("REVOKED");
+    verifyCoordinates();
     unchanged(initial.stat, lstatSync(catalog, { bigint: true }));
   }
   function verify() {
@@ -144,6 +147,7 @@ export function bindMarkdownPilotAuthority(root, expected) {
     sourceRoot: join(root, "sources"),
     scope: "public",
     token,
+    verifyCoordinates,
     sources: Object.freeze(initial.sources.map((row) => Object.freeze(row))),
     verify,
     search: guardedSearch((query) => searchMarkdownPilot(root, query)),
