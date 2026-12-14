@@ -212,3 +212,15 @@ qualify a runtime, establish cross-process authority, register a host adapter
 or provide filesystem containment. A future admitted host/worker connection
 must establish both ends' authority and recheck it before delivering results;
 no real Vault is admitted. No new cache, store or transport is introduced.
+
+The internal `bindMarkdownObservedChild` consumer binds an already-owned
+framed child to a separately checked Markdown authority. It reuses the
+existing observed-session delivery and latest-hit navigation guard. A
+response is delivered only after rechecking that authority; original
+resolution uses the existing current Markdown resolver and exact hit match.
+The existing observed modal and editor navigation are exercised against
+this consumer, the Markdown read dispatcher, asynchronous in-memory framed
+streams, and the actual synthetic index (including Properties and Unicode
+editor coordinates). Catalogue replacement during response delivery revokes
+the session. This is not a child launcher or a qualified host integration;
+the caller must still establish admitted runtime and cross-process authority.
