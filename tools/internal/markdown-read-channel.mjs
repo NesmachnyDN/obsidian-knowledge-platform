@@ -1,16 +1,16 @@
-// Source-level adapter for an already-owned channel. No spawn, executable
-// selection, runtime admission or host registration is provided here.
+// Adapter for an already-owned channel. The fixed standalone worker checks
+// its runtime and supplies the expected authority before calling this binder.
 import { actualRuntime, responseError } from "../fixture-child-protocol.mjs";
 import { bindMarkdownPilotAuthority } from "../markdown-pilot.mjs";
 import { bindTrustedReadWorker } from "./fixture-child-worker.mjs";
 
 import { checkedMarkdownSearchMode } from "./current-fixture-reply.mjs";
 
-export function bindMarkdownReadChannel(channel, root, mode = "strict") {
+export function bindMarkdownReadChannel(channel, root, mode = "strict", expected) {
   let view;
   try {
     checkedMarkdownSearchMode(mode);
-    const binding = bindMarkdownPilotAuthority(root);
+    const binding = bindMarkdownPilotAuthority(root, expected);
     view = {
       search: mode === "verified" ? binding.searchVerified : binding.search,
       close: binding.close,

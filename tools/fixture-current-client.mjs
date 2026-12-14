@@ -4,10 +4,22 @@ import { supportedRuntime } from "./fixture-child-protocol.mjs";
 import { bindFramedFixtureChild } from "./internal/fixture-stdio-session.mjs";
 import { currentFixtureBinding } from "./internal/current-fixture-binding.mjs";
 import { bindCurrentOriginal } from "./internal/current-original.mjs";
-import { observedReply } from "./internal/current-fixture-reply.mjs";
+import { checkedMarkdownSearchMode, observedReply } from "./internal/current-fixture-reply.mjs";
+import { bindMarkdownObservedChild } from "./internal/markdown-observed-session.mjs";
+import { bindMarkdownPilotAuthority } from "./markdown-pilot.mjs";
 import { bindObservedSession } from "./internal/observed-session.mjs";
 
 const WORKER = fileURLToPath(new URL("./fixture-current-worker.mjs", import.meta.url));
+const MARKDOWN_WORKER = fileURLToPath(new URL("./markdown-read-worker.mjs", import.meta.url));
+
+function spawnOwnedReader(worker, root, args) {
+  return spawn(process.execPath, [worker, root, ...args], {
+    env: { LANG: "C.UTF-8" },
+    cwd: root,
+    stdio: ["pipe", "pipe", "ignore"],
+    shell: false,
+  });
+}
 
 export function bindObservedChild(child, binding, options) {
   const session = bindFramedFixtureChild(child, binding.scope, {
@@ -28,16 +40,32 @@ export function startObservedFixture(root, scope) {
     throw Error("BAD_REQUEST");
   }
   try {
-    return bindObservedChild(
-      spawn(process.execPath, [WORKER, root, scope, binding.token], {
-        env: { LANG: "C.UTF-8" },
-        cwd: root,
-        stdio: ["pipe", "pipe", "ignore"],
-        shell: false,
-      }),
-      binding,
-    );
+    return bindObservedChild(spawnOwnedReader(WORKER, root, [scope, binding.token]), binding);
   } catch {
+    throw Error("CHILD_EXIT");
+  }
+}
+
+// Standalone synthetic reader only: this is not an Obsidian host launcher.
+export function startObservedMarkdownFixture(root, mode = "strict") {
+  if (!supportedRuntime()) throw Error("INCOMPATIBLE");
+  let binding;
+  try {
+    checkedMarkdownSearchMode(mode);
+    binding = bindMarkdownPilotAuthority(root);
+  } catch {
+    throw Error("BAD_REQUEST");
+  }
+  let child;
+  try {
+    binding.verify();
+    child = spawnOwnedReader(MARKDOWN_WORKER, root, [mode, binding.token]);
+    const session = bindMarkdownObservedChild(child, binding, undefined, mode);
+    void session.exited.then(binding.close);
+    return session;
+  } catch {
+    child?.kill("SIGKILL");
+    binding.close();
     throw Error("CHILD_EXIT");
   }
 }

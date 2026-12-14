@@ -15,7 +15,7 @@ import { isDeepStrictEqual } from "node:util";
 import { exact } from "../../core/evidence-shape.mjs";
 import { MAX_SOURCES, sourceDigest } from "../../core/lexical.mjs";
 import { MARKDOWN_COORDINATES } from "../../core/source-coordinates.mjs";
-import { readInventoryFile } from "../fixture-inventory.mjs";
+import { digestInventoryFile, readInventoryFile } from "../fixture-inventory.mjs";
 
 const MAX_CATALOG_BYTES = 16 * 1024 * 1024;
 
@@ -44,10 +44,10 @@ export function validateMarkdownCatalog(value) {
   return value.sources;
 }
 
-function catalogBytes(path) {
+function catalogRead(path, read = readInventoryFile) {
   const device = lstatSync(dirname(path), { bigint: true }).dev;
   const max = Math.min(MAX_CATALOG_BYTES, lstatSync(path).size);
-  return readInventoryFile(path, device, max);
+  return read(path, device, max);
 }
 
 function decodeCatalog(bytes) {
@@ -57,7 +57,7 @@ function decodeCatalog(bytes) {
 }
 
 export function loadCatalog(path) {
-  return decodeCatalog(catalogBytes(path).bytes);
+  return decodeCatalog(catalogRead(path).bytes);
 }
 
 function fingerprint({ bytes, stat }) {
@@ -65,14 +65,14 @@ function fingerprint({ bytes, stat }) {
 }
 
 export function observeCatalog(path) {
-  const observed = catalogBytes(path);
+  const observed = catalogRead(path);
   return { sources: decodeCatalog(observed.bytes), ...fingerprint(observed) };
 }
 
 // A previously validated catalogue is unchanged only if its exact bytes and
 // descriptor identity still match; a second decode cannot add evidence.
 export function catalogFingerprint(path) {
-  return fingerprint(catalogBytes(path));
+  return catalogRead(path, digestInventoryFile);
 }
 
 // A single owner commits the complete catalogue before derived reconciliation.
