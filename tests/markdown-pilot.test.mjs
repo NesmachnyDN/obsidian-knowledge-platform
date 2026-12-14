@@ -23,47 +23,23 @@ import { MD_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
 import { supportedRuntime } from "../tools/fixture-child-protocol.mjs";
 import { loadCatalog, saveCatalog } from "../tools/internal/markdown-catalog.mjs";
 import {
-  prepareMarkdownPilot,
   refreshMarkdownPilot,
+  refreshChangedMarkdown,
   resolveMarkdownPilot,
   searchMarkdownPilot,
   searchVerifiedMarkdownCandidates,
 } from "../tools/markdown-pilot.mjs";
 
-const initial = "Архитектура/Решение 17.md";
-const q = (term, predicate = null) => ({ term, predicate, limit: 5 });
-function fixture(t) {
-  const f = prepareMarkdownPilot();
-  t.after(() => rmSync(f.root, { recursive: true, force: true }));
-  return f;
-}
-// Only the test's owned disposable derived index, after every connection closes.
-function discardDerived(f) {
-  for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(f.db + suffix, { force: true });
-}
-
-function identities(f) {
-  return new Map(loadCatalog(f.catalog).map((row) => [row.pathKey, row.id]));
-}
-function search(f, term, predicate = null) {
-  return searchMarkdownPilot(f.root, q(term, predicate));
-}
-function metadata(f) {
-  const view = persistentMarkdownView(f.db, "public");
-  try {
-    return view.indexedSources();
-  } finally {
-    view.close();
-  }
-}
-function rowId(f, id) {
-  const db = new DatabaseSync(f.db, { readOnly: true });
-  try {
-    return db.prepare("SELECT rowid FROM evidence WHERE source=?").get(id).rowid;
-  } finally {
-    db.close();
-  }
-}
+import {
+  initial,
+  q,
+  fixture,
+  discardDerived,
+  identities,
+  search,
+  metadata,
+  rowId,
+} from "./support/markdown-pilot.mjs";
 
 test("ordinary Markdown discovery and Properties search incrementally maintain durable distinct identities", (t) => {
   const f = fixture(t);
@@ -261,6 +237,24 @@ test("pilot refuses foreign or fixture index coordinates, and preserves runtime 
       assert.equal(result.stdout, "");
       assert.match(result.stderr, /Markdown pilot failed/u);
     }
+  }
+  const hints = { paths: [initial] };
+  const changed = spawnSync(
+    process.execPath,
+    ["tools/markdown-pilot.mjs", "--refresh-changed", f.root],
+    {
+      input: JSON.stringify(hints),
+      encoding: "utf8",
+      timeout: 5000,
+    },
+  );
+  if (supportedRuntime()) {
+    assert.equal(changed.status, 0, changed.stderr);
+    assert.deepEqual(JSON.parse(changed.stdout), refreshChangedMarkdown(f.root, hints));
+  } else {
+    assert.equal(changed.status, 1);
+    assert.equal(changed.stdout, "");
+    assert.match(changed.stderr, /Markdown pilot failed/u);
   }
   const restricted = persistentMarkdownView(f.db, "restricted");
   try {
