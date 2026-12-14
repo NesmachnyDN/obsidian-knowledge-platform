@@ -70,6 +70,7 @@ function pilotPaths(root) {
 // Bind a quiescent synthetic read channel to one catalogue and the same owned
 // directory/index identities. No persistent connection or cached revisions.
 export function bindMarkdownPilotAuthority(root, expected) {
+  const rawOriginal = (_path, bytes) => bytes.toString("base64");
   function coordinates() {
     const paths = pilotPaths(root);
     if (!paths.exists) throw Error("invalid-pilot-coordinate");
@@ -156,6 +157,12 @@ export function bindMarkdownPilotAuthority(root, expected) {
     originalVerified: guardedOriginal((reference) =>
       resolveSelectedMarkdown(root, initial.sources, reference),
     ),
+    originalBytes: (mode) =>
+      guardedOriginal((reference) =>
+        mode === "verified"
+          ? resolveSelectedMarkdown(root, initial.sources, reference, rawOriginal)
+          : resolveMarkdownPilot(root, reference, rawOriginal),
+      ),
     close: retire,
   };
 }
@@ -390,17 +397,17 @@ export function searchVerifiedMarkdownCandidates(root, query) {
   }
 }
 
-function resolveAtPath(view, reference, pathKey, read) {
+function resolveAtPath(view, reference, pathKey, read, project) {
   let bytes;
   const hit = view.resolve(reference, (path, max) => {
     if (path !== pathKey) throw Error("evidence-unavailable");
     bytes = read(path, max);
     return bytes;
   });
-  return { hit, original: markdownEditorTarget(pathKey, bytes, hit) };
+  return { hit, original: project(pathKey, bytes, hit) };
 }
 
-function resolveSelectedMarkdown(root, catalog, reference) {
+function resolveSelectedMarkdown(root, catalog, reference, project = markdownEditorTarget) {
   if (!validMarkdownReference(reference, MARKDOWN_COORDINATES))
     throw Error("invalid-evidence-reference");
   const admitted = catalog.find((row) => row.id === reference.sourceId);
@@ -409,7 +416,7 @@ function resolveSelectedMarkdown(root, catalog, reference) {
   const selected = bindSelectedMarkdownReads(paths.sources);
   const view = readMarkdownView(paths.db, "public");
   try {
-    const resolved = resolveAtPath(view, reference, admitted.pathKey, selected.read);
+    const resolved = resolveAtPath(view, reference, admitted.pathKey, selected.read, project);
     selected.verify();
     return resolved;
   } finally {
@@ -417,14 +424,14 @@ function resolveSelectedMarkdown(root, catalog, reference) {
   }
 }
 
-export function resolveMarkdownPilot(root, reference) {
+export function resolveMarkdownPilot(root, reference, project = markdownEditorTarget) {
   if (!validMarkdownReference(reference, MARKDOWN_COORDINATES))
     throw Error("invalid-evidence-reference");
   return withObservedView(root, (view, catalog, observed) => {
     const admitted = catalog.find((row) => row.id === reference.sourceId);
     if (!admitted || observed.files.get(admitted.pathKey)?.revision !== reference.revision)
       throw Error("evidence-unavailable");
-    return resolveAtPath(view, reference, admitted.pathKey, observed.read);
+    return resolveAtPath(view, reference, admitted.pathKey, observed.read, project);
   });
 }
 

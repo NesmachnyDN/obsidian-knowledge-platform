@@ -355,5 +355,37 @@ test double and the actual synthetic index. It does not activate a host,
 launch a worker, admit a real Vault, provide background refresh or establish
 UI-thread resource acceptance. Awaiting a synchronous backend is not
 thread offload. A production owner must provide an admitted off-thread
-executor, move blocking original resolution off the UI thread, and qualify
-lost-event handling, resource use and recovery.
+executor and qualify lost-event handling, resource use and recovery.
+The fixed standalone Markdown reader now performs original resolution in its
+existing child; the other admitted adapters retain their synchronous APIs.
+
+### Owned Markdown original navigation
+
+For `startObservedMarkdownFixture`, navigation is asynchronous in both strict
+and verified modes, with no synchronous fallback or second process. The fixed
+reader alone admits the compact `sourceId/revision/id/start/end` request.
+Both ends require the latest accepted hit; search, cancellation and retirement
+invalidate navigation eligibility. The child reuses the guarded canonical
+resolver and full/selected physical reads respectively. The parent rechecks
+authority and operation generation around the await, then checks canonical
+base64, the full original digest, UTF-8 and locator before calling the existing
+`markdownEditorTarget`. The modal retains its before/after editor checks.
+Frozen/generic channels and the CLI keep their existing contracts.
+
+This adapts project Apache-2.0 code at
+`96099158511b374587a45580fcd6f048b931e8d4` (canonical resolver, guarded authority,
+framed lifecycle and editor projection); no dependency or donor code is added.
+It implements the bounded P1 CAP-01/02/08 navigation slice authorized in issue
+#7 comment 7717328522. Tests are `markdown-async-original.test.mjs` and the
+pinned-process parity cases in `markdown-owned-reader.test.mjs`.
+
+The dedicated original frame ceiling is 87,512 bytes: canonical base64 for
+64 KiB plus bounded envelope overhead. Search replies remain 65,536 bytes and
+requests 4,096 bytes. One bounded write may await stream backpressure; another
+write while outstanding is refused. This trades bounded encoding/copying and
+parent digest/projection work for moving physical reads and canonical SQLite
+resolution off the caller. Parent authority binding and catalogue verification
+remain synchronous; this is not full UI-thread or host qualification. EM must
+run pinned strict/verified parity, full acceptance and the paired 9,998-note
+comparison before making resource claims. Earlier 317→39 ms selected-resolution
+measurements describe the predecessor, not this transport change.

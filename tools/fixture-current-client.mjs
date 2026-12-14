@@ -60,7 +60,7 @@ export function startObservedMarkdownFixture(root, mode = "strict") {
   try {
     binding.verify();
     child = spawnOwnedReader(MARKDOWN_WORKER, root, [mode, binding.token]);
-    const session = bindMarkdownObservedChild(child, binding, undefined, mode);
+    const session = bindMarkdownObservedChild(child, binding, undefined, mode, true);
     void session.exited.then(binding.close);
     return session;
   } catch {
