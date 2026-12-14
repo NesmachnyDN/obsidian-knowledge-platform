@@ -291,3 +291,27 @@ by full reconciliation. The `--search-verified` mode never relies on hints
 as proof of a hit: it checks each selected original independently. The
 strict `--search` and its coverage contract are unchanged. No new store,
 persistent cache, dependency or host activation is introduced.
+
+### Verified-candidate modal session
+
+An already-owned Markdown framed channel and its consumer can be bound
+with the explicit out-of-band mode `verified` (the default remains `strict`).
+The v1 request shape, runtime check, frame budgets and legacy fixture mode
+are unchanged; a request cannot select a mode or supply a source path.
+The consumer accepts only the matching result shape and admitted coordinates;
+strict/candidate mismatches retire the session. A verified reply must contain
+an unverified corpus label, false completeness and a bounded withheld count.
+
+The existing search modal labels the verified-candidate mode throughout the
+session. It displays the withheld count and states that an empty candidate
+result is not exhaustive. Exact Markdown paths, Properties filters and
+latest-hit navigation use the existing UI and original-resolution guard.
+Navigation still uses the strict original-resolution route. An owner may
+use the existing selected-refresh API between searches of a quiescent
+profile; edits are not automatically scheduled by this change. Catalogue
+replacement revokes the existing session and requires fresh admission.
+
+The actual synthetic index is exercised through asynchronous in-memory
+framed streams and an editor test double. This is not a qualified Obsidian
+installation, actual worker launch, automatic watcher or cross-process
+trust proof. It makes no new operational latency or completeness claim.

@@ -70,7 +70,23 @@ export function hitValid(hit, byId) {
   );
 }
 
-function bindReply(byId, basis) {
+function validCandidateResult(result, limit) {
+  return (
+    exact(result, ["basis", "corpusFreshness", "completeWithinPlan", "hits", "withheld"]) &&
+    result.basis === "verified-index-candidates" &&
+    result.corpusFreshness === "unverified" &&
+    result.completeWithinPlan === false &&
+    count(result.withheld) &&
+    result.hits.length + result.withheld <= limit
+  );
+}
+
+export function checkedMarkdownSearchMode(mode) {
+  if (mode !== "strict" && mode !== "verified") throw Error("invalid-search-mode");
+  return mode;
+}
+
+function bindReply(byId, basis, mode = "strict") {
   return (message, op, id, scope, limit) => {
     if (op === "close" || message.ok === false) return validReply(message, op, id, scope, limit);
     return (
@@ -78,9 +94,11 @@ function bindReply(byId, basis) {
       message.v === VERSION &&
       message.id === id &&
       message.ok === true &&
-      exact(message.result, ["summary", "hits"]) &&
-      validSummary(message.result.summary, byId.size, basis) &&
-      Array.isArray(message.result.hits) &&
+      Array.isArray(message.result?.hits) &&
+      (mode === "verified"
+        ? validCandidateResult(message.result, limit)
+        : exact(message.result, ["summary", "hits"]) &&
+          validSummary(message.result.summary, byId.size, basis)) &&
       message.result.hits.length <= limit &&
       message.result.hits.every((hit) => hitValid(hit, byId))
     );
@@ -95,10 +113,11 @@ export function observedReply(binding) {
 // The caller obtains this catalogue from the owning synthetic authority, never
 // from a response. Capture its coordinates so later caller mutations cannot
 // broaden admission. Framing and full source freshness remain separate checks.
-export function markdownObservedReply(sources) {
+export function markdownObservedReply(sources, mode = "strict") {
+  checkedMarkdownSearchMode(mode);
   const rows = validateMarkdownCatalog({ version: 1, sources });
   const byId = new Map(rows.map(({ id, pathKey }) => [id, { id, pathKey, extension: ".md" }]));
-  const validate = bindReply(byId, MARKDOWN_COORDINATES.basis);
+  const validate = bindReply(byId, MARKDOWN_COORDINATES.basis, mode);
   return (message, op, id, scope, limit) =>
     scope === "public" &&
     ["search", "close"].includes(op) &&

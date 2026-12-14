@@ -28,7 +28,25 @@ function coverageText(summary) {
 function createObservedSearchModal(Modal, app, session, navigate, dismissed) {
   const plugin = {
     app,
-    coverageText,
+    verified: session.searchMode === "verified",
+    coverageText(response) {
+      if (this.verified) {
+        if (
+          response.basis !== "verified-index-candidates" ||
+          response.corpusFreshness !== "unverified" ||
+          response.completeWithinPlan !== false ||
+          !Number.isSafeInteger(response.withheld) ||
+          response.withheld < 0
+        )
+          throw Error("MISMATCH");
+        return (
+          "Verified candidates only — corpus freshness and completeness unverified. Withheld: " +
+          response.withheld +
+          ". Empty results are not exhaustive."
+        );
+      }
+      return coverageText(response.summary);
+    },
     async search(current) {
       const query = this.query;
       await session.ready;
