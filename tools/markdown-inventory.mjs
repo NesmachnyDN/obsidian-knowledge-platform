@@ -79,3 +79,36 @@ export function observeMarkdown(root) {
   verify();
   return { files: state.files, excluded: state.excluded, read, verify };
 }
+
+// Bind only selected, catalogue-admitted originals, not the complete tree.
+// A missing original is not evidence; other unsafe coordinates refuse the
+// operation. Parent directories and successful reads are rechecked together.
+export function bindSelectedMarkdownReads(root) {
+  const device = lstatSync(root, { bigint: true }).dev;
+  const directories = new Map([[root, directoryStat(root, device)]]);
+  const files = new Map();
+  function read(key, max) {
+    if (!MARKDOWN_COORDINATES.path(key)) throw Error("invalid-markdown-entry");
+    let parent = root;
+    const parents = key.split("/").slice(0, -1);
+    if (parents.length > 32) throw Error("directory-depth-limit");
+    for (const part of parents) {
+      parent = join(parent, part);
+      const stat = directoryStat(parent, device);
+      if (directories.has(parent)) unchanged(directories.get(parent), stat);
+      else directories.set(parent, stat);
+    }
+    const path = join(root, key);
+    if (!lstatSync(path).isFile() || realpathSync(path) !== path)
+      throw Error("invalid-markdown-entry");
+    const { bytes, stat } = readInventoryFile(path, device, max);
+    if (files.has(path)) unchanged(files.get(path), stat);
+    else files.set(path, stat);
+    return bytes;
+  }
+  function verify() {
+    for (const [path, stat] of directories) unchanged(stat, directoryStat(path, device));
+    for (const [path, stat] of files) unchanged(stat, lstatSync(path, { bigint: true }));
+  }
+  return { read, verify };
+}

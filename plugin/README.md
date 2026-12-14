@@ -224,3 +224,32 @@ streams, and the actual synthetic index (including Properties and Unicode
 editor coordinates). Catalogue replacement during response delivery revokes
 the session. This is not a child launcher or a qualified host integration;
 the caller must still establish admitted runtime and cross-process authority.
+
+### Explicit verified-candidate search (incomplete corpus)
+
+For the same owned synthetic profile, an opt-in alternative to strict
+`--search` is `--search-verified ROOT` with the identical bounded JSON query.
+This ranks the committed canonical SQLite index using the existing lexical
+engine and typed Properties, admits only exact catalogue UUID/path bindings,
+and checks each selected original via the existing current evidence resolver
+(full source digest, byte locator, excerpt and committed generation). Only
+verified candidates are returned; missing or changed originals are withheld.
+Unsafe selected paths, malformed index or changed authority refuse the request.
+At most the requested limit of ranked candidates is checked; withheld slots
+are not filled from lower ranks. Every response has
+`basis: "verified-index-candidates"`, `corpusFreshness: "unverified"`,
+`completeWithinPlan: false`, `hits` and `withheld`. An empty result does not
+establish absence across the corpus. This mode does not inspect unrelated
+physical files, establish full scope coverage or infer new/deleted paths.
+Ranking and Properties selection reflect indexed revisions; each disclosed
+hit is verified against the corresponding exact current original revision.
+
+The strict `--search` and `--resolve` operations, complete-plan coverage,
+refresh/move/rebuild lifecycle and existing modal protocol remain unchanged.
+Run the existing explicit refresh to reconcile the whole corpus. No watcher,
+automatic refresh, persistent observation cache, second index, new service,
+host activation or actual Vault admission is introduced. Only the single
+quiescent owner may use the pilot. This is not a concurrent-filesystem
+snapshot guarantee or a substitute for accepted operational parity and
+resource gates. Do not silently substitute candidate results for strict
+current coverage; future UI integration must display the distinction.
