@@ -1,6 +1,6 @@
 const { isDeepStrictEqual } = require("node:util");
 const { dirname, join } = require("node:path");
-const { checkedFixtureRoot } = require("../fixture-child-protocol.mjs");
+const { checkedFixtureRoot, validMarkdownPilotRoot } = require("../fixture-child-protocol.mjs");
 const { createObservedSearchModal } = require("./observed-search-modal.cjs");
 
 async function navigateOriginal(app, session, hit, current, recheck) {
@@ -46,11 +46,20 @@ function registerObservedPilot(Modal, plugin, vaultRoot, start) {
 
 // This adapter is only for the already-owned disposable Markdown pilot.
 // A qualified caller must still supply an admitted session factory.
-function registerManagedMarkdownPilot(Modal, plugin, root, start) {
+function registerManagedMarkdownPilot(Modal, plugin, root, start, operations) {
+  if (!validMarkdownPilotRoot(root)) throw Error("REVOKED");
   const vaultRoot = join(root, "sources");
-  if (plugin.app.vault.adapter.getBasePath() !== vaultRoot) throw Error("REVOKED");
+  if (
+    plugin.app.vault.adapter.getBasePath() !== vaultRoot ||
+    operations?.sourceRoot !== vaultRoot ||
+    operations.scope !== "public" ||
+    !["verify", "selected", "reconcile", "close"].every(
+      (key) => typeof operations[key] === "function",
+    )
+  )
+    throw Error("REVOKED");
   const { bindMarkdownActualization } = require("../internal/markdown-actualization.mjs");
-  const maintenance = bindMarkdownActualization(root);
+  const maintenance = bindMarkdownActualization(operations);
   const { dispose, notify } = registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance);
   return { dispose, uncertain: () => notify("uncertain") };
 }
@@ -59,8 +68,15 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
   const { app } = plugin;
   let active,
     owned,
+    opening,
     disposed = false;
   const admitted = () => !disposed && app.vault.adapter.getBasePath() === vaultRoot;
+  function ensureAdmitted() {
+    if (admitted()) return;
+    if (!disposed) maintenance?.hint("uncertain");
+    active?.close();
+    throw Error("REVOKED");
+  }
   function release(session) {
     if (owned === session) {
       owned = undefined;
@@ -74,62 +90,79 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
       () => {},
     );
   }
+  async function prepare() {
+    if (owned || opening || !admitted()) return;
+    const attempt = { invalidated: false };
+    opening = attempt;
+    try {
+      const ready = await maintenance.flush(true);
+      if (!admitted()) {
+        if (!disposed) maintenance.hint("uncertain");
+        return;
+      }
+      if (ready && !attempt.invalidated) open();
+    } catch {
+      throw Error("PILOT_UNAVAILABLE");
+    } finally {
+      opening = undefined;
+    }
+  }
+  function open() {
+    if (owned || !admitted()) return;
+    let session;
+    try {
+      session = start();
+      owned = session;
+      if (
+        session.sourceRoot !== vaultRoot ||
+        session.scope !== "public" ||
+        (maintenance && session.searchMode !== "verified")
+      )
+        throw Error("REVOKED");
+      const guarded = {
+        ...session,
+        waitForIdle: Boolean(maintenance),
+        async search(query) {
+          ensureAdmitted();
+          try {
+            if (maintenance && !(await maintenance.flush(false)))
+              throw Error("RECONCILIATION_REQUIRED");
+            ensureAdmitted();
+            if (active?.closed) throw Error("REVOKED");
+          } catch (error) {
+            active?.close();
+            throw error;
+          }
+          const result = await session.search(query);
+          ensureAdmitted();
+          return result;
+        },
+      };
+      active = createObservedSearchModal(
+        Modal,
+        app,
+        guarded,
+        (hit, current, recheck) =>
+          navigateOriginal(app, session, hit, () => admitted() && current(), recheck),
+        () => release(session),
+      );
+      active.open();
+    } catch {
+      if (session) retire(session);
+      throw Error("PILOT_UNAVAILABLE");
+    }
+  }
   plugin.addCommand({
     id: maintenance ? "managed-markdown-search-fixture" : "observed-search-fixture",
     name: maintenance ? "Search managed OKP Markdown pilot" : "Search observed OKP synthetic pilot",
-    callback() {
-      if (owned || !admitted()) return;
-      let session;
-      try {
-        maintenance?.flush(true);
-        session = start();
-        owned = session;
-        if (
-          session.sourceRoot !== vaultRoot ||
-          session.scope !== "public" ||
-          (maintenance && session.searchMode !== "verified")
-        )
-          throw Error("REVOKED");
-        const guarded = {
-          ...session,
-          waitForIdle: Boolean(maintenance),
-          async search(query) {
-            if (!admitted()) {
-              if (!disposed) maintenance?.hint("uncertain");
-              active?.close();
-              throw Error("REVOKED");
-            }
-            try {
-              if (maintenance && !maintenance.flush(false)) throw Error("RECONCILIATION_REQUIRED");
-            } catch (error) {
-              active?.close();
-              throw error;
-            }
-            const result = await session.search(query);
-            if (!admitted()) {
-              if (!disposed) maintenance?.hint("uncertain");
-              active?.close();
-              throw Error("REVOKED");
-            }
-            return result;
-          },
-        };
-        active = createObservedSearchModal(
-          Modal,
-          app,
-          guarded,
-          (hit, current, recheck) =>
-            navigateOriginal(app, session, hit, () => admitted() && current(), recheck),
-          () => release(session),
-        );
-        active.open();
-      } catch {
-        if (session) retire(session);
-        throw Error("PILOT_UNAVAILABLE");
-      }
-    },
+    callback: maintenance ? prepare : open,
   });
   function notify(event, path) {
+    if (opening) {
+      opening.invalidated = true;
+      if (!disposed) maintenance.hint("uncertain");
+      return;
+    }
     if (!admitted()) {
       if (!disposed) maintenance?.hint("uncertain");
       active?.close();
@@ -144,8 +177,8 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
     notify,
     dispose() {
       disposed = true;
-      maintenance?.close();
       active?.close();
+      return maintenance?.close();
     },
   };
 }

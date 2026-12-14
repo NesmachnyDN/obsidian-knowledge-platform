@@ -37,6 +37,7 @@ import { fixturePipe } from "../tools/internal/fixture-stdio-channel.mjs";
 import { bindMarkdownObservedChild } from "../tools/internal/markdown-observed-session.mjs";
 import { bindMarkdownReadChannel } from "../tools/internal/markdown-read-channel.mjs";
 import { loadCatalog, saveCatalog } from "../tools/internal/markdown-catalog.mjs";
+import { bindMarkdownMaintenance } from "../tools/internal/markdown-maintenance.mjs";
 
 function hostHarness(f) {
   const handlers = new Map(),
@@ -571,16 +572,23 @@ test("verified Markdown delivery is retired on catalogue replacement", async (t)
   modal.close();
 });
 
-function managedHarness(t) {
+function managedHarness(t, wrap = (ops) => ops) {
   const f = prepareMarkdownPilot();
   t.after(() => rmSync(f.root, { recursive: true, force: true }));
   const h = hostHarness(f);
   const peers = [];
-  const registration = registerManagedMarkdownPilot(h.CaptureModal, h.plugin, f.root, () => {
-    const peer = markdownFramedPeer(t, f, "verified", "verified");
-    peers.push(peer);
-    return peer.session;
-  });
+  const operations = wrap(bindMarkdownMaintenance(f.root));
+  const registration = registerManagedMarkdownPilot(
+    h.CaptureModal,
+    h.plugin,
+    f.root,
+    () => {
+      const peer = markdownFramedPeer(t, f, "verified", "verified");
+      peers.push(peer);
+      return peer.session;
+    },
+    operations,
+  );
   t.after(registration.dispose);
   const run = h.commands[0].callback;
   const event = (name, path) => h.handlers.get(name)({ path });
@@ -592,8 +600,8 @@ const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
 test("managed Markdown startup reconciles and coalesces edit hints before the next search", async (t) => {
   const { f, h, peers, run, event, path } = managedHarness(t);
   writeFileSync(join(f.sources, "Startup.md"), "STARTUP-17\n");
-  run();
-  run();
+  await run();
+  await run();
   assert.equal(peers.length, 1);
   h.modal.input.value = "STARTUP-17";
   await h.modal.search();
@@ -624,7 +632,7 @@ test("managed Markdown startup reconciles and coalesces edit hints before the ne
 
 test("managed edit during a pending reply invalidates it and never writes until the next search", async (t) => {
   const { f, h, peers, run, event, path } = managedHarness(t);
-  run();
+  await run();
   await peers[0].session.ready;
   const q = { term: "EDIT-17", predicate: null, limit: 5 };
   peers[0].onReply(() => {
@@ -647,7 +655,7 @@ test("managed edit during a pending reply invalidates it and never writes until 
 
 test("managed structural change waits for both worker exit and navigation settlement before reconciliation", async (t) => {
   const { f, h, peers, run, event, path } = managedHarness(t);
-  run();
+  await run();
   h.modal.input.value = "REQ-17";
   await h.modal.search();
   const old = h.modal.hits[0];
@@ -663,14 +671,14 @@ test("managed structural change waits for both worker exit and navigation settle
   event("rename", "Moved.md");
   await peers[0].session.exited;
   const catalogue = readFileSync(f.catalog);
-  run();
+  await run();
   assert.equal(peers.length, 1);
   assert.deepEqual(readFileSync(f.catalog), catalogue);
   release.resolve();
   await selecting;
   await nextTurn();
   assert.deepEqual(h.selected, []);
-  run();
+  await run();
   assert.equal(peers.length, 2);
   h.modal.input.value = "REQ-17";
   await h.modal.search();
@@ -682,7 +690,7 @@ test("managed structural change waits for both worker exit and navigation settle
 
 test("managed unknown, structural and overflow hints require full reconciliation; disposal and revocation refuse writes", async (t) => {
   const { f, h, peers, run, event, path, registration } = managedHarness(t);
-  run();
+  await run();
   h.modal.input.value = "REQ-17";
   await h.modal.search();
   writeFileSync(join(f.sources, "New.md"), "NEW-17\n");
@@ -691,7 +699,7 @@ test("managed unknown, structural and overflow hints require full reconciliation
   assert(h.modal.closed);
   await peers[0].session.exited;
   await nextTurn();
-  run();
+  await run();
   h.modal.input.value = "NEW-17";
   await h.modal.search();
   assert.equal(h.modal.hits.length, 1);
@@ -700,7 +708,7 @@ test("managed unknown, structural and overflow hints require full reconciliation
   assert(h.modal.closed);
   await peers[1].session.exited;
   await nextTurn();
-  run();
+  await run();
   h.modal.input.value = "NEW-17";
   await h.modal.search();
   assert.deepEqual(h.modal.hits, []);
@@ -711,14 +719,14 @@ test("managed unknown, structural and overflow hints require full reconciliation
   assert(h.modal.closed);
   await peers[2].session.exited;
   await nextTurn();
-  run();
+  await run();
   h.modal.input.value = "ADDED-16";
   await h.modal.search();
   assert.equal(h.modal.hits.length, 1);
   registration.uncertain();
   await peers[3].session.exited;
   await nextTurn();
-  run();
+  await run();
   h.modal.input.value = "REQ-17";
   await h.modal.search();
   saveCatalog(f.catalog, loadCatalog(f.catalog)); // external same-byte replacement
@@ -729,13 +737,53 @@ test("managed unknown, structural and overflow hints require full reconciliation
   assert(h.modal.closed);
   await peers[4].session.exited;
   await nextTurn();
-  assert.throws(run, /PILOT_UNAVAILABLE/u);
+  await assert.rejects(run, /PILOT_UNAVAILABLE/u);
   assert.deepEqual(
     searchVerifiedMarkdownCandidates(f.root, { term: "REVOKED-17", predicate: null, limit: 5 })
       .hits,
     [],
   );
-  registration.dispose();
-  run();
+  await registration.dispose();
+  await run();
   assert.equal(peers.length, 5);
+});
+
+test("managed startup awaits reconciliation and discards admission on intervening events or disposal", async (t) => {
+  const entered = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  let calls = 0,
+    closed = 0;
+  const { f, peers, run, event, registration } = managedHarness(t, (ops) => ({
+    ...ops,
+    async reconcile() {
+      calls++;
+      if (calls === 1) {
+        entered.resolve();
+        await release.promise;
+      }
+      ops.reconcile();
+    },
+    close() {
+      closed++;
+      ops.close();
+    },
+  }));
+  const first = run();
+  await entered.promise;
+  await run();
+  assert.equal(calls, 1);
+  assert.equal(peers.length, 0);
+  writeFileSync(join(f.sources, "During.md"), "DURING-17\n");
+  event("create", "During.md");
+  release.resolve();
+  await first;
+  assert.equal(peers.length, 0);
+  await run();
+  assert.equal(calls, 2);
+  assert.equal(peers.length, 1);
+  await registration.dispose();
+  await peers[0].session.exited;
+  await run();
+  assert.equal(closed, 1);
+  assert.equal(peers.length, 1);
 });

@@ -1,24 +1,25 @@
-import { MAX_MARKDOWN_BATCH } from "../../core/fixture-lifecycle.mjs";
-import { MARKDOWN_COORDINATES } from "../../core/source-coordinates.mjs";
-import {
-  bindMarkdownPilotAuthority,
-  refreshChangedMarkdown,
-  refreshMarkdownPilot,
-} from "../markdown-pilot.mjs";
+import { MARKDOWN_COORDINATES, MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
 
-// Trusted single-owner, quiescent synthetic profile only. Hints schedule work
-// at a caller-owned idle boundary, never prove coverage or authorize a path.
-export function bindMarkdownActualization(root) {
-  let authority = bindMarkdownPilotAuthority(root);
-  let full = true;
+// The caller supplies an already-owned asynchronous maintenance boundary.
+// Do not treat a Promise wrapper around synchronous I/O as thread offload.
+export function bindMarkdownActualization(operations) {
+  let full = true,
+    busy = false,
+    closed = false,
+    generation = 0;
   const pending = new Set();
+  let idle = Promise.resolve(),
+    closing;
   function requireFull() {
     pending.clear();
     full = true;
   }
   return {
     hint(event, path) {
+      generation++;
       if (
+        closed ||
+        busy ||
         event !== "modify" ||
         !MARKDOWN_COORDINATES.path(path) ||
         (pending.size === MAX_MARKDOWN_BATCH && !pending.has(path))
@@ -27,31 +28,41 @@ export function bindMarkdownActualization(root) {
       else if (!full) pending.add(path);
       return full;
     },
-    // allowFull is true only before creating an owned reader, never during a
-    // modal operation. A failed operation does not silently clear uncertainty.
-    flush(allowFull) {
-      authority.verify();
+    async flush(allowFull) {
+      if (closed || busy) throw Error("REVOKED");
+      busy = true;
+      const settled = Promise.withResolvers();
+      idle = settled.promise;
+      const at = generation;
+      const current = () => !closed && generation === at;
       try {
+        await operations.verify();
+        if (!current()) return false;
         if (!full && pending.size) {
-          const result = refreshChangedMarkdown(root, { paths: [...pending] });
+          const result = await operations.selected([...pending]);
+          if (!current()) return false;
           if (result.status === "reconciliation-required") requireFull();
-          else pending.clear();
+          else if (result.status === "updated") pending.clear();
+          else throw Error("BAD_RESPONSE");
         }
         if (!full) return true;
         if (!allowFull) return false;
-        refreshMarkdownPilot(root);
-        authority.close();
-        authority = bindMarkdownPilotAuthority(root);
+        await operations.reconcile();
+        if (!current()) return false;
         full = false;
         return true;
       } catch (error) {
         requireFull();
         throw error;
+      } finally {
+        busy = false;
+        settled.resolve();
       }
     },
     close() {
+      closed = true;
       requireFull();
-      authority.close();
+      return (closing ??= idle.then(() => operations.close()));
     },
   };
 }

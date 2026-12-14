@@ -22,6 +22,8 @@ function isMarkdownPath(path) {
   );
 }
 
+export const MAX_MARKDOWN_BATCH = 16;
+
 export const FIXTURE_COORDINATES = Object.freeze({
   id: isFixtureId,
   path: isFixtureId,
