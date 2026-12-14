@@ -11,6 +11,7 @@ import {
   validRequest,
 } from "../tools/fixture-child-protocol.mjs";
 import { fixturePipe } from "../tools/internal/fixture-stdio-channel.mjs";
+import { encodeFrame, frameReader } from "../tools/internal/fixture-stdio-frames.mjs";
 import { bindMarkdownObservedChild } from "../tools/internal/markdown-observed-session.mjs";
 import { bindMarkdownReadChannel } from "../tools/internal/markdown-read-channel.mjs";
 import { bindObservedSession } from "../tools/internal/observed-session.mjs";
@@ -321,4 +322,65 @@ test("actual navigation adapter checks async originals before and after editor o
     }
     await session.close();
   }
+});
+
+test("terminal async close suppresses a late valid original and waits for framed child exit", async (t) => {
+  const f = fixture(t);
+  const binding = bindMarkdownPilotAuthority(f.root);
+  t.after(binding.close);
+  const child = new EventEmitter();
+  const requests = [],
+    kills = [];
+  const reader = frameReader(
+    MAX_REQUEST_BYTES,
+    (message) => requests.push(message),
+    () => assert.fail("invalid request frame"),
+  );
+  child.stdin = new Writable({
+    write(chunk, _encoding, callback) {
+      reader.push(chunk);
+      callback();
+    },
+  });
+  child.stdout = new PassThrough();
+  child.kill = (signal) => {
+    kills.push(signal);
+    return true;
+  };
+  const session = bindMarkdownObservedChild(
+    child,
+    binding,
+    { expectedRuntime: actualRuntime() },
+    "verified",
+    true,
+  );
+  t.after(() => child.emit("close"));
+  const send = (message) => child.stdout.write(encodeFrame(message, MAX_ORIGINAL_REPLY_BYTES));
+  send({ v: 1, id: 0, ok: true, ready: true, ...actualRuntime() });
+  await session.ready;
+  const query = q("REQ-17");
+  const result = binding.searchVerified(query.term, query.predicate, query.limit);
+  const searching = session.search(query);
+  // Real framing keeps a send outstanding until its stream callback.
+  await new Promise((resolve) => setImmediate(resolve));
+  send({ v: 1, id: requests.at(-1).id, ok: true, result });
+  const selected = (await searching).hits[0];
+  const pending = session.original(selected);
+  const rejected = assert.rejects(pending, /CANCELLED|REVOKED/u);
+  rejected.catch(() => {});
+  const request = requests.at(-1);
+  assert.equal(request.op, "original");
+  let settled = false;
+  const closing = session.close().then(() => {
+    settled = true;
+  });
+  assert.deepEqual(kills, ["SIGTERM"]);
+  send({ v: 1, id: request.id, ok: true, raw: binding.originalBytes("verified")(selected) });
+  await rejected;
+  assert.equal(settled, false);
+  child.emit("close");
+  await closing;
+  await session.exited;
+  assert.equal(settled, true);
+  await assert.rejects(session.original(selected), /REVOKED/u);
 });

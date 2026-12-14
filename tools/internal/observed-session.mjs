@@ -72,6 +72,10 @@ export function bindObservedSession(
     },
     close() {
       retire();
+      if (asyncOriginal) {
+        session.revoke();
+        return session.exited;
+      }
       return session.close();
     },
     cancel() {

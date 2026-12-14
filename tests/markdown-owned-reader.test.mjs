@@ -185,3 +185,29 @@ test("pinned owned original transfers a full-size note and a hit larger than the
     }
   }
 });
+
+test("pinned terminal close cancels an outstanding original and reaps its actual reader", async (t) => {
+  if (!supportedRuntime()) {
+    t.skip("Actual reader requires pinned standalone runtime; refusal covered separately");
+    return;
+  }
+  const f = fixture(t);
+  const session = startObservedMarkdownFixture(f.root, "verified");
+  let deadline;
+  try {
+    await session.ready;
+    const selected = (await session.search(q("REQ-17"))).hits[0];
+    const pending = session.original(selected);
+    const rejected = assert.rejects(pending, /CANCELLED|REVOKED/u);
+    const closing = session.close();
+    const bounded = new Promise((_, reject) => {
+      deadline = setTimeout(() => reject(Error("reader did not retire")), 3000);
+    });
+    await Promise.race([Promise.all([rejected, closing, session.exited]), bounded]);
+    await assert.rejects(session.original(selected), /REVOKED/u);
+  } finally {
+    clearTimeout(deadline);
+    session.revoke();
+    await session.exited;
+  }
+});

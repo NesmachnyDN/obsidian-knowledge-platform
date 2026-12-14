@@ -83,7 +83,10 @@ function checkedInventoryFile(path, device, maxBytes, read) {
   const stat = lstatSync(path, { bigint: true });
   if (!stat.isFile() || stat.nlink !== 1n || stat.dev !== device)
     throw Error("invalid-fixture-file");
-  const { length, ...result } = read(path, maxBytes, (actual) => unchanged(stat, actual));
+  // The admitted size is also a read ceiling: avoid allocating the full
+  // profile limit for every small note, and refuse growth before disclosure.
+  const limit = Math.min(maxBytes, Number(stat.size));
+  const { length, ...result } = read(path, limit, (actual) => unchanged(stat, actual));
   unchanged(stat, lstatSync(path, { bigint: true }));
   if (BigInt(length) !== stat.size) throw Error("fixture-inventory-changed");
   return { ...result, stat };

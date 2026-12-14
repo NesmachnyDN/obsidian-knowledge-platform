@@ -1,0 +1,29 @@
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { sourceDigest } from "../core/lexical.mjs";
+import { MAX_SOURCE_BYTES } from "../core/markdown.mjs";
+import { observeMarkdown } from "../tools/markdown-inventory.mjs";
+import { fixture } from "./support/markdown-pilot.mjs";
+
+test("digest-only observation preserves full original bytes, exact revisions and physical bounds", (t) => {
+  const f = fixture(t);
+  const samples = new Map([
+    ["Empty.md", Buffer.alloc(0)],
+    ["Small.md", Buffer.from("Решение\r\n")],
+    ["Limit.md", Buffer.alloc(MAX_SOURCE_BYTES, 97)],
+  ]);
+  for (const [path, bytes] of samples) writeFileSync(join(f.sources, path), bytes, { mode: 0o600 });
+  const observed = observeMarkdown(f.sources);
+  for (const [path, bytes] of samples) {
+    assert.equal(observed.files.get(path).revision, sourceDigest(bytes));
+    assert.deepEqual(observed.read(path, MAX_SOURCE_BYTES), bytes);
+  }
+  observed.verify();
+  writeFileSync(join(f.sources, "Small.md"), "changed");
+  assert.throws(observed.verify, /fixture-inventory-changed/u);
+  assert.throws(() => observed.read("Small.md", MAX_SOURCE_BYTES), /fixture-inventory-changed/u);
+  writeFileSync(join(f.sources, "Limit.md"), Buffer.alloc(MAX_SOURCE_BYTES + 1));
+  assert.throws(() => observeMarkdown(f.sources), /invalid-fixture-file/u);
+});
