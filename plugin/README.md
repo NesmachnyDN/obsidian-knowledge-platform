@@ -315,3 +315,33 @@ The actual synthetic index is exercised through asynchronous in-memory
 framed streams and an editor test double. This is not a qualified Obsidian
 installation, actual worker launch, automatic watcher or cross-process
 trust proof. It makes no new operational latency or completeness claim.
+
+### Managed Markdown pilot actualization
+
+The source-level `registerManagedMarkdownPilot` adapter accepts the same
+owned disposable Markdown profile and a trusted, already-admitted verified
+session factory. It uses the existing modal and owner lifecycle. Startup
+performs full reconciliation before creating the first reader. Vault modify
+notifications enqueue at most sixteen distinct relative Markdown paths;
+repeated notifications coalesce. They immediately invalidate displayed
+results but do not perform I/O in the notification callback. The next search
+applies the existing selected-refresh operation before dispatching its query.
+This is lazy event-driven actualization, not a continuously running watcher.
+
+Create/delete/rename events, invalid or excessive hints, an explicit
+`uncertain()` notification and a selected `reconciliation-required` result
+require full reconciliation. The adapter closes the prior modal and waits
+for both its owned transport and its outstanding search/navigation operation
+to finish. Reopen the search command to reconcile and admit a fresh session.
+A rename notification is not identity evidence: ordinary reconciliation does
+not infer a rename; use the existing explicit move contract for an intentional
+identity-preserving move. Catalogue/authority replacement by another owner
+is refused, not silently adopted. Dispose retires the session and prevents
+further work. Hints never establish corpus freshness; the verified-candidate
+mode and original verification remain unchanged.
+
+The adapter is tested against asynchronous in-memory frames, an editor/vault
+test double and the actual synthetic index. It does not activate a host,
+launch a worker, admit a real Vault, provide background refresh or establish
+UI-thread resource acceptance. A production owner must arrange actualization
+away from the host UI thread and qualify lost-event handling and recovery.

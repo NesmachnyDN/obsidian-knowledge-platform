@@ -29,6 +29,7 @@ function createObservedSearchModal(Modal, app, session, navigate, dismissed) {
   const plugin = {
     app,
     verified: session.searchMode === "verified",
+    waitForIdle: session.waitForIdle === true,
     coverageText(response) {
       if (this.verified) {
         if (

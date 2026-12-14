@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { Transform } from "node:stream";
-import { readFileSync, readdirSync, existsSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { test } from "node:test";
@@ -18,6 +18,7 @@ import {
 import {
   navigateOriginal,
   registerObservedPilot,
+  registerManagedMarkdownPilot,
 } from "../tools/synthetic-plugin-fixture/observed-pilot.cjs";
 import { createObservedSearchModal } from "../tools/synthetic-plugin-fixture/observed-search-modal.cjs";
 import {
@@ -568,4 +569,173 @@ test("verified Markdown delivery is retired on catalogue replacement", async (t)
   assert.equal(modal.status.textContent, "Search unavailable.");
   await session.exited;
   modal.close();
+});
+
+function managedHarness(t) {
+  const f = prepareMarkdownPilot();
+  t.after(() => rmSync(f.root, { recursive: true, force: true }));
+  const h = hostHarness(f);
+  const peers = [];
+  const registration = registerManagedMarkdownPilot(h.CaptureModal, h.plugin, f.root, () => {
+    const peer = markdownFramedPeer(t, f, "verified", "verified");
+    peers.push(peer);
+    return peer.session;
+  });
+  t.after(registration.dispose);
+  const run = h.commands[0].callback;
+  const event = (name, path) => h.handlers.get(name)({ path });
+  return { f, h, peers, registration, run, event, path: "Архитектура/Решение 17.md" };
+}
+
+const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
+
+test("managed Markdown startup reconciles and coalesces edit hints before the next search", async (t) => {
+  const { f, h, peers, run, event, path } = managedHarness(t);
+  writeFileSync(join(f.sources, "Startup.md"), "STARTUP-17\n");
+  run();
+  run();
+  assert.equal(peers.length, 1);
+  h.modal.input.value = "STARTUP-17";
+  await h.modal.search();
+  assert.equal(h.modal.hits[0].sourcePath, "Startup.md");
+  h.modal.input.value = "REQ-17";
+  await h.modal.search();
+  const old = h.modal.hits[0];
+  const catalogue = readFileSync(f.catalog);
+  writeFileSync(join(f.sources, path), "---\nkind: adr\n---\nEDIT-17\n");
+  for (let i = 0; i < 30; i++) event("modify", path);
+  assert.deepEqual(h.modal.hits, []);
+  assert.equal(
+    searchVerifiedMarkdownCandidates(f.root, { term: "EDIT-17", predicate: null, limit: 5 }).hits
+      .length,
+    0,
+  );
+  h.modal.input.value = "EDIT-17";
+  await h.modal.search();
+  assert.equal(h.modal.hits[0].sourceId, old.sourceId);
+  assert.notEqual(h.modal.hits[0].revision, old.revision);
+  assert.deepEqual(readFileSync(f.catalog), catalogue);
+  assert.equal(peers.length, 1);
+  assert.match(h.modal.coverage.textContent, /completeness unverified/u);
+  await h.modal.select(h.modal.hits[0]);
+  assert.deepEqual(h.selected, [{ from: { line: 3, ch: 0 }, to: { line: 3, ch: 7 } }]);
+  await peers[0].session.exited;
+});
+
+test("managed edit during a pending reply invalidates it and never writes until the next search", async (t) => {
+  const { f, h, peers, run, event, path } = managedHarness(t);
+  run();
+  await peers[0].session.ready;
+  const q = { term: "EDIT-17", predicate: null, limit: 5 };
+  peers[0].onReply(() => {
+    peers[0].onReply(() => {});
+    writeFileSync(join(f.sources, path), "EDIT-17\n");
+    event("modify", path);
+    assert.deepEqual(searchVerifiedMarkdownCandidates(f.root, q).hits, []);
+  });
+  h.modal.input.value = "REQ-17";
+  await h.modal.search();
+  assert.deepEqual(h.modal.hits, []);
+  assert.deepEqual(searchVerifiedMarkdownCandidates(f.root, q).hits, []);
+  h.modal.input.value = q.term;
+  await h.modal.search();
+  assert.deepEqual(h.modal.hits, searchMarkdownPilot(f.root, q).hits);
+  assert.equal(h.modal.hits.length, 1);
+  h.modal.close();
+  await peers[0].session.exited;
+});
+
+test("managed structural change waits for both worker exit and navigation settlement before reconciliation", async (t) => {
+  const { f, h, peers, run, event, path } = managedHarness(t);
+  run();
+  h.modal.input.value = "REQ-17";
+  await h.modal.search();
+  const old = h.modal.hits[0];
+  const opening = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  h.afterOpen = async () => {
+    opening.resolve();
+    await release.promise;
+  };
+  const selecting = h.modal.select(old);
+  await opening.promise;
+  renameSync(join(f.sources, path), join(f.sources, "Moved.md"));
+  event("rename", "Moved.md");
+  await peers[0].session.exited;
+  const catalogue = readFileSync(f.catalog);
+  run();
+  assert.equal(peers.length, 1);
+  assert.deepEqual(readFileSync(f.catalog), catalogue);
+  release.resolve();
+  await selecting;
+  await nextTurn();
+  assert.deepEqual(h.selected, []);
+  run();
+  assert.equal(peers.length, 2);
+  h.modal.input.value = "REQ-17";
+  await h.modal.search();
+  assert.equal(h.modal.hits[0].sourcePath, "Moved.md");
+  assert.notEqual(h.modal.hits[0].sourceId, old.sourceId);
+  h.modal.close();
+  await peers[1].session.exited;
+});
+
+test("managed unknown, structural and overflow hints require full reconciliation; disposal and revocation refuse writes", async (t) => {
+  const { f, h, peers, run, event, path, registration } = managedHarness(t);
+  run();
+  h.modal.input.value = "REQ-17";
+  await h.modal.search();
+  writeFileSync(join(f.sources, "New.md"), "NEW-17\n");
+  event("modify", "New.md"); // a well-formed but unregistered path
+  await h.modal.search();
+  assert(h.modal.closed);
+  await peers[0].session.exited;
+  await nextTurn();
+  run();
+  h.modal.input.value = "NEW-17";
+  await h.modal.search();
+  assert.equal(h.modal.hits.length, 1);
+  rmSync(join(f.sources, "New.md"));
+  event("delete", "New.md");
+  assert(h.modal.closed);
+  await peers[1].session.exited;
+  await nextTurn();
+  run();
+  h.modal.input.value = "NEW-17";
+  await h.modal.search();
+  assert.deepEqual(h.modal.hits, []);
+  for (let i = 0; i < 17; i++) {
+    writeFileSync(join(f.sources, `Added-${i}.md`), `ADDED-${i}\n`);
+    event("modify", `Added-${i}.md`);
+  }
+  assert(h.modal.closed);
+  await peers[2].session.exited;
+  await nextTurn();
+  run();
+  h.modal.input.value = "ADDED-16";
+  await h.modal.search();
+  assert.equal(h.modal.hits.length, 1);
+  registration.uncertain();
+  await peers[3].session.exited;
+  await nextTurn();
+  run();
+  h.modal.input.value = "REQ-17";
+  await h.modal.search();
+  saveCatalog(f.catalog, loadCatalog(f.catalog)); // external same-byte replacement
+  writeFileSync(join(f.sources, path), "REVOKED-17\n");
+  event("modify", path);
+  h.modal.input.value = "REVOKED-17";
+  await h.modal.search();
+  assert(h.modal.closed);
+  await peers[4].session.exited;
+  await nextTurn();
+  assert.throws(run, /PILOT_UNAVAILABLE/u);
+  assert.deepEqual(
+    searchVerifiedMarkdownCandidates(f.root, { term: "REVOKED-17", predicate: null, limit: 5 })
+      .hits,
+    [],
+  );
+  registration.dispose();
+  run();
+  assert.equal(peers.length, 5);
 });
