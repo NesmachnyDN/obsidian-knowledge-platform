@@ -8,7 +8,12 @@ import { startObservedMarkdownFixture } from "../tools/fixture-current-client.mj
 import { supportedRuntime } from "../tools/fixture-child-protocol.mjs";
 import { loadCatalog, saveCatalog } from "../tools/internal/markdown-catalog.mjs";
 import { bindMarkdownObservedChild } from "../tools/internal/markdown-observed-session.mjs";
-import { bindMarkdownPilotAuthority, refreshChangedMarkdown } from "../tools/markdown-pilot.mjs";
+import {
+  bindMarkdownPilotAuthority,
+  refreshChangedMarkdown,
+  refreshMarkdownPilot,
+  searchVerifiedMarkdownCandidates,
+} from "../tools/markdown-pilot.mjs";
 import { fixture, initial, q } from "./support/markdown-pilot.mjs";
 
 function cli(root, mode, query) {
@@ -43,6 +48,30 @@ test("Markdown authority token binds the physical catalogue, not just its bytes"
   const next = bindMarkdownPilotAuthority(f.root);
   assert.notEqual(next.token, a.token);
   next.close();
+});
+
+test("bound verified admission reuses coordinates but never revisions or catalogue changes", (t) => {
+  const f = fixture(t);
+  const a = bindMarkdownPilotAuthority(f.root);
+  t.after(a.close);
+  const search = (term) => a.searchVerified(term, null, 5);
+  const first = search("REQ-17").hits[0];
+  assert(Object.isFrozen(a.sources) && Object.isFrozen(a.sources[0]));
+  assert.throws(() => a.searchVerified("", null, 5), /invalid-query/u);
+  writeFileSync(join(f.sources, initial), "NEXT-17\n");
+  assert.equal(search("REQ-17").withheld, 1);
+  assert.deepEqual(search("NEXT-17").hits, []);
+  writeFileSync(join(f.sources, "Unregistered.md"), "NEW-17\n", { mode: 0o600 });
+  assert.deepEqual(search("NEW-17").hits, []);
+  assert.equal(refreshChangedMarkdown(f.root, { paths: [initial] }).status, "updated");
+  const fresh = search("NEXT-17");
+  assert.deepEqual(fresh, searchVerifiedMarkdownCandidates(f.root, q("NEXT-17")));
+  assert.equal(fresh.hits[0].sourceId, first.sourceId);
+  assert.notEqual(fresh.hits[0].revision, first.revision);
+  refreshMarkdownPilot(f.root);
+  assert.throws(() => search("NEW-17"), /REVOKED/u);
+  assert.throws(() => search("NEXT-17"), /REVOKED/u);
+  assert.equal(searchVerifiedMarkdownCandidates(f.root, q("NEW-17")).hits.length, 1);
 });
 
 test("standalone Markdown reader refuses unsupported runtime and malformed admission", async (t) => {
