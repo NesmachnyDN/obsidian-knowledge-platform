@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -21,18 +22,39 @@ export function collect(fd, maxBytes) {
 
 // The caller binds the trusted path; optional descriptor verification is used
 // by the inventory observer. All fixture reads share the same bounded I/O.
-export function readFixtureFile(path, maxBytes, verify) {
+function withFixtureFile(path, maxBytes, verify, consume) {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const file = fstatSync(fd, { bigint: true });
     if (!file.isFile() || file.size > maxBytes) throw Error("invalid-fixture-file");
     verify?.(file);
-    const raw = collect(fd, maxBytes);
+    const result = consume(fd, maxBytes);
     if (verify) verify(fstatSync(fd, { bigint: true }));
-    return raw;
+    return result;
   } finally {
     closeSync(fd);
   }
+}
+
+export function readFixtureFile(path, maxBytes, verify) {
+  return withFixtureFile(path, maxBytes, verify, collect);
+}
+
+// Rehash all exact bytes without allocating a catalogue-sized buffer.
+export function digestFixtureFile(path, maxBytes, verify) {
+  return withFixtureFile(path, maxBytes, verify, (fd, max) => {
+    const hash = createHash("sha256");
+    const buffer = Buffer.allocUnsafe(Math.min(max + 1, 64 * 1024));
+    let length = 0;
+    for (;;) {
+      const count = readSync(fd, buffer, 0, Math.min(buffer.length, max + 1 - length));
+      if (!count) break;
+      length += count;
+      if (length > max) throw Error("input-byte-limit");
+      hash.update(buffer.subarray(0, count));
+    }
+    return { digest: hash.digest("hex"), length };
+  });
 }
 
 export function fixtureReader(directory, profile = MD_PROFILE) {

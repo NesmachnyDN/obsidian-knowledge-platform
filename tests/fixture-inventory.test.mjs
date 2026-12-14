@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   renameSync,
@@ -17,8 +18,13 @@ import { test } from "node:test";
 import { MD_PROFILE } from "../core/extraction-profile.mjs";
 import { persistentFixtureView } from "../core/fixture-lifecycle.mjs";
 import { MAX_SOURCES, sourceDigest } from "../core/lexical.mjs";
-import { withFixturePlan } from "../tools/fixture-inventory.mjs";
-import { fixtureReader } from "../tools/fixture-search.mjs";
+import {
+  digestInventoryFile,
+  readInventoryFile,
+  unchanged,
+  withFixturePlan,
+} from "../tools/fixture-inventory.mjs";
+import { digestFixtureFile, fixtureReader } from "../tools/fixture-search.mjs";
 
 const raw = Buffer.from("TOKEN\n");
 const revision = sourceDigest(raw);
@@ -58,6 +64,38 @@ function cli(db, root, catalog, q, mode = "--synthetic-current-db") {
 function current(view, root, catalog, q = null) {
   return withFixturePlan(root, "public", catalog, (plan) => view.current(plan, q));
 }
+
+test("streamed inventory digest matches full bytes and preserves physical admission and caps", (t) => {
+  const { root } = fixture(t);
+  const path = join(root, "catalogue.json");
+  const device = lstatSync(root, { bigint: true }).dev;
+  const bytes = Buffer.alloc(2 * 65536 + 17);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
+  writeFileSync(path, bytes);
+  for (const raw of [bytes, Buffer.alloc(0)]) {
+    writeFileSync(path, raw);
+    const full = readInventoryFile(path, device, raw.length);
+    const streamed = digestInventoryFile(path, device, raw.length);
+    assert.equal(streamed.digest, sourceDigest(full.bytes));
+    unchanged(full.stat, streamed.stat);
+  }
+  writeFileSync(path, bytes);
+  assert.throws(() => digestInventoryFile(path, device, bytes.length - 1), /invalid-fixture-file/u);
+  assert.throws(
+    () => digestInventoryFile(path, device + 1n, bytes.length),
+    /invalid-fixture-file/u,
+  );
+  const link = join(root, "link");
+  linkSync(path, link);
+  assert.throws(() => digestInventoryFile(path, device, bytes.length), /invalid-fixture-file/u);
+  rmSync(link);
+  symlinkSync(path, link);
+  assert.throws(() => digestInventoryFile(link, device, bytes.length), /invalid-fixture-file/u);
+  assert.throws(
+    () => digestFixtureFile(path, bytes.length, () => truncateSync(path, bytes.length + 1)),
+    /input-byte-limit/u,
+  );
+});
 
 test("actual inventory honors catalog scope before reads, counts excluded, and reports missing/unsupported", (t) => {
   const { root, db } = fixture(t);
