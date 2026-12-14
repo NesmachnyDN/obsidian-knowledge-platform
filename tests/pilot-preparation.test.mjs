@@ -45,7 +45,7 @@ import { fixturePipe } from "../tools/internal/fixture-stdio-channel.mjs";
 import { bindMarkdownObservedChild } from "../tools/internal/markdown-observed-session.mjs";
 import { bindMarkdownReadChannel } from "../tools/internal/markdown-read-channel.mjs";
 import { loadCatalog, saveCatalog } from "../tools/internal/markdown-catalog.mjs";
-import { bindMarkdownMaintenance } from "../tools/internal/markdown-maintenance.mjs";
+import { testMarkdownMaintenance } from "./support/markdown-maintenance.mjs";
 
 function hostHarness(f) {
   const handlers = new Map(),
@@ -588,7 +588,7 @@ function managedHarness(t, wrap = (ops) => ops) {
   t.after(() => rmSync(f.root, { recursive: true, force: true }));
   const h = hostHarness(f);
   const peers = [];
-  const operations = wrap(bindMarkdownMaintenance(f.root));
+  const operations = wrap(testMarkdownMaintenance(f.root));
   const registration = registerManagedMarkdownPilot(
     h.CaptureModal,
     h.plugin,
@@ -772,7 +772,7 @@ test("managed startup awaits reconciliation and discards admission on intervenin
         entered.resolve();
         await release.promise;
       }
-      ops.reconcile();
+      await ops.reconcile();
     },
     close() {
       closed++;
