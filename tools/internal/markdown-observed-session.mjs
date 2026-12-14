@@ -11,8 +11,12 @@ export function bindMarkdownObservedChild(child, binding, options, mode = "stric
     resultOf: (message) => message.result,
   });
   return {
-    ...bindObservedSession(session, binding, binding.sourceRoot, binding.scope, (hit) =>
-      binding.original(hit, mode),
+    ...bindObservedSession(
+      session,
+      binding,
+      binding.sourceRoot,
+      binding.scope,
+      mode === "verified" ? binding.originalVerified : binding.original,
     ),
     searchMode: mode,
   };

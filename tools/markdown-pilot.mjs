@@ -109,6 +109,19 @@ export function bindMarkdownPilotAuthority(root) {
       }
     };
   }
+  function guardedOriginal(resolve) {
+    return (hit) => {
+      verify();
+      try {
+        const { sourceId, revision, id, start, end } = hit;
+        const resolved = resolve({ sourceId, revision, id, start, end });
+        if (!isDeepStrictEqual(resolved.hit, hit)) throw Error("MISMATCH");
+        return resolved.original;
+      } finally {
+        verify();
+      }
+    };
+  }
   verify();
   return {
     sourceRoot: join(root, "sources"),
@@ -117,22 +130,10 @@ export function bindMarkdownPilotAuthority(root) {
     verify,
     search: guardedSearch(searchMarkdownPilot),
     searchVerified: guardedSearch(searchVerifiedMarkdownCandidates),
-    original(hit, mode = "strict") {
-      verify();
-      try {
-        const { sourceId, revision, id, start, end } = hit;
-        const reference = { sourceId, revision, id, start, end };
-        if (mode !== "strict" && mode !== "verified") throw Error("invalid-search-mode");
-        const resolved =
-          mode === "verified"
-            ? resolveSelectedMarkdown(root, initial.sources, reference)
-            : resolveMarkdownPilot(root, reference);
-        if (!isDeepStrictEqual(resolved.hit, hit)) throw Error("MISMATCH");
-        return resolved.original;
-      } finally {
-        verify();
-      }
-    },
+    original: guardedOriginal((reference) => resolveMarkdownPilot(root, reference)),
+    originalVerified: guardedOriginal((reference) =>
+      resolveSelectedMarkdown(root, initial.sources, reference),
+    ),
     close() {
       retired = true;
     },

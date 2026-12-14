@@ -25,17 +25,16 @@ test("verified original resolves one admitted file with exact normalized editor 
   });
   // Unrelated tree is not read in explicitly incomplete candidate mode.
   symlinkSync(join(f.sources, "missing.md"), join(f.sources, "Unrelated.md"));
-  assert.deepEqual(binding.original(hit, "verified"), strict);
+  assert.deepEqual(binding.originalVerified(hit), strict);
   assert.throws(() => binding.original(hit), /invalid-markdown-entry/u);
   for (const forged of [
     { ...hit, sourcePath: "Unrelated.md" },
     { ...hit, excerpt: "forged" },
     { ...hit, line: 1 },
   ])
-    assert.throws(() => binding.original(forged, "verified"), /MISMATCH/u);
-  assert.throws(() => binding.original(hit, "unknown"), /invalid-search-mode/u);
+    assert.throws(() => binding.originalVerified(forged), /MISMATCH/u);
   writeFileSync(path, "changed KEY\n");
-  assert.throws(() => binding.original(hit, "verified"), /evidence-unavailable/u);
+  assert.throws(() => binding.originalVerified(hit), /evidence-unavailable/u);
 });
 
 test("selected original refuses linked paths, index-only revocation and changed catalogue", (t) => {
@@ -46,21 +45,28 @@ test("selected original refuses linked paths, index-only revocation and changed 
   const hit = binding.searchVerified("REQ-17", null, 5).hits[0];
   const other = join(f.sources, "Other.md");
   linkSync(path, other);
-  assert.throws(() => binding.original(hit, "verified"), /invalid-fixture-file/u);
+  assert.throws(() => binding.originalVerified(hit), /invalid-fixture-file/u);
   rmSync(other);
+  const raw = Buffer.from(binding.originalVerified(hit).text);
+  rmSync(path);
+  assert.throws(() => binding.originalVerified(hit), { code: "ENOENT" });
+  symlinkSync(other, path);
+  assert.throws(() => binding.originalVerified(hit), /invalid-markdown-entry/u);
+  rmSync(path);
+  writeFileSync(path, raw);
   const db = new DatabaseSync(f.db);
   try {
     db.prepare("UPDATE source SET outcome='pending' WHERE id=?").run(hit.sourceId);
-    assert.throws(() => binding.original(hit, "verified"), /evidence-unavailable/u);
+    assert.throws(() => binding.originalVerified(hit), /evidence-unavailable/u);
     db.prepare("UPDATE source SET outcome='complete' WHERE id=?").run(hit.sourceId);
     db.prepare("UPDATE source SET path_key=? WHERE id=?").run("Other.md", hit.sourceId);
-    assert.throws(() => binding.original(hit, "verified"), /evidence-unavailable/u);
+    assert.throws(() => binding.originalVerified(hit), /evidence-unavailable/u);
     db.prepare("UPDATE source SET path_key=? WHERE id=?").run(initial, hit.sourceId);
-    assert.equal(binding.original(hit, "verified").path, initial);
+    assert.equal(binding.originalVerified(hit).path, initial);
   } finally {
     db.close();
   }
   saveCatalog(f.catalog, loadCatalog(f.catalog));
-  assert.throws(() => binding.original(hit, "verified"), /REVOKED/u);
-  assert.throws(() => binding.original(hit, "verified"), /REVOKED/u);
+  assert.throws(() => binding.originalVerified(hit), /REVOKED/u);
+  assert.throws(() => binding.originalVerified(hit), /REVOKED/u);
 });
