@@ -22,7 +22,7 @@ import {
   reconcileCatalog,
   saveCatalog,
 } from "./internal/markdown-catalog.mjs";
-import { observeMarkdown } from "./markdown-inventory.mjs";
+import { bindSelectedMarkdownReads, observeMarkdown } from "./markdown-inventory.mjs";
 
 function ownedStat(path, device, directory, optional = false) {
   let stat;
@@ -261,6 +261,31 @@ export function searchMarkdownPilot(root, query) {
   );
 }
 
+// Explicitly incomplete candidate search. No global current coverage is
+// synthesized from indexed revisions, even when every selected hit verifies.
+export function searchVerifiedMarkdownCandidates(root, query) {
+  if (!validSearch(query)) throw Error("invalid-query");
+  const binding = bindMarkdownPilotAuthority(root);
+  const paths = pilotPaths(root);
+  const selected = bindSelectedMarkdownReads(paths.sources);
+  const view = readMarkdownView(paths.db, "public");
+  try {
+    const admitted = new Map(binding.sources.map(({ id, pathKey }) => [id, pathKey]));
+    const result = view.verifiedCandidates(admitted, query, selected.read);
+    selected.verify();
+    binding.verify();
+    return {
+      basis: "verified-index-candidates",
+      corpusFreshness: "unverified",
+      completeWithinPlan: false,
+      ...result,
+    };
+  } finally {
+    view.close();
+    binding.close();
+  }
+}
+
 export function resolveMarkdownPilot(root, reference) {
   if (!validMarkdownReference(reference, MARKDOWN_COORDINATES))
     throw Error("invalid-evidence-reference");
@@ -309,11 +334,12 @@ function run(args) {
   if (action === "--prepare" && args.length === 1) return prepareMarkdownPilot();
   if (action === "--refresh" && args.length === 2) return refreshMarkdownPilot(root);
   if (action === "--move" && args.length === 4) return refreshMarkdownPilot(root, { from, to });
-  if ((action === "--search" || action === "--resolve") && args.length === 2) {
+  if (["--search", "--search-verified", "--resolve"].includes(action) && args.length === 2) {
     const input = JSON.parse(
       new TextDecoder("utf-8", { fatal: true }).decode(collect(0, MAX_REQUEST_BYTES)),
     );
     if (action === "--search") return searchMarkdownPilot(root, input);
+    if (action === "--search-verified") return searchVerifiedMarkdownCandidates(root, input);
     const {
       hit,
       original: { path, from, to },

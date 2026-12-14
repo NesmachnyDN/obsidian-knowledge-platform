@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   checkedDocxResult,
   checkedPdfResult,
@@ -88,6 +89,7 @@ export function persistentMarkdownView(path, scope, { create = false } = {}) {
 
 // A trusted, read-only current-evidence capability, not a discovery adapter.
 // Do not expose raw search/describe or any mutation/maintenance operations.
+// Verified candidates deliberately make no corpus-completeness claim.
 export function readMarkdownView(path, scope) {
   preparePath(path, scope, false);
   const db = openLexicalStorage(path, false, { readOnly: true });
@@ -96,9 +98,10 @@ export function readMarkdownView(path, scope) {
     if (db.prepare("PRAGMA journal_mode").get().journal_mode !== "wal")
       throw Error("invalid-markdown-index");
     const markdown = bindMarkdownSources(db, scope);
+    const storage = bindStorage(db);
     const { current, resolve } = bindReadOperations(
       db,
-      bindStorage(db),
+      storage,
       scope,
       undefined,
       MARKDOWN_COORDINATES,
@@ -106,6 +109,7 @@ export function readMarkdownView(path, scope) {
     );
     return {
       current,
+      verifiedCandidates: bindVerifiedCandidates(db, storage, scope, markdown, resolve),
       resolve(reference, readSource) {
         if (!validMarkdownReference(reference, MARKDOWN_COORDINATES))
           throw Error("invalid-evidence-reference");
@@ -118,6 +122,56 @@ export function readMarkdownView(path, scope) {
     db.close();
     throw error;
   }
+}
+
+// Candidate ranking is against the committed index, not a physical corpus
+// observation. The only returned evidence has passed the original resolver.
+function bindVerifiedCandidates(db, storage, scope, markdown, resolve) {
+  return (admitted, query, readSource) => {
+    if (
+      !(admitted instanceof Map) ||
+      admitted.size > MAX_SOURCES ||
+      !exact(query, ["term", "predicate", "limit"])
+    )
+      throw Error("invalid-candidate-request");
+    let candidates;
+    db.exec("BEGIN");
+    try {
+      const eligible = new Set(
+        markdown
+          .indexed()
+          .filter(
+            (row) =>
+              admitted.get(row.id) === row.pathKey && ["complete", "partial"].includes(row.outcome),
+          )
+          .map((row) => row.id),
+      );
+      const reader = lexicalReader(
+        storage,
+        (entry) => entry.scope === scope && eligible.has(entry.id),
+        MARKDOWN_COORDINATES,
+      );
+      candidates = reader.search(query.term, query.predicate, query.limit);
+    } finally {
+      db.exec("ROLLBACK");
+    }
+    const hits = [];
+    for (const candidate of candidates) {
+      const { sourceId, sourcePath, revision, id, start, end } = candidate;
+      if (admitted.get(sourceId) !== sourcePath) throw Error("invalid-markdown-index");
+      try {
+        const hit = resolve({ sourceId, revision, id, start, end }, (path, max) => {
+          if (path !== sourcePath) throw Error("invalid-markdown-index");
+          return readSource(path, max);
+        });
+        if (!isDeepStrictEqual(hit, candidate)) throw Error("invalid-markdown-index");
+        hits.push(hit);
+      } catch (error) {
+        if (error.message !== "evidence-unavailable" && error.code !== "ENOENT") throw error;
+      }
+    }
+    return { hits, withheld: candidates.length - hits.length };
+  };
 }
 
 function persistentView(

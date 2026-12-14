@@ -27,6 +27,7 @@ import {
   refreshMarkdownPilot,
   resolveMarkdownPilot,
   searchMarkdownPilot,
+  searchVerifiedMarkdownCandidates,
 } from "../tools/markdown-pilot.mjs";
 
 const initial = "Архитектура/Решение 17.md";
@@ -241,18 +242,25 @@ test("an explicit edited move reprocesses only the changed revision, and depth r
 
 test("pilot refuses foreign or fixture index coordinates, and preserves runtime admission on the CLI", (t) => {
   const f = fixture(t);
-  const result = spawnSync(process.execPath, ["tools/markdown-pilot.mjs", "--search", f.root], {
-    input: JSON.stringify(q("REQ-17")),
-    encoding: "utf8",
-    timeout: 5000,
-  });
-  if (supportedRuntime()) {
-    assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout), search(f, "REQ-17"));
-  } else {
-    assert.equal(result.status, 1);
-    assert.equal(result.stdout, "");
-    assert.match(result.stderr, /Markdown pilot failed/u);
+  for (const mode of ["--search", "--search-verified"]) {
+    const result = spawnSync(process.execPath, ["tools/markdown-pilot.mjs", mode, f.root], {
+      input: JSON.stringify(q("REQ-17")),
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    if (supportedRuntime()) {
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(
+        JSON.parse(result.stdout),
+        mode === "--search"
+          ? search(f, "REQ-17")
+          : searchVerifiedMarkdownCandidates(f.root, q("REQ-17")),
+      );
+    } else {
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, "");
+      assert.match(result.stderr, /Markdown pilot failed/u);
+    }
   }
   const restricted = persistentMarkdownView(f.db, "restricted");
   try {
@@ -448,6 +456,10 @@ test("coverage refuses malformed or foreign unplanned rows even for nonmatching 
       assert.throws(() => view.current(plan, q("NEVER-MATCH")), /invalid-markdown-index/u);
       assert.throws(() => view.current(plan), /invalid-markdown-index/u);
       assert.throws(() => search(f, "NEVER-MATCH"), /invalid-markdown-index/u);
+      assert.throws(
+        () => searchVerifiedMarkdownCandidates(f.root, q("NEVER-MATCH")),
+        /invalid-markdown-index/u,
+      );
       assert.throws(() => resolveMarkdownPilot(f.root, ref), /invalid-markdown-index/u);
       assert.throws(
         () => reader.resolve(ref, () => assert.fail("invalid index must not read")),
@@ -502,7 +514,12 @@ test("Markdown pilot read capability is SQLite read-only and preserves canonical
   });
   const view = readMarkdownView(f.db, "public");
   try {
-    assert.deepEqual(Object.keys(view).sort(), ["close", "current", "resolve"]);
+    assert.deepEqual(Object.keys(view).sort(), [
+      "close",
+      "current",
+      "resolve",
+      "verifiedCandidates",
+    ]);
     assert.deepEqual(view.current(plan), report);
     assert.deepEqual(view.current(plan, q("REQ-17")), result);
     const hit = result.hits[0];
@@ -529,7 +546,8 @@ test("Markdown pilot read capability is SQLite read-only and preserves canonical
     );
     assert.deepEqual(search(f, "REQ-17"), result);
     assert.deepEqual(resolveMarkdownPilot(f.root, evidenceReference(hit)).hit, hit);
-    assert.equal(attempts, 3);
+    assert.deepEqual(searchVerifiedMarkdownCandidates(f.root, q("REQ-17")).hits, result.hits);
+    assert.equal(attempts, 4);
   } finally {
     view.close();
     probe.mock.restore();
@@ -624,4 +642,127 @@ test("refresh does not stage verified unchanged rows, but processes pending and 
   } finally {
     probe.mock.restore();
   }
+});
+
+test("verified candidates are explicitly non-exhaustive and verify only selected originals", (t) => {
+  const f = fixture(t);
+  const path = join(f.sources, initial);
+  const candidate = (term, predicate = null) =>
+    searchVerifiedMarkdownCandidates(f.root, q(term, predicate));
+  const prop = { key: "kind", type: "string", value: "adr" };
+  const baseline = search(f, "REQ-17", prop).hits;
+  assert.deepEqual(candidate("REQ-17", prop), {
+    basis: "verified-index-candidates",
+    corpusFreshness: "unverified",
+    completeWithinPlan: false,
+    hits: baseline,
+    withheld: 0,
+  });
+  assert.deepEqual(candidate("REQ-17", { ...prop, value: "other" }).hits, []);
+  writeFileSync(join(f.sources, "New.md"), "NEW-17\n");
+  const unseen = candidate("NEW-17");
+  assert.deepEqual(unseen.hits, []);
+  assert.equal(unseen.corpusFreshness, "unverified");
+  assert.equal(unseen.completeWithinPlan, false);
+  refreshMarkdownPilot(f.root);
+  assert.equal(candidate("NEW-17").hits.length, 1);
+  // Unrelated unsafe original is not traversed in the bounded candidate mode;
+  // it cannot contribute to a current corpus-completeness claim.
+  const other = join(f.sources, "New.md");
+  rmSync(other);
+  symlinkSync(path, other);
+  assert.deepEqual(candidate("REQ-17", prop).hits, baseline);
+  assert.throws(() => candidate("NEW-17"), /invalid-markdown-entry/u);
+  assert.throws(() => search(f, "REQ-17"), /invalid-markdown-entry/u);
+  rmSync(other);
+  writeFileSync(other, "NEW-17\n");
+  const original = readFileSync(path);
+  writeFileSync(path, "changed REQ-17\n");
+  assert.deepEqual(candidate("REQ-17").hits, []);
+  assert.equal(candidate("REQ-17").withheld, 1);
+  assert.equal(candidate("changed").completeWithinPlan, false);
+  refreshMarkdownPilot(f.root);
+  assert.equal(candidate("changed").hits[0].sourceId, baseline[0].sourceId);
+  const moved = "Moved.md";
+  renameSync(path, join(f.sources, moved));
+  assert.equal(candidate("changed").withheld, 1);
+  refreshMarkdownPilot(f.root, { from: initial, to: moved });
+  assert.equal(candidate("changed").hits[0].sourcePath, moved);
+  rmSync(join(f.sources, moved));
+  assert.equal(candidate("changed").withheld, 1);
+  refreshMarkdownPilot(f.root);
+  assert.equal(candidate("changed").withheld, 0);
+  writeFileSync(join(f.sources, moved), original);
+  refreshMarkdownPilot(f.root);
+  assert.notEqual(candidate("REQ-17").hits[0].sourceId, baseline[0].sourceId);
+});
+
+test("candidate limit bounds original reads and denies forged coordinates or evidence", (t) => {
+  const f = fixture(t);
+  const raw = readFileSync(join(f.sources, initial));
+  for (const name of ["A.md", "B.md", "C.md"]) writeFileSync(join(f.sources, name), raw);
+  refreshMarkdownPilot(f.root);
+  const admitted = new Map(loadCatalog(f.catalog).map(({ id, pathKey }) => [id, pathKey]));
+  const view = readMarkdownView(f.db, "public");
+  const sql = new DatabaseSync(f.db);
+  const request = { ...q("REQ-17"), limit: 2 };
+  try {
+    let reads = 0;
+    const result = view.verifiedCandidates(admitted, request, (key) => {
+      reads++;
+      return readFileSync(join(f.sources, key));
+    });
+    assert.equal(reads, 2);
+    assert.deepEqual(result.hits, searchMarkdownPilot(f.root, request).hits);
+    const selected = result.hits[0];
+    // Unadmitted catalogue coordinates never grant a physical read.
+    const mismatched = new Map([[selected.sourceId, "Unknown.md"]]);
+    assert.deepEqual(
+      view.verifiedCandidates(mismatched, request, () => assert.fail("unadmitted read")),
+      { hits: [], withheld: 0 },
+    );
+    sql.prepare("UPDATE evidence SET start=start+1 WHERE source=?").run(selected.sourceId);
+    const altered = view.verifiedCandidates(admitted, request, (key) =>
+      readFileSync(join(f.sources, key)),
+    );
+    assert.equal(altered.withheld, 1);
+    assert(!altered.hits.some((hit) => hit.sourceId === selected.sourceId));
+  } finally {
+    sql.close();
+    view.close();
+  }
+});
+
+test("candidate reads refuse links and authority replacement before disclosure", (t) => {
+  const f = fixture(t);
+  const path = join(f.sources, initial);
+  const raw = readFileSync(path);
+  const candidate = () => searchVerifiedMarkdownCandidates(f.root, q("REQ-17"));
+  rmSync(path);
+  symlinkSync(join(f.sources, "missing.md"), path);
+  assert.throws(candidate, /invalid-markdown-entry/u);
+  rmSync(path);
+  writeFileSync(path, raw);
+  const extra = join(f.sources, "Hard.md");
+  linkSync(path, extra);
+  assert.throws(candidate, /invalid-fixture-file/u);
+  rmSync(extra);
+  const parent = join(f.sources, "Архитектура");
+  const moved = join(f.sources, "Other");
+  renameSync(parent, moved);
+  symlinkSync(moved, parent);
+  assert.throws(candidate, /invalid-markdown-directory/u);
+  rmSync(parent);
+  renameSync(moved, parent);
+  const prepare = DatabaseSync.prototype.prepare;
+  const probe = t.mock.method(DatabaseSync.prototype, "prepare", function (sql) {
+    if (sql === "PRAGMA journal_mode") saveCatalog(f.catalog, loadCatalog(f.catalog));
+    return prepare.call(this, sql);
+  });
+  try {
+    assert.throws(candidate, /REVOKED/u);
+  } finally {
+    probe.mock.restore();
+  }
+  assert.equal(candidate().hits.length, 1);
 });
