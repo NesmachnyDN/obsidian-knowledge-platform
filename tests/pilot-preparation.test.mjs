@@ -1,12 +1,20 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { Transform } from "node:stream";
 import { readFileSync, readdirSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { test } from "node:test";
 
 import { preparePilot } from "../tools/pilot-stage.mjs";
-import { FIXTURES, supportedRuntime } from "../tools/fixture-child-protocol.mjs";
+import {
+  actualRuntime,
+  FIXTURES,
+  supportedRuntime,
+  MAX_REQUEST_BYTES,
+  MAX_RESPONSE_BYTES,
+} from "../tools/fixture-child-protocol.mjs";
 import {
   navigateOriginal,
   registerObservedPilot,
@@ -15,13 +23,17 @@ import { createObservedSearchModal } from "../tools/synthetic-plugin-fixture/obs
 import {
   prepareMarkdownPilot,
   refreshMarkdownPilot,
-  resolveMarkdownPilot,
+  bindMarkdownPilotAuthority,
   searchMarkdownPilot,
 } from "../tools/markdown-pilot.mjs";
 import { persistentFixtureView } from "../core/fixture-lifecycle.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
 import { Modal } from "./support/modal-test-double.mjs";
 import { session, cli } from "./support/observed-session.mjs";
+import { fixturePipe } from "../tools/internal/fixture-stdio-channel.mjs";
+import { bindMarkdownObservedChild } from "../tools/internal/markdown-observed-session.mjs";
+import { bindMarkdownReadChannel } from "../tools/internal/markdown-read-channel.mjs";
+import { loadCatalog, saveCatalog } from "../tools/internal/markdown-catalog.mjs";
 
 function hostHarness(f) {
   const handlers = new Map(),
@@ -312,26 +324,60 @@ test("index-only revocation during editor opening suppresses selection even with
   await c.exited;
 });
 
-// Headless test peer only. Do not register this synchronous file-backed test
-// adapter in Obsidian; the actual background transport remains unadmitted.
+// Owned, in-memory framed streams with asynchronous delivery. No child
+// executable, runtime qualification or Obsidian registration is implied.
+function markdownFramedPeer(t, f) {
+  const child = new EventEmitter();
+  let beforeReply = () => {};
+  const stream = (before) =>
+    new Transform({
+      highWaterMark: MAX_RESPONSE_BYTES + 8,
+      transform(chunk, _encoding, callback) {
+        setImmediate(() => {
+          try {
+            before();
+            callback(null, chunk);
+          } catch (error) {
+            callback(error);
+          }
+        });
+      },
+    });
+  child.stdin = stream(() => {});
+  child.stdout = stream(() => beforeReply());
+  const worker = fixturePipe(child.stdin, child.stdout, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES);
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    worker.disconnect();
+    child.stdin.destroy();
+    child.stdout.destroy();
+    child.emit("close");
+  };
+  child.kill = close;
+  worker.on("disconnect", () => setImmediate(close));
+  t.after(close);
+  const session = bindMarkdownObservedChild(child, bindMarkdownPilotAuthority(f.root), {
+    expectedRuntime: actualRuntime(),
+  });
+  bindMarkdownReadChannel(worker, f.root);
+  return {
+    session,
+    onReply(fn) {
+      beforeReply = fn;
+    },
+  };
+}
 function markdownModal(t) {
   const f = prepareMarkdownPilot();
   t.after(() => rmSync(f.root, { recursive: true, force: true }));
   const h = hostHarness(f);
-  const exit = Promise.withResolvers();
-  const session = {
-    ready: Promise.resolve(),
-    exited: exit.promise,
-    async search(query) {
-      return searchMarkdownPilot(f.root, query);
-    },
-    async original({ sourceId, revision, id, start, end }) {
-      return resolveMarkdownPilot(f.root, { sourceId, revision, id, start, end }).original;
-    },
-    revoke() {
-      exit.resolve();
-    },
-  };
+  const path = join(f.sources, "Архитектура/Решение 17.md");
+  writeFileSync(path, "---\r\nkind: adr\r\n---\r\n\r\nПривет 😀 KEY\r\n");
+  refreshMarkdownPilot(f.root);
+  const peer = markdownFramedPeer(t, f);
+  const { session } = peer;
   const modal = createObservedSearchModal(
     h.CaptureModal,
     h.plugin.app,
@@ -341,16 +387,23 @@ function markdownModal(t) {
   );
   modal.open();
   modal.input.value = "KEY";
-  const path = join(f.sources, "Архитектура/Решение 17.md");
-  writeFileSync(path, "---\r\nkind: adr\r\n---\r\n\r\nПривет 😀 KEY\r\n");
-  refreshMarkdownPilot(f.root);
-  return { f, h, modal, session, path };
+  return { f, h, modal, session, path, peer };
 }
 
 test("ordinary Markdown modal reuses canonical search and selects the exact normalized editor range", async (t) => {
   const { f, h, modal, session } = markdownModal(t);
+  modal.filter.key.value = "kind";
+  modal.filter.type.value = "string";
+  modal.filter.value.value = "other";
   await modal.search();
-  const expected = searchMarkdownPilot(f.root, { term: "KEY", predicate: null, limit: 5 });
+  assert.deepEqual(modal.hits, []);
+  modal.filter.value.value = "adr";
+  await modal.search();
+  const expected = searchMarkdownPilot(f.root, {
+    term: "KEY",
+    predicate: { key: "kind", type: "string", value: "adr" },
+    limit: 5,
+  });
   assert.deepEqual(modal.hits, expected.hits);
   assert.equal(
     modal.results.children[0].children[0].textContent,
@@ -399,4 +452,37 @@ test("async original revocation and changed original during editor open never se
   assert.equal(modal.status.textContent, "Result unavailable. Search again.");
   modal.close();
   await session.exited;
+});
+
+test("Markdown framed session denies forged and stale hits and revokes before delivering changed authority", async (t) => {
+  const { f, modal, session, path, peer } = markdownModal(t);
+  await session.ready;
+  const q = { term: "KEY", predicate: null, limit: 5 };
+  const expected = searchMarkdownPilot(f.root, q).hits[0];
+  assert.throws(() => session.original(expected), /MISMATCH/u);
+  const result = await session.search(q);
+  assert.deepEqual(result.hits, [expected]);
+  assert.throws(() => session.original({ ...expected, excerpt: "forged" }), /MISMATCH/u);
+  result.hits[0].sourcePath = "forged.md";
+  assert.throws(() => session.original(result.hits[0]), /MISMATCH/u);
+  assert.equal(session.original(expected).path, expected.sourcePath);
+  writeFileSync(path, "updated KEY\n");
+  assert.throws(() => session.original(expected), /evidence-unavailable/u);
+  assert.deepEqual((await session.search(q)).hits, []);
+  assert.equal(refreshMarkdownPilot(f.root).changes.processed, 1);
+  const updated = (await session.search(q)).hits[0];
+  assert.equal(updated.sourceId, expected.sourceId);
+  assert.notEqual(updated.revision, expected.revision);
+  assert.throws(() => session.original(expected), /MISMATCH/u);
+  peer.onReply(() => {
+    peer.onReply(() => {});
+    // Exact bytes, replaced authority inode, after worker verification and
+    // before delivery to the consumer.
+    saveCatalog(f.catalog, loadCatalog(f.catalog));
+  });
+  await assert.rejects(session.search(q), /REVOKED/u);
+  await session.exited;
+  assert.throws(() => session.original(updated), /REVOKED/u);
+  await assert.rejects(session.search(q), /REVOKED/u);
+  modal.close();
 });
