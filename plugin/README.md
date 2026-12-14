@@ -320,7 +320,13 @@ trust proof. It makes no new operational latency or completeness claim.
 
 The source-level `registerManagedMarkdownPilot` adapter accepts the same
 owned disposable Markdown profile and a trusted, already-admitted verified
-session factory. It uses the existing modal and owner lifecycle. Startup
+session factory and root-bound maintenance operations supplied by that owner.
+The controller awaits these operations; it does not construct its own
+synchronous maintenance backend. The existing `bindMarkdownMaintenance`
+backend is for execution within the synthetic owner boundary, not the UI.
+An already admitted executor must supply `verify`, `selected`, `reconcile`
+and `close`, bound to the exact public synthetic source root. It uses the
+existing modal and owner lifecycle. Startup
 performs full reconciliation before creating the first reader. Vault modify
 notifications enqueue at most sixteen distinct relative Markdown paths;
 repeated notifications coalesce. They immediately invalidate displayed
@@ -338,10 +344,16 @@ not infer a rename; use the existing explicit move contract for an intentional
 identity-preserving move. Catalogue/authority replacement by another owner
 is refused, not silently adopted. Dispose retires the session and prevents
 further work. Hints never establish corpus freshness; the verified-candidate
-mode and original verification remain unchanged.
+mode and original verification remain unchanged. During an outstanding
+maintenance operation, a further hint conservatively requires full
+reconciliation and prevents admission or delivery from that operation.
+Startup reserves its owner slot until reconciliation settles; disposal
+awaits in-flight maintenance before closing the maintenance authority.
 
 The adapter is tested against asynchronous in-memory frames, an editor/vault
 test double and the actual synthetic index. It does not activate a host,
 launch a worker, admit a real Vault, provide background refresh or establish
-UI-thread resource acceptance. A production owner must arrange actualization
-away from the host UI thread and qualify lost-event handling and recovery.
+UI-thread resource acceptance. Awaiting a synchronous backend is not
+thread offload. A production owner must provide an admitted off-thread
+executor, move blocking original resolution off the UI thread, and qualify
+lost-event handling, resource use and recovery.

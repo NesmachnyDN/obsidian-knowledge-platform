@@ -23,10 +23,14 @@ import { bindFixtureAdmission } from "./fixture-admission.mjs";
 import { bindFixtureWriter } from "./shared-fixture-binding.mjs";
 import { bindOriginalResolver, validMarkdownReference } from "./original-resolver.mjs";
 import { parseMarkdown } from "./markdown.mjs";
-import { FIXTURE_COORDINATES, MARKDOWN_COORDINATES } from "./source-coordinates.mjs";
+import {
+  FIXTURE_COORDINATES,
+  MARKDOWN_COORDINATES,
+  MAX_MARKDOWN_BATCH,
+} from "./source-coordinates.mjs";
 import { exact } from "./evidence-shape.mjs";
 
-export const MAX_MARKDOWN_BATCH = 16;
+export { MAX_MARKDOWN_BATCH } from "./source-coordinates.mjs";
 
 const DIGEST = /^[0-9a-f]{64}$/u;
 const GENERATION = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;

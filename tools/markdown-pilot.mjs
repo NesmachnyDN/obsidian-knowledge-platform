@@ -1,6 +1,6 @@
 // Dedicated public synthetic pilot. The host and the real Vault are not admitted.
 import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -16,7 +16,12 @@ import { validMarkdownReference } from "../core/original-resolver.mjs";
 import { MARKDOWN_COORDINATES } from "../core/source-coordinates.mjs";
 import { unchanged } from "./fixture-inventory.mjs";
 import { markdownEditorTarget } from "./internal/markdown-editor-target.mjs";
-import { supportedRuntime, validSearch, MAX_REQUEST_BYTES } from "./fixture-child-protocol.mjs";
+import {
+  supportedRuntime,
+  validSearch,
+  MAX_REQUEST_BYTES,
+  validMarkdownPilotRoot,
+} from "./fixture-child-protocol.mjs";
 import { collect } from "./fixture-search.mjs";
 import {
   loadCatalog,
@@ -47,13 +52,7 @@ function ownedStat(path, device, directory, optional = false) {
 }
 
 function pilotPaths(root) {
-  if (
-    typeof root !== "string" ||
-    resolve(root) !== root ||
-    dirname(root) !== "/tmp" ||
-    !/^okp-markdown-pilot-[A-Za-z0-9]+$/u.test(basename(root))
-  )
-    throw Error("invalid-pilot-root");
+  if (!validMarkdownPilotRoot(root)) throw Error("invalid-pilot-root");
   const device = lstatSync(root).dev;
   ownedStat(root, device, true);
   const sources = join(root, "sources"),

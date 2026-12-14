@@ -60,6 +60,16 @@ export function checkedFixtureRoot(root) {
   }
 }
 
+// Shape only. Physical admission is performed by the owning Markdown authority.
+export function validMarkdownPilotRoot(root) {
+  return (
+    typeof root === "string" &&
+    resolve(root) === root &&
+    dirname(root) === "/tmp" &&
+    /^okp-markdown-pilot-[A-Za-z0-9]+$/u.test(basename(root))
+  );
+}
+
 export function record(value) {
   return (
     value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype
