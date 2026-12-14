@@ -79,7 +79,7 @@ export function bindObservedSession(
       return session.close();
     },
     cancel() {
-      clear();
+      if (asyncOriginal) clear();
       const cancelled = session.cancel();
       if (cancelled) retire();
       return cancelled;
@@ -90,7 +90,7 @@ export function bindObservedSession(
       verify();
       const current = generation;
       const result = await session.search(query).finally(verify);
-      if (retired || current !== generation) throw Error("REVOKED");
+      if (retired || (asyncOriginal && current !== generation)) throw Error("REVOKED");
       latest = structuredClone(result.hits);
       return result;
     },

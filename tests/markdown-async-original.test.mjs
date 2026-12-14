@@ -384,3 +384,49 @@ test("terminal async close suppresses a late valid original and waits for framed
   assert.equal(settled, true);
   await assert.rejects(session.original(selected), /REVOKED/u);
 });
+
+test("legacy synchronous navigation preserves the hit after an unsuccessful idle cancellation", async (t) => {
+  const exit = Promise.withResolvers();
+  const result = { hits: [hit] };
+  const session = bindObservedSession(
+    {
+      exited: exit.promise,
+      search: async () => result,
+      cancel: () => false,
+    },
+    { verify() {} },
+    "/synthetic",
+    "public",
+    (value) => value,
+  );
+  t.after(() => exit.resolve());
+  await session.search(q("REQ-17"));
+  assert.equal(session.cancel(), false);
+  assert.deepEqual(session.original(hit), hit);
+});
+
+test("legacy synchronous navigation accepts the first search after a second search is busy", async (t) => {
+  const exit = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  let requests = 0;
+  const session = bindObservedSession(
+    {
+      exited: exit.promise,
+      search: async () => {
+        if (requests++) throw Error("BUSY");
+        return pending.promise;
+      },
+    },
+    { verify() {} },
+    "/synthetic",
+    "public",
+    (value) => value,
+  );
+  t.after(() => exit.resolve());
+  const first = session.search(q("REQ-17"));
+  await assert.rejects(session.search(q("other")), /BUSY/u);
+  const result = { hits: [hit] };
+  pending.resolve(result);
+  assert.deepEqual(await first, result);
+  assert.deepEqual(session.original(hit), hit);
+});
