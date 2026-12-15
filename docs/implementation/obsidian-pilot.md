@@ -498,8 +498,11 @@ selection); `retire()` synchronously returns true only after irrevocably
 cancelling the operation and releasing its pending/acquired resources, including
 preventing late activation. Opening has a one-second synthetic harness deadline.
 Close, input/source invalidation, timeout, rejection and failed verification
-retire the lease; missing acknowledgement quarantines the registration (no
-new owner, disposal reports failure). A thrown opener must not leave resources.
+retire the lease. Malformed readiness, including throwing accessors, also
+triggers retirement; only a synchronous true acknowledgement permits recovery.
+Rejected asynchronous acknowledgements are observed but neither accepted nor
+awaited. Missing acknowledgement quarantines the registration (no new owner,
+disposal reports failure). A thrown opener must not leave resources.
 Successful guarded synchronous selection transfers the view to the host.
 After asynchronous opening the adapter rechecks the exact current hit,
 original target, authority and view path/profile/revision before selecting

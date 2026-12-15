@@ -45,7 +45,9 @@ function mixedHarness(t, wrap = (session) => session, owned = false) {
     selected = [],
     retired = [],
     live = new Set();
-  let acknowledge = true;
+  let retirement = () => true;
+  let adaptLease = (lease) => lease;
+  let expectQuarantine = false;
   let opening = async (target) => target;
   const start = () => {
     const peer = owned
@@ -70,17 +72,17 @@ function mixedHarness(t, wrap = (session) => session, owned = false) {
         },
       };
     });
-    return {
+    return adaptLease({
       ready,
       retire() {
         retired.push(target);
         revoked = true;
         live.delete(token);
-        return acknowledge;
+        return retirement();
       },
-    };
+    });
   });
-  t.after(() => (acknowledge ? dispose() : assert.rejects(dispose(), /UNRETIRED/u)));
+  t.after(() => (expectQuarantine ? assert.rejects(dispose(), /UNRETIRED/u) : dispose()));
   return {
     f,
     h,
@@ -89,8 +91,13 @@ function mixedHarness(t, wrap = (session) => session, owned = false) {
     selected,
     retired,
     live,
-    refuseRetirement() {
-      acknowledge = false;
+    setRetirement(fn) {
+      retirement = fn;
+      expectQuarantine = true;
+    },
+    setLease(fn, quarantined = false) {
+      adaptLease = fn;
+      expectQuarantine = quarantined;
     },
     dispose,
     run: h.commands[0].callback,
@@ -294,20 +301,136 @@ test("named mixed rejected opener is retired without selection", async (t) => {
   assert.match(m.h.modal.status.textContent, /unavailable/u);
 });
 
-test("named mixed unacknowledged retirement quarantines adapter", async (t) => {
-  const m = mixedHarness(t);
-  const { selecting, resume } = await pendingSelection(m);
-  m.refuseRetirement();
-  m.h.modal.close();
-  await selecting;
-  await m.peers[0].session.exited;
-  await nextTurn();
-  m.run();
-  assert.equal(m.peers.length, 1);
-  await assert.rejects(m.dispose(), /UNRETIRED/u);
-  resume.resolve();
-  await nextTurn();
-  assert.deepEqual(m.selected, []);
+test("named mixed invalid retirement acknowledgements quarantine without unhandled rejection", async (t) => {
+  for (const [name, retire] of [
+    ["false", () => false],
+    [
+      "throw",
+      () => {
+        throw Error("RETIRE_FAILED");
+      },
+    ],
+    [
+      "rejected promise",
+      async () => {
+        throw Error("ASYNC_RETIRE_FAILED");
+      },
+    ],
+    ["fulfilled promise", async () => true],
+    ["pending promise", () => new Promise(() => {})],
+  ]) {
+    await t.test(name, async (sub) => {
+      const m = mixedHarness(sub);
+      const { selecting, resume } = await pendingSelection(m);
+      m.setRetirement(retire);
+      m.h.modal.close();
+      await selecting;
+      await m.peers[0].session.exited;
+      await nextTurn();
+      m.run();
+      assert.equal(m.peers.length, 1);
+      await assert.rejects(m.dispose(), /UNRETIRED/u);
+      resume.resolve();
+      await nextTurn();
+      assert.deepEqual(m.selected, []);
+      assert.equal(m.retired.length, 1);
+      assert.equal(m.live.size, 0);
+    });
+  }
+});
+
+test("named mixed malformed readiness is retired and acknowledged cleanup permits recovery", async (t) => {
+  for (const [name, adapt] of [
+    ["missing then", (lease) => ({ ...lease, ready: null })],
+    [
+      "throwing ready",
+      (lease) => ({
+        retire: lease.retire,
+        get ready() {
+          throw Error("READY_ACCESS_FAILED");
+        },
+      }),
+    ],
+    [
+      "throwing then",
+      (lease) => ({
+        ...lease,
+        ready: new Proxy(
+          {},
+          {
+            get(_target, key) {
+              assert.equal(key, "then");
+              throw Error("THEN_ACCESS_FAILED");
+            },
+          },
+        ),
+      }),
+    ],
+  ]) {
+    await t.test(name, async (sub) => {
+      const m = mixedHarness(sub);
+      m.run();
+      const hits = await m.search();
+      m.setLease(adapt);
+      await m.h.modal.select(hits.find((row) => row.profile === PDF_PROFILE));
+      await nextTurn();
+      assert.equal(m.retired.length, 1);
+      assert.equal(m.live.size, 0);
+      assert.deepEqual(m.selected, []);
+      assert.equal(m.h.modal.closed, false);
+      assert.match(m.h.modal.status.textContent, /unavailable/u);
+      m.setLease((lease) => lease);
+      const fresh = await m.search();
+      await m.h.modal.select(fresh.find((row) => row.profile === PDF_PROFILE));
+      assert.deepEqual(m.selected, [pdfLocator]);
+      await m.peers[0].session.exited;
+      await nextTurn();
+      m.run();
+      assert.equal(m.peers.length, 2);
+    });
+  }
+});
+
+test("named mixed malformed leases without provable retirement quarantine", async (t) => {
+  for (const [name, adapt] of [
+    ["missing retire", (lease) => ({ ready: lease.ready })],
+    [
+      "missing retire with rejected readiness",
+      (lease) => ({
+        ready: lease.ready.then(() => {
+          throw Error("READY_FAILED");
+        }),
+      }),
+    ],
+    [
+      "throwing retire accessor",
+      (lease) => ({
+        ready: lease.ready.then(() => {
+          throw Error("READY_FAILED");
+        }),
+        get retire() {
+          throw Error("RETIRE_ACCESS_FAILED");
+        },
+      }),
+    ],
+    ["rejected invalid lease", () => Promise.reject(Error("NOT_A_LEASE"))],
+    ["null lease", () => null],
+  ]) {
+    await t.test(name, async (sub) => {
+      const m = mixedHarness(sub);
+      m.run();
+      const hits = await m.search();
+      m.setLease(adapt, true);
+      await m.h.modal.select(hits.find((row) => row.profile === PDF_PROFILE));
+      await nextTurn();
+      assert(m.h.modal.closed);
+      assert.deepEqual(m.selected, []);
+      await m.peers[0].session.exited;
+      m.run();
+      assert.equal(m.peers.length, 1);
+      await assert.rejects(m.dispose(), /UNRETIRED/u);
+    });
+  }
 });
 
 test("named mixed registration rejects mismatched mode and unadmitted root", async (t) => {

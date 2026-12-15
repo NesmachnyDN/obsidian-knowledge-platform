@@ -17,29 +17,55 @@ function matchesBinaryView(view, original, hit) {
   );
 }
 
+// Observe invalid asynchronous returns without accepting or waiting for them.
+function observeRejectedReturn(value) {
+  void new Promise((resolve) => resolve(value)).catch(() => {});
+}
+
 // Trusted host lease: retirement synchronously acknowledges revocation and
 // cleanup, including any late completion. No active opener survives an ack.
-async function navigateBinary(original, hit, current, verify, openBinary, signal, quarantine) {
-  signal.throwIfAborted();
-  const deadline = performance.now() + BINARY_OPEN_MS;
-  const lease = openBinary({ path: original.path, profile: original.profile });
-  let retired = false;
-  let selected = false;
+function checkedBinaryLease(lease, quarantine) {
+  let retired = false,
+    ready,
+    release;
   function retire() {
     if (retired) return;
     retired = true;
     try {
-      if (lease?.retire() !== true) throw Error("UNRETIRED");
+      const ack = release.call(lease);
+      if (ack === true) return;
+      observeRejectedReturn(ack);
     } catch {
-      quarantine();
+      // A thrown retirement cannot acknowledge cleanup.
     }
+    quarantine();
   }
-  if (typeof lease?.ready?.then !== "function" || typeof lease.retire !== "function") {
-    void Promise.resolve(lease?.ready).catch(() => {});
-    void Promise.resolve(lease).catch(() => {});
+  try {
+    try {
+      ready = lease?.ready;
+    } finally {
+      // Capture retirement even when reading readiness fails; never re-read it.
+      release = lease?.retire;
+    }
+    if (typeof ready?.then !== "function" || typeof release !== "function")
+      throw Error("BAD_OPENER");
+    return { ready, retire };
+  } catch {
+    observeRejectedReturn(ready);
+    observeRejectedReturn(lease);
     retire();
     throw Error("BAD_OPENER");
   }
+}
+
+async function navigateBinary(original, hit, current, verify, openBinary, signal, quarantine) {
+  signal.throwIfAborted();
+  const deadline = performance.now() + BINARY_OPEN_MS;
+  const { ready, retire } = checkedBinaryLease(
+    openBinary({ path: original.path, profile: original.profile }),
+    quarantine,
+  );
+  let selected = false;
   const cancelled = Promise.withResolvers();
   const stop = () => {
     retire();
@@ -49,7 +75,7 @@ async function navigateBinary(original, hit, current, verify, openBinary, signal
   signal.addEventListener("abort", stop, { once: true });
   if (signal.aborted) stop();
   try {
-    const view = await Promise.race([lease.ready, cancelled.promise]);
+    const view = await Promise.race([ready, cancelled.promise]);
     clearTimeout(timer);
     if (performance.now() >= deadline) throw Error("TIMEOUT");
     await verify();
