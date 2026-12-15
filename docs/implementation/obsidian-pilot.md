@@ -68,9 +68,24 @@ pinned Node/SQLite runtime. Its out-of-band named-mixed authority token and
 reply validation bind the exact mixed catalogue, root/index identities,
 public scope and typed evidence. Each search executes the existing strict
 canonical mixed search and complete result-size guard; no verified-candidate
-fallback, extraction, writes, original operation or host activation is
-admitted. Catalogue replacement revokes the reader. Legacy Markdown modes
-are unchanged. Typed navigation and UI integration remain subsequent steps.
+fallback, extraction, writes or host activation is admitted. Catalogue replacement
+revokes the reader. Legacy Markdown modes are unchanged.
+
+### Owned mixed original navigation
+
+The same explicit mixed child resolves only the latest accepted hit, using the
+compact reference shapes above and the existing full physical observation and
+canonical original resolver. Markdown keeps the existing bounded base64 proof
+and parent digest/UTF-8/locator checks; PDF/DOCX return only the relative path,
+profile and typed locator, which the parent compares to the exact accepted hit.
+No binary bytes are sent to the caller, no extraction or index writes occur, and
+no native viewer or host UI is invoked. The existing original frame ceiling
+(87,512 bytes), search ceiling (65,536 bytes), request ceiling (4,096 bytes),
+request deadline and latest-hit/async retirement guard are reused. New search,
+cancel, close and authority revocation invalidate delivery. The caller must
+still revalidate current original/editor state at actual navigation time.
+This adapts project Apache-2.0 code at ae91f5c (no new dependency). Tests:
+`named-mixed-original.test.mjs`; UI/host integration remains separate.
 
 ## Increment history and implementation reference
 

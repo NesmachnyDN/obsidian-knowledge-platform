@@ -1,7 +1,7 @@
 import { lstatSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
-import { matchesMarkdown } from "../../core/original-resolver.mjs";
+import { evidenceReference, matchesMarkdown } from "../../core/original-resolver.mjs";
 import { sourceDigest } from "../../core/lexical.mjs";
 import { MAX_SOURCE_BYTES } from "../../core/markdown.mjs";
 import { openObservedFixture } from "./current-fixture-binding.mjs";
@@ -14,10 +14,8 @@ import { markdownEditorTarget } from "./markdown-editor-target.mjs";
 function resolveMixed(binding, hit, entry, read) {
   const view = openObservedFixture(binding);
   try {
-    const { sourceId, revision, id, profile, locator, start, end } = hit;
-    const reference = profile
-      ? { sourceId, revision, id, profile, locator }
-      : { sourceId, revision, id, start, end };
+    const { profile, locator } = hit;
+    const reference = evidenceReference(hit);
     let bytes;
     const resolved = view.resolve(reference, (path, max, expectedProfile) => {
       if (path !== entry.pathKey || expectedProfile !== fixtureProfile(entry.extension, true))

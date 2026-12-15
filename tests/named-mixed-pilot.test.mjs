@@ -14,7 +14,7 @@ import {
   readNamedMixedView,
 } from "../core/fixture-lifecycle.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
-import { MIXED_COORDINATES } from "../core/source-coordinates.mjs";
+import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../core/source-coordinates.mjs";
 import {
   supportedRuntime,
   MAX_REQUEST_BYTES,
@@ -42,105 +42,20 @@ import {
 import { markdownFramedPeer } from "./support/markdown-framed-peer.mjs";
 import { discardDerived, fixture, initial, q, rowId } from "./support/markdown-pilot.mjs";
 
-// Opaque synthetic byte identities and predeclared canonical evidence. These
-// are deliberately not PDF/DOCX files or qualification of a native parser.
-const pdfPath = "Архитектура/План проекта.pdf";
-const docxPath = "Требования к системе.docx";
-const pdf = Buffer.from("named PDF revision A");
-const editedPdf = Buffer.from("named PDF revision B");
-const docx = Buffer.from("named DOCX revision A");
-const pdfLocator = {
-  kind: "pdf-page",
-  page: 1,
-  line: 3,
-  startWord: 0,
-  endWord: 2,
-  box: [12, 24, 90, 36],
-};
-const docxLocator = {
-  kind: "docx-structure",
-  part: "word/document.xml",
-  path: [0, 3],
-  startChar: 0,
-  endChar: 14,
-  cellRange: null,
-};
-const identity = (f) =>
-  new Map(loadCatalog(f.catalog, MIXED_COORDINATES).map(({ id, pathKey }) => [pathKey, id]));
-
-function docxResult(raw) {
-  return {
-    revision: sourceDigest(raw),
-    profile: DOCX_PROFILE,
-    outcome: "complete",
-    reasons: [],
-    properties: [],
-    units: [
-      {
-        id: "word/document.xml:0.3",
-        locator: docxLocator,
-        label: "heading",
-        excerpt: "REQ-17 Договор",
-      },
-    ],
-  };
-}
-
-function setup(t) {
-  const f = fixture(t);
-  const oldId = identity(f).get(initial);
-  writeFileSync(join(f.sources, pdfPath), pdf);
-  writeFileSync(join(f.sources, docxPath), docx);
-  writeFileSync(join(f.sources, ".obsidian", "excluded.pdf"), pdf);
-  writeFileSync(join(f.sources, "ignored.PDF"), pdf);
-  let pdfCalls = 0,
-    docxCalls = 0,
-    failing = false;
-  const adapters = {
-    pdfExtractor(raw) {
-      pdfCalls++;
-      assert(raw.equals(pdf) || raw.equals(editedPdf));
-      if (failing) throw Error("synthetic-extractor-interruption");
-      return {
-        revision: sourceDigest(raw),
-        profile: PDF_PROFILE,
-        outcome: "partial",
-        reason: "native-text-only",
-        properties: [],
-        units: [
-          {
-            id: "p1l3",
-            locator: pdfLocator,
-            excerpt: raw.equals(pdf) ? "REQ-17 План" : "EDIT-42 План",
-          },
-        ],
-      };
-    },
-    docxExtractor(raw) {
-      docxCalls++;
-      assert.deepEqual(raw, docx);
-      return docxResult(raw);
-    },
-  };
-  return {
-    ...f,
-    oldId,
-    adapters,
-    refresh: (move) => refreshNamedMixedPilot(f.root, adapters, move),
-    search: (term, predicate = null) => searchNamedMixedPilot(f.root, q(term, predicate)),
-    calls: () => [pdfCalls, docxCalls],
-    fail: (value) => {
-      failing = value;
-    },
-  };
-}
-
-function reference(hit) {
-  const { sourceId, revision, id, profile, locator, start, end } = hit;
-  return profile
-    ? { sourceId, revision, id, profile, locator }
-    : { sourceId, revision, id, start, end };
-}
+import {
+  pdfPath,
+  docxPath,
+  pdf,
+  editedPdf,
+  docx,
+  pdfLocator,
+  docxLocator,
+  identity,
+  docxResult,
+  setup,
+  reference,
+  readOnlyWitness,
+} from "./support/named-mixed-pilot.mjs";
 
 test("named mixed discovery reuses the Markdown UUID catalogue and one typed canonical index", (t) => {
   const f = setup(t);
@@ -459,7 +374,7 @@ test("named mixed framed reader returns strict typed hits, stale counters and ex
   const { session } = markdownFramedPeer(t, f, "named-mixed", "named-mixed");
   await session.ready;
   assert.equal(session.searchMode, "named-mixed");
-  assert.equal(session.original, undefined);
+  assert.equal(typeof session.original, "function");
   const first = await session.search(q("REQ-17"));
   assert.deepEqual(first, f.search("REQ-17"));
   assert.equal(first.hits.length, 3);
@@ -509,7 +424,15 @@ test("named mixed authority and replies distinguish explicit modes and typed coo
   const valid = (msg) => validate(msg, "search", 1, "public", 5);
   assert(valid(good));
   assert(!validate(good, "search", 1, "restricted", 5));
-  assert(!markdownObservedReply(loadCatalog(f.catalog))(good, "search", 1, "public", 5));
+  assert(
+    !markdownObservedReply(loadCatalog(f.catalog, MARKDOWN_COORDINATES))(
+      good,
+      "search",
+      1,
+      "public",
+      5,
+    ),
+  );
   for (const change of [
     (r) => {
       r.summary.basis = "trusted-markdown-plan";
@@ -565,12 +488,11 @@ test("pinned named mixed standalone reader is explicit and matches CLI without w
   }
   assert.throws(() => startObservedMarkdownFixture(f.root, "named-mixed"), /BAD_REQUEST/u);
   assert.throws(() => startObservedNamedMixedFixture(f.root + "-missing"), /BAD_REQUEST/u);
-  const index = readFileSync(f.db);
-  const catalog = readFileSync(f.catalog);
+  const unchanged = readOnlyWitness(f);
   const session = startObservedNamedMixedFixture(f.root);
   try {
     await session.ready;
-    assert.equal(session.original, undefined);
+    assert.equal(typeof session.original, "function");
     for (const query of [
       q("REQ-17"),
       q("REQ-17", { key: "kind", type: "string", value: "adr" }),
@@ -589,9 +511,7 @@ test("pinned named mixed standalone reader is explicit and matches CLI without w
     assert.equal(cli.status, 0, cli.stderr);
     assert.deepEqual(stale, JSON.parse(cli.stdout));
     await session.close();
-    assert.deepEqual(readFileSync(f.db), index);
-    assert.deepEqual(readFileSync(f.catalog), catalog);
-    assert.deepEqual(f.calls(), [1, 1]);
+    unchanged();
   } finally {
     session.revoke();
     await session.exited;

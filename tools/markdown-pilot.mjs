@@ -14,7 +14,7 @@ import { DOCX_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
 import { exact } from "../core/evidence-shape.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
 import { MAX_SOURCE_BYTES } from "../core/markdown.mjs";
-import { validMarkdownReference } from "../core/original-resolver.mjs";
+import { evidenceReference, validMarkdownReference } from "../core/original-resolver.mjs";
 import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../core/source-coordinates.mjs";
 import { unchanged } from "./fixture-inventory.mjs";
 import { pilotPaths } from "./internal/named-pilot-paths.mjs";
@@ -127,8 +127,7 @@ function bindNamedPilotAuthority(root, expected, mixed) {
     return (hit) => {
       verify();
       try {
-        const { sourceId, revision, id, start, end } = hit;
-        const resolved = resolve({ sourceId, revision, id, start, end });
+        const resolved = resolve(evidenceReference(hit));
         if (!isDeepStrictEqual(resolved.hit, hit)) throw Error("MISMATCH");
         return resolved.original;
       } finally {
@@ -150,6 +149,9 @@ function bindNamedPilotAuthority(root, expected, mixed) {
     return {
       ...authority,
       search: guardedSearch((query) => checkedMixedResult(searchNamedMixedPilot(root, query))),
+      originalPayload: guardedOriginal((reference) =>
+        resolveNamedMixedPilot(root, reference, rawOriginal),
+      ),
     };
   return {
     ...authority,
@@ -317,7 +319,7 @@ export function searchNamedMixedPilot(root, query) {
   );
 }
 
-export function resolveNamedMixedPilot(root, reference) {
+export function resolveNamedMixedPilot(root, reference, projectMarkdown = markdownEditorTarget) {
   return withObservedView(
     root,
     (view, catalog, observed) => {
@@ -327,7 +329,7 @@ export function resolveNamedMixedPilot(root, reference) {
       return resolveAtPath(view, reference, admitted.pathKey, observed.read, (path, bytes, hit) =>
         hit.profile
           ? { path, profile: hit.profile, locator: hit.locator }
-          : markdownEditorTarget(path, bytes, hit),
+          : projectMarkdown(path, bytes, hit),
       );
     },
     MIXED_COORDINATES,

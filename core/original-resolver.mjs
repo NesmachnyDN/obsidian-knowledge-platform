@@ -2,11 +2,33 @@
 import { isDeepStrictEqual } from "node:util";
 import { exact } from "./evidence-shape.mjs";
 import { checkedRead, sourceDigest } from "./lexical.mjs";
-import { FIXTURE_COORDINATES } from "./source-coordinates.mjs";
+import { FIXTURE_COORDINATES, MIXED_COORDINATES } from "./source-coordinates.mjs";
 import { DOCX_PROFILE, MD_PROFILE, PDF_PROFILE } from "./extraction-profile.mjs";
 import { docxLocator } from "./docx-evidence.mjs";
 import { pdfLocator } from "./evidence-locator.mjs";
 import { MAX_SOURCE_BYTES } from "./markdown.mjs";
+
+export const markdownReference = ({ sourceId, revision, id, start, end }) => ({
+  sourceId,
+  revision,
+  id,
+  start,
+  end,
+});
+
+export function evidenceReference(hit) {
+  const { sourceId, revision, id, profile, locator } = hit;
+  return profile ? { sourceId, revision, id, profile, locator } : markdownReference(hit);
+}
+
+export function validNamedMixedReference(ref) {
+  try {
+    checkedReference(ref, MIXED_COORDINATES);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function validMarkdownReference(ref, coordinates = FIXTURE_COORDINATES) {
   return (
