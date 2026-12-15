@@ -11,7 +11,12 @@ import { checkedPdfUnit, MD_PROFILE, PDF_PROFILE } from "../../core/extraction-p
 import { checkedDocxUnit } from "../../core/docx-evidence.mjs";
 import { fixtureProfile } from "../fixture-inventory.mjs";
 import { MAX_SOURCES } from "../../core/lexical.mjs";
-import { FIXTURE_COORDINATES, MARKDOWN_COORDINATES } from "../../core/source-coordinates.mjs";
+import { extname } from "node:path";
+import {
+  FIXTURE_COORDINATES,
+  MARKDOWN_COORDINATES,
+  MIXED_COORDINATES,
+} from "../../core/source-coordinates.mjs";
 import { validateMarkdownCatalog } from "./markdown-catalog.mjs";
 
 import {
@@ -145,9 +150,17 @@ export function observedReply(binding) {
 // broaden admission. Framing and full source freshness remain separate checks.
 export function markdownObservedReply(sources, mode = "strict") {
   checkedMarkdownSearchMode(mode);
-  const rows = validateMarkdownCatalog({ version: 1, sources });
-  const byId = new Map(rows.map(({ id, pathKey }) => [id, { id, pathKey, extension: ".md" }]));
-  const validate = bindReply(byId, MARKDOWN_COORDINATES.basis, mode);
+  return namedObservedReply(sources, MARKDOWN_COORDINATES, mode);
+}
+export function namedMixedObservedReply(sources) {
+  return namedObservedReply(sources, MIXED_COORDINATES, "strict");
+}
+function namedObservedReply(sources, coordinates, mode) {
+  const rows = validateMarkdownCatalog({ version: 1, sources }, coordinates);
+  const byId = new Map(
+    rows.map(({ id, pathKey }) => [id, { id, pathKey, extension: extname(pathKey) }]),
+  );
+  const validate = bindReply(byId, coordinates.basis, mode, coordinates === MIXED_COORDINATES);
   return (message, op, id, scope, limit) =>
     scope === "public" &&
     ["search", "close"].includes(op) &&

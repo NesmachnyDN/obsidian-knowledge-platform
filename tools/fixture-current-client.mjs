@@ -5,8 +5,11 @@ import { bindFramedFixtureChild } from "./internal/fixture-stdio-session.mjs";
 import { currentFixtureBinding } from "./internal/current-fixture-binding.mjs";
 import { bindCurrentOriginal } from "./internal/current-original.mjs";
 import { checkedMarkdownSearchMode, observedReply } from "./internal/current-fixture-reply.mjs";
-import { bindMarkdownObservedChild } from "./internal/markdown-observed-session.mjs";
-import { bindMarkdownPilotAuthority } from "./markdown-pilot.mjs";
+import {
+  bindMarkdownObservedChild,
+  bindNamedMixedObservedChild,
+} from "./internal/markdown-observed-session.mjs";
+import { bindMarkdownPilotAuthority, bindNamedMixedPilotAuthority } from "./markdown-pilot.mjs";
 import { bindObservedSession } from "./internal/observed-session.mjs";
 
 const WORKER = fileURLToPath(new URL("./fixture-current-worker.mjs", import.meta.url));
@@ -55,10 +58,24 @@ export function startObservedFixture(root, scope, mixed = false) {
 // Standalone synthetic reader only: this is not an Obsidian host launcher.
 export function startObservedMarkdownFixture(root, mode = "strict") {
   if (!supportedRuntime()) throw Error("INCOMPATIBLE");
-  let binding;
   try {
     checkedMarkdownSearchMode(mode);
-    binding = bindMarkdownPilotAuthority(root);
+  } catch {
+    throw Error("BAD_REQUEST");
+  }
+  return startNamedReader(root, mode);
+}
+
+export function startObservedNamedMixedFixture(root) {
+  if (!supportedRuntime()) throw Error("INCOMPATIBLE");
+  return startNamedReader(root, "named-mixed");
+}
+
+function startNamedReader(root, mode) {
+  const mixed = mode === "named-mixed";
+  let binding;
+  try {
+    binding = mixed ? bindNamedMixedPilotAuthority(root) : bindMarkdownPilotAuthority(root);
   } catch {
     throw Error("BAD_REQUEST");
   }
@@ -66,7 +83,9 @@ export function startObservedMarkdownFixture(root, mode = "strict") {
   try {
     binding.verify();
     child = spawnOwnedReader(MARKDOWN_WORKER, root, [mode, binding.token]);
-    const session = bindMarkdownObservedChild(child, binding, undefined, mode, true);
+    const session = mixed
+      ? bindNamedMixedObservedChild(child, binding)
+      : bindMarkdownObservedChild(child, binding, undefined, mode, true);
     void session.exited.then(binding.close);
     return session;
   } catch {
