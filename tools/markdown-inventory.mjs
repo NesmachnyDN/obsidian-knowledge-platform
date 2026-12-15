@@ -18,7 +18,7 @@ function observeDirectory(root, relative, depth, state) {
   if (depth > 32) throw Error("directory-depth-limit");
   const path = join(root, relative);
   state.directories.set(path, directoryStat(path, state.device));
-  const dir = opendirSync(path);
+  const dir = opendirSync(path, { bufferSize: 256 });
   try {
     for (;;) {
       const entry = dir.readSync();

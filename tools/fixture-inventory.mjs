@@ -55,8 +55,14 @@ export function scopedCatalog(catalog, scope, mixed = false) {
 }
 
 function sameStat(a, b) {
-  return ["dev", "ino", "mode", "nlink", "size", "mtimeNs", "ctimeNs"].every(
-    (key) => a[key] === b[key],
+  return (
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.mode === b.mode &&
+    a.nlink === b.nlink &&
+    a.size === b.size &&
+    a.mtimeNs === b.mtimeNs &&
+    a.ctimeNs === b.ctimeNs
   );
 }
 

@@ -12,15 +12,20 @@ export function isNamedSourceId(id) {
 }
 
 function isNamedPath(path, mixed) {
-  return (
-    typeof path === "string" &&
-    path.length <= 1024 &&
-    path.isWellFormed() &&
-    sourceProfile(path, mixed) !== null &&
-    Buffer.byteLength(path) <= 1024 &&
-    !/[\\:\p{Cc}]/u.test(path) &&
-    path.split("/").every((part) => part && !part.startsWith(".") && Buffer.byteLength(part) <= 255)
-  );
+  if (
+    typeof path !== "string" ||
+    path.length > 1024 ||
+    !path.isWellFormed() ||
+    sourceProfile(path, mixed) === null ||
+    /[\\:\p{Cc}]/u.test(path)
+  )
+    return false;
+  const bytes = Buffer.byteLength(path);
+  if (bytes > 1024) return false;
+  if (!path.includes("/")) return bytes <= 255 && !path.startsWith(".");
+  return path
+    .split("/")
+    .every((part) => part && !part.startsWith(".") && Buffer.byteLength(part) <= 255);
 }
 
 export const MAX_MARKDOWN_BATCH = 16;
