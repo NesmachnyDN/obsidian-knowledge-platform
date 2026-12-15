@@ -6,8 +6,22 @@ import {
   markdownOriginalProtocol,
   markdownReference,
   originalTarget,
+  mixedOriginalTarget,
+  namedMixedOriginalProtocol,
 } from "./markdown-original-protocol.mjs";
 import { bindObservedSession } from "./observed-session.mjs";
+import { evidenceReference } from "../../core/original-resolver.mjs";
+
+function asyncOriginal(session, reference, target) {
+  return async (hit) => {
+    try {
+      return target(await session.original(reference(hit)), hit);
+    } catch (error) {
+      if (error.message !== "BAD_REQUEST") session.revoke();
+      throw error;
+    }
+  };
+}
 
 export function bindMarkdownObservedChild(
   child,
@@ -29,14 +43,7 @@ export function bindMarkdownObservedChild(
       binding.sourceRoot,
       binding.scope,
       ownedOriginal
-        ? async (hit) => {
-            try {
-              return originalTarget(await session.original(markdownReference(hit)), hit);
-            } catch (error) {
-              if (error.message !== "BAD_REQUEST") session.revoke();
-              throw error;
-            }
-          }
+        ? asyncOriginal(session, markdownReference, originalTarget)
         : mode === "verified"
           ? binding.originalVerified
           : binding.original,
@@ -49,12 +56,19 @@ export function bindMarkdownObservedChild(
 export function bindNamedMixedObservedChild(child, binding, options) {
   const session = bindFramedFixtureChild(child, binding.scope, {
     ...options,
-    markdownOriginal: undefined,
+    markdownOriginal: namedMixedOriginalProtocol,
     validateReply: namedMixedObservedReply(binding.sources),
     resultOf: (message) => message.result,
   });
   return {
-    ...bindObservedSession(session, binding, binding.sourceRoot, binding.scope),
+    ...bindObservedSession(
+      session,
+      binding,
+      binding.sourceRoot,
+      binding.scope,
+      asyncOriginal(session, evidenceReference, mixedOriginalTarget),
+      true,
+    ),
     searchMode: "named-mixed",
   };
 }

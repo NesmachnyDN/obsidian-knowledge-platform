@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DOCX_PROFILE, PDF_PROFILE } from "../../core/extraction-profile.mjs";
+import { sourceDigest } from "../../core/lexical.mjs";
+import { MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
+import { loadCatalog } from "../../tools/internal/markdown-catalog.mjs";
+import { refreshNamedMixedPilot, searchNamedMixedPilot } from "../../tools/markdown-pilot.mjs";
+import { fixture, initial, q } from "./markdown-pilot.mjs";
+
+// Opaque synthetic byte identities and predeclared canonical evidence. These
+// are deliberately not PDF/DOCX files or qualification of a native parser.
+export const pdfPath = "Архитектура/План проекта.pdf";
+export const docxPath = "Требования к системе.docx";
+export const pdf = Buffer.from("named PDF revision A");
+export const editedPdf = Buffer.from("named PDF revision B");
+export const docx = Buffer.from("named DOCX revision A");
+export const pdfLocator = {
+  kind: "pdf-page",
+  page: 1,
+  line: 3,
+  startWord: 0,
+  endWord: 2,
+  box: [12, 24, 90, 36],
+};
+export const docxLocator = {
+  kind: "docx-structure",
+  part: "word/document.xml",
+  path: [0, 3],
+  startChar: 0,
+  endChar: 14,
+  cellRange: null,
+};
+export const identity = (f) =>
+  new Map(loadCatalog(f.catalog, MIXED_COORDINATES).map(({ id, pathKey }) => [pathKey, id]));
+
+export function docxResult(raw) {
+  return {
+    revision: sourceDigest(raw),
+    profile: DOCX_PROFILE,
+    outcome: "complete",
+    reasons: [],
+    properties: [],
+    units: [
+      {
+        id: "word/document.xml:0.3",
+        locator: docxLocator,
+        label: "heading",
+        excerpt: "REQ-17 Договор",
+      },
+    ],
+  };
+}
+
+export function setup(t) {
+  const f = fixture(t);
+  const oldId = identity(f).get(initial);
+  writeFileSync(join(f.sources, pdfPath), pdf);
+  writeFileSync(join(f.sources, docxPath), docx);
+  writeFileSync(join(f.sources, ".obsidian", "excluded.pdf"), pdf);
+  writeFileSync(join(f.sources, "ignored.PDF"), pdf);
+  let pdfCalls = 0,
+    docxCalls = 0,
+    failing = false;
+  const adapters = {
+    pdfExtractor(raw) {
+      pdfCalls++;
+      assert(raw.equals(pdf) || raw.equals(editedPdf));
+      if (failing) throw Error("synthetic-extractor-interruption");
+      return {
+        revision: sourceDigest(raw),
+        profile: PDF_PROFILE,
+        outcome: "partial",
+        reason: "native-text-only",
+        properties: [],
+        units: [
+          {
+            id: "p1l3",
+            locator: pdfLocator,
+            excerpt: raw.equals(pdf) ? "REQ-17 План" : "EDIT-42 План",
+          },
+        ],
+      };
+    },
+    docxExtractor(raw) {
+      docxCalls++;
+      assert.deepEqual(raw, docx);
+      return docxResult(raw);
+    },
+  };
+  return {
+    ...f,
+    oldId,
+    adapters,
+    refresh: (move) => refreshNamedMixedPilot(f.root, adapters, move),
+    search: (term, predicate = null) => searchNamedMixedPilot(f.root, q(term, predicate)),
+    calls: () => [pdfCalls, docxCalls],
+    fail: (value) => {
+      failing = value;
+    },
+  };
+}
+
+export function reference(hit) {
+  const { sourceId, revision, id, profile, locator, start, end } = hit;
+  return profile
+    ? { sourceId, revision, id, profile, locator }
+    : { sourceId, revision, id, start, end };
+}
+// Capture the same physical derived state before read-only transport checks.
+export function readOnlyWitness(f) {
+  const index = readFileSync(f.db);
+  const catalog = readFileSync(f.catalog);
+  return () => {
+    assert.deepEqual(readFileSync(f.db), index);
+    assert.deepEqual(readFileSync(f.catalog), catalog);
+    assert.deepEqual(f.calls(), [1, 1]);
+  };
+}

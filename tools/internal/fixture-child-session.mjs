@@ -9,6 +9,10 @@ import {
   validRequest,
 } from "../fixture-child-protocol.mjs";
 
+function originalPayload(message) {
+  return message.raw ?? message.target;
+}
+
 function failure(code) {
   return new Error(code);
 }
@@ -115,7 +119,8 @@ export function bindOwnedFixtureChild(
       // The worker disconnects after the ack. Retire only that owned child if it fails to exit.
       forcedTimer = setTimeout(stopChild, graceMs);
       request.resolve(exit.promise);
-    } else request.resolve(request.op === "original" ? message.raw : resultOf(message));
+    } else
+      request.resolve(request.op === "original" ? originalPayload(message) : resultOf(message));
   }
 
   function request(op, input) {

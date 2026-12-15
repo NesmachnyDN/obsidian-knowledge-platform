@@ -49,7 +49,9 @@ export function bindTrustedReadWorker(
         // channel can materialize the already selected synthetic scope.
         view ??= open();
         if (message.op === "original") {
-          channel.send({ v: VERSION, id, ok: true, raw: markdownOriginal.resolve(message.input) });
+          const payload = markdownOriginal.resolve(message.input);
+          const fields = typeof payload === "string" ? { raw: payload } : { target: payload };
+          channel.send({ v: VERSION, id, ok: true, ...fields });
           return;
         }
         const { term, predicate, limit } = message.input;

@@ -5,6 +5,8 @@ import {
   MAX_REQUEST_BYTES,
   MAX_RESPONSE_BYTES,
 } from "../../tools/fixture-child-protocol.mjs";
+import { MAX_ORIGINAL_REPLY_BYTES } from "../../tools/internal/markdown-original-protocol.mjs";
+import { encodeFrame } from "../../tools/internal/fixture-stdio-frames.mjs";
 import { fixturePipe } from "../../tools/internal/fixture-stdio-channel.mjs";
 import {
   bindMarkdownObservedChild,
@@ -16,19 +18,26 @@ import {
   bindNamedMixedPilotAuthority,
 } from "../../tools/markdown-pilot.mjs";
 
+function assertSingleFrame(chunk) {
+  if (chunk.length < 4 || chunk.readUInt32BE() !== chunk.length - 4)
+    throw Error("expected-single-test-frame");
+}
+
 // Owned, in-memory framed streams with asynchronous delivery. No child
 // executable, runtime qualification or Obsidian registration is implied.
 export function markdownFramedPeer(t, f, mode, workerMode) {
   const child = new EventEmitter();
+  const mixed = mode === "named-mixed";
+  const replyLimit = mixed ? MAX_ORIGINAL_REPLY_BYTES : MAX_RESPONSE_BYTES;
   let beforeReply = () => {};
+  let mapReply;
   const stream = (before) =>
     new Transform({
-      highWaterMark: MAX_RESPONSE_BYTES + 8,
+      highWaterMark: replyLimit + 8,
       transform(chunk, _encoding, callback) {
         setImmediate(() => {
           try {
-            before();
-            callback(null, chunk);
+            callback(null, before(chunk) ?? chunk);
           } catch (error) {
             callback(error);
           }
@@ -36,8 +45,14 @@ export function markdownFramedPeer(t, f, mode, workerMode) {
       },
     });
   child.stdin = stream(() => {});
-  child.stdout = stream(() => beforeReply());
-  const worker = fixturePipe(child.stdin, child.stdout, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES);
+  child.stdout = stream((chunk) => {
+    beforeReply();
+    if (mapReply) {
+      assertSingleFrame(chunk);
+      return encodeFrame(mapReply(JSON.parse(chunk.subarray(4).toString("utf8"))), replyLimit);
+    }
+  });
+  const worker = fixturePipe(child.stdin, child.stdout, MAX_REQUEST_BYTES, replyLimit);
   let closed = false;
   const close = () => {
     if (closed) return;
@@ -50,16 +65,18 @@ export function markdownFramedPeer(t, f, mode, workerMode) {
   child.kill = close;
   worker.on("disconnect", () => setImmediate(close));
   t.after(close);
-  const mixed = mode === "named-mixed";
   const binding = mixed ? bindNamedMixedPilotAuthority(f.root) : bindMarkdownPilotAuthority(f.root);
   const options = { expectedRuntime: actualRuntime() };
   const session = mixed
     ? bindNamedMixedObservedChild(child, binding, options)
     : bindMarkdownObservedChild(child, binding, options, mode);
   t.after(binding.close);
-  bindMarkdownReadChannel(worker, f.root, workerMode);
+  bindMarkdownReadChannel(worker, f.root, workerMode, undefined, mixed);
   return {
     session,
+    mapReply(fn) {
+      mapReply = fn;
+    },
     onReply(fn) {
       beforeReply = fn;
     },

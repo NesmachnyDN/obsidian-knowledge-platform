@@ -2,37 +2,45 @@
 import { isDeepStrictEqual } from "node:util";
 import { MAX_SOURCE_BYTES } from "../../core/markdown.mjs";
 import { sourceDigest } from "../../core/lexical.mjs";
-import { matchesMarkdown, validMarkdownReference } from "../../core/original-resolver.mjs";
-import { MARKDOWN_COORDINATES } from "../../core/source-coordinates.mjs";
+import { PDF_PROFILE, DOCX_PROFILE } from "../../core/extraction-profile.mjs";
+import {
+  evidenceReference,
+  markdownReference,
+  matchesMarkdown,
+  validMarkdownReference,
+  validNamedMixedReference,
+} from "../../core/original-resolver.mjs";
+import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
 import {
   exact,
   sizeWithin,
   VERSION,
   MAX_REQUEST_BYTES,
+  MAX_RESPONSE_BYTES,
   validReply,
 } from "../fixture-child-protocol.mjs";
 import { markdownEditorTarget } from "./markdown-editor-target.mjs";
 
 export const MAX_ORIGINAL_REPLY_BYTES = 4 * Math.ceil(MAX_SOURCE_BYTES / 3) + 128;
-export const markdownReference = ({ sourceId, revision, id, start, end }) => ({
-  sourceId,
-  revision,
-  id,
-  start,
-  end,
-});
+export { markdownReference };
+
+function validOriginalRequest(message, validateReference) {
+  return (
+    exact(message, ["v", "id", "op", "input"]) &&
+    message.v === VERSION &&
+    Number.isSafeInteger(message.id) &&
+    message.id > 0 &&
+    message.op === "original" &&
+    validateReference(message.input) &&
+    sizeWithin(message, MAX_REQUEST_BYTES)
+  );
+}
 
 export const markdownOriginalProtocol = Object.freeze({
   limit: MAX_ORIGINAL_REPLY_BYTES,
   validRequest(message) {
-    return (
-      exact(message, ["v", "id", "op", "input"]) &&
-      message.v === VERSION &&
-      Number.isSafeInteger(message.id) &&
-      message.id > 0 &&
-      message.op === "original" &&
-      validMarkdownReference(message.input, MARKDOWN_COORDINATES) &&
-      sizeWithin(message, MAX_REQUEST_BYTES)
+    return validOriginalRequest(message, (ref) =>
+      validMarkdownReference(ref, MARKDOWN_COORDINATES),
     );
   },
   validReply(message, id) {
@@ -44,6 +52,29 @@ export const markdownOriginalProtocol = Object.freeze({
       message.ok === true &&
       typeof message.raw === "string" &&
       sizeWithin(message, MAX_ORIGINAL_REPLY_BYTES)
+    );
+  },
+});
+
+// Only the explicitly owned mixed route may return a typed navigation target.
+// Binary bytes never cross this channel; Markdown retains its raw proof.
+export const namedMixedOriginalProtocol = Object.freeze({
+  limit: MAX_ORIGINAL_REPLY_BYTES,
+  validRequest(message) {
+    return validOriginalRequest(message, validNamedMixedReference);
+  },
+  validReply(message, id) {
+    if (markdownOriginalProtocol.validReply(message, id)) return true;
+    return (
+      exact(message, ["v", "id", "ok", "target"]) &&
+      message.v === VERSION &&
+      message.id === id &&
+      message.ok === true &&
+      exact(message.target, ["path", "profile", "locator"]) &&
+      [PDF_PROFILE, DOCX_PROFILE].includes(message.target.profile) &&
+      MIXED_COORDINATES.path(message.target.path) &&
+      MIXED_COORDINATES.profile(message.target.path) === message.target.profile &&
+      sizeWithin(message, MAX_RESPONSE_BYTES)
     );
   },
 });
@@ -63,11 +94,29 @@ export function originalTarget(raw, hit) {
   return markdownEditorTarget(hit.sourcePath, bytes, hit);
 }
 
+export function mixedOriginalTarget(payload, hit) {
+  if (!hit.profile) return originalTarget(payload, hit);
+  const target = { path: hit.sourcePath, profile: hit.profile, locator: hit.locator };
+  if (!isDeepStrictEqual(payload, target)) throw Error("BAD_RESPONSE");
+  return payload;
+}
+
 export function bindMarkdownOriginal(binding, mode) {
+  return bindLatestOriginal(
+    markdownOriginalProtocol,
+    markdownReference,
+    binding.originalBytes(mode),
+  );
+}
+
+export function bindNamedMixedOriginal(binding) {
+  return bindLatestOriginal(namedMixedOriginalProtocol, evidenceReference, binding.originalPayload);
+}
+
+function bindLatestOriginal(protocol, referenceOf, original) {
   let latest = [];
-  const original = binding.originalBytes(mode);
   return {
-    ...markdownOriginalProtocol,
+    ...protocol,
     clear() {
       latest = [];
     },
@@ -75,7 +124,7 @@ export function bindMarkdownOriginal(binding, mode) {
       latest = structuredClone(hits);
     },
     resolve(reference) {
-      const hit = latest.find((row) => isDeepStrictEqual(markdownReference(row), reference));
+      const hit = latest.find((row) => isDeepStrictEqual(referenceOf(row), reference));
       if (!hit) throw Error("MISMATCH");
       return original(hit);
     },

@@ -4,7 +4,7 @@ import { actualRuntime, responseError } from "../fixture-child-protocol.mjs";
 import { bindMarkdownPilotAuthority, bindNamedMixedPilotAuthority } from "../markdown-pilot.mjs";
 import { bindTrustedReadWorker } from "./fixture-child-worker.mjs";
 
-import { bindMarkdownOriginal } from "./markdown-original-protocol.mjs";
+import { bindMarkdownOriginal, bindNamedMixedOriginal } from "./markdown-original-protocol.mjs";
 
 import { checkedMarkdownSearchMode } from "./current-fixture-reply.mjs";
 
@@ -22,7 +22,8 @@ export function bindMarkdownReadChannel(
     const binding = mixed
       ? bindNamedMixedPilotAuthority(root, expected)
       : bindMarkdownPilotAuthority(root, expected);
-    if (ownedOriginal && !mixed) original = bindMarkdownOriginal(binding, mode);
+    if (ownedOriginal)
+      original = mixed ? bindNamedMixedOriginal(binding) : bindMarkdownOriginal(binding, mode);
     view = {
       search: mode === "verified" ? binding.searchVerified : binding.search,
       close: binding.close,
