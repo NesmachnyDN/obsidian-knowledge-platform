@@ -44,8 +44,11 @@ printf '%s\n' '{"term":"REQ-17","predicate":null,"limit":5}' |
   node tools/markdown-pilot.mjs --search-mixed /tmp/okp-markdown-pilot-ROOT
 ```
 
-Search returns canonical ordered hits and strict current-plan coverage, not
-complete coverage when a source is missing, changed, partial or unadmitted.
+Search returns canonical ordered hits and strict current-plan coverage.
+`completeWithinPlan` describes only the admitted plan: missing, changed or
+partial planned sources prevent completeness. Unadmitted physical sources
+contribute to `excluded` and do not by themselves make the plan incomplete;
+never interpret this flag as complete physical corpus coverage.
 Use `--resolve-mixed` with the exact reference from a returned hit: Markdown
 `{sourceId,revision,id,start,end}`; PDF/DOCX
 `{sourceId,revision,id,profile,locator}`. The result is `{hit,target}` with
@@ -56,6 +59,18 @@ mixed results use the existing bounded CLI/transport limits and fail closed
 on invalid or stale input. Legacy flags remain Markdown-only. This is a
 synthetic handoff surface, not a way to import arbitrary PDF/DOCX or use
 a real Vault.
+
+### Owned mixed search worker
+
+The explicit `startObservedNamedMixedFixture(root)` entry point reuses the
+existing standalone read child and anonymous bounded frames, with the same
+pinned Node/SQLite runtime. Its out-of-band named-mixed authority token and
+reply validation bind the exact mixed catalogue, root/index identities,
+public scope and typed evidence. Each search executes the existing strict
+canonical mixed search and complete result-size guard; no verified-candidate
+fallback, extraction, writes, original operation or host activation is
+admitted. Catalogue replacement revokes the reader. Legacy Markdown modes
+are unchanged. Typed navigation and UI integration remain subsequent steps.
 
 ## Increment history and implementation reference
 

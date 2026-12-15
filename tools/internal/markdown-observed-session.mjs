@@ -1,7 +1,7 @@
 // Consumer of an already-owned framed channel and separately checked synthetic
 // Markdown authority. The caller remains responsible for runtime admission.
 import { bindFramedFixtureChild } from "./fixture-stdio-session.mjs";
-import { markdownObservedReply } from "./current-fixture-reply.mjs";
+import { markdownObservedReply, namedMixedObservedReply } from "./current-fixture-reply.mjs";
 import {
   markdownOriginalProtocol,
   markdownReference,
@@ -43,5 +43,18 @@ export function bindMarkdownObservedChild(
       ownedOriginal,
     ),
     searchMode: mode,
+  };
+}
+
+export function bindNamedMixedObservedChild(child, binding, options) {
+  const session = bindFramedFixtureChild(child, binding.scope, {
+    ...options,
+    markdownOriginal: undefined,
+    validateReply: namedMixedObservedReply(binding.sources),
+    resultOf: (message) => message.result,
+  });
+  return {
+    ...bindObservedSession(session, binding, binding.sourceRoot, binding.scope),
+    searchMode: "named-mixed",
   };
 }

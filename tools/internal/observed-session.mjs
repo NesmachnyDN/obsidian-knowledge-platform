@@ -41,31 +41,35 @@ export function bindObservedSession(
     ...session,
     sourceRoot,
     scope,
-    original: asyncOriginal
-      ? async (hit) => {
-          const accepted = structuredClone(hit);
-          check(accepted);
-          if (navigating) throw Error("BUSY");
-          navigating = true;
-          const current = generation;
-          try {
-            const result = await original(accepted);
-            check(accepted);
-            if (current !== generation) throw Error("REVOKED");
-            return result;
-          } finally {
-            navigating = false;
-            verify();
-          }
+    ...(original
+      ? {
+          original: asyncOriginal
+            ? async (hit) => {
+                const accepted = structuredClone(hit);
+                check(accepted);
+                if (navigating) throw Error("BUSY");
+                navigating = true;
+                const current = generation;
+                try {
+                  const result = await original(accepted);
+                  check(accepted);
+                  if (current !== generation) throw Error("REVOKED");
+                  return result;
+                } finally {
+                  navigating = false;
+                  verify();
+                }
+              }
+            : (hit) => {
+                check(hit);
+                try {
+                  return original(hit);
+                } finally {
+                  verify();
+                }
+              },
         }
-      : (hit) => {
-          check(hit);
-          try {
-            return original(hit);
-          } finally {
-            verify();
-          }
-        },
+      : {}),
     revoke() {
       retire();
       session.revoke();
@@ -91,7 +95,7 @@ export function bindObservedSession(
       const current = generation;
       const result = await session.search(query).finally(verify);
       if (retired || (asyncOriginal && current !== generation)) throw Error("REVOKED");
-      latest = structuredClone(result.hits);
+      if (original) latest = structuredClone(result.hits);
       return result;
     },
   };

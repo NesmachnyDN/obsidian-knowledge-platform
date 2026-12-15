@@ -6,9 +6,15 @@ import {
   MAX_RESPONSE_BYTES,
 } from "../../tools/fixture-child-protocol.mjs";
 import { fixturePipe } from "../../tools/internal/fixture-stdio-channel.mjs";
-import { bindMarkdownObservedChild } from "../../tools/internal/markdown-observed-session.mjs";
+import {
+  bindMarkdownObservedChild,
+  bindNamedMixedObservedChild,
+} from "../../tools/internal/markdown-observed-session.mjs";
 import { bindMarkdownReadChannel } from "../../tools/internal/markdown-read-channel.mjs";
-import { bindMarkdownPilotAuthority } from "../../tools/markdown-pilot.mjs";
+import {
+  bindMarkdownPilotAuthority,
+  bindNamedMixedPilotAuthority,
+} from "../../tools/markdown-pilot.mjs";
 
 // Owned, in-memory framed streams with asynchronous delivery. No child
 // executable, runtime qualification or Obsidian registration is implied.
@@ -44,14 +50,13 @@ export function markdownFramedPeer(t, f, mode, workerMode) {
   child.kill = close;
   worker.on("disconnect", () => setImmediate(close));
   t.after(close);
-  const session = bindMarkdownObservedChild(
-    child,
-    bindMarkdownPilotAuthority(f.root),
-    {
-      expectedRuntime: actualRuntime(),
-    },
-    mode,
-  );
+  const mixed = mode === "named-mixed";
+  const binding = mixed ? bindNamedMixedPilotAuthority(f.root) : bindMarkdownPilotAuthority(f.root);
+  const options = { expectedRuntime: actualRuntime() };
+  const session = mixed
+    ? bindNamedMixedObservedChild(child, binding, options)
+    : bindMarkdownObservedChild(child, binding, options, mode);
+  t.after(binding.close);
   bindMarkdownReadChannel(worker, f.root, workerMode);
   return {
     session,
