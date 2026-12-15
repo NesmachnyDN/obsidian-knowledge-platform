@@ -15,6 +15,11 @@ import {
 } from "../core/fixture-lifecycle.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
 import { MIXED_COORDINATES } from "../core/source-coordinates.mjs";
+import {
+  supportedRuntime,
+  MAX_REQUEST_BYTES,
+  MAX_RESPONSE_BYTES,
+} from "../tools/fixture-child-protocol.mjs";
 import { loadCatalog } from "../tools/internal/markdown-catalog.mjs";
 import { observeNamedMixed } from "../tools/markdown-inventory.mjs";
 import {
@@ -434,6 +439,105 @@ test("named mixed rejects an extractor result with the wrong profile or revision
   }
   assert.equal(f.refresh().changes.processed, 2);
   assert.equal(f.search("REQ-17").hits.length, 3);
+});
+
+function mixedCli(root, action, input) {
+  return spawnSync(process.execPath, ["tools/markdown-pilot.mjs", action, root], {
+    input,
+    encoding: "utf8",
+    timeout: 5000,
+  });
+}
+
+function assertCliRefusal(result) {
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /Markdown pilot failed/u);
+}
+
+test("explicit named mixed CLI returns ordered canonical hits and typed targets without extraction", (t) => {
+  const f = setup(t);
+  f.refresh();
+  const catalog = readFileSync(f.catalog);
+  const index = readFileSync(f.db);
+  const queries = [
+    q("REQ-17"),
+    q("REQ-17", { key: "kind", type: "string", value: "adr" }),
+    q("not-present"),
+  ];
+  const hits = f.search("REQ-17").hits;
+  assert.equal(hits.length, 3);
+  for (const query of queries) {
+    const result = mixedCli(f.root, "--search-mixed", JSON.stringify(query));
+    if (supportedRuntime()) {
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), searchNamedMixedPilot(f.root, query));
+    } else assertCliRefusal(result);
+  }
+  for (const hit of hits) {
+    const result = mixedCli(f.root, "--resolve-mixed", JSON.stringify(reference(hit)));
+    if (supportedRuntime()) {
+      assert.equal(result.status, 0, result.stderr);
+      const { original } = resolveNamedMixedPilot(f.root, reference(hit));
+      const { path, from, to } = original;
+      const target = hit.profile ? original : { path, from, to };
+      assert.deepEqual(JSON.parse(result.stdout), { hit, target });
+      assert(!Object.hasOwn(JSON.parse(result.stdout).target, "text"));
+    } else assertCliRefusal(result);
+  }
+  assert.deepEqual(f.calls(), [1, 1]);
+  assert.deepEqual(readFileSync(f.catalog), catalog);
+  assert.deepEqual(readFileSync(f.db), index);
+});
+
+test("named mixed CLI denies stale or forged references, bad input and legacy implicit mode", (t) => {
+  const f = setup(t);
+  f.refresh();
+  const hit = f.search("REQ-17").hits.find((hit) => hit.profile === PDF_PROFILE);
+  const ref = reference(hit);
+  for (const invalid of [
+    { ...ref, locator: { ...pdfLocator, box: [13, 24, 90, 36] } },
+    { ...ref, path: "../private.pdf" },
+    { ...ref, sourceId: "00000000-0000-4000-8000-000000000001" },
+  ])
+    assertCliRefusal(mixedCli(f.root, "--resolve-mixed", JSON.stringify(invalid)));
+  assertCliRefusal(mixedCli(f.root, "--search-mixed", "{"));
+  assertCliRefusal(mixedCli(f.root, "--search-mixed", " ".repeat(MAX_REQUEST_BYTES + 1)));
+  assertCliRefusal(mixedCli(f.root, "--search", JSON.stringify(q("REQ-17"))));
+  assertCliRefusal(mixedCli(f.root, "--resolve", JSON.stringify(ref)));
+  writeFileSync(join(f.sources, pdfPath), editedPdf);
+  assertCliRefusal(mixedCli(f.root, "--resolve-mixed", JSON.stringify(ref)));
+  const result = mixedCli(f.root, "--search-mixed", JSON.stringify(q("REQ-17")));
+  if (supportedRuntime()) {
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), f.search("REQ-17"));
+    assert.equal(JSON.parse(result.stdout).hits.length, 2);
+    assert(!JSON.parse(result.stdout).summary.completeWithinPlan);
+  } else assertCliRefusal(result);
+  assert.deepEqual(f.calls(), [1, 1]);
+});
+
+test("named mixed CLI refuses oversized complete responses without truncating evidence", (t) => {
+  const f = setup(t);
+  for (let i = 0; i < 5; i++)
+    writeFileSync(join(f.sources, "boundary-" + i + ".md"), "BOUNDARY " + "x".repeat(16500));
+  writeFileSync(join(f.sources, "huge.md"), "OVERSIZE " + "x".repeat(65400));
+  f.refresh();
+  const expected = f.search("BOUNDARY");
+  assert.equal(expected.hits.length, 5);
+  assert(Buffer.byteLength(JSON.stringify(expected)) > MAX_RESPONSE_BYTES);
+  assertCliRefusal(mixedCli(f.root, "--search-mixed", JSON.stringify(q("BOUNDARY"))));
+  const smaller = { ...q("BOUNDARY"), limit: 1 };
+  const result = mixedCli(f.root, "--search-mixed", JSON.stringify(smaller));
+  if (supportedRuntime()) {
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), searchNamedMixedPilot(f.root, smaller));
+  } else assertCliRefusal(result);
+  const huge = f.search("OVERSIZE").hits[0];
+  assert(huge.excerpt.length > 65400);
+  assertCliRefusal(mixedCli(f.root, "--search-mixed", JSON.stringify(q("OVERSIZE"))));
+  assertCliRefusal(mixedCli(f.root, "--resolve-mixed", JSON.stringify(reference(huge))));
+  assert.deepEqual(f.calls(), [1, 1]);
 });
 
 test("mixed staging groups are bounded and atomic without grouping binary extraction", (t) => {
