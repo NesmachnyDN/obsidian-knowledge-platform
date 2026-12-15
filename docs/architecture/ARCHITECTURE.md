@@ -1,4 +1,6 @@
-# Target architecture — candidate baseline
+# Target architecture — discovery baseline and accepted boundaries
+
+Accepted boundaries are recorded in [ADR-0001](../adr/0001-embedded-lexical-core.md); remaining technology and packaging candidates are not approved merely by appearing here.
 
 A modular product with an Obsidian interface and common CLI; a lightweight interactive runtime, optional isolated worker for heavy extraction/OCR/AI. Modules are not mandatory services. Logical boundaries: Ingestion, Search, Assistant, Evolution, Review and Publication. Shared source identity/versioning, document processing, evidence, retrieval, embeddings, metamodel validation, provider management, workflow/audit, storage and resource policy. One retrieval API for search, matching, deduplication and RAG. One coordinated publication writer.
 

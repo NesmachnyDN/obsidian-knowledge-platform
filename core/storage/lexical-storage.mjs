@@ -15,14 +15,24 @@ export function openLexicalStorage(path, create, { readOnly = false } = {}) {
     db.exec("PRAGMA foreign_keys=ON");
     if (create) {
       db.exec("PRAGMA journal_mode=WAL");
-      db.exec(`PRAGMA application_id=${FORMAT_ID}; PRAGMA user_version=${FORMAT_VERSION};`);
-      db.exec(CREATE_SQL);
+      transaction(db, () => {
+        db.exec(CREATE_SQL);
+        db.exec(`PRAGMA application_id=${FORMAT_ID}; PRAGMA user_version=${FORMAT_VERSION};`);
+      });
     } else if (
       db.prepare("PRAGMA application_id").get().application_id !== FORMAT_ID ||
       db.prepare("PRAGMA user_version").get().user_version !== FORMAT_VERSION
     ) {
       throw Error("unrecognized-index");
     }
+    const required = db
+      .prepare(
+        `SELECT count(*) AS count FROM sqlite_schema WHERE
+      (type='table' AND name IN ('source','evidence','lexical')) OR
+      (type='trigger' AND name IN ('evidence_insert','evidence_delete'))`,
+      )
+      .get();
+    if (required.count !== 5) throw Error("incomplete-index-schema");
     return db;
   } catch (error) {
     db.close();

@@ -21,7 +21,7 @@ retrospective invalidation of accepted evidence.
 ## Roles and execution
 
 - The supervising ChatGPT in the main OKP chat is the single dispatcher,
-  lead architect, EM and implementation author for both repositories. Use
+  lead architect, designated T2 EM and implementation author for both repositories. Use
   Remote Desktop Commander on the permanent ZenBook checkouts and normal
   GitHub tools for architecture/SDD, code (including complex and large work),
   tests, remediation, benchmarks and Git/CI orchestration.
@@ -43,16 +43,23 @@ retrospective invalidation of accepted evidence.
 The architect records alternatives, rationale, bounded scope, constraints and
 acceptance before implementation, and independently decides within accepted
 goals and invariants (including technology, architecture, normative
-elaboration, package contracts, resource design and priorities). Architectural
-disposition is not technical acceptance, proof of preflight or a waiver.
+elaboration, package contracts, resource design and priorities, including
+earlier owner-reserved choices held solely for decision authority).
+Reversible draft proposals remain provisional until bounded disposition.
+Architectural disposition is not technical acceptance, proof of preflight or a waiver.
 
 Follow each repository's SPEC, ADRs, ROADMAP, execution contract and SDD.
 Run unchanged local Quality Gates and hosted CI, obtain independent exact
 base/HEAD full-diff APPROVE (digest where applicable), revalidate remote
 refs, clean diff, resolved findings, required checks and verified noreply,
-then mark ready and merge eligible PRs to develop normally without another
-owner approval. Record CAD v4.0, review/CI links and merge commit. Verify
-post-merge CI, Product Alignment Review, Workspace Closure and proceed to
+then mark ready and merge eligible PRs to develop without another owner
+approval. Merge must atomically match the independently reviewed HEAD SHA
+using the supported GitHub expected-HEAD condition (merge API `sha` or
+`gh pr merge --match-head-commit`). Refuse a mismatch; never fall back to
+an unconditional merge. Revalidate BASE and all gates, and obtain a fresh
+independent receipt for a changed candidate. Record CAD v4.0, exact
+review/CI links and merge commit. Verify post-merge CI, perform Product
+Alignment Review and Workspace Closure, and proceed to
 the next eligible product slice in the available session. REQUEST CHANGES
 requires remediation and independent exact-candidate re-review. If
 post-merge CI fails, hold dependent work and remediate by normal PR.

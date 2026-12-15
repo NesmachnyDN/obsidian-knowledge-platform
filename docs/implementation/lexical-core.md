@@ -4,6 +4,20 @@
 
 Application contracts, source/evidence, retrieval and orchestration. Independent of Obsidian UI. Add modules only for accepted slices.
 
+## Current entry points
+
+- Shared retrieval and evidence: `core/lexical.mjs` and `core/fixture-lifecycle.mjs`; the same core is used by UI and CLI.
+- Physical schema, storage and recovery: [v5 policy](../../core/storage/schema/README.md).
+- Named synthetic Markdown/mixed pilot and original navigation: [Obsidian pilot guide](obsidian-pilot.md).
+- The [accepted P1 contract](../contracts/p1-basic-search.md) governs scope, coverage, recovery and budgets. No real Vault or production-host admission follows from these examples.
+
+## Increment history and implementation reference
+
+The sections below retain the original slice details and evidence provenance.
+Their API examples apply at the corresponding reviewed revision; the current
+entry points above and accepted contract take precedence over historic status
+language.
+
 ## P1a.2 fixture-only entry point
 
 This draft exposes the shared core through `tools/fixture-search.mjs`, not the

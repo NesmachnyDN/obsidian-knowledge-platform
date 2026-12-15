@@ -4,6 +4,41 @@
 
 User interface and host integration. No independent indexing or ingestion authority. Implementation follows P0 runtime decision.
 
+## Current entry points and runtime ownership
+
+For the synthetic source-level pilot, `tools/markdown-pilot.mjs` owns the
+CLI and reconciliation, `plugin/synthetic/observed-pilot.cjs` owns UI
+registration/navigation, and `core/` owns the single index and evidence.
+See [schema policy](../../core/storage/schema/README.md) and
+[accepted P1 contract](../contracts/p1-basic-search.md). No installable
+production plugin or approved real Vault is supplied.
+
+The current adapter deliberately reuses these existing components:
+
+| Dependency                                        | Current responsibility                                      | Installable-pilot obligation                                              |
+| ------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `tools/fixture-child-protocol.mjs`                | Synthetic runtime/coordinate admission and bounded protocol | Explicit admitted runtime/transport boundary                              |
+| `tools/internal/markdown-actualization.mjs`       | Owner-bound event and maintenance coordination              | Runtime lifecycle ownership outside the renderer                          |
+| `tools/synthetic-plugin-fixture/search-modal.cjs` | Shared modal also used by frozen witness                    | Single reusable UI implementation, preserve pinned historical path/recipe |
+
+Do not copy the shared modal or extraction logic into a second implementation.
+Before installing the first pilot, record the exact artifact manifest,
+dependency closure, ownership and admitted host/worker versions; include the
+two SQL source resources or bundle identical content, test the installed
+artifact outside the source checkout, and qualify install/remove/rollback,
+actual UI/CLI parity and resource bounds. The frozen witness paths remain
+historical qualification artifacts, not installation instructions. Gate source
+roots and TypeScript includes still allow the former `contracts/` source
+root; Markdown contracts now live in `docs/contracts/`.
+No code currently occupies that root. Any removal from the gate configuration
+requires its separately authorized change under SDD.
+
+## Increment history and implementation reference
+
+The following sections preserve original slice contracts, commands and
+limitations. Run them only for the applicable reviewed revision and admitted
+synthetic scope; the current entry points above govern navigation.
+
 ## Disposable observed-current pilot preparation
 
 The current preparation is deliberately **not an installable or activated

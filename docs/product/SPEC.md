@@ -1,6 +1,6 @@
-# Product specification — proposed discovery baseline
+# Product specification — discovery baseline
 
-The product owner directs development toward one lightweight, open platform for knowledge ingestion and search. Requirements below guide discovery; implementation contracts and measurable budgets require acceptance before the corresponding slice.
+The product owner directs development toward one lightweight, open platform for knowledge ingestion and search. Requirements below are the product capability baseline from discovery; implementation contracts and measurable budgets require acceptance before the corresponding slice. P0 acceptance and current execution scope are recorded in the accepted ADR and bounded contracts, not implied by this baseline.
 
 | ID     | Capability                                                     | Observable acceptance                                                                                                                                                           |
 | ------ | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

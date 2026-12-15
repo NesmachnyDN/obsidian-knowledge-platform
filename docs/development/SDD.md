@@ -15,34 +15,17 @@ Authority: SPEC (CAP/AC) → architecture and accepted ADR → dependency-ordere
 
 ## CAD v4.0 bounded develop authority
 
-[CAD v4.0 — Manual Orchestration](CAD.md) consolidates the owner-approved
-standing develop authority first granted by CAD v2.3 and grants the designated T2 EM standing authority to open drafts, remediate,
-mark ready and merge eligible PRs into `develop` without case-by-case owner confirmation.
-It applies only to approved, bounded roadmap and execution scope with requirement/ADR traceability.
-Drafts may propose reversible candidates for review; before implementation the
-delegated architect records and approves the bounded decision under the owner delegation below.
-Technical review alone does not establish architectural disposition.
+[CAD v4.0](CAD.md) is the authoritative shared policy for roles, delegated
+architecture decisions, develop merge authority, reservations and continuous
+progression. Apply its [bounded decisions and delivery](CAD.md#bounded-decisions-and-delivery)
+and [non-negotiable boundaries](CAD.md#non-negotiable-boundaries); do not
+maintain a second authority matrix here.
 
-- Before merging, require a clean diff with no blocking findings, independent separate non-authoring
-  full-diff APPROVE bound to the current exact base/HEAD with recorded reviewer/session evidence
-  and checks, unchanged `make setup`, `make quick`, `make accept` and successful current
-  GitHub-hosted CI on that HEAD. Recheck remote `develop` and candidate refs; material changes
-  invalidate the affected review. Use normal branch protection and required checks; do not
-  circumvent a platform approval. Keep one dispatcher/author owner, public or synthetic inputs
-  and verified repository-local noreply identity.
-- No standing authority for `main` or releases, changes to approved product goals or normative
-  invariants, gate or security/privacy policy waivers, or incremental expenditure. Use only approved
-  zero-incremental-cost resources; no paid fallback. The owner can revoke the delegation.
-- Record CAD v4.0 as the authorization basis, exact review/CI links and merge commit in the existing
-  issue or PR. Verify post-merge CI and run Product Alignment Review, then start the next eligible
-  slice. If post-merge CI fails, hold dependent work, investigate and remediate through a normal
-  reviewed PR while independent eligible work continues.
-
-## Delegated architectural decisions — continuous progression
-
-The [owner delegation](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7642064972) extends the standing authority consolidated in CAD v4.0 for both products. The designated lead architect/EM independently decides and approves bounded architectural, technology, model/package contract, normative elaboration, resource-design and priority choices within the established product goals and accepted invariants, including earlier owner-reserved choices held solely for decision authority. Record alternatives, rationale, selected scope, applicable constraints and acceptance criteria in the existing issue/ADR/PR before implementation. Do not pause for a separate signature.
-
-Architectural disposition is not self-review, proof of a physical preflight, or a waiver of requirements, rights, safety, resource limits or independent technical/design acceptance. Preserve public/synthetic-only inputs, Vault protection, verified provenance, zero incremental cost, unchanged Quality Gates, independent exact-HEAD full-diff review, normal branch protection, post-merge CI and Workspace Closure. Material changes to accepted invariants are not implied by the delegation. Separate main/release authority remains unchanged. If a candidate cannot satisfy a real constraint, select a safe alternative or immediately continue independent eligible work. Do not create a new dispatcher or promise background execution.
+For step 6, use the reviewed full HEAD SHA as the GitHub merge request's
+expected-head condition. Follow CAD on any mismatch; a prior refs check alone
+is insufficient. Record exact base/HEAD, independent reviewer/session evidence,
+checks, authorization basis and merge commit in the existing PR/issue.
+Use the normal protected workflow, with no bypass.
 
 ## Proportionate synthetic smoke and pilot progression
 

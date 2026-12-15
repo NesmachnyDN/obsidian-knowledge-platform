@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 
+import { transaction } from "./lexical-storage.mjs";
+
 const BINDING_SQL = readFileSync(
   new URL("./schema/0005-fixture-binding.sql", import.meta.url),
   "utf8",
@@ -27,8 +29,11 @@ export function bindFixtureWriter(db, scope, create, binding) {
   if (db.prepare("PRAGMA journal_mode").get().journal_mode !== "wal")
     throw Error("invalid-binding");
   if (create) {
-    db.exec(BINDING_SQL);
-    db.prepare("INSERT INTO fixture_binding VALUES(1,?,?,?)").run(epoch, scope, manifest);
+    transaction(db, () => {
+      db.exec(BINDING_SQL);
+      db.prepare("INSERT INTO fixture_binding VALUES(1,?,?,?)").run(epoch, scope, manifest);
+      bindingFence(db, { scope, epoch, manifest })();
+    });
   }
   const fence = bindingFence(db, { scope, epoch, manifest });
   fence();
