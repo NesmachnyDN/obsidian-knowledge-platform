@@ -1,5 +1,5 @@
 // Dedicated public synthetic pilot. The host and the real Vault are not admitted.
-import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -17,13 +17,13 @@ import { MAX_SOURCE_BYTES } from "../core/markdown.mjs";
 import { validMarkdownReference } from "../core/original-resolver.mjs";
 import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../core/source-coordinates.mjs";
 import { unchanged } from "./fixture-inventory.mjs";
+import { pilotPaths } from "./internal/named-pilot-paths.mjs";
 import { markdownEditorTarget } from "./internal/markdown-editor-target.mjs";
 import {
   supportedRuntime,
   checkedMixedResult,
   validSearch,
   MAX_REQUEST_BYTES,
-  validMarkdownPilotRoot,
 } from "./fixture-child-protocol.mjs";
 import { collect } from "./fixture-search.mjs";
 import {
@@ -45,44 +45,15 @@ import {
   stageTargets,
 } from "./internal/named-pilot-reconcile.mjs";
 
-function ownedStat(path, device, directory, optional = false) {
-  let stat;
-  try {
-    stat = lstatSync(path);
-  } catch (error) {
-    if (optional && error.code === "ENOENT") return null;
-    throw error;
-  }
-  if (
-    stat.uid !== process.getuid() ||
-    (stat.mode & 0o077) !== 0 ||
-    stat.dev !== device ||
-    realpathSync(path) !== path ||
-    (directory ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1)
-  )
-    throw Error("invalid-pilot-coordinate");
-  return stat;
-}
-
-function pilotPaths(root) {
-  if (!validMarkdownPilotRoot(root)) throw Error("invalid-pilot-root");
-  const device = lstatSync(root).dev;
-  ownedStat(root, device, true);
-  const sources = join(root, "sources"),
-    catalog = join(root, "identity.json"),
-    db = join(root, "index.sqlite");
-  ownedStat(sources, device, true);
-  ownedStat(catalog, device, false);
-  const exists = Boolean(ownedStat(db, device, false, true));
-  for (const suffix of ["-wal", "-shm", "-journal"]) {
-    if (ownedStat(db + suffix, device, false, true) && !exists) throw Error("orphan-index-sidecar");
-  }
-  return { root, sources, catalog, db, exists };
-}
-
 // Bind a quiescent synthetic read channel to one catalogue and the same owned
 // directory/index identities. No persistent connection or cached revisions.
 export function bindMarkdownPilotAuthority(root, expected) {
+  return bindNamedPilotAuthority(root, expected, false);
+}
+export function bindNamedMixedPilotAuthority(root, expected) {
+  return bindNamedPilotAuthority(root, expected, true);
+}
+function bindNamedPilotAuthority(root, expected, mixed) {
   const rawOriginal = (_path, bytes) => bytes.toString("base64");
   function coordinates() {
     const paths = pilotPaths(root);
@@ -94,11 +65,20 @@ export function bindMarkdownPilotAuthority(root, expected) {
   }
   const before = coordinates();
   const catalog = join(root, "identity.json");
-  const initial = observeCatalog(catalog);
+  const initial = observeCatalog(catalog, mixed ? MIXED_COORDINATES : MARKDOWN_COORDINATES);
   const stamp = ["dev", "ino", "size", "mtimeNs", "ctimeNs"].map((key) =>
     String(initial.stat[key]),
   );
-  const token = sourceDigest(JSON.stringify([root, "public", before, stamp, initial.digest]));
+  const token = sourceDigest(
+    JSON.stringify([
+      root,
+      "public",
+      before,
+      stamp,
+      initial.digest,
+      ...(mixed ? ["named-mixed"] : []),
+    ]),
+  );
   if (expected !== undefined && token !== expected) throw Error("REVOKED");
   let retired = false,
     admitted;
@@ -157,13 +137,22 @@ export function bindMarkdownPilotAuthority(root, expected) {
     };
   }
   verify();
-  return {
+  const authority = {
     sourceRoot: join(root, "sources"),
     scope: "public",
     token,
     verifyCoordinates,
     sources: Object.freeze(initial.sources.map((row) => Object.freeze(row))),
     verify,
+    close: retire,
+  };
+  if (mixed)
+    return {
+      ...authority,
+      search: guardedSearch((query) => checkedMixedResult(searchNamedMixedPilot(root, query))),
+    };
+  return {
+    ...authority,
     search: guardedSearch((query) => searchMarkdownPilot(root, query)),
     searchVerified: guardedSearch(verified),
     original: guardedOriginal((reference) => resolveMarkdownPilot(root, reference)),
@@ -176,7 +165,6 @@ export function bindMarkdownPilotAuthority(root, expected) {
           ? resolveSelectedMarkdown(root, initial.sources, reference, rawOriginal)
           : resolveMarkdownPilot(root, reference, rawOriginal),
       ),
-    close: retire,
   };
 }
 

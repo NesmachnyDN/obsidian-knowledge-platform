@@ -8,6 +8,7 @@ import { test } from "node:test";
 
 import { DOCX_PROFILE, MD_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
 import {
+  MAX_MARKDOWN_BATCH,
   persistentMarkdownView,
   persistentNamedMixedView,
   readNamedMixedView,
@@ -18,15 +19,27 @@ import {
   supportedRuntime,
   MAX_REQUEST_BYTES,
   MAX_RESPONSE_BYTES,
+  VERSION,
 } from "../tools/fixture-child-protocol.mjs";
-import { loadCatalog } from "../tools/internal/markdown-catalog.mjs";
+import {
+  startObservedNamedMixedFixture,
+  startObservedMarkdownFixture,
+} from "../tools/fixture-current-client.mjs";
+import {
+  namedMixedObservedReply,
+  markdownObservedReply,
+} from "../tools/internal/current-fixture-reply.mjs";
+import { loadCatalog, saveCatalog } from "../tools/internal/markdown-catalog.mjs";
 import { observeNamedMixed } from "../tools/markdown-inventory.mjs";
 import {
+  bindMarkdownPilotAuthority,
+  bindNamedMixedPilotAuthority,
   refreshNamedMixedPilot,
   resolveNamedMixedPilot,
   searchNamedMixedPilot,
   searchMarkdownPilot,
 } from "../tools/markdown-pilot.mjs";
+import { markdownFramedPeer } from "./support/markdown-framed-peer.mjs";
 import { discardDerived, fixture, initial, q, rowId } from "./support/markdown-pilot.mjs";
 
 // Opaque synthetic byte identities and predeclared canonical evidence. These
@@ -440,6 +453,151 @@ test("named mixed rejects an extractor result with the wrong profile or revision
   assert.equal(f.search("REQ-17").hits.length, 3);
 });
 
+test("named mixed framed reader returns strict typed hits, stale counters and excludes unregistered sources", async (t) => {
+  const f = setup(t);
+  f.refresh();
+  const { session } = markdownFramedPeer(t, f, "named-mixed", "named-mixed");
+  await session.ready;
+  assert.equal(session.searchMode, "named-mixed");
+  assert.equal(session.original, undefined);
+  const first = await session.search(q("REQ-17"));
+  assert.deepEqual(first, f.search("REQ-17"));
+  assert.equal(first.hits.length, 3);
+  assert.deepEqual(first.hits.find((hit) => hit.profile === PDF_PROFILE).locator, pdfLocator);
+  assert.deepEqual(first.hits.find((hit) => hit.profile === DOCX_PROFILE).locator, docxLocator);
+  assert.deepEqual(
+    await session.search(q("REQ-17", { key: "kind", type: "string", value: "adr" })),
+    f.search("REQ-17", { key: "kind", type: "string", value: "adr" }),
+  );
+  assert.deepEqual((await session.search(q("absent"))).hits, []);
+  writeFileSync(join(f.sources, pdfPath), editedPdf);
+  writeFileSync(join(f.sources, "Unadmitted.md"), "REQ-17");
+  const stale = await session.search(q("REQ-17"));
+  assert.equal(stale.summary.freshness.stale, 1);
+  assert.equal(stale.summary.outcomes.pending, 1);
+  assert.equal(stale.summary.excluded, first.summary.excluded + 1);
+  assert.equal(stale.hits.length, 2);
+  assert(!stale.hits.some((hit) => hit.profile === PDF_PROFILE));
+  await assert.rejects(session.search({ ...q("REQ-17"), scope: "restricted" }), /BAD_REQUEST/u);
+  assert.deepEqual(f.calls(), [1, 1]);
+  saveCatalog(f.catalog, loadCatalog(f.catalog, MIXED_COORDINATES), MIXED_COORDINATES);
+  await assert.rejects(session.search(q("REQ-17")), /REVOKED/u);
+  await session.exited;
+});
+
+test("named mixed authority and replies distinguish explicit modes and typed coordinates", async (t) => {
+  const f = fixture(t);
+  const a = bindNamedMixedPilotAuthority(f.root);
+  const md = bindMarkdownPilotAuthority(f.root);
+  t.after(a.close);
+  t.after(md.close);
+  assert.notEqual(a.token, md.token);
+  assert.throws(() => bindNamedMixedPilotAuthority(f.root, md.token), /REVOKED/u);
+  assert.throws(() => bindMarkdownPilotAuthority(f.root, a.token), /REVOKED/u);
+  const initial = a.search("REQ-17", null, 5);
+  assert.equal(initial.summary.completeWithinPlan, true);
+  writeFileSync(join(f.sources, "Excluded.md"), "REQ-17");
+  const excluded = a.search("REQ-17", null, 5);
+  assert.equal(excluded.summary.completeWithinPlan, true);
+  assert.equal(excluded.summary.excluded, initial.summary.excluded + 1);
+  assert.deepEqual(excluded.hits, initial.hits);
+  const mixed = setup(t);
+  mixed.refresh();
+  const rows = loadCatalog(mixed.catalog, MIXED_COORDINATES);
+  const validate = namedMixedObservedReply(rows);
+  const good = { v: VERSION, id: 1, ok: true, result: mixed.search("REQ-17") };
+  const valid = (msg) => validate(msg, "search", 1, "public", 5);
+  assert(valid(good));
+  assert(!validate(good, "search", 1, "restricted", 5));
+  assert(!markdownObservedReply(loadCatalog(f.catalog))(good, "search", 1, "public", 5));
+  for (const change of [
+    (r) => {
+      r.summary.basis = "trusted-markdown-plan";
+    },
+    (r) => {
+      r.summary.freshness.current--;
+    },
+    (r) => {
+      r.hits.find((h) => h.profile === PDF_PROFILE).locator.page = 0;
+    },
+    (r) => {
+      r.hits.find((h) => h.profile === DOCX_PROFILE).profile = PDF_PROFILE;
+    },
+    (r) => {
+      r.hits.find((h) => h.profile === PDF_PROFILE).sourcePath = docxPath;
+    },
+    (r) => {
+      r.hits.find((h) => h.profile === DOCX_PROFILE).sourceId = md.sources[0].id;
+    },
+  ]) {
+    const bad = structuredClone(good);
+    change(bad.result);
+    assert(!valid(bad));
+  }
+  assert(valid({ v: VERSION, id: 1, ok: false, error: "RESULT_LIMIT" }));
+  const peer = markdownFramedPeer(t, f, "named-mixed", "strict");
+  await peer.session.ready;
+  await assert.rejects(peer.session.search(q("REQ-17")), /BAD_RESPONSE/u);
+  await peer.session.exited;
+});
+
+test("named mixed framed reader refuses a complete oversized reply without fallback", async (t) => {
+  const f = setup(t);
+  for (let i = 0; i < 5; i++)
+    writeFileSync(join(f.sources, "Large-" + i + ".md"), "BOUNDARY " + "x".repeat(16500));
+  f.refresh();
+  const { session } = markdownFramedPeer(t, f, "named-mixed", "named-mixed");
+  await session.ready;
+  await assert.rejects(session.search(q("BOUNDARY")), /RESULT_LIMIT/u);
+  const smaller = { ...q("BOUNDARY"), limit: 1 };
+  assert.deepEqual(await session.search(smaller), searchNamedMixedPilot(f.root, smaller));
+  await session.close();
+  await session.exited;
+  assert.deepEqual(f.calls(), [1, 1]);
+});
+
+test("pinned named mixed standalone reader is explicit and matches CLI without writes", async (t) => {
+  const f = setup(t);
+  f.refresh();
+  if (!supportedRuntime()) {
+    assert.throws(() => startObservedNamedMixedFixture(f.root), /INCOMPATIBLE/u);
+    return;
+  }
+  assert.throws(() => startObservedMarkdownFixture(f.root, "named-mixed"), /BAD_REQUEST/u);
+  assert.throws(() => startObservedNamedMixedFixture(f.root + "-missing"), /BAD_REQUEST/u);
+  const index = readFileSync(f.db);
+  const catalog = readFileSync(f.catalog);
+  const session = startObservedNamedMixedFixture(f.root);
+  try {
+    await session.ready;
+    assert.equal(session.original, undefined);
+    for (const query of [
+      q("REQ-17"),
+      q("REQ-17", { key: "kind", type: "string", value: "adr" }),
+      q("absent"),
+    ]) {
+      const expected = mixedCli(f.root, "--search-mixed", JSON.stringify(query));
+      assert.equal(expected.status, 0, expected.stderr);
+      assert.deepEqual(await session.search(query), JSON.parse(expected.stdout));
+    }
+    writeFileSync(join(f.sources, pdfPath), editedPdf);
+    const stale = await session.search(q("REQ-17"));
+    assert.equal(stale.summary.freshness.stale, 1);
+    assert.equal(stale.summary.outcomes.pending, 1);
+    assert.equal(stale.hits.length, 2);
+    const cli = mixedCli(f.root, "--search-mixed", JSON.stringify(q("REQ-17")));
+    assert.equal(cli.status, 0, cli.stderr);
+    assert.deepEqual(stale, JSON.parse(cli.stdout));
+    await session.close();
+    assert.deepEqual(readFileSync(f.db), index);
+    assert.deepEqual(readFileSync(f.catalog), catalog);
+    assert.deepEqual(f.calls(), [1, 1]);
+  } finally {
+    session.revoke();
+    await session.exited;
+  }
+});
+
 function mixedCli(root, action, input) {
   return spawnSync(process.execPath, ["tools/markdown-pilot.mjs", action, root], {
     input,
@@ -481,6 +639,17 @@ test("explicit named mixed CLI returns ordered canonical hits and typed targets 
       const { path, from, to } = original;
       const target = hit.profile ? original : { path, from, to };
       assert.deepEqual(JSON.parse(result.stdout), { hit, target });
+      const expected =
+        hit.profile === PDF_PROFILE
+          ? { path: pdfPath, profile: PDF_PROFILE, locator: pdfLocator }
+          : hit.profile === DOCX_PROFILE
+            ? { path: docxPath, profile: DOCX_PROFILE, locator: docxLocator }
+            : {
+                path: initial,
+                from: { line: 3, ch: 0 },
+                to: { line: 3, ch: "Решение REQ-17".length },
+              };
+      assert.deepEqual(target, expected);
       assert(!Object.hasOwn(JSON.parse(result.stdout).target, "text"));
     } else assertCliRefusal(result);
   }
@@ -537,4 +706,92 @@ test("named mixed CLI refuses oversized complete responses without truncating ev
   assertCliRefusal(mixedCli(f.root, "--search-mixed", JSON.stringify(q("OVERSIZE"))));
   assertCliRefusal(mixedCli(f.root, "--resolve-mixed", JSON.stringify(reference(huge))));
   assert.deepEqual(f.calls(), [1, 1]);
+});
+
+test("mixed staging groups are bounded and atomic without grouping binary extraction", (t) => {
+  const f = setup(t);
+  f.refresh();
+  const view = persistentNamedMixedView(f.db, "public", f.adapters);
+  try {
+    assert.equal(view.replaceMany, undefined);
+    assert.equal(view.stageMany, undefined);
+    const before = view.indexedSources();
+    const existing = before.map(({ id, pathKey, revision, profile }) => ({
+      id,
+      pathKey,
+      revision,
+      profile,
+    }));
+    assert.deepEqual(
+      view.stageMixedMany(existing),
+      before.map(({ generation, outcome }) => ({ generation, outcome })),
+    );
+    const raw = Buffer.from("BATCH-17\n");
+    const a = {
+      id: randomUUID(),
+      pathKey: "Batch.md",
+      revision: sourceDigest(raw),
+      profile: MD_PROFILE,
+    };
+    const b = {
+      id: randomUUID(),
+      pathKey: "Batch.pdf",
+      revision: sourceDigest(pdf),
+      profile: PDF_PROFILE,
+    };
+    const c = {
+      id: randomUUID(),
+      pathKey: "Batch.docx",
+      revision: sourceDigest(docx),
+      profile: DOCX_PROFILE,
+    };
+    const edited = {
+      ...existing.find(({ profile }) => profile === PDF_PROFILE),
+      revision: sourceDigest(editedPdf),
+    };
+    for (const invalid of [
+      [],
+      [a, a],
+      Array.from({ length: MAX_MARKDOWN_BATCH + 1 }, (_, i) => ({
+        ...a,
+        id: randomUUID(),
+        pathKey: "Batch-" + i + ".md",
+      })),
+      [a, { ...b, pathKey: "../Batch.pdf" }],
+      [a, { ...b, profile: undefined }],
+      [a, { ...b, profile: DOCX_PROFILE }],
+      [edited, { ...b, pathKey: pdfPath }],
+    ]) {
+      assert.throws(() => view.stageMixedMany(invalid));
+      assert.deepEqual(view.indexedSources(), before);
+    }
+    const withoutAdapters = persistentNamedMixedView(f.db, "public");
+    try {
+      assert.throws(
+        () => withoutAdapters.stageMixedMany([a, b]),
+        /unavailable-extraction-profile/u,
+      );
+      assert.deepEqual(withoutAdapters.indexedSources(), before);
+    } finally {
+      withoutAdapters.close();
+    }
+    const batch = [a, b, c];
+    const staged = view.stageMixedMany(batch);
+    assert(staged.every(({ outcome }) => outcome === "pending"));
+    assert.deepEqual(f.calls(), [1, 1]);
+    for (const [i, entry] of batch.entries()) {
+      assert(view.replace(entry.id, staged[i].generation, () => [raw, pdf, docx][i]));
+    }
+    assert.deepEqual(f.calls(), [2, 2]);
+    assert.deepEqual(
+      view.stageMixedMany(batch),
+      staged.map(({ generation }, i) => ({
+        generation,
+        outcome: i === 1 ? "partial" : "complete",
+      })),
+    );
+    assert(view.integrity());
+  } finally {
+    view.close();
+  }
 });

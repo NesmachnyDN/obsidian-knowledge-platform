@@ -1,7 +1,7 @@
 // Adapter for an already-owned channel. The fixed standalone worker checks
 // its runtime and supplies the expected authority before calling this binder.
 import { actualRuntime, responseError } from "../fixture-child-protocol.mjs";
-import { bindMarkdownPilotAuthority } from "../markdown-pilot.mjs";
+import { bindMarkdownPilotAuthority, bindNamedMixedPilotAuthority } from "../markdown-pilot.mjs";
 import { bindTrustedReadWorker } from "./fixture-child-worker.mjs";
 
 import { bindMarkdownOriginal } from "./markdown-original-protocol.mjs";
@@ -17,9 +17,12 @@ export function bindMarkdownReadChannel(
 ) {
   let view, original;
   try {
-    checkedMarkdownSearchMode(mode);
-    const binding = bindMarkdownPilotAuthority(root, expected);
-    if (ownedOriginal) original = bindMarkdownOriginal(binding, mode);
+    const mixed = mode === "named-mixed";
+    if (!mixed) checkedMarkdownSearchMode(mode);
+    const binding = mixed
+      ? bindNamedMixedPilotAuthority(root, expected)
+      : bindMarkdownPilotAuthority(root, expected);
+    if (ownedOriginal && !mixed) original = bindMarkdownOriginal(binding, mode);
     view = {
       search: mode === "verified" ? binding.searchVerified : binding.search,
       close: binding.close,

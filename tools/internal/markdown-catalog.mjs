@@ -65,9 +65,9 @@ function fingerprint({ bytes, stat }) {
   return { stat, digest: sourceDigest(bytes) };
 }
 
-export function observeCatalog(path) {
+export function observeCatalog(path, coordinates) {
   const observed = catalogRead(path);
-  return { sources: decodeCatalog(observed.bytes), ...fingerprint(observed) };
+  return { sources: decodeCatalog(observed.bytes, coordinates), ...fingerprint(observed) };
 }
 
 // A previously validated catalogue is unchanged only if its exact bytes and
