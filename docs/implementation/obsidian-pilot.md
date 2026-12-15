@@ -33,6 +33,30 @@ root; Markdown contracts now live in `docs/contracts/`.
 No code currently occupies that root. Any removal from the gate configuration
 requires its separately authorized change under SDD.
 
+## Named mixed synthetic CLI
+
+For an existing **owned, populated synthetic** pilot with the named UUID
+catalogue and v5 index (see [named mixed recovery](lexical-core.md#named-mixed-synthetic-recovery)),
+the same supported portable Node/SQLite CLI now has explicit read-only actions:
+
+```sh
+printf '%s\n' '{"term":"REQ-17","predicate":null,"limit":5}' |
+  node tools/markdown-pilot.mjs --search-mixed /tmp/okp-markdown-pilot-ROOT
+```
+
+Search returns canonical ordered hits and strict current-plan coverage, not
+complete coverage when a source is missing, changed, partial or unadmitted.
+Use `--resolve-mixed` with the exact reference from a returned hit: Markdown
+`{sourceId,revision,id,start,end}`; PDF/DOCX
+`{sourceId,revision,id,profile,locator}`. The result is `{hit,target}` with
+a relative path and editor range for Markdown or the typed profile/locator
+for binary evidence. No original text field, extraction, maintenance,
+native viewer invocation or host activation is performed. Requests and
+mixed results use the existing bounded CLI/transport limits and fail closed
+on invalid or stale input. Legacy flags remain Markdown-only. This is a
+synthetic handoff surface, not a way to import arbitrary PDF/DOCX or use
+a real Vault.
+
 ## Increment history and implementation reference
 
 The following sections preserve original slice contracts, commands and
