@@ -6,7 +6,65 @@ const {
 } = require("../../tools/fixture-child-protocol.mjs");
 const { createObservedSearchModal } = require("./observed-search-modal.cjs");
 
-async function navigateOriginal(app, session, hit, current, recheck, openBinary) {
+const BINARY_OPEN_MS = 1000;
+
+function matchesBinaryView(view, original, hit) {
+  return (
+    view?.path === original.path &&
+    view.profile === original.profile &&
+    view.revision === hit.revision &&
+    typeof view.select === "function"
+  );
+}
+
+// Trusted host lease: retirement synchronously acknowledges revocation and
+// cleanup, including any late completion. No active opener survives an ack.
+async function navigateBinary(original, hit, current, verify, openBinary, signal, quarantine) {
+  signal.throwIfAborted();
+  const deadline = performance.now() + BINARY_OPEN_MS;
+  const lease = openBinary({ path: original.path, profile: original.profile });
+  let retired = false;
+  let selected = false;
+  function retire() {
+    if (retired) return;
+    retired = true;
+    try {
+      if (lease?.retire() !== true) throw Error("UNRETIRED");
+    } catch {
+      quarantine();
+    }
+  }
+  if (typeof lease?.ready?.then !== "function" || typeof lease.retire !== "function") {
+    void Promise.resolve(lease?.ready).catch(() => {});
+    void Promise.resolve(lease).catch(() => {});
+    retire();
+    throw Error("BAD_OPENER");
+  }
+  const cancelled = Promise.withResolvers();
+  const stop = () => {
+    retire();
+    cancelled.reject(Error("REVOKED"));
+  };
+  const timer = setTimeout(stop, Math.max(0, deadline - performance.now()));
+  signal.addEventListener("abort", stop, { once: true });
+  if (signal.aborted) stop();
+  try {
+    const view = await Promise.race([lease.ready, cancelled.promise]);
+    clearTimeout(timer);
+    if (performance.now() >= deadline) throw Error("TIMEOUT");
+    await verify();
+    if (!current() || signal.aborted || !matchesBinaryView(view, original, hit))
+      throw Error("MISMATCH");
+    view.select(original.locator);
+    selected = true;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
+    if (!selected) retire();
+  }
+}
+
+async function navigateOriginal(app, session, hit, current, recheck, binary) {
   const check = async () => {
     if (!current()) throw Error("REVOKED");
     const target = await session.original(hit);
@@ -21,18 +79,16 @@ async function navigateOriginal(app, session, hit, current, recheck, openBinary)
     if (!current() || !isDeepStrictEqual(original, latest)) throw Error("MISMATCH");
   };
   if (original.profile) {
-    if (!openBinary) throw Error("MISMATCH");
-    const view = await openBinary({ path: original.path, profile: original.profile });
-    await verify();
-    if (
-      !current() ||
-      view?.path !== original.path ||
-      view.profile !== original.profile ||
-      view.revision !== hit.revision ||
-      typeof view.select !== "function"
-    )
-      throw Error("MISMATCH");
-    view.select(original.locator);
+    if (!binary) throw Error("MISMATCH");
+    await navigateBinary(
+      original,
+      hit,
+      current,
+      verify,
+      binary.open,
+      binary.signal,
+      binary.quarantine,
+    );
     return;
   }
   const leaf = app.workspace.getLeaf(false);
@@ -94,6 +150,18 @@ function registerManagedMarkdownPilot(Modal, plugin, root, start, operations) {
   return { dispose, uncertain: () => notify("uncertain") };
 }
 
+function ownedNavigation(app, session, admitted, openBinary, quarantine) {
+  return (hit, current, recheck, signal) =>
+    navigateOriginal(
+      app,
+      session,
+      hit,
+      () => admitted() && current(),
+      recheck,
+      openBinary && { open: openBinary, signal, quarantine },
+    );
+}
+
 function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBinary) {
   const mixed = Boolean(openBinary);
   const { app } = plugin;
@@ -101,8 +169,13 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     owned,
     opening,
     closing,
-    disposed = false;
-  const admitted = () => !disposed && app.vault.adapter.getBasePath() === vaultRoot;
+    disposed = false,
+    quarantined = false;
+  const admitted = () => !disposed && !quarantined && app.vault.adapter.getBasePath() === vaultRoot;
+  function quarantine() {
+    quarantined = true;
+    active?.close();
+  }
   function ensureAdmitted() {
     if (admitted()) return;
     if (!disposed) maintenance?.hint("uncertain");
@@ -179,8 +252,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
         Modal,
         app,
         guarded,
-        (hit, current, recheck) =>
-          navigateOriginal(app, session, hit, () => admitted() && current(), recheck, openBinary),
+        ownedNavigation(app, session, admitted, openBinary, quarantine),
         () => release(session),
       );
       active.open();
@@ -231,6 +303,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
             // Keep the owner until both transport and navigation
             // operation have retired; startup cannot admit after disposal.
             await Promise.all(pending);
+            if (quarantined) throw Error("UNRETIRED");
           } finally {
             await maintenance?.close();
           }

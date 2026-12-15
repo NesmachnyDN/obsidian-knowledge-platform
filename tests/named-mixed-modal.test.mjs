@@ -42,7 +42,10 @@ function mixedHarness(t, wrap = (session) => session, owned = false) {
   const h = hostHarness(f),
     peers = [],
     opened = [],
-    selected = [];
+    selected = [],
+    retired = [],
+    live = new Set();
+  let acknowledge = true;
   let opening = async (target) => target;
   const start = () => {
     const peer = owned
@@ -51,25 +54,44 @@ function mixedHarness(t, wrap = (session) => session, owned = false) {
     peers.push(peer);
     return wrap(peer.session);
   };
-  const dispose = registerNamedMixedPilot(
-    h.CaptureModal,
-    h.plugin,
-    f.root,
-    start,
-    async (target) => {
-      opened.push(target);
-      const revision = sourceDigest(readFileSync(join(f.sources, target.path)));
-      const view = await opening({ ...target, revision });
-      return { ...view, select: (locator) => selected.push(locator) };
-    },
-  );
-  t.after(dispose);
+  const dispose = registerNamedMixedPilot(h.CaptureModal, h.plugin, f.root, start, (target) => {
+    opened.push(target);
+    const revision = sourceDigest(readFileSync(join(f.sources, target.path)));
+    const token = {};
+    let revoked = false;
+    const ready = Promise.resolve(opening({ ...target, revision })).then((view) => {
+      if (revoked) return undefined;
+      live.add(token);
+      return {
+        ...view,
+        select(locator) {
+          assert(live.delete(token));
+          selected.push(locator);
+        },
+      };
+    });
+    return {
+      ready,
+      retire() {
+        retired.push(target);
+        revoked = true;
+        live.delete(token);
+        return acknowledge;
+      },
+    };
+  });
+  t.after(() => (acknowledge ? dispose() : assert.rejects(dispose(), /UNRETIRED/u)));
   return {
     f,
     h,
     peers,
     opened,
     selected,
+    retired,
+    live,
+    refuseRetirement() {
+      acknowledge = false;
+    },
     dispose,
     run: h.commands[0].callback,
     setOpening(fn) {
@@ -119,6 +141,8 @@ async function checkModal(t, owned = false) {
     { path: docxPath, profile: DOCX_PROFILE },
   ]);
   assert.deepEqual(m.selected, [pdfLocator, docxLocator]);
+  assert.deepEqual(m.retired, []);
+  assert.equal(m.live.size, 0);
   assert.deepEqual(h.selected, [
     { from: { line: 3, ch: 0 }, to: { line: 3, ch: "Решение REQ-17".length } },
   ]);
@@ -163,42 +187,127 @@ test("named mixed navigation refuses changed bytes, wrong viewer and invalidated
     await h.modal.select(hit);
     assert.equal(m.opened.length, 1);
     assert.deepEqual(m.selected, []);
+    assert.equal(m.retired.length, 1);
+    assert.equal(m.live.size, 0);
     assert.deepEqual(h.selected, []);
     assert.deepEqual(f.calls(), [1, 1]);
     await m.dispose();
   }
 });
 
-test("named mixed disposal waits for navigation and never admits another owner", async (t) => {
-  const m = mixedHarness(t),
-    { h } = m;
+async function pendingSelection(m) {
   m.run();
   const hits = await m.search();
-  const entered = Promise.withResolvers(),
-    resume = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  const resume = Promise.withResolvers();
   m.setOpening(async (target) => {
     entered.resolve();
     await resume.promise;
     return target;
   });
-  const selecting = h.modal.select(hits.find((row) => row.profile === DOCX_PROFILE));
+  const selecting = m.h.modal.select(hits.find((row) => row.profile === DOCX_PROFILE));
   await entered.promise;
-  h.modal.close();
-  await m.peers[0].session.exited;
+  return { selecting, resume };
+}
+
+test("named mixed close retires pending opener before reopening and ignores late completion", async (t) => {
+  const m = mixedHarness(t);
+  const { selecting, resume } = await pendingSelection(m);
+  m.h.modal.close();
   m.run();
   assert.equal(m.peers.length, 1);
-  let disposed = false;
-  const closing = m.dispose().then(() => {
-    disposed = true;
-  });
-  await nextTurn();
-  assert.equal(disposed, false);
-  resume.resolve();
   await selecting;
-  await closing;
+  await m.peers[0].session.exited;
+  await nextTurn();
+  assert.equal(m.retired.length, 1);
+  assert.equal(m.live.size, 0);
+  m.run();
+  assert.equal(m.peers.length, 2);
+  resume.resolve();
+  await nextTurn();
   assert.deepEqual(m.selected, []);
+  assert.equal(m.live.size, 0);
+  assert.equal((await m.search()).length, 3);
+});
+
+test("named mixed disposal cancels pending opener without waiting for its result", async (t) => {
+  const m = mixedHarness(t);
+  const { selecting, resume } = await pendingSelection(m);
+  await m.dispose();
+  await selecting;
+  resume.resolve();
+  await nextTurn();
+  assert.equal(m.retired.length, 1);
+  assert.deepEqual(m.selected, []);
+  assert.equal(m.live.size, 0);
   m.run();
   assert.equal(m.peers.length, 1);
+});
+
+test("named mixed invalidation retires pending opener and permits another search", async (t) => {
+  for (const edit of [false, true]) {
+    const m = mixedHarness(t);
+    const { selecting, resume } = await pendingSelection(m);
+    if (edit) {
+      m.h.modal.input.value = "other";
+      m.h.modal.input.handlers.input();
+    } else {
+      m.h.handlers.get("modify")({ path: docxPath });
+    }
+    await selecting;
+    assert.equal(m.retired.length, 1);
+    assert.deepEqual(m.h.modal.hits, []);
+    if (edit) resume.reject(Error("LATE_FAILURE"));
+    else resume.resolve();
+    await nextTurn();
+    assert.equal(m.live.size, 0);
+    assert.deepEqual(m.selected, []);
+    assert.equal((await m.search()).length, 3);
+    await m.dispose();
+  }
+});
+
+test("named mixed stalled opener reaches deadline, retires and permits another search", async (t) => {
+  const m = mixedHarness(t);
+  const { selecting, resume } = await pendingSelection(m);
+  await selecting;
+  assert.equal(m.retired.length, 1);
+  assert.match(m.h.modal.status.textContent, /unavailable/u);
+  resume.resolve();
+  await nextTurn();
+  assert.equal(m.live.size, 0);
+  assert.deepEqual(m.selected, []);
+  assert.equal((await m.search()).length, 3);
+});
+
+test("named mixed rejected opener is retired without selection", async (t) => {
+  const m = mixedHarness(t);
+  m.run();
+  const hits = await m.search();
+  m.setOpening(async () => {
+    throw Error("OPEN_FAILED");
+  });
+  await m.h.modal.select(hits.find((row) => row.profile === PDF_PROFILE));
+  assert.equal(m.retired.length, 1);
+  assert.equal(m.live.size, 0);
+  assert.deepEqual(m.selected, []);
+  assert.match(m.h.modal.status.textContent, /unavailable/u);
+});
+
+test("named mixed unacknowledged retirement quarantines adapter", async (t) => {
+  const m = mixedHarness(t);
+  const { selecting, resume } = await pendingSelection(m);
+  m.refuseRetirement();
+  m.h.modal.close();
+  await selecting;
+  await m.peers[0].session.exited;
+  await nextTurn();
+  m.run();
+  assert.equal(m.peers.length, 1);
+  await assert.rejects(m.dispose(), /UNRETIRED/u);
+  resume.resolve();
+  await nextTurn();
+  assert.deepEqual(m.selected, []);
 });
 
 test("named mixed registration rejects mismatched mode and unadmitted root", async (t) => {

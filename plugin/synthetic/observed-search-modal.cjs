@@ -56,7 +56,7 @@ function createObservedSearchModal(Modal, app, session, navigate, dismissed) {
       if (!current()) throw Error("REVOKED");
       return session.search(query);
     },
-    async open(hit, current) {
+    async open(hit, current, signal) {
       const recheck = async () => {
         if (!current()) throw Error("REVOKED");
         const fresh = await this.search(current);
@@ -64,7 +64,7 @@ function createObservedSearchModal(Modal, app, session, navigate, dismissed) {
           throw Error("REVOKED");
       };
       await recheck();
-      await navigate(hit, current, recheck);
+      await navigate(hit, current, recheck, signal);
     },
     async stopFixture() {
       session.revoke();

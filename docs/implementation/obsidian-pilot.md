@@ -491,13 +491,21 @@ verified-candidate and generic mixed fixture sessions. Search reports strict
 observed plan coverage, renders exact paths (including original extensions),
 PDF page/line and DOCX structural coordinates, and preserves Properties.
 Markdown opens through the existing guarded editor selection. For binary hits
-the supplied opener receives only the canonical path and profile; it returns
-a current view exposing its path/profile, the digest of the bytes it actually
-loaded, and a synchronous locator selection
-operation. After the asynchronous open the adapter rechecks the exact
-current hit, original target, authority and view path/profile/revision before selecting
-the canonical locator. Vault notifications invalidate results; closing holds
-ownership until the reader and in-flight operation settle.
+the supplied opener receives only the canonical path and profile and must
+synchronously return an owned lease: `ready` is a promise for the current view
+(path/profile, digest of the bytes actually loaded, synchronous locator
+selection); `retire()` synchronously returns true only after irrevocably
+cancelling the operation and releasing its pending/acquired resources, including
+preventing late activation. Opening has a one-second synthetic harness deadline.
+Close, input/source invalidation, timeout, rejection and failed verification
+retire the lease; missing acknowledgement quarantines the registration (no
+new owner, disposal reports failure). A thrown opener must not leave resources.
+Successful guarded synchronous selection transfers the view to the host.
+After asynchronous opening the adapter rechecks the exact current hit,
+original target, authority and view path/profile/revision before selecting
+the canonical locator. Closing holds ownership until the reader and in-flight
+operation settle. This is a trusted host contract, not proof that arbitrary
+host code honours retirement or meets real UI latency requirements.
 
 This is the bounded synthetic adapter, not an implementation or qualification
 of a real PDF or DOCX viewer, a host launcher, automatic actualization or
