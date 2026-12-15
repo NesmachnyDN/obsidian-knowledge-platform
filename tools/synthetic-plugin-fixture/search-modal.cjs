@@ -30,15 +30,17 @@ function propertyInputs(form) {
   return { key, type, value };
 }
 
-function mixedLocation(hit) {
+function mixedLocation(hit, named) {
   const path = hit.sourcePath ?? hit.sourceId;
   if (hit.profile === PDF_PROFILE)
-    return path + ".pdf: page " + hit.locator.page + ", line " + hit.locator.line;
+    return (
+      path + (named ? ": page " : ".pdf: page ") + hit.locator.page + ", line " + hit.locator.line
+    );
   if (hit.profile === DOCX_PROFILE) {
     const { part, path: elements, cellRange } = hit.locator;
     return (
       path +
-      ".docx: " +
+      (named ? ": " : ".docx: ") +
       part +
       " [" +
       elements.join(".") +
@@ -46,11 +48,11 @@ function mixedLocation(hit) {
       (cellRange ? " cell [" + cellRange.join(",") + ")" : "")
     );
   }
-  return path + ".md:" + hit.line;
+  return path + (named ? ":" : ".md:") + hit.line;
 }
 
 function resultLocation(hit, plugin, observed, response) {
-  if (plugin.mixed) return mixedLocation(hit);
+  if (plugin.mixed) return mixedLocation(hit, plugin.namedMixed);
   const path =
     observed && (plugin.verified || response.summary.basis === "trusted-markdown-plan")
       ? hit.sourcePath

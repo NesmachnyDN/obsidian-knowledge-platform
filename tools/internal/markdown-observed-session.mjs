@@ -69,6 +69,7 @@ export function bindNamedMixedObservedChild(child, binding, options) {
       asyncOriginal(session, evidenceReference, mixedOriginalTarget),
       true,
     ),
+    mixed: true,
     searchMode: "named-mixed",
   };
 }

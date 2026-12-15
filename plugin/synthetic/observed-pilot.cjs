@@ -6,7 +6,7 @@ const {
 } = require("../../tools/fixture-child-protocol.mjs");
 const { createObservedSearchModal } = require("./observed-search-modal.cjs");
 
-async function navigateOriginal(app, session, hit, current, recheck) {
+async function navigateOriginal(app, session, hit, current, recheck, openBinary) {
   const check = async () => {
     if (!current()) throw Error("REVOKED");
     const target = await session.original(hit);
@@ -15,18 +15,36 @@ async function navigateOriginal(app, session, hit, current, recheck) {
   };
   const original = await check();
   if (!current()) throw Error("REVOKED");
+  const verify = async () => {
+    await recheck();
+    const latest = await check();
+    if (!current() || !isDeepStrictEqual(original, latest)) throw Error("MISMATCH");
+  };
+  if (original.profile) {
+    if (!openBinary) throw Error("MISMATCH");
+    const view = await openBinary({ path: original.path, profile: original.profile });
+    await verify();
+    if (
+      !current() ||
+      view?.path !== original.path ||
+      view.profile !== original.profile ||
+      view.revision !== hit.revision ||
+      typeof view.select !== "function"
+    )
+      throw Error("MISMATCH");
+    view.select(original.locator);
+    return;
+  }
   const leaf = app.workspace.getLeaf(false);
   await leaf.setViewState({
     type: "markdown",
     state: { file: original.path, mode: "source" },
     active: true,
   });
-  await recheck();
-  const latest = await check();
+  await verify();
   const editor = leaf.view.editor;
   if (
     !current() ||
-    !isDeepStrictEqual(original, latest) ||
     leaf.view.file?.path !== original.path ||
     editor.getValue().replace(/\r\n|\r/gu, "\n") !== original.text ||
     editor.getRange(original.from, original.to) !== hit.excerpt
@@ -45,6 +63,15 @@ function registerObservedPilot(Modal, plugin, vaultRoot, start) {
   )
     throw Error("REVOKED");
   return registerOwnedPilot(Modal, plugin, vaultRoot, start).dispose;
+}
+
+// The trusted caller supplies the admitted mixed session and viewer boundary.
+function registerNamedMixedPilot(Modal, plugin, root, start, openBinary) {
+  if (!validMarkdownPilotRoot(root)) throw Error("REVOKED");
+  const vaultRoot = join(root, "sources");
+  if (plugin.app.vault.adapter.getBasePath() !== vaultRoot || typeof openBinary !== "function")
+    throw Error("REVOKED");
+  return registerOwnedPilot(Modal, plugin, vaultRoot, start, undefined, openBinary).dispose;
 }
 
 // This adapter is only for the already-owned disposable Markdown pilot.
@@ -67,7 +94,8 @@ function registerManagedMarkdownPilot(Modal, plugin, root, start, operations) {
   return { dispose, uncertain: () => notify("uncertain") };
 }
 
-function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
+function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBinary) {
+  const mixed = Boolean(openBinary);
   const { app } = plugin;
   let active,
     owned,
@@ -122,13 +150,15 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
       if (
         session.sourceRoot !== vaultRoot ||
         session.scope !== "public" ||
-        session.mixed === true ||
+        (mixed
+          ? session.mixed !== true || session.searchMode !== "named-mixed"
+          : session.mixed === true || session.searchMode === "named-mixed") ||
         (maintenance && session.searchMode !== "verified")
       )
         throw Error("REVOKED");
       const guarded = {
         ...session,
-        waitForIdle: Boolean(maintenance),
+        waitForIdle: Boolean(maintenance) || mixed,
         async search(query) {
           ensureAdmitted();
           try {
@@ -150,7 +180,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
         app,
         guarded,
         (hit, current, recheck) =>
-          navigateOriginal(app, session, hit, () => admitted() && current(), recheck),
+          navigateOriginal(app, session, hit, () => admitted() && current(), recheck, openBinary),
         () => release(session),
       );
       active.open();
@@ -160,8 +190,16 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
     }
   }
   plugin.addCommand({
-    id: maintenance ? "managed-markdown-search-fixture" : "observed-search-fixture",
-    name: maintenance ? "Search managed OKP Markdown pilot" : "Search observed OKP synthetic pilot",
+    id: mixed
+      ? "named-mixed-search-fixture"
+      : maintenance
+        ? "managed-markdown-search-fixture"
+        : "observed-search-fixture",
+    name: mixed
+      ? "Search named mixed OKP pilot"
+      : maintenance
+        ? "Search managed OKP Markdown pilot"
+        : "Search observed OKP synthetic pilot",
     callback: maintenance ? prepare : open,
   });
   function notify(event, path) {
@@ -187,14 +225,14 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
       disposed = true;
       const pending = [opening?.done, owned?.exited, active?.idle];
       active?.close();
-      if (maintenance)
+      if (maintenance || mixed)
         closing = (async () => {
           try {
-            // Keep the maintenance owner until both transport and editor
+            // Keep the owner until both transport and navigation
             // operation have retired; startup cannot admit after disposal.
             await Promise.all(pending);
           } finally {
-            await maintenance.close();
+            await maintenance?.close();
           }
         })();
       return closing;
@@ -202,4 +240,9 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
   };
 }
 
-module.exports = { registerObservedPilot, registerManagedMarkdownPilot, navigateOriginal };
+module.exports = {
+  registerObservedPilot,
+  registerManagedMarkdownPilot,
+  registerNamedMixedPilot,
+  navigateOriginal,
+};

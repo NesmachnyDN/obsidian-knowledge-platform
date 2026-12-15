@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DOCX_PROFILE, PDF_PROFILE } from "../../core/extraction-profile.mjs";
@@ -116,4 +117,12 @@ export function readOnlyWitness(f) {
     assert.deepEqual(readFileSync(f.catalog), catalog);
     assert.deepEqual(f.calls(), [1, 1]);
   };
+}
+
+export function mixedCli(root, action, input) {
+  return spawnSync(process.execPath, ["tools/markdown-pilot.mjs", action, root], {
+    input,
+    encoding: "utf8",
+    timeout: 5000,
+  });
 }
