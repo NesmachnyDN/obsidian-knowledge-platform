@@ -185,6 +185,123 @@ test("combined corpus-byte guard rejects the complete batch and can retry within
   assert.equal(view.integrity(), true);
 });
 
+test("corpus budget rechecks peer commits during extraction and reclaims local staging credit", (t) => {
+  const { view, peer, db } = setup(t);
+  const a = coordinate(1),
+    b = coordinate(2),
+    c = coordinate(3),
+    d = coordinate(4);
+  const [first, second, third, fourth] = claims(view, [a, b, c, d]);
+  assert(view.replace(first.id, first.generation, () => raw));
+  assert(view.replace(second.id, second.generation, () => raw));
+  const sql = new DatabaseSync(db);
+  try {
+    sql
+      .prepare("UPDATE source SET bytes=? WHERE id=?")
+      .run(MAX_CORPUS_BYTES - 3 * raw.length, a.id);
+    // Warm the new bound with an exact external-version refresh. The peer
+    // completes the last available bytes while the next source is prepared.
+    assert(view.replace(third.id, third.generation, () => raw));
+    const extra = coordinate(5);
+    const [fifth] = claims(view, [extra]);
+    assert.throws(
+      () =>
+        view.replace(fourth.id, fourth.generation, () => {
+          assert(peer.replace(fifth.id, fifth.generation, () => raw));
+          return raw;
+        }),
+      /corpus-byte-limit/u,
+    );
+    assert.equal(view.describe(d.id).outcome, "pending");
+    assert.equal(
+      sql.prepare("SELECT sum(bytes) AS total FROM source").get().total,
+      MAX_CORPUS_BYTES,
+    );
+    const revised = view.stage(b.id, sourceDigest(updated));
+    assert.equal(revised.outcome, "pending");
+    // A conservative bound must not falsely reject after local restaging.
+    assert(view.replace(fourth.id, fourth.generation, () => raw));
+    assert.equal(
+      sql.prepare("SELECT sum(bytes) AS total FROM source").get().total,
+      MAX_CORPUS_BYTES,
+    );
+    assert(view.remove(a.id, first.generation));
+    assert(view.replace(b.id, revised.generation, () => updated));
+    assert.equal(
+      sql.prepare("SELECT sum(bytes) AS total FROM source").get().total,
+      3 * raw.length + updated.length,
+    );
+    assert(view.integrity());
+  } finally {
+    sql.close();
+  }
+});
+
+test("corpus budget refuses an invalid aggregate after a peer commit", (t) => {
+  const { view, db } = setup(t);
+  const a = coordinate(1),
+    b = coordinate(2);
+  const [first, second] = claims(view, [a, b]);
+  assert(view.replace(first.id, first.generation, () => raw));
+  const sql = new DatabaseSync(db);
+  try {
+    const set = sql.prepare("UPDATE source SET bytes=? WHERE id=?");
+    for (const invalid of [-1, 0.5]) {
+      set.run(invalid, a.id);
+      assert.throws(
+        () => view.replace(second.id, second.generation, () => raw),
+        /corpus-byte-limit/u,
+      );
+      assert.equal(view.describe(b.id).outcome, "pending");
+    }
+    set.run(raw.length, a.id);
+    assert(view.replace(second.id, second.generation, () => raw));
+    assert(view.integrity());
+  } finally {
+    sql.close();
+  }
+});
+
+test("corpus budget does not publish a charge after an interrupted group write", (t) => {
+  const { view, db } = setup(t);
+  const a = coordinate(1),
+    b = coordinate(2),
+    c = coordinate(3),
+    d = coordinate(4);
+  const [first, second, third, fourth] = claims(view, [a, b, c, d]);
+  assert(view.replace(first.id, first.generation, () => raw));
+  const sql = new DatabaseSync(db);
+  try {
+    sql
+      .prepare("UPDATE source SET bytes=? WHERE id=?")
+      .run(MAX_CORPUS_BYTES - 3 * raw.length, a.id);
+    // Warm the bound; fail the second evidence insert of the next transaction.
+    sql.exec(`CREATE TRIGGER test_abort BEFORE INSERT ON evidence
+      WHEN new.source='${d.id}' BEGIN SELECT RAISE(ABORT,'test-group-abort'); END`);
+    assert(view.replace(second.id, second.generation, () => raw));
+    assert.throws(() => view.replaceMany([third, fourth], () => raw), /test-group-abort/u);
+    assert.equal(
+      sql.prepare("SELECT sum(bytes) AS total FROM source").get().total,
+      MAX_CORPUS_BYTES - 2 * raw.length,
+    );
+    assert.equal(view.describe(c.id).outcome, "pending");
+    assert.equal(view.describe(d.id).outcome, "pending");
+    assert.equal(view.search("KEY").length, 2);
+    // The trigger does not affect a single-source retry for c. No peer
+    // transaction has occurred, so this exercises the existing cached bound.
+    assert(view.replace(third.id, third.generation, () => raw));
+    sql.exec("DROP TRIGGER test_abort");
+    assert(view.replace(fourth.id, fourth.generation, () => raw));
+    assert.equal(
+      sql.prepare("SELECT sum(bytes) AS total FROM source").get().total,
+      MAX_CORPUS_BYTES,
+    );
+    assert(view.integrity());
+  } finally {
+    sql.close();
+  }
+});
+
 test("maximum bounded group commits exact evidence with one read per source", (t) => {
   const { view } = setup(t);
   const entries = Array.from({ length: MAX_MARKDOWN_BATCH }, (_, i) => coordinate(i + 1));

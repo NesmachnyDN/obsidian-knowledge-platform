@@ -16,7 +16,12 @@ import {
   lexicalReader,
   sourceDigest,
 } from "./lexical.mjs";
-import { bindStorage, openLexicalStorage, transaction } from "./storage/lexical-storage.mjs";
+import {
+  bindCorpusCommit,
+  bindStorage,
+  openLexicalStorage,
+  transaction,
+} from "./storage/lexical-storage.mjs";
 import { bindCurrentCoverage } from "./current-coverage.mjs";
 import { bindFixtureMaintenance } from "./storage/fixture-repair.mjs";
 import { bindFixtureAdmission } from "./fixture-admission.mjs";
@@ -408,7 +413,7 @@ function bindStaging(
 }
 
 function bindExtraction(db, storage, admission, { scope, pdfExtractor, docxExtractor }) {
-  const sum = db.prepare("SELECT coalesce(sum(bytes),0) AS total FROM source");
+  const commitWithinBudget = bindCorpusCommit(db, MAX_CORPUS_BYTES);
   function prepare(entry, readSource) {
     const { id, generation, claim } = entry;
     if (!admission.active(id, generation, claim)) return null;
@@ -425,27 +430,23 @@ function bindExtraction(db, storage, admission, { scope, pdfExtractor, docxExtra
     return { ...entry, bytes: raw.length, parsed };
   }
   function commit(prepared) {
-    return transaction(db, () => {
-      if (!prepared.every(({ id, generation, claim }) => admission.active(id, generation, claim)))
-        return false;
-      if (
-        sum.get().total + prepared.reduce((total, entry) => total + entry.bytes, 0) >
-        MAX_CORPUS_BYTES
-      )
-        throw Error("corpus-byte-limit");
-      for (const { id, generation, claim, bytes, parsed } of prepared)
-        storage.complete(
-          id,
-          claim.revision,
-          scope,
-          generation,
-          bytes,
-          parsed,
-          claim.profile,
-          claim.pathKey,
-        );
-      return true;
-    });
+    return commitWithinBudget(
+      prepared.reduce((total, entry) => total + entry.bytes, 0),
+      () => prepared.every(({ id, generation, claim }) => admission.active(id, generation, claim)),
+      () => {
+        for (const { id, generation, claim, bytes, parsed } of prepared)
+          storage.complete(
+            id,
+            claim.revision,
+            scope,
+            generation,
+            bytes,
+            parsed,
+            claim.profile,
+            claim.pathKey,
+          );
+      },
+    );
   }
   function releaseAll(claimed, failure) {
     let cleanup;
