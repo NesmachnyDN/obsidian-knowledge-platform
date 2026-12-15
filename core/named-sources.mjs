@@ -10,34 +10,21 @@ export function bindNamedSources(db, scope, coordinates) {
   const indexed = db.prepare(`SELECT ${columns} FROM source WHERE scope=? ORDER BY id LIMIT ?`);
   const coverage = db.prepare(`SELECT ${columns},detail FROM source WHERE scope=? LIMIT ?`);
   const foreign = db.prepare("SELECT 1 FROM source WHERE scope<>? LIMIT 1");
-  function checkScope() {
-    if (foreign.get(scope)) throw Error("invalid-markdown-index");
-  }
-  function checkRow(row) {
-    if (
-      !coordinates.id(row.id) ||
-      !coordinates.path(row.pathKey) ||
-      row.profile !== coordinates.profile(row.pathKey) ||
-      !DIGEST.test(row.revision) ||
-      !GENERATION.test(row.generation)
-    )
-      throw Error("invalid-markdown-index");
-  }
   function* checked(query) {
-    checkScope();
+    if (foreign.get(scope)) throw Error("invalid-markdown-index");
     let count = 0;
     for (const row of query.iterate(scope, MAX_SOURCES + 1)) {
-      if (++count > MAX_SOURCES) throw Error("invalid-markdown-index");
-      checkRow(row);
+      if (
+        ++count > MAX_SOURCES ||
+        !coordinates.id(row.id) ||
+        !coordinates.path(row.pathKey) ||
+        row.profile !== coordinates.profile(row.pathKey) ||
+        !DIGEST.test(row.revision) ||
+        !GENERATION.test(row.generation)
+      )
+        throw Error("invalid-markdown-index");
       yield row;
     }
-  }
-  function checkedCoverage() {
-    checkScope();
-    const rows = coverage.all(scope, MAX_SOURCES + 1);
-    if (rows.length > MAX_SOURCES) throw Error("invalid-markdown-index");
-    for (const row of rows) checkRow(row);
-    return rows;
   }
   // Same-connection writes preserve the validated invariant. Other connections
   // invalidate this proof, including peers opened while the index was empty.
@@ -54,7 +41,7 @@ export function bindNamedSources(db, scope, coordinates) {
   return {
     verifyWrite,
     indexed: () => [...checked(indexed)],
-    coverage: checkedCoverage,
+    coverage: () => [...checked(coverage)],
     indexedRows: () => checked(indexed),
   };
 }

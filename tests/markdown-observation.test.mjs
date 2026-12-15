@@ -55,13 +55,25 @@ test("normalized root prefix preserves nested Unicode paths and exact physical c
   const folder = "Папка 🚀";
   mkdirSync(join(f.sources, folder));
   const key = folder + "/Документ.pdf";
-  const bytes = Buffer.from("exact original bytes");
-  writeFileSync(join(f.sources, key), bytes);
-  assert.throws(() => observeNamedMixed(f.sources + "//./"), /invalid-markdown-directory/u);
+  const nested = folder + "/Sub [#%+]";
+  mkdirSync(join(f.sources, nested));
+  const samples = new Map([
+    [key, Buffer.from("exact original bytes")],
+    [nested + "/Plan #1 (50%).docx", Buffer.from("DOCX bytes")],
+    [nested + "/Note & [A+B].md", Buffer.from("решение")],
+  ]);
+  for (const [path, bytes] of samples) writeFileSync(join(f.sources, path), bytes);
+  for (const suffix of ["/", "//", "//./"])
+    assert.throws(() => observeNamedMixed(f.sources + suffix), /invalid-markdown-directory/u);
+  for (const root of [f.sources, f.sources + "/."]) {
+    const observed = observeNamedMixed(root);
+    for (const [path, bytes] of samples) {
+      assert.equal(observed.files.get(path).revision, sourceDigest(bytes));
+      assert.deepEqual(observed.read(path, MAX_SOURCE_BYTES), bytes);
+    }
+    observed.verify();
+  }
   const observed = observeNamedMixed(f.sources);
-  assert.equal(observed.files.get(key).revision, sourceDigest(bytes));
-  assert.deepEqual(observed.read(key, MAX_SOURCE_BYTES), bytes);
-  observed.verify();
   writeFileSync(join(f.sources, key), Buffer.from("changed source bytes"));
   assert.throws(observed.verify, /fixture-inventory-changed/u);
   assert.throws(() => observed.read(key, MAX_SOURCE_BYTES), /fixture-inventory-changed/u);
