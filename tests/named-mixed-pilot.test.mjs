@@ -1,0 +1,436 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { linkSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { DOCX_PROFILE, MD_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
+import {
+  persistentMarkdownView,
+  persistentNamedMixedView,
+  readNamedMixedView,
+} from "../core/fixture-lifecycle.mjs";
+import { sourceDigest } from "../core/lexical.mjs";
+import { MIXED_COORDINATES } from "../core/source-coordinates.mjs";
+import { loadCatalog } from "../tools/internal/markdown-catalog.mjs";
+import { observeNamedMixed } from "../tools/markdown-inventory.mjs";
+import {
+  refreshNamedMixedPilot,
+  resolveNamedMixedPilot,
+  searchNamedMixedPilot,
+  searchMarkdownPilot,
+} from "../tools/markdown-pilot.mjs";
+import { discardDerived, fixture, initial, q, rowId } from "./support/markdown-pilot.mjs";
+
+// Opaque synthetic byte identities and predeclared canonical evidence. These
+// are deliberately not PDF/DOCX files or qualification of a native parser.
+const pdfPath = "Архитектура/План проекта.pdf";
+const docxPath = "Требования к системе.docx";
+const pdf = Buffer.from("named PDF revision A");
+const editedPdf = Buffer.from("named PDF revision B");
+const docx = Buffer.from("named DOCX revision A");
+const pdfLocator = {
+  kind: "pdf-page",
+  page: 1,
+  line: 3,
+  startWord: 0,
+  endWord: 2,
+  box: [12, 24, 90, 36],
+};
+const docxLocator = {
+  kind: "docx-structure",
+  part: "word/document.xml",
+  path: [0, 3],
+  startChar: 0,
+  endChar: 14,
+  cellRange: null,
+};
+const identity = (f) =>
+  new Map(loadCatalog(f.catalog, MIXED_COORDINATES).map(({ id, pathKey }) => [pathKey, id]));
+
+function docxResult(raw) {
+  return {
+    revision: sourceDigest(raw),
+    profile: DOCX_PROFILE,
+    outcome: "complete",
+    reasons: [],
+    properties: [],
+    units: [
+      {
+        id: "word/document.xml:0.3",
+        locator: docxLocator,
+        label: "heading",
+        excerpt: "REQ-17 Договор",
+      },
+    ],
+  };
+}
+
+function setup(t) {
+  const f = fixture(t);
+  const oldId = identity(f).get(initial);
+  writeFileSync(join(f.sources, pdfPath), pdf);
+  writeFileSync(join(f.sources, docxPath), docx);
+  writeFileSync(join(f.sources, ".obsidian", "excluded.pdf"), pdf);
+  writeFileSync(join(f.sources, "ignored.PDF"), pdf);
+  let pdfCalls = 0,
+    docxCalls = 0,
+    failing = false;
+  const adapters = {
+    pdfExtractor(raw) {
+      pdfCalls++;
+      assert(raw.equals(pdf) || raw.equals(editedPdf));
+      if (failing) throw Error("synthetic-extractor-interruption");
+      return {
+        revision: sourceDigest(raw),
+        profile: PDF_PROFILE,
+        outcome: "partial",
+        reason: "native-text-only",
+        properties: [],
+        units: [
+          {
+            id: "p1l3",
+            locator: pdfLocator,
+            excerpt: raw.equals(pdf) ? "REQ-17 План" : "EDIT-42 План",
+          },
+        ],
+      };
+    },
+    docxExtractor(raw) {
+      docxCalls++;
+      assert.deepEqual(raw, docx);
+      return docxResult(raw);
+    },
+  };
+  return {
+    ...f,
+    oldId,
+    adapters,
+    refresh: (move) => refreshNamedMixedPilot(f.root, adapters, move),
+    search: (term, predicate = null) => searchNamedMixedPilot(f.root, q(term, predicate)),
+    calls: () => [pdfCalls, docxCalls],
+    fail: (value) => {
+      failing = value;
+    },
+  };
+}
+
+function reference(hit) {
+  const { sourceId, revision, id, profile, locator, start, end } = hit;
+  return profile
+    ? { sourceId, revision, id, profile, locator }
+    : { sourceId, revision, id, start, end };
+}
+
+test("named mixed discovery reuses the Markdown UUID catalogue and one typed canonical index", (t) => {
+  const f = setup(t);
+  const originalCatalog = readFileSync(f.catalog);
+  assert.throws(() => refreshNamedMixedPilot(f.root, {}), /unavailable-extraction-profile/u);
+  assert.deepEqual(readFileSync(f.catalog), originalCatalog);
+  assert.equal(searchMarkdownPilot(f.root, q("REQ-17")).hits.length, 1);
+  const observed = observeNamedMixed(f.sources);
+  assert.equal(observed.files.size, 3);
+  assert.equal(observed.files.get(pdfPath).revision, sourceDigest(pdf));
+  assert.deepEqual(observed.read(docxPath, docx.length), docx);
+  assert.equal(f.refresh().changes.processed, 2);
+  assert.deepEqual(f.calls(), [1, 1]);
+  const ids = identity(f);
+  assert.equal(ids.get(initial), f.oldId);
+  assert.equal(new Set(ids.values()).size, 3);
+  const result = f.search("REQ-17");
+  assert.equal(result.summary.basis, "trusted-named-mixed-plan");
+  assert.equal(result.summary.outcomes.partial, 1);
+  assert.equal(result.summary.completeWithinPlan, false);
+  assert.equal(result.summary.excluded, 2);
+  assert.deepEqual(new Set(result.hits.map((hit) => hit.sourcePath)), new Set(ids.keys()));
+  const p = result.hits.find((hit) => hit.profile === PDF_PROFILE);
+  const d = result.hits.find((hit) => hit.profile === DOCX_PROFILE);
+  assert.equal(p.sourceId, ids.get(pdfPath));
+  assert.equal(d.sourceId, ids.get(docxPath));
+  assert.deepEqual(p.locator, pdfLocator);
+  assert.deepEqual(d.locator, docxLocator);
+  assert.equal(d.label, "heading");
+  assert.equal(
+    f.search("REQ-17", { key: "kind", type: "string", value: "adr" }).hits[0].sourceId,
+    f.oldId,
+  );
+  for (const hit of result.hits) {
+    const resolved = resolveNamedMixedPilot(f.root, reference(hit));
+    assert.deepEqual(resolved.hit, hit);
+    if (hit.profile)
+      assert.deepEqual(resolved.original, {
+        path: hit.sourcePath,
+        profile: hit.profile,
+        locator: hit.locator,
+      });
+    else assert.equal(resolved.original.path, initial);
+  }
+  assert.throws(
+    () =>
+      resolveNamedMixedPilot(f.root, {
+        ...reference(p),
+        locator: { ...pdfLocator, box: [13, 24, 90, 36] },
+      }),
+    /evidence-unavailable/u,
+  );
+  assert.throws(() => searchMarkdownPilot(f.root, q("REQ-17")), /invalid-markdown-catalog/u);
+  assert.equal(f.refresh().changes.unchanged, 3);
+  assert.deepEqual(f.calls(), [1, 1]);
+});
+
+test("named binary edit, interruption, explicit move, delete and derived rebuild preserve admitted identity", (t) => {
+  const f = setup(t);
+  f.refresh();
+  const ids = identity(f);
+  const id = ids.get(pdfPath);
+  const old = f.search("REQ-17").hits.find((hit) => hit.sourceId === id);
+  const row = rowId(f, id);
+  const moved = "Перемещённый план.pdf";
+  renameSync(join(f.sources, pdfPath), join(f.sources, moved));
+  assert.equal(f.search("REQ-17").hits.length, 2);
+  assert.equal(f.refresh({ from: pdfPath, to: moved }).changes.moved, 1);
+  assert.equal(identity(f).get(moved), id);
+  assert.equal(rowId(f, id), row);
+  assert.deepEqual(f.calls(), [1, 1]);
+  const renamed = f.search("REQ-17").hits.find((hit) => hit.sourceId === id);
+  assert.equal(renamed.sourcePath, moved);
+  writeFileSync(join(f.sources, moved), editedPdf);
+  assert.throws(() => resolveNamedMixedPilot(f.root, reference(old)), /evidence-unavailable/u);
+  assert.equal(f.search("REQ-17").hits.length, 2);
+  f.fail(true);
+  assert.throws(() => f.refresh(), /synthetic-extractor-interruption/u);
+  assert.equal(f.search("EDIT-42").hits.length, 0);
+  assert.equal(identity(f).get(moved), id);
+  f.fail(false);
+  assert.equal(f.refresh().changes.processed, 1);
+  assert.equal(f.search("EDIT-42").hits[0].sourceId, id);
+  assert.deepEqual(f.calls(), [3, 1]);
+  rmSync(join(f.sources, docxPath));
+  assert.equal(f.refresh().changes.removed, 1);
+  assert(!identity(f).has(docxPath));
+  assert.equal(f.search("REQ-17").hits.length, 1);
+  const retained = readFileSync(f.catalog);
+  discardDerived(f);
+  assert.equal(f.refresh().changes.processed, 2);
+  assert.deepEqual(readFileSync(f.catalog), retained);
+  assert.equal(f.search("EDIT-42").hits[0].sourceId, id);
+  assert.deepEqual(f.calls(), [4, 1]);
+});
+
+test("mixed named path/profile, scope and filesystem admission refuse mismatches without publication", (t) => {
+  const f = setup(t);
+  f.refresh();
+  const ids = identity(f);
+  const retained = readFileSync(f.catalog);
+  const invalidPath = join(f.sources, "unsafe.pdf");
+  for (const create of [
+    () => symlinkSync(join(f.sources, pdfPath), invalidPath),
+    () => linkSync(join(f.sources, pdfPath), invalidPath),
+    () => writeFileSync(invalidPath, Buffer.alloc(65537)),
+  ]) {
+    create();
+    assert.throws(() => f.refresh());
+    assert.deepEqual(readFileSync(f.catalog), retained);
+    rmSync(invalidPath);
+  }
+  const invalidMove = "Renamed.docx";
+  renameSync(join(f.sources, pdfPath), join(f.sources, invalidMove));
+  assert.throws(() => f.refresh({ from: pdfPath, to: invalidMove }), /invalid-markdown-move/u);
+  assert.deepEqual(readFileSync(f.catalog), retained);
+  renameSync(join(f.sources, invalidMove), join(f.sources, pdfPath));
+  const view = persistentNamedMixedView(f.db, "public", f.adapters);
+  try {
+    const pdfRow = view.indexedSources().find((row) => row.id === ids.get(pdfPath));
+    assert.throws(
+      () => view.stage(ids.get(pdfPath), sourceDigest(pdf), DOCX_PROFILE, pdfPath),
+      /fixture-profile-mismatch/u,
+    );
+    assert.throws(
+      () =>
+        view.rename(pdfRow.id, pdfRow.generation, "Wrong.docx", () =>
+          assert.fail("wrong-format original read"),
+        ),
+      /fixture-profile-mismatch/u,
+    );
+    assert.throws(
+      () =>
+        view.current({
+          excluded: 0,
+          sources: [
+            { id: pdfRow.id, pathKey: pdfPath, profile: MD_PROFILE, revision: pdfRow.revision },
+          ],
+        }),
+      /invalid-current-source/u,
+    );
+    assert.throws(
+      () => persistentNamedMixedView(f.db, "restricted", f.adapters),
+      /invalid-markdown-index/u,
+    );
+    const denied = readNamedMixedView(f.db, "restricted");
+    try {
+      assert.throws(
+        () => denied.current({ excluded: 0, sources: [] }, q("REQ-17")),
+        /invalid-markdown-index/u,
+      );
+    } finally {
+      denied.close();
+    }
+    assert.equal(view.indexedSources().length, 3);
+  } finally {
+    view.close();
+  }
+  assert.deepEqual(f.calls(), [1, 1]);
+});
+
+test("named writer validates scope and mode again after a peer commits", (t) => {
+  const f = fixture(t);
+  discardDerived(f);
+  const primary = persistentNamedMixedView(f.db, "public", { create: true });
+  const foreign = persistentNamedMixedView(f.db, "restricted");
+  const markdown = persistentMarkdownView(f.db, "public");
+  try {
+    const id = randomUUID();
+    const raw = Buffer.from("SCOPE-17\n");
+    const revision = sourceDigest(raw);
+    const { generation } = primary.stage(id, revision, MD_PROFILE, "A.md");
+    assert(primary.replace(id, generation, () => raw));
+    assert.throws(
+      () => foreign.stage(randomUUID(), revision, MD_PROFILE, "B.md"),
+      /invalid-markdown-index/u,
+    );
+    // The Markdown writer has already validated this same-scope index.
+    const second = markdown.stage(randomUUID(), revision, MD_PROFILE, "C.md");
+    assert.equal(second.outcome, "pending");
+    const binary = persistentNamedMixedView(f.db, "public", { docxExtractor: docxResult });
+    try {
+      const d = randomUUID();
+      const claim = binary.stage(d, sourceDigest(docx), DOCX_PROFILE, "D.docx");
+      assert(binary.replace(d, claim.generation, () => docx));
+      assert.throws(
+        () => markdown.stage(randomUUID(), revision, MD_PROFILE, "E.md"),
+        /invalid-markdown-index/u,
+      );
+      assert.throws(() => markdown.remove(id, generation), /invalid-markdown-index/u);
+    } finally {
+      binary.close();
+    }
+    assert.equal(primary.indexedSources().length, 3);
+    const plan = {
+      excluded: 0,
+      sources: primary
+        .indexedSources()
+        .map(({ id, pathKey, revision, profile }) => ({ id, pathKey, revision, profile })),
+    };
+    assert.deepEqual(
+      primary.current(plan, q("SCOPE-17")).hits.map((hit) => hit.sourceId),
+      [id],
+    );
+    assert(primary.integrity());
+  } finally {
+    markdown.close();
+    foreign.close();
+    primary.close();
+  }
+});
+
+test("killed mixed refresh preserves committed work and permits explicit exact-generation recovery", (t) => {
+  const f = setup(t);
+  f.refresh();
+  const before = identity(f);
+  const id = before.get(pdfPath);
+  const retained = [before.get(initial), before.get(docxPath)];
+  const rows = retained.map((sourceId) => rowId(f, sourceId));
+  const duplicate = "A-first.docx";
+  writeFileSync(join(f.sources, duplicate), docx);
+  writeFileSync(join(f.sources, pdfPath), editedPdf);
+  assert.equal(f.search("REQ-17").hits.length, 2);
+  const script = `import { writeSync } from "node:fs";
+    import { refreshNamedMixedPilot } from "./tools/markdown-pilot.mjs";
+    refreshNamedMixedPilot(process.argv[1], {
+      docxExtractor() { writeSync(1, "DOCX\\n"); return JSON.parse(process.argv[2]); },
+      pdfExtractor() { writeSync(1, "PDF\\n"); process.kill(process.pid, "SIGKILL"); }
+    });`;
+  const child = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", script, f.root, JSON.stringify(docxResult(docx))],
+    { encoding: "utf8", timeout: 10000 },
+  );
+  assert.ifError(child.error);
+  assert.equal(child.signal, "SIGKILL", child.stderr);
+  assert.equal(child.stdout, "DOCX\nPDF\n");
+  const assigned = identity(f);
+  const duplicateId = assigned.get(duplicate);
+  assert(duplicateId && duplicateId !== before.get(docxPath));
+  assert.equal(assigned.get(pdfPath), id);
+  const duplicateRow = rowId(f, duplicateId);
+  assert.deepEqual(
+    retained.map((sourceId) => rowId(f, sourceId)),
+    rows,
+  );
+  assert.equal(f.search("REQ-17").hits.length, 3);
+  assert.equal(f.search("EDIT-42").hits.length, 0);
+  const sql = new DatabaseSync(f.db, { readOnly: true });
+  let interrupted;
+  try {
+    interrupted = sql.prepare("SELECT generation,outcome,detail FROM source WHERE id=?").get(id);
+    assert.equal(interrupted.outcome, "pending");
+    assert(JSON.parse(interrupted.detail).fixtureAdmission);
+  } finally {
+    sql.close();
+  }
+  assert.throws(() => f.refresh(), /refresh-not-ready/u);
+  assert.deepEqual(f.calls(), [1, 1]);
+  const view = persistentNamedMixedView(f.db, "public", f.adapters);
+  try {
+    const { generation } = interrupted;
+    assert(view.remove(id, generation));
+    assert.equal(
+      view.replace(id, generation, () => assert.fail("old generation read")),
+      false,
+    );
+  } finally {
+    view.close();
+  }
+  assert.equal(f.refresh().changes.processed, 1);
+  assert.deepEqual(f.calls(), [2, 1]);
+  assert.deepEqual(identity(f), assigned);
+  assert.equal(rowId(f, duplicateId), duplicateRow);
+  assert.deepEqual(
+    retained.map((sourceId) => rowId(f, sourceId)),
+    rows,
+  );
+  const hit = f.search("EDIT-42").hits[0];
+  assert.equal(hit.sourceId, id);
+  assert.deepEqual(resolveNamedMixedPilot(f.root, reference(hit)).hit, hit);
+  const recovered = persistentNamedMixedView(f.db, "public", f.adapters);
+  try {
+    assert(recovered.integrity());
+    assert.notEqual(
+      recovered.indexedSources().find((row) => row.id === id).generation,
+      interrupted.generation,
+    );
+  } finally {
+    recovered.close();
+  }
+});
+
+test("named mixed rejects an extractor result with the wrong profile or revision", (t) => {
+  const f = setup(t);
+  for (const pdfExtractor of [
+    () => docxResult(docx),
+    (raw) => ({ ...f.adapters.pdfExtractor(raw), revision: "a".repeat(64) }),
+  ]) {
+    assert.throws(
+      () => refreshNamedMixedPilot(f.root, { ...f.adapters, pdfExtractor }),
+      /invalid-pdf-result/u,
+    );
+    assert.equal(
+      f.search("REQ-17").hits.some((hit) => hit.sourcePath === pdfPath),
+      false,
+    );
+  }
+  assert.equal(f.refresh().changes.processed, 2);
+  assert.equal(f.search("REQ-17").hits.length, 3);
+});

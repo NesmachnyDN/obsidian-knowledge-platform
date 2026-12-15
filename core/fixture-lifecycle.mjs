@@ -26,9 +26,11 @@ import { parseMarkdown } from "./markdown.mjs";
 import {
   FIXTURE_COORDINATES,
   MARKDOWN_COORDINATES,
+  MIXED_COORDINATES,
   MAX_MARKDOWN_BATCH,
 } from "./source-coordinates.mjs";
 import { exact } from "./evidence-shape.mjs";
+import { bindNamedSources } from "./named-sources.mjs";
 
 export { MAX_MARKDOWN_BATCH } from "./source-coordinates.mjs";
 
@@ -43,6 +45,12 @@ function checkPath(path, coordinates) {
   if (!coordinates.path(path)) throw Error("invalid-source-id");
 }
 
+function checkProfilePath(path, coordinates, profile) {
+  checkPath(path, coordinates);
+  if (coordinates.profile && coordinates.profile(path) !== profile)
+    throw Error("fixture-profile-mismatch");
+}
+
 function checkGeneration(generation) {
   if (typeof generation !== "string" || !GENERATION.test(generation))
     throw Error("invalid-generation");
@@ -53,7 +61,7 @@ function stagePath(storage, source, { id, scope, profile, boundWriter, pathKey, 
   if (boundWriter && source && source.path_key !== id) throw Error("invalid-binding");
   if (source && source.profile !== profile) throw Error("fixture-profile-mismatch");
   const target = pathKey ?? source?.path_key ?? id;
-  checkPath(target, coordinates);
+  checkProfilePath(target, coordinates, profile);
   if (source && source.path_key !== target) throw Error("fixture-path-mismatch");
   const occupied = storage.byPath(target);
   if (occupied && occupied.id !== id) throw Error("fixture-path-occupied");
@@ -91,31 +99,51 @@ export function persistentMarkdownView(path, scope, { create = false } = {}) {
   return persistentView(path, scope, MARKDOWN_COORDINATES, { create });
 }
 
+// Explicit named mixed synthetic writer; binary adapters are caller-admitted.
+export function persistentNamedMixedView(
+  path,
+  scope,
+  { create = false, pdfExtractor, docxExtractor } = {},
+) {
+  return persistentView(path, scope, MIXED_COORDINATES, { create, pdfExtractor, docxExtractor });
+}
+
 // A trusted, read-only current-evidence capability, not a discovery adapter.
 // Do not expose raw search/describe or any mutation/maintenance operations.
 // Verified candidates deliberately make no corpus-completeness claim.
 export function readMarkdownView(path, scope) {
+  return readNamedView(path, scope, MARKDOWN_COORDINATES);
+}
+
+export function readNamedMixedView(path, scope) {
+  return readNamedView(path, scope, MIXED_COORDINATES);
+}
+
+function readNamedView(path, scope, coordinates) {
   preparePath(path, scope, false);
   const db = openLexicalStorage(path, false, { readOnly: true });
   try {
     bindFixtureWriter(db, scope, false, undefined);
     if (db.prepare("PRAGMA journal_mode").get().journal_mode !== "wal")
       throw Error("invalid-markdown-index");
-    const markdown = bindMarkdownSources(db, scope);
+    const markdown = bindNamedSources(db, scope, coordinates);
+    const mdOnly = coordinates === MARKDOWN_COORDINATES;
     const storage = bindStorage(db);
     const { current, resolve } = bindReadOperations(
       db,
       storage,
       scope,
       undefined,
-      MARKDOWN_COORDINATES,
+      coordinates,
       markdown,
     );
     return {
       current,
-      verifiedCandidates: bindVerifiedCandidates(db, storage, scope, markdown, resolve),
+      ...(mdOnly
+        ? { verifiedCandidates: bindVerifiedCandidates(db, storage, scope, markdown, resolve) }
+        : {}),
       resolve(reference, readSource) {
-        if (!validMarkdownReference(reference, MARKDOWN_COORDINATES))
+        if (mdOnly && !validMarkdownReference(reference, coordinates))
           throw Error("invalid-evidence-reference");
         markdown.indexed();
         return resolve(reference, readSource);
@@ -200,36 +228,6 @@ function persistentView(
   }
 }
 
-// One strict Markdown index policy for both metadata reconciliation and current
-// coverage. The latter runs in the same read transaction as eligible search.
-function bindMarkdownSources(db, scope) {
-  const columns = "id,path_key AS pathKey,rev AS revision,profile,outcome,generation";
-  const indexed = db.prepare(`SELECT ${columns} FROM source WHERE scope=? ORDER BY id LIMIT ?`);
-  const coverage = db.prepare(`SELECT ${columns},detail FROM source WHERE scope=? LIMIT ?`);
-  const foreign = db.prepare("SELECT 1 FROM source WHERE scope<>? LIMIT 1");
-  function* checked(query) {
-    if (foreign.get(scope)) throw Error("invalid-markdown-index");
-    let count = 0;
-    for (const row of query.iterate(scope, MAX_SOURCES + 1)) {
-      if (
-        ++count > MAX_SOURCES ||
-        !MARKDOWN_COORDINATES.id(row.id) ||
-        !MARKDOWN_COORDINATES.path(row.pathKey) ||
-        row.profile !== MD_PROFILE ||
-        !DIGEST.test(row.revision) ||
-        !GENERATION.test(row.generation)
-      )
-        throw Error("invalid-markdown-index");
-      yield row;
-    }
-  }
-  return {
-    indexed: () => [...checked(indexed)],
-    coverage: () => [...checked(coverage)],
-    indexedRows: () => checked(indexed),
-  };
-}
-
 function bindReadOperations(db, storage, scope, boundWriter, coordinates, markdown) {
   const read = lexicalReader(storage, (entry) => entry.scope === scope, coordinates);
   return {
@@ -246,9 +244,14 @@ function bindPersistentView(
   coordinates,
   { create, boundWriter, pdfExtractor, docxExtractor },
 ) {
-  const fence = bindFixtureWriter(db, scope, create, boundWriter);
+  const bindingFence = bindFixtureWriter(db, scope, create, boundWriter);
   const storage = bindStorage(db);
-  const markdown = coordinates === MARKDOWN_COORDINATES ? bindMarkdownSources(db, scope) : null;
+  const markdown = coordinates.profile ? bindNamedSources(db, scope, coordinates) : null;
+  if (coordinates === MIXED_COORDINATES) markdown.verifyWrite();
+  function fence() {
+    bindingFence();
+    markdown?.verifyWrite();
+  }
   const read = bindReadOperations(db, storage, scope, boundWriter, coordinates, markdown);
   function snapshot(id, generation, requireExtractor = false) {
     checkSourceId(id, coordinates);
@@ -257,6 +260,7 @@ function bindPersistentView(
     return source?.scope === scope &&
       source.generation === generation &&
       coordinates.path(source.path_key) &&
+      (!coordinates.profile || coordinates.profile(source.path_key) === source.profile) &&
       (!boundWriter || source.path_key === id) &&
       (!requireExtractor || available(source.profile, pdfExtractor, docxExtractor))
       ? source
@@ -289,6 +293,8 @@ function bindPersistentView(
     function eligible() {
       fence();
       const source = snapshot(id, generation);
+      if (source && coordinates.profile && coordinates.profile(target) !== source.profile)
+        throw Error("fixture-profile-mismatch");
       if (source?.path_key === target) throw Error("invalid-rename-target");
       return source && source.outcome !== "pending" && !storage.byPath(target) ? source : null;
     }
@@ -320,9 +326,9 @@ function bindPersistentView(
     revoke,
     close: () => db.close(),
   };
+  if (markdown) view.indexedSources = markdown.indexed;
   if (coordinates === MARKDOWN_COORDINATES)
     Object.assign(view, {
-      indexedSources: markdown.indexed,
       stageMany: staging.stageMany,
       replaceMany: extraction.replaceMany,
     });

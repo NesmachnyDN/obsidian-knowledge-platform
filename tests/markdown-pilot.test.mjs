@@ -258,12 +258,21 @@ test("pilot refuses foreign or fixture index coordinates, and preserves runtime 
   }
   const restricted = persistentMarkdownView(f.db, "restricted");
   try {
-    restricted.stage("a8d7e87a-7279-43db-a3cf-7e98de0d1cb3", "a".repeat(64), undefined, "other.md");
+    assert.throws(
+      () =>
+        restricted.stage(
+          "a8d7e87a-7279-43db-a3cf-7e98de0d1cb3",
+          "a".repeat(64),
+          undefined,
+          "other.md",
+        ),
+      /invalid-markdown-index/u,
+    );
   } finally {
     restricted.close();
   }
-  assert.throws(() => refreshMarkdownPilot(f.root), /invalid-markdown-index/u);
-  assert.throws(() => search(f, "REQ-17"), /invalid-markdown-index/u);
+  assert.equal(refreshMarkdownPilot(f.root).changes.unchanged, 1);
+  assert.equal(search(f, "REQ-17").hits.length, 1);
   discardDerived(f);
   const legacy = persistentFixtureView(f.db, "public", { create: true });
   try {
