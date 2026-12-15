@@ -52,6 +52,36 @@ export function transaction(db, work) {
   }
 }
 
+// Only lifecycle completion increases local source.bytes. Staging and deletion
+// can reduce it; claims, rename and FTS maintenance leave it unchanged. Keep a
+// conservative upper bound, not a second accounting store. Peer commits are
+// fenced by data_version sampled inside the same immediate transaction.
+export function bindCorpusCommit(db, maxBytes) {
+  const sum = db.prepare("SELECT coalesce(sum(bytes),0) AS total FROM source");
+  const version = db.prepare("PRAGMA data_version");
+  let bound;
+  return (bytes, eligible, write) => {
+    let candidate;
+    const committed = transaction(db, () => {
+      if (!eligible()) return false;
+      const current = version.get().data_version;
+      const total =
+        bound?.version === current && bound.total + bytes <= maxBytes
+          ? bound.total
+          : sum.get().total;
+      if (!Number.isSafeInteger(total) || total < 0 || total + bytes > maxBytes)
+        throw Error("corpus-byte-limit");
+      write();
+      candidate = { version: current, total: total + bytes };
+      return true;
+    });
+    // Never publish speculative credit or charge after rollback. A peer can
+    // commit after this transaction, but the next version check invalidates it.
+    if (committed) bound = candidate;
+    return committed;
+  };
+}
+
 export function bindStorage(db) {
   const one = db.prepare("SELECT * FROM source WHERE id=?");
   const byPath = db.prepare("SELECT id FROM source WHERE path_key=?");
