@@ -60,11 +60,13 @@ export function stageAndReplace(view, targets, read, changes) {
   const pending = [];
   for (let offset = 0; offset < targets.length; offset += MAX_MARKDOWN_BATCH) {
     const group = targets.slice(offset, offset + MAX_MARKDOWN_BATCH);
-    const staged = view.stageMany
-      ? view.stageMany(group.map(({ id, revision, pathKey }) => ({ id, revision, pathKey })))
-      : group.map(({ id, revision, profile, pathKey }) =>
-          view.stage(id, revision, profile, pathKey),
-        );
+    const staged = view.stageMixedMany
+      ? view.stageMixedMany(group)
+      : view.stageMany
+        ? view.stageMany(group.map(({ id, revision, pathKey }) => ({ id, revision, pathKey })))
+        : group.map(({ id, revision, profile, pathKey }) =>
+            view.stage(id, revision, profile, pathKey),
+          );
     staged.forEach(({ generation, outcome }, i) => {
       const { id } = group[i];
       if (outcome === "pending") pending.push({ id, generation });

@@ -8,6 +8,7 @@ import { test } from "node:test";
 
 import { DOCX_PROFILE, MD_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
 import {
+  MAX_MARKDOWN_BATCH,
   persistentMarkdownView,
   persistentNamedMixedView,
   readNamedMixedView,
@@ -537,4 +538,92 @@ test("named mixed CLI refuses oversized complete responses without truncating ev
   assertCliRefusal(mixedCli(f.root, "--search-mixed", JSON.stringify(q("OVERSIZE"))));
   assertCliRefusal(mixedCli(f.root, "--resolve-mixed", JSON.stringify(reference(huge))));
   assert.deepEqual(f.calls(), [1, 1]);
+});
+
+test("mixed staging groups are bounded and atomic without grouping binary extraction", (t) => {
+  const f = setup(t);
+  f.refresh();
+  const view = persistentNamedMixedView(f.db, "public", f.adapters);
+  try {
+    assert.equal(view.replaceMany, undefined);
+    assert.equal(view.stageMany, undefined);
+    const before = view.indexedSources();
+    const existing = before.map(({ id, pathKey, revision, profile }) => ({
+      id,
+      pathKey,
+      revision,
+      profile,
+    }));
+    assert.deepEqual(
+      view.stageMixedMany(existing),
+      before.map(({ generation, outcome }) => ({ generation, outcome })),
+    );
+    const raw = Buffer.from("BATCH-17\n");
+    const a = {
+      id: randomUUID(),
+      pathKey: "Batch.md",
+      revision: sourceDigest(raw),
+      profile: MD_PROFILE,
+    };
+    const b = {
+      id: randomUUID(),
+      pathKey: "Batch.pdf",
+      revision: sourceDigest(pdf),
+      profile: PDF_PROFILE,
+    };
+    const c = {
+      id: randomUUID(),
+      pathKey: "Batch.docx",
+      revision: sourceDigest(docx),
+      profile: DOCX_PROFILE,
+    };
+    const edited = {
+      ...existing.find(({ profile }) => profile === PDF_PROFILE),
+      revision: sourceDigest(editedPdf),
+    };
+    for (const invalid of [
+      [],
+      [a, a],
+      Array.from({ length: MAX_MARKDOWN_BATCH + 1 }, (_, i) => ({
+        ...a,
+        id: randomUUID(),
+        pathKey: "Batch-" + i + ".md",
+      })),
+      [a, { ...b, pathKey: "../Batch.pdf" }],
+      [a, { ...b, profile: undefined }],
+      [a, { ...b, profile: DOCX_PROFILE }],
+      [edited, { ...b, pathKey: pdfPath }],
+    ]) {
+      assert.throws(() => view.stageMixedMany(invalid));
+      assert.deepEqual(view.indexedSources(), before);
+    }
+    const withoutAdapters = persistentNamedMixedView(f.db, "public");
+    try {
+      assert.throws(
+        () => withoutAdapters.stageMixedMany([a, b]),
+        /unavailable-extraction-profile/u,
+      );
+      assert.deepEqual(withoutAdapters.indexedSources(), before);
+    } finally {
+      withoutAdapters.close();
+    }
+    const batch = [a, b, c];
+    const staged = view.stageMixedMany(batch);
+    assert(staged.every(({ outcome }) => outcome === "pending"));
+    assert.deepEqual(f.calls(), [1, 1]);
+    for (const [i, entry] of batch.entries()) {
+      assert(view.replace(entry.id, staged[i].generation, () => [raw, pdf, docx][i]));
+    }
+    assert.deepEqual(f.calls(), [2, 2]);
+    assert.deepEqual(
+      view.stageMixedMany(batch),
+      staged.map(({ generation }, i) => ({
+        generation,
+        outcome: i === 1 ? "partial" : "complete",
+      })),
+    );
+    assert(view.integrity());
+  } finally {
+    view.close();
+  }
 });

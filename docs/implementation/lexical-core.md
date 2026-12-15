@@ -367,6 +367,16 @@ connections; the connection-local SQLite data version avoids repeating the
 scan for its own valid writes. The flat fixture API retains its separate
 multi-scope contract; do not mix it with a named index.
 
+The named mixed writer can stage at most 16 explicit
+`{id, revision, pathKey, profile}` records per transaction via
+`stageMixedMany`. The pilot uses that existing bounded staging mechanism
+before extraction. Invalid coordinates, unavailable adapters or conflicting
+paths refuse the entire staging group without changing previous generations.
+Each mixed replacement and its durable admission remain single-source;
+there is no grouped binary extraction or replay of already committed work.
+Markdown-only grouped staging/replacement and flat fixture APIs retain their
+existing contracts.
+
 After interruption, reopen the same catalogue and index. Completed compatible
 rows are reused. A pending claim from a killed holder must not be stolen: only
 after verified holder exit/reap, use `indexedSources()` to identify the exact
