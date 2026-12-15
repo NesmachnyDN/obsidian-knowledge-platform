@@ -7,7 +7,7 @@ export function isFixtureId(id) {
   return typeof id === "string" && FIXTURE_ID.test(id);
 }
 
-function isSourceId(id) {
+export function isNamedSourceId(id) {
   return typeof id === "string" && SOURCE_ID.test(id);
 }
 
@@ -31,7 +31,7 @@ export const FIXTURE_COORDINATES = Object.freeze({
   basis: "trusted-synthetic-plan",
 });
 export const MARKDOWN_COORDINATES = Object.freeze({
-  id: isSourceId,
+  id: isNamedSourceId,
   path: (path) => isNamedPath(path, false),
   profile: (path) => sourceProfile(path),
   basis: "trusted-markdown-plan",
@@ -39,7 +39,7 @@ export const MARKDOWN_COORDINATES = Object.freeze({
 
 // Named mixed coordinates are opt-in, not an arbitrary Vault admission.
 export const MIXED_COORDINATES = Object.freeze({
-  id: isSourceId,
+  id: isNamedSourceId,
   path: (path) => isNamedPath(path, true),
   profile: (path) => sourceProfile(path, true),
   basis: "trusted-named-mixed-plan",

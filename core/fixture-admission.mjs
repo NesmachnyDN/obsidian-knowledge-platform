@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { MD_PROFILE } from "./extraction-profile.mjs";
 import { transaction } from "./storage/lexical-storage.mjs";
 
 const VACANT = "{}";
@@ -21,10 +22,15 @@ export function bindFixtureAdmission(db, snapshot, fence) {
       current.detail === claim.token
     );
   }
-  function acquireOne(id, generation) {
+  function acquireOne(id, generation, requiredProfile) {
     fence();
     const current = snapshot(id, generation);
-    if (current?.outcome !== "pending" || current.detail !== VACANT) return null;
+    if (
+      current?.outcome !== "pending" ||
+      current.detail !== VACANT ||
+      (requiredProfile !== undefined && current.profile !== requiredProfile)
+    )
+      return null;
     const token = JSON.stringify({ fixtureAdmission: randomUUID() });
     if (reserve.run(token, id, generation, VACANT).changes !== 1) return null;
     return {
@@ -38,13 +44,13 @@ export function bindFixtureAdmission(db, snapshot, fence) {
     acquire(id, generation) {
       return transaction(db, () => acquireOne(id, generation));
     },
-    // Roll back the entire reservation group if any individual claim is unavailable.
-    acquireMany(entries) {
+    // Only Markdown may share a reservation transaction; refuse the entire group before reads.
+    acquireMarkdownMany(entries) {
       const unavailable = Symbol("claim-unavailable");
       try {
         return transaction(db, () =>
           entries.map(({ id, generation }) => {
-            const claim = acquireOne(id, generation);
+            const claim = acquireOne(id, generation, MD_PROFILE);
             if (!claim) throw unavailable;
             return { id, generation, claim };
           }),
