@@ -7,7 +7,7 @@ import {
 } from "../tools/synthetic-plugin-fixture/search-modal.cjs";
 
 import { Modal } from "./support/modal-test-double.mjs";
-import { createObservedSearchModal } from "../tools/synthetic-plugin-fixture/observed-search-modal.cjs";
+import { createObservedSearchModal } from "../plugin/synthetic/observed-search-modal.cjs";
 
 const first = { sourceId: "g02", line: 2, excerpt: "<b>marker</b>" };
 const second = { sourceId: "g01", line: 4, excerpt: "Новый marker" };

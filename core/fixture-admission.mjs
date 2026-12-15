@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { transaction } from "./lexical-storage.mjs";
+import { transaction } from "./storage/lexical-storage.mjs";
 
 const VACANT = "{}";
 

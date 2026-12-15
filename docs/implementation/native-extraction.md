@@ -1,5 +1,7 @@
 # Optional worker
 
+> Implementation notes by increment. Status statements and receipts describe the original bounded slice, not current host admission or phase acceptance. Run commands from the repository root at the applicable reviewed revision. Current constraints are in the product/contract/ADR documents and issue history.
+
 Candidate isolated document processing, OCR and heavy operations. No mandatory background service or separate search store. Runtime is selected during discovery.
 
 ## P1b.3 — native PDF line evidence

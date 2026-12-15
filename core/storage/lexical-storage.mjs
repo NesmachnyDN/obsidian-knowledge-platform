@@ -1,10 +1,12 @@
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
-import { storageLocator } from "./evidence-locator.mjs";
-import { DOCX_PROFILE, MD_PROFILE, PDF_PROFILE } from "./extraction-profile.mjs";
+import { storageLocator } from "../evidence-locator.mjs";
+import { DOCX_PROFILE, MD_PROFILE, PDF_PROFILE } from "../extraction-profile.mjs";
 
 const FORMAT_ID = 0x4f4b5031;
 const FORMAT_VERSION = 5;
+const CREATE_SQL = readFileSync(new URL("./schema/0005-index.sql", import.meta.url), "utf8");
 
 export function openLexicalStorage(path, create, { readOnly = false } = {}) {
   if (create && readOnly) throw Error("readonly-create");
@@ -12,36 +14,25 @@ export function openLexicalStorage(path, create, { readOnly = false } = {}) {
   try {
     db.exec("PRAGMA foreign_keys=ON");
     if (create) {
-      db.exec(`PRAGMA journal_mode=WAL;
-        PRAGMA application_id=${FORMAT_ID}; PRAGMA user_version=${FORMAT_VERSION};
-        CREATE TABLE source (
-          id TEXT PRIMARY KEY, path_key TEXT NOT NULL UNIQUE, rev TEXT NOT NULL, scope TEXT NOT NULL, generation TEXT NOT NULL,
-          bytes INTEGER NOT NULL, outcome TEXT NOT NULL, detail TEXT NOT NULL,
-          profile TEXT NOT NULL CHECK (profile IN ('${MD_PROFILE}','${PDF_PROFILE}','${DOCX_PROFILE}'))
-        );
-        CREATE TABLE evidence (
-          rowid INTEGER PRIMARY KEY, source TEXT NOT NULL REFERENCES source(id) ON DELETE CASCADE,
-          unit TEXT NOT NULL, start INTEGER, end INTEGER, line INTEGER, locator TEXT,
-          body TEXT NOT NULL, label TEXT, UNIQUE(source, unit),
-          CHECK ((locator IS NULL AND start IS NOT NULL AND end IS NOT NULL AND line IS NOT NULL
-                  AND start >= 0 AND end > start AND line >= 1)
-              OR (locator IS NOT NULL AND start IS NULL AND end IS NULL AND line IS NULL))
-        );
-        CREATE VIRTUAL TABLE lexical USING fts5(
-          body, content='evidence', content_rowid='rowid', tokenize="unicode61 tokenchars '-_.'"
-        );
-        CREATE TRIGGER evidence_insert AFTER INSERT ON evidence BEGIN
-          INSERT INTO lexical(rowid,body) VALUES(new.rowid,new.body);
-        END;
-        CREATE TRIGGER evidence_delete AFTER DELETE ON evidence BEGIN
-          INSERT INTO lexical(lexical,rowid,body) VALUES('delete',old.rowid,old.body);
-        END;`);
+      db.exec("PRAGMA journal_mode=WAL");
+      transaction(db, () => {
+        db.exec(CREATE_SQL);
+        db.exec(`PRAGMA application_id=${FORMAT_ID}; PRAGMA user_version=${FORMAT_VERSION};`);
+      });
     } else if (
       db.prepare("PRAGMA application_id").get().application_id !== FORMAT_ID ||
       db.prepare("PRAGMA user_version").get().user_version !== FORMAT_VERSION
     ) {
       throw Error("unrecognized-index");
     }
+    const required = db
+      .prepare(
+        `SELECT count(*) AS count FROM sqlite_schema WHERE
+      (type='table' AND name IN ('source','evidence','lexical')) OR
+      (type='trigger' AND name IN ('evidence_insert','evidence_delete'))`,
+      )
+      .get();
+    if (required.count !== 5) throw Error("incomplete-index-schema");
     return db;
   } catch (error) {
     db.close();

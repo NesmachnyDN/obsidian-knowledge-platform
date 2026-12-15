@@ -1,6 +1,6 @@
 # P1a synthetic Markdown pre-extraction admission
 
-Bounded [P1](p1-basic-search.md) / [ADR-0001 §2](../docs/adr/0001-embedded-lexical-core.md)
+Bounded [P1](p1-basic-search.md) / [ADR-0001 §2](../adr/0001-embedded-lexical-core.md)
 qualification, not a deployment or phase-acceptance claim. The persistent
 fixture's one fixed Markdown parser and options identify the compatible profile;
 there is no config selector, model, second writer service, store or IPC. The

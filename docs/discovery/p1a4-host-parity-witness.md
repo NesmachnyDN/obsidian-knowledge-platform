@@ -1,10 +1,10 @@
 # P1a.4 synthetic host / CLI parity witness
 
 Optional evidence-only reproduction for CAP/AC-01, -02 and -08 under the
-[accepted P1 contract](../../contracts/p1-basic-search.md) and
+[accepted P1 contract](../contracts/p1-basic-search.md) and
 [ADR-0001](../adr/0001-embedded-lexical-core.md). This uses the installed
 [already witnessed P0 host/child setup](p0-search-reproducer.md) and the existing
-[P1a.2 Markdown fixture entry point](../../contracts/p1a2-fixture-cli.md);
+[P1a.2 Markdown fixture entry point](../contracts/p1a2-fixture-cli.md);
 there is no plugin integration or product protocol change.
 
 ## Scope, frozen vectors and result

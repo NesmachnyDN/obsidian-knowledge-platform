@@ -6,8 +6,8 @@ import { readFixtureFile } from "../fixture-search.mjs";
 import { bindOriginalResolver } from "../../core/original-resolver.mjs";
 import { lexicalReader, sourceDigest } from "../../core/lexical.mjs";
 import { bindCurrentCoverage } from "../../core/current-coverage.mjs";
-import { bindStorage, openLexicalStorage } from "../../core/lexical-storage.mjs";
-import { bindFixtureWriter } from "../../core/shared-fixture-binding.mjs";
+import { bindStorage, openLexicalStorage } from "../../core/storage/lexical-storage.mjs";
+import { bindFixtureWriter } from "../../core/storage/shared-fixture-binding.mjs";
 
 const MAX_CATALOG_BYTES = 16 * 1024;
 const MAX_CATALOG = 100;

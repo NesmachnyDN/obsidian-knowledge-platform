@@ -1,0 +1,64 @@
+# SQLite schema and migration policy
+
+This directory contains the executable, versioned schema for the single
+**derived** lexical/evidence index. The index is not the authoritative Vault,
+identity catalogue or accepted knowledge/workflow state.
+
+| Artifact                                             | Purpose                                                                                               |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| [0005-index.sql](0005-index.sql)                     | Current v5 baseline: source identity/path, evidence, external-content FTS5 and insert/delete triggers |
+| [0005-fixture-binding.sql](0005-fixture-binding.sql) | Optional bound synthetic fixture extension; only the existing bound creation path applies it          |
+
+The [storage opener](../lexical-storage.mjs) sets WAL, foreign keys,
+application ID 0x4f4b5031 and user version 5 when creating a new index.
+The optional extension is created by [fixture binding](../shared-fixture-binding.mjs).
+The SQL files are tracked application source resources, not caller inputs.
+They are loaded relative to the module URL. Before an installable pilot is
+admitted, its artifact manifest must include both files at the expected
+locations or bundle identical SQL; verify loading outside the source tree,
+missing-resource refusal and old/new v5 compatibility in that artifact.
+Source-tree tests do not establish installed-host qualification.
+
+Initialization commits baseline DDL and format metadata in one transaction
+after selecting WAL; optional binding DDL and its initial row commit together.
+A missing required baseline table/trigger is refused explicitly even if the
+format IDs match. This is a lightweight readiness check, not full schema or
+data integrity certification. A crash between baseline and optional binding
+creation can leave an unbound index; bound admission refuses it. An
+uninitialized/partial file or orphan sidecar must be classified and recovered
+by the owner, not silently deleted.
+Profile identifiers in the v5 baseline are frozen format values, checked against
+the admitted profiles by regression tests.
+
+## Why there is no v1-to-v5 migration runner
+
+| Format | Historical change                           |
+| ------ | ------------------------------------------- |
+| 1      | Initial derived lexical index               |
+| 2      | PDF typed locators                          |
+| 3      | Explicit extraction profile                 |
+| 4      | Logical source ID separate from unique path |
+| 5      | DOCX structural locators and labels         |
+
+Versions 1–4, future or foreign formats are refused without automatic
+migration, removal or overwrite. Earlier schemas remain in Git history, not
+fabricated executable migration scripts. Rebuilding means creating a separate
+owned derived index from admitted originals and the retained authoritative
+identity catalogue, verifying evidence/locators and integrity, then retiring
+only verified disposable old DB/sidecars under the existing lifecycle.
+Preserve originals, authoritative UUID/path catalogue, accepted knowledge,
+user edits, provenance and unique or costly extraction results. FTS-only
+repair reuses canonical evidence without extraction; full rebuild is not
+equivalent. Preserve and reuse compatible evidence keyed by exact source
+revision/profile/options where possible; do not assume re-extraction is cheap
+or possible. Before retiring a derived index, verify completeness of that
+inventory, recovery inputs, evidence integrity and resource cost. Never
+delete a database or orphan sidecar merely because it cannot be opened.
+
+For the next physical format change, record the version, exact DDL, rebuild or
+migration contract, authoritative versus derived data inventory, preservation
+and recovery plan, compatibility/refusal, interruption and upgrade tests,
+and measured extraction/rebuild cost before implementation. If a durable non-derivable store is introduced, require
+explicit reviewed forward migrations, backup/rollback and upgrade tests
+before accepting user data. Do not add a migration framework until that
+need exists. A schema move alone does not bump the format version.

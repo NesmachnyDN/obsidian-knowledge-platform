@@ -6,7 +6,7 @@ import { supportedRuntime } from "../tools/fixture-child-protocol.mjs";
 import { startObservedMarkdownFixture } from "../tools/fixture-current-client.mjs";
 import { bindMarkdownMaintenance } from "../tools/internal/markdown-maintenance.mjs";
 import { prepareMarkdownPilot } from "../tools/markdown-pilot.mjs";
-import { registerManagedMarkdownPilot } from "../tools/synthetic-plugin-fixture/observed-pilot.cjs";
+import { registerManagedMarkdownPilot } from "../plugin/synthetic/observed-pilot.cjs";
 import { hostHarness } from "./support/pilot-host-harness.mjs";
 import { initial } from "./support/markdown-pilot.mjs";
 

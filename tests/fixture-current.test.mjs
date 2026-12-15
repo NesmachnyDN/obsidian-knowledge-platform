@@ -345,7 +345,7 @@ test("cancel active observed request retires owned real process and restart work
 test("observed modal with real child displays current coverage and prevents stale navigation", async (t) => {
   const { Modal } = await import("./support/modal-test-double.mjs");
   const { createObservedSearchModal } =
-    await import("../tools/synthetic-plugin-fixture/observed-search-modal.cjs");
+    await import("../plugin/synthetic/observed-search-modal.cjs");
   const f = setup(t);
   f.add("g01");
   f.add("g02");

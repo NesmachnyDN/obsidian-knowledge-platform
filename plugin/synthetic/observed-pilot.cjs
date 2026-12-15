@@ -1,6 +1,9 @@
 const { isDeepStrictEqual } = require("node:util");
 const { dirname, join } = require("node:path");
-const { checkedFixtureRoot, validMarkdownPilotRoot } = require("../fixture-child-protocol.mjs");
+const {
+  checkedFixtureRoot,
+  validMarkdownPilotRoot,
+} = require("../../tools/fixture-child-protocol.mjs");
 const { createObservedSearchModal } = require("./observed-search-modal.cjs");
 
 async function navigateOriginal(app, session, hit, current, recheck) {
@@ -58,7 +61,7 @@ function registerManagedMarkdownPilot(Modal, plugin, root, start, operations) {
     )
   )
     throw Error("REVOKED");
-  const { bindMarkdownActualization } = require("../internal/markdown-actualization.mjs");
+  const { bindMarkdownActualization } = require("../../tools/internal/markdown-actualization.mjs");
   const maintenance = bindMarkdownActualization(operations);
   const { dispose, notify } = registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance);
   return { dispose, uncertain: () => notify("uncertain") };

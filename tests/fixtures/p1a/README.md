@@ -1,6 +1,6 @@
 # P1a.1 actual-file author oracle (pre-implementation, pending independent review)
 
-Issue [#4](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/4); CAP-01/02/08, AC-01/02/08; [accepted P1 contract](../../../contracts/p1-basic-search.md). No runtime or search result has been used to construct the expected results. These fixtures are synthetic, not an actual Vault or authorization proof.
+Issue [#4](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/4); CAP-01/02/08, AC-01/02/08; [accepted P1 contract](../../../docs/contracts/p1-basic-search.md). No runtime or search result has been used to construct the expected results. These fixtures are synthetic, not an actual Vault or authorization proof.
 
 ## Bytes and expected outcomes
 

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { checkedDocxUnit } from "./docx-evidence.mjs";
 import { readLocator } from "./evidence-locator.mjs";
 import { DOCX_PROFILE, PDF_PROFILE, profileFields } from "./extraction-profile.mjs";
-import { bindStorage, openLexicalStorage, transaction } from "./lexical-storage.mjs";
+import { bindStorage, openLexicalStorage, transaction } from "./storage/lexical-storage.mjs";
 
 import { MAX_SOURCE_BYTES, parseMarkdown } from "./markdown.mjs";
 import { FIXTURE_COORDINATES, isFixtureId } from "./source-coordinates.mjs";

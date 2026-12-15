@@ -15,11 +15,11 @@ import {
   supportedRuntime,
 } from "../tools/fixture-child-protocol.mjs";
 import { bindCurrentOriginal } from "../tools/internal/current-original.mjs";
-import { registerObservedPilot } from "../tools/synthetic-plugin-fixture/observed-pilot.cjs";
+import { registerObservedPilot } from "../plugin/synthetic/observed-pilot.cjs";
 import { hostHarness } from "./support/pilot-host-harness.mjs";
 import { currentFixtureBinding } from "../tools/internal/current-fixture-binding.mjs";
 import { observedReply } from "../tools/internal/current-fixture-reply.mjs";
-import { createObservedSearchModal } from "../tools/synthetic-plugin-fixture/observed-search-modal.cjs";
+import { createObservedSearchModal } from "../plugin/synthetic/observed-search-modal.cjs";
 import { Modal } from "./support/modal-test-double.mjs";
 import { bindingFor, cli, launch, session, worker } from "./support/observed-session.mjs";
 

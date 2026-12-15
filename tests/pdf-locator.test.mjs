@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { MD_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
 import { pdfLocator, readLocator, storageLocator } from "../core/evidence-locator.mjs";
 import { lexicalReader, sourceDigest } from "../core/lexical.mjs";
-import { bindStorage, openLexicalStorage, transaction } from "../core/lexical-storage.mjs";
+import { bindStorage, openLexicalStorage, transaction } from "../core/storage/lexical-storage.mjs";
 import { parseMarkdown } from "../core/markdown.mjs";
 
 const md = Buffer.from("shared-marker\n");
@@ -182,13 +182,20 @@ test("mixed evidence rollback and disclosure fencing precede invalid stored loca
   }
 });
 
-test("prior derived schemas are refused unchanged, not silently migrated", (t) => {
+test("prior, future and foreign schemas are refused unchanged, not silently migrated", (t) => {
   const path = temporaryIndex(t);
-  for (const version of [1, 2, 3, 4]) {
+  for (const [appId, version] of [
+    [1330335793, 1],
+    [1330335793, 2],
+    [1330335793, 3],
+    [1330335793, 4],
+    [1330335793, 6],
+    [1234, 5],
+  ]) {
     const old = path + version;
     const db = new DatabaseSync(old);
     db.exec(
-      `PRAGMA application_id=1330335793; PRAGMA user_version=${version}; CREATE TABLE old_evidence(id TEXT)`,
+      `PRAGMA application_id=${appId}; PRAGMA user_version=${version}; CREATE TABLE old_evidence(id TEXT)`,
     );
     db.close();
     const original = readFileSync(old);
