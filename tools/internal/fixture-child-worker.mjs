@@ -58,9 +58,11 @@ export function bindTrustedReadWorker(
         if (!sizeWithin(reply, MAX_RESPONSE_BYTES)) throw Error("BAD_REQUEST");
         markdownOriginal?.accept(result.hits);
         channel.send(reply);
-      } catch {
+      } catch (error) {
         markdownOriginal?.clear();
-        channel.send(responseError(id, "BAD_REQUEST"));
+        channel.send(
+          responseError(id, error?.message === "RESULT_LIMIT" ? "RESULT_LIMIT" : "BAD_REQUEST"),
+        );
       }
     }
     channel.on("message", (message) => {

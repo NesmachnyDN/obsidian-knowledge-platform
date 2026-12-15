@@ -102,9 +102,23 @@ export function checkedMarkdownSearchMode(mode) {
   return mode;
 }
 
+function validControlReply(message, op, id, scope, limit, mixed) {
+  return (
+    (mixed &&
+      op === "search" &&
+      exact(message, ["v", "id", "ok", "error"]) &&
+      message.v === VERSION &&
+      message.id === id &&
+      message.ok === false &&
+      message.error === "RESULT_LIMIT") ||
+    validReply(message, op, id, scope, limit)
+  );
+}
+
 function bindReply(byId, basis, mode = "strict", mixed = false) {
   return (message, op, id, scope, limit) => {
-    if (op === "close" || message.ok === false) return validReply(message, op, id, scope, limit);
+    if (op === "close" || message.ok === false)
+      return validControlReply(message, op, id, scope, limit, mixed);
     return (
       exact(message, ["v", "id", "ok", "result"]) &&
       message.v === VERSION &&

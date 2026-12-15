@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -6,11 +8,20 @@ import { test } from "node:test";
 import { DOCX_PROFILE, MD_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
 import { persistentFixtureView } from "../core/fixture-lifecycle.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
+import { bindObservedChild } from "../tools/fixture-current-client.mjs";
+import {
+  actualRuntime,
+  MAX_RESPONSE_BYTES,
+  supportedRuntime,
+} from "../tools/fixture-child-protocol.mjs";
+import { bindCurrentOriginal } from "../tools/internal/current-original.mjs";
+import { registerObservedPilot } from "../tools/synthetic-plugin-fixture/observed-pilot.cjs";
+import { hostHarness } from "./support/pilot-host-harness.mjs";
 import { currentFixtureBinding } from "../tools/internal/current-fixture-binding.mjs";
 import { observedReply } from "../tools/internal/current-fixture-reply.mjs";
 import { createObservedSearchModal } from "../tools/synthetic-plugin-fixture/observed-search-modal.cjs";
 import { Modal } from "./support/modal-test-double.mjs";
-import { bindingFor, cli, session } from "./support/observed-session.mjs";
+import { bindingFor, cli, launch, session, worker } from "./support/observed-session.mjs";
 
 // Synthetic byte identities and predeclared extractor doubles; not native parsing.
 const md = Buffer.from("---\nkind: adr\n---\nTOKEN Markdown\n");
@@ -42,7 +53,7 @@ const entry = (id, extension, scope = "public", pathKey = id) => ({
   extension,
 });
 
-function setup(t) {
+function setup(t, docxUnits = [docxUnit]) {
   const root = mkdtempSync("/tmp/okp-child-fixture-");
   const sources = join(root, "sources"),
     db = join(root, "index.sqlite");
@@ -80,7 +91,7 @@ function setup(t) {
         outcome: "complete",
         reasons: [],
         properties: [],
-        units: [docxUnit],
+        units: docxUnits,
       };
     },
   };
@@ -184,12 +195,38 @@ test("mixed admission token and reply checks reject scope, profile, locator and 
   const check = (hits) =>
     validate({ v: 1, id: 1, ok: true, result: { ...result, hits } }, "search", 1, "public", 5);
   assert(check(result.hits));
+  const restricted = cli(f, "restricted", q, true).hits;
+  assert.equal(restricted.length, 1);
+  assert(
+    observedReply(bindingFor(f.root, "restricted", true))(
+      { v: 1, id: 1, ok: true, result: cli(f, "restricted", q, true) },
+      "search",
+      1,
+      "restricted",
+      5,
+    ),
+  );
+  assert.equal(check(restricted), false);
+  assert(validate({ v: 1, id: 1, ok: false, error: "RESULT_LIMIT" }, "search", 1, "public", 5));
+  assert.equal(
+    observedReply(legacy)(
+      { v: 1, id: 1, ok: false, error: "RESULT_LIMIT" },
+      "search",
+      1,
+      "public",
+      5,
+    ),
+    false,
+  );
   assert.equal(
     observedReply(legacy)({ v: 1, id: 1, ok: true, result }, "search", 1, "public", 5),
     false,
   );
   const p = result.hits.find((hit) => hit.profile === PDF_PROFILE),
     d = result.hits.find((hit) => hit.profile === DOCX_PROFILE);
+  const forged = { ...p, locator: { ...p.locator, box: [10, 10, 49, 20] } };
+  assert(check([forged])); // valid shape alone does not establish evidence
+  assert.throws(() => bindCurrentOriginal(b)(forged), /evidence-unavailable/u);
   for (const bad of [
     { ...p, sourcePath: "g22" },
     { ...p, sourceId: "g07" },
@@ -225,7 +262,13 @@ test("mixed modal renders exact typed locations and hands off only a rechecked r
     assert(labels.some((label) => label.includes("g12.pdf: page 2, line 1")));
     assert(labels.some((label) => label.includes("g03.docx: word/document.xml [0.1.1.0.1]")));
     const d = modal.hits.find((hit) => hit.profile === DOCX_PROFILE);
+    writeFileSync(join(f.sources, "g03.docx"), "changed");
     await modal.select(d);
+    assert.deepEqual(delivered, []);
+    assert.equal(modal.status.textContent, "Result unavailable. Search again.");
+    writeFileSync(join(f.sources, "g03.docx"), docx);
+    await modal.search();
+    await modal.select(modal.hits.find((hit) => hit.profile === DOCX_PROFILE));
     assert.deepEqual(delivered, [
       { path: "g03.docx", profile: DOCX_PROFILE, locator: docxUnit.locator },
     ]);
@@ -235,4 +278,112 @@ test("mixed modal renders exact typed locations and hands off only a rechecked r
     c.revoke();
     await c.exited;
   }
+});
+
+function boundaryUnit(length, index = 1) {
+  const excerpt = "BOUNDARY " + "x ".repeat(Math.ceil(length / 2)).slice(0, length - 9);
+  return {
+    ...docxUnit,
+    id: "word/document.xml:0.1.1.0." + index,
+    excerpt,
+    locator: { ...docxUnit.locator, path: [0, 1, 1, 0, index], endChar: length },
+  };
+}
+
+function envelopeBytes(result) {
+  return Buffer.byteLength(JSON.stringify({ v: 1, id: Number.MAX_SAFE_INTEGER, ok: true, result }));
+}
+
+test("mixed exact envelope boundary, oversized single/aggregate results and recovery match CLI", async (t) => {
+  const seed = setup(t);
+  const reference = cli(seed, "public", { ...q, term: "DOCX", limit: 1 }, true);
+  let length = MAX_RESPONSE_BYTES;
+  const sized = (n) => ({
+    ...reference,
+    hits: [{ ...reference.hits[0], ...boundaryUnit(n) }],
+  });
+  // Independent byte-size oracle reserves the maximum possible JSON request ID.
+  for (let i = 0; i < 3; i++) length += MAX_RESPONSE_BYTES - envelopeBytes(sized(length));
+  assert.equal(envelopeBytes(sized(length)), MAX_RESPONSE_BYTES);
+  for (const [units, limit, admitted] of [
+    [[boundaryUnit(length)], 1, true],
+    [[boundaryUnit(length + 1)], 1, false],
+    [[boundaryUnit(34000), boundaryUnit(34000, 2)], 2, false],
+  ]) {
+    const f = setup(t, units);
+    const c = session(t, f.root, "public", true);
+    const query = { ...q, term: "BOUNDARY", limit };
+    try {
+      await c.ready;
+      const previous = (await c.search(q)).hits[0];
+      if (admitted) {
+        const expected = cli(f, "public", query, true);
+        assert.equal(envelopeBytes(expected), MAX_RESPONSE_BYTES);
+        for (let i = 0; i < 3; i++) assert.deepEqual(await c.search(query), expected);
+        assert.deepEqual(c.original(expected.hits[0]).locator, units[0].locator);
+      } else {
+        assert.throws(() => cli(f, "public", query, true), /RESULT_LIMIT/u);
+        await assert.rejects(c.search(query), /RESULT_LIMIT/u);
+        assert.throws(() => c.original(previous), /MISMATCH/u);
+        if (units.length > 1)
+          assert.deepEqual(
+            await c.search({ ...query, limit: 1 }),
+            cli(f, "public", { ...query, limit: 1 }, true),
+          );
+      }
+      assert.deepEqual(await c.search(q), cli(f, "public", q, true));
+      if (!admitted && units.length === 1) {
+        const modal = createObservedSearchModal(
+          Modal,
+          {},
+          c,
+          () => assert.fail(),
+          () => {},
+        );
+        modal.open();
+        modal.input.value = "BOUNDARY";
+        await modal.search();
+        assert.deepEqual(modal.hits, []);
+        assert.equal(
+          modal.status.textContent,
+          "Result exceeds bounded delivery. Refine the query.",
+        );
+        modal.close();
+      }
+    } finally {
+      c.revoke();
+      await c.exited;
+    }
+  }
+});
+
+test("mixed worker rejects mode/token mismatch and Markdown host gate retires mixed session", async (t) => {
+  const f = setup(t);
+  const b = bindingFor(f.root, "public", true);
+  const legacy = bindingFor(f.root);
+  for (const wrong of [
+    { ...b, token: legacy.token },
+    { ...legacy, token: b.token },
+  ]) {
+    const c = bindObservedChild(launch(t, wrong), wrong, { expectedRuntime: actualRuntime() });
+    await assert.rejects(c.ready, /BAD_REQUEST/u);
+    await c.exited;
+  }
+  if (supportedRuntime()) {
+    const child = spawn(process.execPath, [worker, f.root, "public", b.token, "--wrong"], {
+      env: { LANG: "C.UTF-8" },
+      stdio: ["ignore", "ignore", "ignore"],
+    });
+    t.after(() => child.kill("SIGKILL"));
+    assert.deepEqual(await once(child, "close"), [1, null]);
+  }
+  const h = hostHarness(f);
+  const c = session(t, f.root, "public", true);
+  await c.ready;
+  const dispose = registerObservedPilot(h.CaptureModal, h.plugin, f.sources, () => c);
+  assert.throws(() => h.commands[0].callback(), /PILOT_UNAVAILABLE/u);
+  await c.exited;
+  assert.equal(h.modal, undefined);
+  assert.deepEqual(h.opened, []);
+  dispose();
 });

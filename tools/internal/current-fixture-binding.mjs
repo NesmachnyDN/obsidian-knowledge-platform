@@ -1,6 +1,6 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { checkedFixtureRoot, exact } from "../fixture-child-protocol.mjs";
+import { checkedFixtureRoot, checkedMixedResult, exact } from "../fixture-child-protocol.mjs";
 import { scopedCatalog, withFixturePlan } from "../fixture-inventory.mjs";
 import { readFixtureFile } from "../fixture-search.mjs";
 import { bindOriginalResolver } from "../../core/original-resolver.mjs";
@@ -89,7 +89,7 @@ export function openObservedFixture(binding) {
           binding.mixed,
         );
         binding.verify();
-        return result;
+        return binding.mixed ? checkedMixedResult(result) : result;
       },
       close: () => db.close(),
     };

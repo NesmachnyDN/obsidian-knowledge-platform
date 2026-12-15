@@ -168,10 +168,13 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
         const response = await plugin.search(current);
         if (!current()) return;
         this.render(response);
-      } catch {
+      } catch (error) {
         if (current()) {
           this.clear();
-          this.status.textContent = "Search unavailable.";
+          this.status.textContent =
+            plugin.mixed && error?.message === "RESULT_LIMIT"
+              ? "Result exceeds bounded delivery. Refine the query."
+              : "Search unavailable.";
         }
       } finally {
         this.setBusy(false);

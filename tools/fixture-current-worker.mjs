@@ -15,5 +15,6 @@ else {
     supportedRuntime(),
     () => openObservedFixture(currentFixtureBinding(root, scope, token, process.argv.length === 6)),
     (result) => ({ result }),
+    process.argv.length === 6,
   );
 }

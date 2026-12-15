@@ -11,8 +11,15 @@ export function serveFramedFixtures(
   isCompatible,
   open,
   resultFields,
+  allowBackpressure = false,
 ) {
-  const channel = fixturePipe(input, output, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES);
+  const channel = fixturePipe(
+    input,
+    output,
+    MAX_REQUEST_BYTES,
+    MAX_RESPONSE_BYTES,
+    allowBackpressure,
+  );
   if (!isCompatible) {
     channel.send({ v: VERSION, id: 0, ok: false, error: "INCOMPATIBLE" }, channel.disconnect);
     return;
