@@ -547,7 +547,10 @@ framed request/reply validation, child retirement and authority rebind. It
 requires the pinned runtime and a trusted synchronous factory for an admitted
 mixed child with piped stdio. The factory must return an owned child or throw
 without leaving resources, and establish containment/retirement of any native
-descendants. The shared slot is process-local, not an interprocess lock for
+descendants. The operation is reserved before the trusted factory runs. A reentrant
+request is refused, and close during startup cancels the returned child and
+waits for retirement before releasing the slot. The shared slot is
+process-local, not an interprocess lock for
 arbitrary external writers; existing trusted single-owner and canonical claim
 constraints still apply. The child uses `executeNamedMixedMaintenance` with
 its locally admitted adapters. The fixed standalone Markdown worker remains

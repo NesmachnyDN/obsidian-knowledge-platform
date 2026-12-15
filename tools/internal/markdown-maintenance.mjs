@@ -49,11 +49,20 @@ function bindMaintenance(root, coordinates, start) {
     if (active) throw Error("BUSY");
     verify();
     if (op === "selected" && !validPaths(paths, coordinates)) throw Error("BAD_REQUEST");
-    const request = { op, token: authority.token, ...(op === "selected" ? { paths } : {}) };
+    const request = {
+      op,
+      token: authority.token,
+      ...(op === "selected" ? { paths: [...paths] } : {}),
+    };
     if (!sizeWithin(request, MAX_REQUEST_BYTES)) return reconciliationRequired();
+    // Reserve before invoking the injected factory: it may reenter run or close.
+    const settled = Promise.withResolvers();
+    const operation = { done: settled.promise, child: undefined };
+    active = operation;
     try {
-      active = ownMaintenanceChild(start(), request);
-      const reply = await active.done;
+      operation.child = ownMaintenanceChild(start(), request);
+      if (closed) operation.child.cancel();
+      const reply = await operation.child.done;
       if (closed) throw Error("CLOSED");
       if (op === "selected") authority.verify();
       else {
@@ -75,6 +84,7 @@ function bindMaintenance(root, coordinates, start) {
       throw Error("MAINTENANCE_FAILED");
     } finally {
       active = undefined;
+      settled.resolve();
     }
   }
   return {
@@ -85,17 +95,16 @@ function bindMaintenance(root, coordinates, start) {
     selected: (paths) => run("selected", paths),
     reconcile: () => run("reconcile"),
     close() {
+      if (closing) return closing;
       closed = true;
-      active?.cancel();
-      return (closing ??= (async () => {
-        try {
-          await active?.done;
-        } catch {
-          /* Retirement precedes rejection. */
-        }
+      const operation = active;
+      closing = (async () => {
+        await operation?.done;
         authority.close();
         owners.delete(root);
-      })());
+      })();
+      operation?.child?.cancel();
+      return closing;
     },
   };
 }
