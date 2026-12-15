@@ -167,7 +167,7 @@ test("coordinate policy rejects invalid IDs and paths before reading and retains
     assert.deepEqual(view.search(query.term), []);
     assert.equal(view.describe(A), null);
     assert.throws(() => view.resolve(reference, deny), /evidence-unavailable/u);
-    assert.throws(() => view.stage(A, revision, MD_PROFILE, firstPath), /fixture-scope-mismatch/u);
+    assert.throws(() => view.stage(A, revision, MD_PROFILE, firstPath), /invalid-markdown-index/u);
   });
   withView(
     persistentFixtureView(join(root, "fixture.sqlite"), "public", { create: true }),

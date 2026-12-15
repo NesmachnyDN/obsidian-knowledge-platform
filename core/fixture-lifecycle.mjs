@@ -244,10 +244,14 @@ function bindPersistentView(
   coordinates,
   { create, boundWriter, pdfExtractor, docxExtractor },
 ) {
-  const fence = bindFixtureWriter(db, scope, create, boundWriter);
+  const bindingFence = bindFixtureWriter(db, scope, create, boundWriter);
   const storage = bindStorage(db);
   const markdown = coordinates.profile ? bindNamedSources(db, scope, coordinates) : null;
-  if (coordinates === MIXED_COORDINATES) markdown.indexed();
+  if (coordinates === MIXED_COORDINATES) markdown.verifyWrite();
+  function fence() {
+    bindingFence();
+    markdown?.verifyWrite();
+  }
   const read = bindReadOperations(db, storage, scope, boundWriter, coordinates, markdown);
   function snapshot(id, generation, requireExtractor = false) {
     checkSourceId(id, coordinates);

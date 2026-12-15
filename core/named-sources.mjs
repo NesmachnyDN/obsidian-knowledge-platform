@@ -26,7 +26,20 @@ export function bindNamedSources(db, scope, coordinates) {
       yield row;
     }
   }
+  // Same-connection writes preserve the validated invariant. Other connections
+  // invalidate this proof, including peers opened while the index was empty.
+  const version = db.prepare("PRAGMA data_version");
+  let validatedVersion;
+  function verifyWrite() {
+    const current = version.get().data_version;
+    if (current === validatedVersion) return;
+    for (const _row of checked(indexed)) {
+      // Exhaust the strict validator without materializing another catalogue.
+    }
+    validatedVersion = current;
+  }
   return {
+    verifyWrite,
     indexed: () => [...checked(indexed)],
     coverage: () => [...checked(coverage)],
     indexedRows: () => checked(indexed),

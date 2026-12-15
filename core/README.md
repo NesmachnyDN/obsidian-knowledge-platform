@@ -341,3 +341,21 @@ executes the real launcher. The presentation adds bounded text and at
 most five buttons; it performs no renderer extraction or database work.
 Selection adds one explicit background query. Headless roundtrip timing
 is diagnostic only, not a host responsiveness measurement.
+
+### Named mixed synthetic recovery
+
+The opt-in named mixed writer shares the named catalogue, SQLite v5 and
+single-source admission with the existing lifecycle. Named writes validate the
+whole coordinate/scope invariant before mutation and after commits by other
+connections; the connection-local SQLite data version avoids repeating the
+scan for its own valid writes. The flat fixture API retains its separate
+multi-scope contract; do not mix it with a named index.
+
+After interruption, reopen the same catalogue and index. Completed compatible
+rows are reused. A pending claim from a killed holder must not be stolen: only
+after verified holder exit/reap, use `indexedSources()` to identify the exact
+pending generation, `remove(id, generation)` to invalidate it, then
+`refreshNamedMixedPilot` with the admitted adapters to restage the retained
+UUID. If removal fails or the generation changed, re-observe instead of
+invalidating another generation. No automatic replay, real Vault access or
+native extraction qualification is implied.
