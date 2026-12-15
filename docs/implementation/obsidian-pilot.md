@@ -480,3 +480,38 @@ remain synchronous; this is not full UI-thread or host qualification. EM must
 run pinned strict/verified parity, full acceptance and the paired 9,998-note
 comparison before making resource claims. Earlier 317→39 ms selected-resolution
 measurements describe the predecessor, not this transport change.
+
+### Named mixed search modal (source-level)
+
+The explicitly bound `registerNamedMixedPilot` adapter reuses the admitted
+named-mixed reader, observed modal and canonical index. The trusted owner
+supplies a session factory for the exact public synthetic source root and
+an asynchronous binary viewer opener. The adapter refuses Markdown-only,
+verified-candidate and generic mixed fixture sessions. Search reports strict
+observed plan coverage, renders exact paths (including original extensions),
+PDF page/line and DOCX structural coordinates, and preserves Properties.
+Markdown opens through the existing guarded editor selection. For binary hits
+the supplied opener receives only the canonical path and profile and must
+synchronously return an owned lease: `ready` is a promise for the current view
+(path/profile, digest of the bytes actually loaded, synchronous locator
+selection); `retire()` synchronously returns true only after irrevocably
+cancelling the operation and releasing its pending/acquired resources, including
+preventing late activation. Opening has a one-second synthetic harness deadline.
+Close, input/source invalidation, timeout, rejection and failed verification
+retire the lease. Malformed readiness, including throwing accessors, also
+triggers retirement; only a synchronous true acknowledgement permits recovery.
+Rejected asynchronous acknowledgements are observed but neither accepted nor
+awaited. Missing acknowledgement quarantines the registration (no new owner,
+disposal reports failure). A thrown opener must not leave resources.
+Successful guarded synchronous selection transfers the view to the host.
+After asynchronous opening the adapter rechecks the exact current hit,
+original target, authority and view path/profile/revision before selecting
+the canonical locator. Closing holds ownership until the reader and in-flight
+operation settle. This is a trusted host contract, not proof that arbitrary
+host code honours retirement or meets real UI latency requirements.
+
+This is the bounded synthetic adapter, not an implementation or qualification
+of a real PDF or DOCX viewer, a host launcher, automatic actualization or
+permission to access a real Vault. The trusted host must independently
+establish actual viewer identity and exact locator rendering. No DOCX page
+number is inferred. No additional reader, extraction or index is introduced.

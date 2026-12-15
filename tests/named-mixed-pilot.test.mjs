@@ -55,6 +55,7 @@ import {
   setup,
   reference,
   readOnlyWitness,
+  mixedCli,
 } from "./support/named-mixed-pilot.mjs";
 
 test("named mixed discovery reuses the Markdown UUID catalogue and one typed canonical index", (t) => {
@@ -517,14 +518,6 @@ test("pinned named mixed standalone reader is explicit and matches CLI without w
     await session.exited;
   }
 });
-
-function mixedCli(root, action, input) {
-  return spawnSync(process.execPath, ["tools/markdown-pilot.mjs", action, root], {
-    input,
-    encoding: "utf8",
-    timeout: 5000,
-  });
-}
 
 function assertCliRefusal(result) {
   assert.equal(result.status, 1, result.stderr);

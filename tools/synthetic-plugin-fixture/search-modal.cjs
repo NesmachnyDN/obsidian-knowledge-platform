@@ -30,15 +30,17 @@ function propertyInputs(form) {
   return { key, type, value };
 }
 
-function mixedLocation(hit) {
+function mixedLocation(hit, named) {
   const path = hit.sourcePath ?? hit.sourceId;
   if (hit.profile === PDF_PROFILE)
-    return path + ".pdf: page " + hit.locator.page + ", line " + hit.locator.line;
+    return (
+      path + (named ? ": page " : ".pdf: page ") + hit.locator.page + ", line " + hit.locator.line
+    );
   if (hit.profile === DOCX_PROFILE) {
     const { part, path: elements, cellRange } = hit.locator;
     return (
       path +
-      ".docx: " +
+      (named ? ": " : ".docx: ") +
       part +
       " [" +
       elements.join(".") +
@@ -46,11 +48,11 @@ function mixedLocation(hit) {
       (cellRange ? " cell [" + cellRange.join(",") + ")" : "")
     );
   }
-  return path + ".md:" + hit.line;
+  return path + (named ? ":" : ".md:") + hit.line;
 }
 
 function resultLocation(hit, plugin, observed, response) {
-  if (plugin.mixed) return mixedLocation(hit);
+  if (plugin.mixed) return mixedLocation(hit, plugin.namedMixed);
   const path =
     observed && (plugin.verified || response.summary.basis === "trusted-markdown-plan")
       ? hit.sourcePath
@@ -74,6 +76,17 @@ function setModalBusy(modal, waitForIdle, value) {
   modal.input.disabled = value;
   modal.submit.disabled = value;
   for (const field of Object.values(modal.filter)) field.disabled = value;
+}
+
+function closeModal(modal, plugin, dismissed) {
+  if (modal.closed) return;
+  modal.closed = true;
+  modal.navigation?.abort();
+  modal.hits = [];
+  modal.contentEl.empty();
+  // Keep the command occupied until the owned worker and operation have retired.
+  const stopped = plugin.stopFixture();
+  void (plugin.waitForIdle ? stopped.then(() => modal.idle) : stopped).then(dismissed, () => {});
 }
 
 function createSearchModal(Modal, plugin, dismissed, observed = false) {
@@ -116,6 +129,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
     }
 
     clear() {
+      this.navigation?.abort();
       this.hits = [];
       this.results.empty();
       if (observed) this.coverage.textContent = "";
@@ -210,9 +224,10 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       const current = () =>
         !this.closed && this.generation === generation && this.hits.includes(hit);
       this.setBusy(true);
+      if (plugin.namedMixed) this.navigation = new AbortController();
       this.status.textContent = "Opening…";
       try {
-        await plugin.open(hit, current);
+        await plugin.open(hit, current, this.navigation?.signal);
         if (current()) this.close();
       } catch {
         if (current()) {
@@ -220,18 +235,13 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
           this.status.textContent = "Result unavailable. Search again.";
         }
       } finally {
+        this.navigation = undefined;
         this.setBusy(false);
       }
     }
 
     onClose() {
-      if (this.closed) return;
-      this.closed = true;
-      this.hits = [];
-      this.contentEl.empty();
-      // Keep the command occupied until the owned worker has retired.
-      const stopped = plugin.stopFixture();
-      void (plugin.waitForIdle ? stopped.then(() => this.idle) : stopped).then(dismissed, () => {});
+      closeModal(this, plugin, dismissed);
     }
   })(plugin.app);
 }

@@ -6,7 +6,91 @@ const {
 } = require("../../tools/fixture-child-protocol.mjs");
 const { createObservedSearchModal } = require("./observed-search-modal.cjs");
 
-async function navigateOriginal(app, session, hit, current, recheck) {
+const BINARY_OPEN_MS = 1000;
+
+function matchesBinaryView(view, original, hit) {
+  return (
+    view?.path === original.path &&
+    view.profile === original.profile &&
+    view.revision === hit.revision &&
+    typeof view.select === "function"
+  );
+}
+
+// Observe invalid asynchronous returns without accepting or waiting for them.
+function observeRejectedReturn(value) {
+  void new Promise((resolve) => resolve(value)).catch(() => {});
+}
+
+// Trusted host lease: retirement synchronously acknowledges revocation and
+// cleanup, including any late completion. No active opener survives an ack.
+function checkedBinaryLease(lease, quarantine) {
+  let retired = false,
+    ready,
+    release;
+  function retire() {
+    if (retired) return;
+    retired = true;
+    try {
+      const ack = release.call(lease);
+      if (ack === true) return;
+      observeRejectedReturn(ack);
+    } catch {
+      // A thrown retirement cannot acknowledge cleanup.
+    }
+    quarantine();
+  }
+  try {
+    try {
+      ready = lease?.ready;
+    } finally {
+      // Capture retirement even when reading readiness fails; never re-read it.
+      release = lease?.retire;
+    }
+    if (typeof ready?.then !== "function" || typeof release !== "function")
+      throw Error("BAD_OPENER");
+    return { ready, retire };
+  } catch {
+    observeRejectedReturn(ready);
+    observeRejectedReturn(lease);
+    retire();
+    throw Error("BAD_OPENER");
+  }
+}
+
+async function navigateBinary(original, hit, current, verify, openBinary, signal, quarantine) {
+  signal.throwIfAborted();
+  const deadline = performance.now() + BINARY_OPEN_MS;
+  const { ready, retire } = checkedBinaryLease(
+    openBinary({ path: original.path, profile: original.profile }),
+    quarantine,
+  );
+  let selected = false;
+  const cancelled = Promise.withResolvers();
+  const stop = () => {
+    retire();
+    cancelled.reject(Error("REVOKED"));
+  };
+  const timer = setTimeout(stop, Math.max(0, deadline - performance.now()));
+  signal.addEventListener("abort", stop, { once: true });
+  if (signal.aborted) stop();
+  try {
+    const view = await Promise.race([ready, cancelled.promise]);
+    clearTimeout(timer);
+    if (performance.now() >= deadline) throw Error("TIMEOUT");
+    await verify();
+    if (!current() || signal.aborted || !matchesBinaryView(view, original, hit))
+      throw Error("MISMATCH");
+    view.select(original.locator);
+    selected = true;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
+    if (!selected) retire();
+  }
+}
+
+async function navigateOriginal(app, session, hit, current, recheck, binary) {
   const check = async () => {
     if (!current()) throw Error("REVOKED");
     const target = await session.original(hit);
@@ -15,18 +99,34 @@ async function navigateOriginal(app, session, hit, current, recheck) {
   };
   const original = await check();
   if (!current()) throw Error("REVOKED");
+  const verify = async () => {
+    await recheck();
+    const latest = await check();
+    if (!current() || !isDeepStrictEqual(original, latest)) throw Error("MISMATCH");
+  };
+  if (original.profile) {
+    if (!binary) throw Error("MISMATCH");
+    await navigateBinary(
+      original,
+      hit,
+      current,
+      verify,
+      binary.open,
+      binary.signal,
+      binary.quarantine,
+    );
+    return;
+  }
   const leaf = app.workspace.getLeaf(false);
   await leaf.setViewState({
     type: "markdown",
     state: { file: original.path, mode: "source" },
     active: true,
   });
-  await recheck();
-  const latest = await check();
+  await verify();
   const editor = leaf.view.editor;
   if (
     !current() ||
-    !isDeepStrictEqual(original, latest) ||
     leaf.view.file?.path !== original.path ||
     editor.getValue().replace(/\r\n|\r/gu, "\n") !== original.text ||
     editor.getRange(original.from, original.to) !== hit.excerpt
@@ -45,6 +145,15 @@ function registerObservedPilot(Modal, plugin, vaultRoot, start) {
   )
     throw Error("REVOKED");
   return registerOwnedPilot(Modal, plugin, vaultRoot, start).dispose;
+}
+
+// The trusted caller supplies the admitted mixed session and viewer boundary.
+function registerNamedMixedPilot(Modal, plugin, root, start, openBinary) {
+  if (!validMarkdownPilotRoot(root)) throw Error("REVOKED");
+  const vaultRoot = join(root, "sources");
+  if (plugin.app.vault.adapter.getBasePath() !== vaultRoot || typeof openBinary !== "function")
+    throw Error("REVOKED");
+  return registerOwnedPilot(Modal, plugin, vaultRoot, start, undefined, openBinary).dispose;
 }
 
 // This adapter is only for the already-owned disposable Markdown pilot.
@@ -67,14 +176,32 @@ function registerManagedMarkdownPilot(Modal, plugin, root, start, operations) {
   return { dispose, uncertain: () => notify("uncertain") };
 }
 
-function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
+function ownedNavigation(app, session, admitted, openBinary, quarantine) {
+  return (hit, current, recheck, signal) =>
+    navigateOriginal(
+      app,
+      session,
+      hit,
+      () => admitted() && current(),
+      recheck,
+      openBinary && { open: openBinary, signal, quarantine },
+    );
+}
+
+function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBinary) {
+  const mixed = Boolean(openBinary);
   const { app } = plugin;
   let active,
     owned,
     opening,
     closing,
-    disposed = false;
-  const admitted = () => !disposed && app.vault.adapter.getBasePath() === vaultRoot;
+    disposed = false,
+    quarantined = false;
+  const admitted = () => !disposed && !quarantined && app.vault.adapter.getBasePath() === vaultRoot;
+  function quarantine() {
+    quarantined = true;
+    active?.close();
+  }
   function ensureAdmitted() {
     if (admitted()) return;
     if (!disposed) maintenance?.hint("uncertain");
@@ -122,13 +249,15 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
       if (
         session.sourceRoot !== vaultRoot ||
         session.scope !== "public" ||
-        session.mixed === true ||
+        (mixed
+          ? session.mixed !== true || session.searchMode !== "named-mixed"
+          : session.mixed === true || session.searchMode === "named-mixed") ||
         (maintenance && session.searchMode !== "verified")
       )
         throw Error("REVOKED");
       const guarded = {
         ...session,
-        waitForIdle: Boolean(maintenance),
+        waitForIdle: Boolean(maintenance) || mixed,
         async search(query) {
           ensureAdmitted();
           try {
@@ -149,8 +278,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
         Modal,
         app,
         guarded,
-        (hit, current, recheck) =>
-          navigateOriginal(app, session, hit, () => admitted() && current(), recheck),
+        ownedNavigation(app, session, admitted, openBinary, quarantine),
         () => release(session),
       );
       active.open();
@@ -160,8 +288,16 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
     }
   }
   plugin.addCommand({
-    id: maintenance ? "managed-markdown-search-fixture" : "observed-search-fixture",
-    name: maintenance ? "Search managed OKP Markdown pilot" : "Search observed OKP synthetic pilot",
+    id: mixed
+      ? "named-mixed-search-fixture"
+      : maintenance
+        ? "managed-markdown-search-fixture"
+        : "observed-search-fixture",
+    name: mixed
+      ? "Search named mixed OKP pilot"
+      : maintenance
+        ? "Search managed OKP Markdown pilot"
+        : "Search observed OKP synthetic pilot",
     callback: maintenance ? prepare : open,
   });
   function notify(event, path) {
@@ -187,14 +323,15 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
       disposed = true;
       const pending = [opening?.done, owned?.exited, active?.idle];
       active?.close();
-      if (maintenance)
+      if (maintenance || mixed)
         closing = (async () => {
           try {
-            // Keep the maintenance owner until both transport and editor
+            // Keep the owner until both transport and navigation
             // operation have retired; startup cannot admit after disposal.
             await Promise.all(pending);
+            if (quarantined) throw Error("UNRETIRED");
           } finally {
-            await maintenance.close();
+            await maintenance?.close();
           }
         })();
       return closing;
@@ -202,4 +339,9 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
   };
 }
 
-module.exports = { registerObservedPilot, registerManagedMarkdownPilot, navigateOriginal };
+module.exports = {
+  registerObservedPilot,
+  registerManagedMarkdownPilot,
+  registerNamedMixedPilot,
+  navigateOriginal,
+};
