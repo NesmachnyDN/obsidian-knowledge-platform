@@ -13,7 +13,7 @@ import {
   persistentNamedMixedView,
   readNamedMixedView,
 } from "../core/fixture-lifecycle.mjs";
-import { sourceDigest } from "../core/lexical.mjs";
+import { MAX_SOURCES, sourceDigest } from "../core/lexical.mjs";
 import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../core/source-coordinates.mjs";
 import {
   supportedRuntime,
@@ -706,5 +706,46 @@ test("mixed staging groups are bounded and atomic without grouping binary extrac
     assert(view.integrity());
   } finally {
     view.close();
+  }
+});
+
+test("mixed coverage accepts the row ceiling, refuses overflow and malformed rows, then recovers", (t) => {
+  const f = setup(t);
+  f.refresh();
+  const sql = new DatabaseSync(f.db);
+  const reader = readNamedMixedView(f.db, "public");
+  try {
+    const plan = { excluded: 0, sources: [] };
+    const generation = "00000000-0000-4000-8000-000000000001";
+    const insert = sql.prepare(
+      "INSERT INTO source(id,path_key,rev,scope,generation,profile,bytes,outcome,detail) VALUES(?,?,?,?,?,?,0,'pending','{}')",
+    );
+    const add = (i) =>
+      insert.run(
+        "ffffffff-ffff-4fff-8fff-" + String(i).padStart(12, "0"),
+        "extra-" + i + ".md",
+        "a".repeat(64),
+        "public",
+        generation,
+        MD_PROFILE,
+      );
+    sql.exec("BEGIN");
+    for (let i = 3; i < MAX_SOURCES; i++) add(i);
+    sql.exec("COMMIT");
+    assert.equal(reader.current(plan).summary.unplanned, MAX_SOURCES);
+    add(MAX_SOURCES);
+    assert.throws(() => reader.current(plan, q("NEVER-MATCH")), /invalid-markdown-index/u);
+    sql.prepare("DELETE FROM source WHERE path_key=?").run("extra-" + MAX_SOURCES + ".md");
+    const mutate = sql.prepare("UPDATE source SET generation=? WHERE path_key='extra-3.md'");
+    mutate.run("invalid");
+    assert.throws(() => reader.current(plan), /invalid-markdown-index/u);
+    mutate.run(generation);
+    sql.exec("UPDATE source SET scope='restricted' WHERE path_key='extra-3.md'");
+    assert.throws(() => reader.current(plan), /invalid-markdown-index/u);
+    sql.exec("UPDATE source SET scope='public' WHERE path_key='extra-3.md'");
+    assert.equal(reader.current(plan, q("NEVER-MATCH")).summary.unplanned, MAX_SOURCES);
+  } finally {
+    reader.close();
+    sql.close();
   }
 });

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { sourceDigest } from "../core/lexical.mjs";
 import { MAX_SOURCE_BYTES } from "../core/markdown.mjs";
-import { observeMarkdown } from "../tools/markdown-inventory.mjs";
+import { observeMarkdown, observeNamedMixed } from "../tools/markdown-inventory.mjs";
 import { fixture } from "./support/markdown-pilot.mjs";
 
 test("digest-only observation preserves full original bytes, exact revisions and physical bounds", (t) => {
@@ -48,4 +48,21 @@ test("buffered observation retains every admitted entry across directory buffer 
   observed.verify();
   symlinkSync("File-000.md", join(folder, "linked.md"));
   assert.throws(() => observeMarkdown(f.sources), /invalid-markdown-entry/u);
+});
+
+test("normalized root prefix preserves nested Unicode paths and exact physical checks", (t) => {
+  const f = fixture(t);
+  const folder = "Папка 🚀";
+  mkdirSync(join(f.sources, folder));
+  const key = folder + "/Документ.pdf";
+  const bytes = Buffer.from("exact original bytes");
+  writeFileSync(join(f.sources, key), bytes);
+  assert.throws(() => observeNamedMixed(f.sources + "//./"), /invalid-markdown-directory/u);
+  const observed = observeNamedMixed(f.sources);
+  assert.equal(observed.files.get(key).revision, sourceDigest(bytes));
+  assert.deepEqual(observed.read(key, MAX_SOURCE_BYTES), bytes);
+  observed.verify();
+  writeFileSync(join(f.sources, key), Buffer.from("changed source bytes"));
+  assert.throws(observed.verify, /fixture-inventory-changed/u);
+  assert.throws(() => observed.read(key, MAX_SOURCE_BYTES), /fixture-inventory-changed/u);
 });
