@@ -101,7 +101,12 @@ export function completeWithinPlan(planned, unplanned, outcomes, freshness) {
 }
 
 function summarize(plan, rows, basis, includeSources) {
-  const indexed = new Map(rows.map((row) => [row.id, row]));
+  const indexed = new Map();
+  let unplanned = 0;
+  for (const row of rows) {
+    indexed.set(row.id, row);
+    if (!plan.ids.has(row.id)) unplanned++;
+  }
   const counts = Object.fromEntries(CURRENT_OUTCOMES.map((outcome) => [outcome, 0]));
   const fresh = Object.fromEntries(CURRENT_FRESHNESS.map((state) => [state, 0]));
   const eligible = new Set();
@@ -114,7 +119,6 @@ function summarize(plan, rows, basis, includeSources) {
       eligible.add(entry.id);
     if (includeSources) sources.push({ ...entry, ...status });
   }
-  const unplanned = rows.filter((row) => !plan.ids.has(row.id)).length;
   return {
     sources,
     eligible,

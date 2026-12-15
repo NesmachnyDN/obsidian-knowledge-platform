@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { sourceDigest } from "../core/lexical.mjs";
@@ -26,4 +26,26 @@ test("digest-only observation preserves full original bytes, exact revisions and
   assert.throws(() => observed.read("Small.md", MAX_SOURCE_BYTES), /fixture-inventory-changed/u);
   writeFileSync(join(f.sources, "Limit.md"), Buffer.alloc(MAX_SOURCE_BYTES + 1));
   assert.throws(() => observeMarkdown(f.sources), /invalid-fixture-file/u);
+});
+
+test("buffered observation retains every admitted entry across directory buffer boundaries", (t) => {
+  const f = fixture(t);
+  const folder = join(f.sources, "Nested");
+  mkdirSync(folder, { mode: 0o700 });
+  const samples = new Map();
+  for (let i = 0; i < 300; i++) {
+    const key = "Nested/File-" + String(i).padStart(3, "0") + ".md";
+    const bytes = Buffer.from("TOKEN-" + i + "\n");
+    writeFileSync(join(f.sources, key), bytes, { mode: 0o600 });
+    samples.set(key, sourceDigest(bytes));
+  }
+  writeFileSync(join(folder, ".hidden.md"), "hidden");
+  writeFileSync(join(folder, "ignored.txt"), "unsupported");
+  const observed = observeMarkdown(f.sources);
+  assert.equal(observed.files.size, samples.size + 1);
+  assert.equal(observed.excluded, 3);
+  for (const [key, digest] of samples) assert.equal(observed.files.get(key).revision, digest, key);
+  observed.verify();
+  symlinkSync("File-000.md", join(folder, "linked.md"));
+  assert.throws(() => observeMarkdown(f.sources), /invalid-markdown-entry/u);
 });

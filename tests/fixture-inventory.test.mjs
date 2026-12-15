@@ -72,7 +72,15 @@ test("streamed inventory digest matches full bytes and preserves physical admiss
   const bytes = Buffer.alloc(2 * 65536 + 17);
   for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
   writeFileSync(path, bytes);
-  for (const raw of [bytes, Buffer.alloc(0)]) {
+  // Exercise empty, ordinary note and both sides of the bounded digest path.
+  for (const raw of [
+    Buffer.alloc(0),
+    bytes.subarray(0, 3000),
+    bytes.subarray(0, 65535),
+    bytes.subarray(0, 65536),
+    bytes.subarray(0, 65537),
+    bytes,
+  ]) {
     writeFileSync(path, raw);
     const full = readInventoryFile(path, device, raw.length);
     const streamed = digestInventoryFile(path, device, raw.length);
@@ -91,10 +99,27 @@ test("streamed inventory digest matches full bytes and preserves physical admiss
   rmSync(link);
   symlinkSync(path, link);
   assert.throws(() => digestInventoryFile(link, device, bytes.length), /invalid-fixture-file/u);
-  assert.throws(
-    () => digestFixtureFile(path, bytes.length, () => truncateSync(path, bytes.length + 1)),
-    /input-byte-limit/u,
-  );
+  for (const size of [0, 3000, 65535, 65536, bytes.length]) {
+    writeFileSync(path, bytes.subarray(0, size));
+    assert.throws(
+      () => digestFixtureFile(path, size, () => truncateSync(path, size + 1)),
+      /input-byte-limit/u,
+    );
+  }
+});
+
+test("physical recheck rejects each changed identity, type, link, size or timestamp field", (t) => {
+  const { root } = fixture(t);
+  const path = join(root, "proof.md");
+  writeFileSync(path, raw);
+  const stat = lstatSync(path, { bigint: true });
+  unchanged(stat, lstatSync(path, { bigint: true }));
+  for (const key of ["dev", "ino", "mode", "nlink", "size", "mtimeNs", "ctimeNs"]) {
+    assert.throws(
+      () => unchanged(stat, { ...stat, [key]: stat[key] + 1n }),
+      /fixture-inventory-changed/u,
+    );
+  }
 });
 
 test("actual inventory honors catalog scope before reads, counts excluded, and reports missing/unsupported", (t) => {

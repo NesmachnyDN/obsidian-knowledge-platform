@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { MD_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
 import { persistentFixtureView, persistentMarkdownView } from "../core/fixture-lifecycle.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
+import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../core/source-coordinates.mjs";
 
 const A = "8fa3b79d-87d1-4d49-89ae-42ddf058e11a";
 const B = "fb7af17f-7e55-4c26-bd25-9a9d92ad758c";
@@ -182,4 +183,45 @@ test("coordinate policy rejects invalid IDs and paths before reading and retains
       assert.equal(view.search(query.term)[0].sourceId, "g01");
     },
   );
+});
+
+test("flat and nested path validation preserves UTF-8 byte and component boundaries", () => {
+  const maxFlat = "é".repeat(126) + ".md";
+  const tooWide = "é".repeat(127) + ".md";
+  const maxNested = [
+    "a".repeat(255),
+    "b".repeat(255),
+    "c".repeat(255),
+    "d".repeat(251),
+    "e.md",
+  ].join("/");
+  assert.equal(Buffer.byteLength(maxFlat), 255);
+  assert.equal(Buffer.byteLength(maxNested), 1024);
+  for (const coordinates of [MARKDOWN_COORDINATES, MIXED_COORDINATES]) {
+    for (const path of [
+      maxFlat,
+      maxNested,
+      "Folder/" + maxFlat,
+      "Решение.md",
+      "Nested/emoji-😀.md",
+    ])
+      assert(coordinates.path(path), path);
+    for (const path of [
+      tooWide,
+      "Folder/" + tooWide,
+      "a/" + maxNested,
+      ".hidden.md",
+      "Folder/.hidden.md",
+      "/valid.md",
+      "Folder//valid.md",
+      "Folder/../valid.md",
+      "bad\u0085.md",
+      "bad\ud800.md",
+    ])
+      assert.equal(coordinates.path(path), false, path);
+  }
+  assert(MIXED_COORDINATES.path("Решение.pdf"));
+  assert(MIXED_COORDINATES.path("Folder/Решение.docx"));
+  assert.equal(MARKDOWN_COORDINATES.path("Решение.pdf"), false);
+  assert.equal(MARKDOWN_COORDINATES.path("Folder/Решение.docx"), false);
 });
