@@ -19,7 +19,7 @@ import { digestInventoryFile, readInventoryFile } from "../fixture-inventory.mjs
 
 const MAX_CATALOG_BYTES = 16 * 1024 * 1024;
 
-export function validateMarkdownCatalog(value) {
+export function validateMarkdownCatalog(value, coordinates = MARKDOWN_COORDINATES) {
   if (
     !exact(value, ["version", "sources"]) ||
     value.version !== 1 ||
@@ -32,8 +32,8 @@ export function validateMarkdownCatalog(value) {
   for (const entry of value.sources) {
     if (
       !exact(entry, ["id", "pathKey"]) ||
-      !MARKDOWN_COORDINATES.id(entry.id) ||
-      !MARKDOWN_COORDINATES.path(entry.pathKey) ||
+      !coordinates.id(entry.id) ||
+      !coordinates.path(entry.pathKey) ||
       ids.has(entry.id) ||
       paths.has(entry.pathKey)
     )
@@ -50,14 +50,15 @@ function catalogRead(path, read = readInventoryFile) {
   return read(path, device, max);
 }
 
-function decodeCatalog(bytes) {
+function decodeCatalog(bytes, coordinates) {
   return validateMarkdownCatalog(
     JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+    coordinates,
   );
 }
 
-export function loadCatalog(path) {
-  return decodeCatalog(catalogRead(path).bytes);
+export function loadCatalog(path, coordinates) {
+  return decodeCatalog(catalogRead(path).bytes, coordinates);
 }
 
 function fingerprint({ bytes, stat }) {
@@ -77,9 +78,9 @@ export function catalogFingerprint(path) {
 
 // A single owner commits the complete catalogue before derived reconciliation.
 // Normal process interruption cannot expose a partially written JSON document.
-export function saveCatalog(path, sources) {
+export function saveCatalog(path, sources, coordinates) {
   const value = { version: 1, sources };
-  validateMarkdownCatalog(value);
+  validateMarkdownCatalog(value, coordinates);
   const bytes = Buffer.from(JSON.stringify(value) + "\n");
   if (bytes.length > MAX_CATALOG_BYTES) throw Error("catalog-byte-limit");
   const temporary = path + "." + randomUUID();
@@ -105,12 +106,14 @@ export function saveCatalog(path, sources) {
   }
 }
 
-export function reconcileCatalog(previous, files, move) {
+export function reconcileCatalog(previous, files, move, coordinates = MARKDOWN_COORDINATES) {
   const byPath = new Map(previous.map((entry) => [entry.pathKey, entry.id]));
   if (move !== undefined) {
     if (
       !exact(move, ["from", "to"]) ||
       !byPath.has(move.from) ||
+      !coordinates.path(move.to) ||
+      coordinates.profile(move.from) !== coordinates.profile(move.to) ||
       byPath.has(move.to) ||
       files.has(move.from) ||
       !files.has(move.to)

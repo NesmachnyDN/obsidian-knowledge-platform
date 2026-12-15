@@ -2,7 +2,7 @@
 // No link traversal, hidden subtree traversal, or arbitrary path admission.
 import { lstatSync, opendirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { MARKDOWN_COORDINATES } from "../core/source-coordinates.mjs";
+import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../core/source-coordinates.mjs";
 import { MAX_CORPUS_BYTES, MAX_SOURCES } from "../core/lexical.mjs";
 import { MAX_SOURCE_BYTES } from "../core/markdown.mjs";
 import { digestInventoryFile, readInventoryFile, unchanged } from "./fixture-inventory.mjs";
@@ -30,11 +30,10 @@ function observeDirectory(root, relative, depth, state) {
       } else if (entry.name.includes("\ufffd") || entry.isSymbolicLink()) {
         throw Error("invalid-markdown-entry");
       } else if (entry.isDirectory()) {
-        if (!MARKDOWN_COORDINATES.path(key + "/x.md")) throw Error("invalid-markdown-directory");
+        if (!state.coordinates.path(key + "/x.md")) throw Error("invalid-markdown-directory");
         observeDirectory(root, key, depth + 1, state);
-      } else if (key.endsWith(".md")) {
-        if (!entry.isFile() || !MARKDOWN_COORDINATES.path(key))
-          throw Error("invalid-markdown-entry");
+      } else if (state.coordinates.profile(key) !== null) {
+        if (!entry.isFile() || !state.coordinates.path(key)) throw Error("invalid-markdown-entry");
         const { digest, stat } = digestInventoryFile(
           join(root, key),
           state.device,
@@ -52,8 +51,17 @@ function observeDirectory(root, relative, depth, state) {
 }
 
 export function observeMarkdown(root) {
+  return observeNamed(root, MARKDOWN_COORDINATES);
+}
+
+export function observeNamedMixed(root) {
+  return observeNamed(root, MIXED_COORDINATES);
+}
+
+function observeNamed(root, coordinates) {
   const state = {
     device: lstatSync(root, { bigint: true }).dev,
+    coordinates,
     files: new Map(),
     directories: new Map(),
     count: 0,

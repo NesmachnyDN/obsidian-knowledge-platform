@@ -13,17 +13,15 @@ import {
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { exact } from "../core/evidence-shape.mjs";
-import { DOCX_PROFILE, MD_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
+import { sourceProfile } from "../core/extraction-profile.mjs";
 import { isFixtureId, MAX_CORPUS_BYTES, MAX_SOURCES } from "../core/lexical.mjs";
 import { MAX_SOURCE_BYTES } from "../core/markdown.mjs";
 import { digestFixtureFile, readFixtureFile } from "./fixture-search.mjs";
 
 export function fixtureProfile(extension, mixed = false) {
   if (typeof mixed !== "boolean") throw Error("invalid-fixture-mode");
-  if (extension === ".md") return MD_PROFILE;
-  if (mixed && extension === ".pdf") return PDF_PROFILE;
-  if (mixed && extension === ".docx") return DOCX_PROFILE;
-  return null;
+  // Keep the flat fixture contract exact (not a general filename).
+  return [".md", ".pdf", ".docx"].includes(extension) ? sourceProfile(extension, mixed) : null;
 }
 
 export function scopedCatalog(catalog, scope, mixed = false) {

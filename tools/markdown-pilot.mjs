@@ -7,13 +7,15 @@ import {
   MAX_MARKDOWN_BATCH,
   persistentMarkdownView,
   readMarkdownView,
+  persistentNamedMixedView,
+  readNamedMixedView,
 } from "../core/fixture-lifecycle.mjs";
-import { MD_PROFILE } from "../core/extraction-profile.mjs";
+import { DOCX_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
 import { exact } from "../core/evidence-shape.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
 import { MAX_SOURCE_BYTES } from "../core/markdown.mjs";
 import { validMarkdownReference } from "../core/original-resolver.mjs";
-import { MARKDOWN_COORDINATES } from "../core/source-coordinates.mjs";
+import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../core/source-coordinates.mjs";
 import { unchanged } from "./fixture-inventory.mjs";
 import { markdownEditorTarget } from "./internal/markdown-editor-target.mjs";
 import {
@@ -30,7 +32,17 @@ import {
   reconcileCatalog,
   saveCatalog,
 } from "./internal/markdown-catalog.mjs";
-import { bindSelectedMarkdownReads, observeMarkdown } from "./markdown-inventory.mjs";
+import {
+  bindSelectedMarkdownReads,
+  observeMarkdown,
+  observeNamedMixed,
+} from "./markdown-inventory.mjs";
+import {
+  currentPlan,
+  reconcileIndex,
+  stageAndReplace,
+  stageTargets,
+} from "./internal/named-pilot-reconcile.mjs";
 
 function ownedStat(path, device, directory, optional = false) {
   let stat;
@@ -167,107 +179,42 @@ export function bindMarkdownPilotAuthority(root, expected) {
   };
 }
 
-function currentPlan(sources, observed) {
-  const bound = new Set(sources.map((entry) => entry.pathKey));
-  return {
-    sources: sources.map((entry) => ({
-      ...entry,
-      profile: MD_PROFILE,
-      revision: observed.files.get(entry.pathKey)?.revision ?? null,
-    })),
-    excluded:
-      observed.excluded + [...observed.files.keys()].filter((path) => !bound.has(path)).length,
-  };
-}
-
-// The authoritative catalogue may be ahead of the rebuildable index after an
-// interrupted refresh. Retire obsolete rows and reconcile moves before adding
-// newly assigned paths; unchanged compatible evidence is never re-extracted.
-function retireAndMove(view, indexed, desired, read, changes) {
-  const moved = new Set();
-  for (const row of indexed) {
-    if (!desired.has(row.id)) {
-      if (!view.remove(row.id, row.generation)) throw Error("refresh-not-ready");
-      changes.removed++;
-    }
-  }
-  for (const row of indexed) {
-    const target = desired.get(row.id);
-    if (!target || target.pathKey === row.pathKey) continue;
-    if (target.revision === row.revision && row.outcome !== "pending") {
-      if (!view.rename(row.id, row.generation, target.pathKey, read))
-        throw Error("refresh-not-ready");
-      moved.add(row.id);
-      changes.moved++;
-    } else if (!view.remove(row.id, row.generation)) throw Error("refresh-not-ready");
-  }
-  return moved;
-}
-
-// The complete physical observation and checked indexed metadata already
-// establish unchanged revisions for this quiescent owner operation. Pending
-// sources still need normal durable admission, even with the same digest.
-function stageTargets(indexed, sources, moved, changes) {
-  const previous = new Map(indexed.map((row) => [row.id, row]));
-  return sources.filter((entry) => {
-    if (moved.has(entry.id)) return false;
-    const row = previous.get(entry.id);
-    if (
-      row?.pathKey !== entry.pathKey ||
-      row.revision !== entry.revision ||
-      row.outcome === "pending"
-    )
-      return true;
-    changes.unchanged++;
-    return false;
-  });
-}
-
-function stageAndReplace(view, targets, read, changes) {
-  const pending = [];
-  for (let offset = 0; offset < targets.length; offset += MAX_MARKDOWN_BATCH) {
-    const group = targets.slice(offset, offset + MAX_MARKDOWN_BATCH);
-    const staged = view.stageMany(
-      group.map(({ id, revision, pathKey }) => ({ id, revision, pathKey })),
-    );
-    staged.forEach(({ generation, outcome }, i) => {
-      const { id } = group[i];
-      if (outcome === "pending") pending.push({ id, generation });
-      else changes.unchanged++;
-    });
-  }
-  // Retire changed revisions before applying any new content, so obsolete
-  // indexed bytes cannot prevent an otherwise within-budget refresh.
-  for (let offset = 0; offset < pending.length; offset += MAX_MARKDOWN_BATCH) {
-    const group = pending.slice(offset, offset + MAX_MARKDOWN_BATCH);
-    if (!view.replaceMany(group, read)) throw Error("refresh-not-ready");
-    changes.processed += group.length;
-  }
-}
-
-function reconcileIndex(view, indexed, plan, read) {
-  const desired = new Map(plan.sources.map((entry) => [entry.id, entry]));
-  const changes = { processed: 0, unchanged: 0, removed: 0, moved: 0 };
-  const moved = retireAndMove(view, indexed, desired, read, changes);
-  const targets = stageTargets(indexed, plan.sources, moved, changes);
-  stageAndReplace(view, targets, read, changes);
-  return changes;
-}
-
 export function refreshMarkdownPilot(root, move) {
+  return refreshNamedPilot(root, move, MARKDOWN_COORDINATES);
+}
+
+// Programmatic trusted synthetic adapter only. No binary parser is launched here.
+export function refreshNamedMixedPilot(root, adapters, move) {
+  return refreshNamedPilot(root, move, MIXED_COORDINATES, adapters);
+}
+
+function refreshNamedPilot(root, move, coordinates, adapters) {
   const paths = pilotPaths(root);
-  const previous = loadCatalog(paths.catalog);
-  const observed = observeMarkdown(paths.sources);
-  const next = reconcileCatalog(previous, observed.files, move);
-  const plan = currentPlan(next.sources, observed);
-  const view = persistentMarkdownView(paths.db, "public", { create: !paths.exists });
+  const mixed = coordinates === MIXED_COORDINATES;
+  const previous = loadCatalog(paths.catalog, coordinates);
+  const observed = mixed ? observeNamedMixed(paths.sources) : observeMarkdown(paths.sources);
+  const next = reconcileCatalog(previous, observed.files, move, coordinates);
+  const plan = currentPlan(next.sources, observed, coordinates);
+  if (
+    mixed &&
+    plan.sources.some(
+      ({ profile }) =>
+        (profile === PDF_PROFILE && typeof adapters?.pdfExtractor !== "function") ||
+        (profile === DOCX_PROFILE && typeof adapters?.docxExtractor !== "function"),
+    )
+  )
+    throw Error("unavailable-extraction-profile");
+  const options = { create: !paths.exists };
+  const view = mixed
+    ? persistentNamedMixedView(paths.db, "public", { ...adapters, ...options })
+    : persistentMarkdownView(paths.db, "public", options);
   try {
     const indexed = view.indexedSources();
     const before = new Map(previous.map((entry) => [entry.id, entry.pathKey]));
     if (move !== undefined && indexed.some((row) => before.get(row.id) !== row.pathKey))
       throw Error("refresh-before-move");
     observed.verify();
-    if (next.changed) saveCatalog(paths.catalog, next.sources);
+    if (next.changed) saveCatalog(paths.catalog, next.sources, coordinates);
     const changes = reconcileIndex(view, indexed, plan, observed.read);
     const summary = view.current(plan).summary;
     observed.verify();
@@ -342,13 +289,16 @@ export function refreshChangedMarkdown(root, request) {
 
 // A read operation has one authoritative catalogue observation, one source
 // observation and one canonical view. Recheck authority before returning data.
-function withObservedView(root, consume) {
+function withObservedView(root, consume, coordinates = MARKDOWN_COORDINATES) {
   const paths = pilotPaths(root);
   const stat = lstatSync(paths.catalog, { bigint: true });
-  const catalog = loadCatalog(paths.catalog);
+  const mixed = coordinates === MIXED_COORDINATES;
+  const catalog = loadCatalog(paths.catalog, coordinates);
   unchanged(stat, lstatSync(paths.catalog, { bigint: true }));
-  const observed = observeMarkdown(paths.sources);
-  const view = readMarkdownView(paths.db, "public");
+  const observed = mixed ? observeNamedMixed(paths.sources) : observeMarkdown(paths.sources);
+  const view = mixed
+    ? readNamedMixedView(paths.db, "public")
+    : readMarkdownView(paths.db, "public");
   try {
     const result = consume(view, catalog, observed);
     observed.verify();
@@ -363,7 +313,35 @@ function withObservedView(root, consume) {
 export function searchMarkdownPilot(root, query) {
   if (!validSearch(query)) throw Error("invalid-query");
   return withObservedView(root, (view, catalog, observed) =>
-    view.current(currentPlan(catalog, observed), query),
+    view.current(currentPlan(catalog, observed, MARKDOWN_COORDINATES), query),
+  );
+}
+
+// Named mixed strict observation returns only current typed canonical hits.
+export function searchNamedMixedPilot(root, query) {
+  if (!validSearch(query)) throw Error("invalid-query");
+  return withObservedView(
+    root,
+    (view, catalog, observed) =>
+      view.current(currentPlan(catalog, observed, MIXED_COORDINATES), query),
+    MIXED_COORDINATES,
+  );
+}
+
+export function resolveNamedMixedPilot(root, reference) {
+  return withObservedView(
+    root,
+    (view, catalog, observed) => {
+      const admitted = catalog.find((row) => row.id === reference?.sourceId);
+      if (!admitted || observed.files.get(admitted.pathKey)?.revision !== reference?.revision)
+        throw Error("evidence-unavailable");
+      return resolveAtPath(view, reference, admitted.pathKey, observed.read, (path, bytes, hit) =>
+        hit.profile
+          ? { path, profile: hit.profile, locator: hit.locator }
+          : markdownEditorTarget(path, bytes, hit),
+      );
+    },
+    MIXED_COORDINATES,
   );
 }
 

@@ -5,6 +5,15 @@ import { pdfLocator } from "./evidence-locator.mjs";
 
 export const MD_PROFILE = "markdown-yaml-2.9.1-lines-v1";
 export const PDF_PROFILE = "pdf-poppler-24.02.0-noble.11-native-lines-v1";
+// The existing fixed profile names are also the sole named-format mapping.
+export function sourceProfile(path, mixed = false) {
+  if (typeof path !== "string") return null;
+  if (path.endsWith(".md")) return MD_PROFILE;
+  if (mixed && path.endsWith(".pdf")) return PDF_PROFILE;
+  if (mixed && path.endsWith(".docx")) return DOCX_PROFILE;
+  return null;
+}
+
 const MAX_RESULT_BYTES = 1024 * 1024;
 
 export function checkedPdfUnit(unit) {
