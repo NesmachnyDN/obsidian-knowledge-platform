@@ -69,6 +69,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
   let active,
     owned,
     opening,
+    closing,
     disposed = false;
   const admitted = () => !disposed && app.vault.adapter.getBasePath() === vaultRoot;
   function ensureAdmitted() {
@@ -92,7 +93,8 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
   }
   async function prepare() {
     if (owned || opening || !admitted()) return;
-    const attempt = { invalidated: false };
+    const settled = Promise.withResolvers();
+    const attempt = { invalidated: false, done: settled.promise };
     opening = attempt;
     try {
       const ready = await maintenance.flush(true);
@@ -105,6 +107,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
       throw Error("PILOT_UNAVAILABLE");
     } finally {
       opening = undefined;
+      settled.resolve();
     }
   }
   function open() {
@@ -176,9 +179,21 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
   return {
     notify,
     dispose() {
+      if (closing) return closing;
       disposed = true;
+      const pending = [opening?.done, owned?.exited, active?.idle];
       active?.close();
-      return maintenance?.close();
+      if (maintenance)
+        closing = (async () => {
+          try {
+            // Keep the maintenance owner until both transport and editor
+            // operation have retired; startup cannot admit after disposal.
+            await Promise.all(pending);
+          } finally {
+            await maintenance.close();
+          }
+        })();
+      return closing;
     },
   };
 }
