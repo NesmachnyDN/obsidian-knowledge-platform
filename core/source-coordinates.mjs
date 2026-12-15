@@ -1,4 +1,5 @@
 // Coordinate shape only; the owning application supplies admission and exact paths.
+import { sourceProfile } from "./extraction-profile.mjs";
 const FIXTURE_ID = /^(?:g\d{2}|b\d{6})$/u;
 const SOURCE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
@@ -10,12 +11,12 @@ function isSourceId(id) {
   return typeof id === "string" && SOURCE_ID.test(id);
 }
 
-function isMarkdownPath(path) {
+function isNamedPath(path, mixed) {
   return (
     typeof path === "string" &&
     path.length <= 1024 &&
     path.isWellFormed() &&
-    path.endsWith(".md") &&
+    sourceProfile(path, mixed) !== null &&
     Buffer.byteLength(path) <= 1024 &&
     !/[\\:\p{Cc}]/u.test(path) &&
     path.split("/").every((part) => part && !part.startsWith(".") && Buffer.byteLength(part) <= 255)
@@ -31,6 +32,15 @@ export const FIXTURE_COORDINATES = Object.freeze({
 });
 export const MARKDOWN_COORDINATES = Object.freeze({
   id: isSourceId,
-  path: isMarkdownPath,
+  path: (path) => isNamedPath(path, false),
+  profile: (path) => sourceProfile(path),
   basis: "trusted-markdown-plan",
+});
+
+// Named mixed coordinates are opt-in, not an arbitrary Vault admission.
+export const MIXED_COORDINATES = Object.freeze({
+  id: isSourceId,
+  path: (path) => isNamedPath(path, true),
+  profile: (path) => sourceProfile(path, true),
+  basis: "trusted-named-mixed-plan",
 });

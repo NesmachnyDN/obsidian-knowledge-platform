@@ -34,6 +34,7 @@ function checkedPlan(plan, coordinates) {
       (entry.revision !== null &&
         (typeof entry.revision !== "string" || !/^[0-9a-f]{64}$/u.test(entry.revision))) ||
       !profiles.has(entry.profile) ||
+      (coordinates.profile && coordinates.profile(entry.pathKey) !== entry.profile) ||
       ids.has(entry.id) ||
       paths.has(entry.pathKey)
     )
