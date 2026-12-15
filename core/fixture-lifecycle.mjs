@@ -332,11 +332,12 @@ function bindPersistentView(
       stageMany: staging.stageMany,
       replaceMany: extraction.replaceMany,
     });
+  if (coordinates === MIXED_COORDINATES) view.stageMixedMany = staging.stageMany;
   return view;
 }
 
-// Only the trusted Markdown view exposes bounded grouped operations. The
-// existing fixture/binary API keeps its single-source transaction boundary.
+// Only trusted named views expose bounded grouped staging. Mixed extraction
+// retains its single-source transaction boundary; flat fixtures stay unchanged.
 function checkedBatch(entries, fields) {
   if (
     !Array.isArray(entries) ||
@@ -395,13 +396,20 @@ function bindStaging(
       return transaction(db, () => stageOne(id, revision, profile, pathKey));
     },
     stageMany(entries) {
-      checkedBatch(entries, ["id", "revision", "pathKey"]);
-      for (const { id, revision, pathKey } of entries) {
+      const mixed = coordinates === MIXED_COORDINATES;
+      checkedBatch(
+        entries,
+        mixed ? ["id", "revision", "pathKey", "profile"] : ["id", "revision", "pathKey"],
+      );
+      const targets = mixed ? entries : entries.map((entry) => ({ ...entry, profile: MD_PROFILE }));
+      for (const { id, revision, pathKey, profile } of targets) {
         checkPath(pathKey, coordinates);
-        validate(id, revision, MD_PROFILE, pathKey);
+        validate(id, revision, profile, pathKey);
       }
       return transaction(db, () =>
-        entries.map(({ id, revision, pathKey }) => stageOne(id, revision, MD_PROFILE, pathKey)),
+        targets.map(({ id, revision, profile, pathKey }) =>
+          stageOne(id, revision, profile, pathKey),
+        ),
       );
     },
   };
