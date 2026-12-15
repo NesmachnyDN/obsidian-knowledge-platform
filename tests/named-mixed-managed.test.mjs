@@ -1,0 +1,152 @@
+import assert from "node:assert/strict";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { registerManagedNamedMixedPilot } from "../plugin/synthetic/observed-pilot.cjs";
+import { startObservedNamedMixedFixture } from "../tools/fixture-current-client.mjs";
+import { supportedRuntime } from "../tools/fixture-child-protocol.mjs";
+import { hostHarness } from "./support/pilot-host-harness.mjs";
+import { markdownFramedPeer } from "./support/markdown-framed-peer.mjs";
+import { testNamedMixedMaintenance } from "./support/markdown-maintenance.mjs";
+import { initial, q } from "./support/markdown-pilot.mjs";
+import {
+  setup,
+  pdfPath,
+  docxPath,
+  pdf,
+  editedPdf,
+  editedDocx,
+  identity,
+  mixedCli,
+} from "./support/named-mixed-pilot.mjs";
+
+function harness(t, wrap = (ops) => ops) {
+  const f = setup(t);
+  f.refresh();
+  const h = hostHarness(f),
+    peers = [];
+  const operations = wrap(testNamedMixedMaintenance(f));
+  const start = () => {
+    const session = supportedRuntime()
+      ? startObservedNamedMixedFixture(f.root)
+      : markdownFramedPeer(t, f, "named-mixed", "named-mixed").session;
+    peers.push(session);
+    return session;
+  };
+  const openBinary = () => assert.fail("unexpected binary open");
+  const register = (ops) =>
+    registerManagedNamedMixedPilot(h.CaptureModal, h.plugin, f.root, start, ops, openBinary);
+  for (const bad of [
+    { ...operations, mixed: false },
+    { ...operations, scope: "restricted" },
+    { ...operations, sourceRoot: f.root },
+  ])
+    assert.throws(() => register(bad), /REVOKED/u);
+  const registration = register(operations);
+  t.after(registration.dispose);
+  const event = (name, path) => h.handlers.get(name)({ path });
+  const search = async (term) => {
+    h.modal.input.value = term;
+    await h.modal.search();
+    if (!h.modal.closed) {
+      assert.deepEqual(h.modal.hits, f.search(term).hits);
+      if (supportedRuntime()) {
+        const cli = mixedCli(f.root, "--search-mixed", JSON.stringify(q(term)));
+        assert.equal(cli.status, 0, cli.stderr);
+        assert.deepEqual(h.modal.hits, JSON.parse(cli.stdout).hits);
+      }
+    }
+    return h.modal.hits;
+  };
+  return { f, h, peers, registration, event, search, run: h.commands[0].callback };
+}
+
+const turn = () => new Promise((resolve) => setImmediate(resolve));
+
+test("managed mixed search actualizes all modified formats and reconciles structural hints", async (t) => {
+  const selected = [];
+  const m = harness(t, (ops) => ({
+    ...ops,
+    selected(paths) {
+      selected.push(paths);
+      return ops.selected(paths);
+    },
+  }));
+  const { f, h } = m;
+  const catalogue = readFileSync(f.catalog);
+  const ids = identity(f);
+  await m.run();
+  assert.equal((await m.search("REQ-17")).length, 3);
+  const old = h.modal.hits.find((hit) => hit.sourcePath === pdfPath);
+  for (const [path, bytes] of [
+    [initial, "EDIT-42\n"],
+    [pdfPath, editedPdf],
+    [docxPath, editedDocx],
+  ]) {
+    writeFileSync(join(f.sources, path), bytes);
+    for (let i = 0; i < 20; i++) m.event("modify", path);
+  }
+  assert.deepEqual(h.modal.hits, []);
+  assert.equal(f.search("EDIT-42").hits.length, 0);
+  await h.modal.select(old);
+  assert.equal((await m.search("EDIT-42")).length, 3);
+  assert.deepEqual(selected, [[initial, pdfPath, docxPath]]);
+  assert.equal(m.peers.length, 1);
+  assert.deepEqual(readFileSync(f.catalog), catalogue);
+  assert.deepEqual(identity(f), ids);
+  const moved = "Renamed.pdf";
+  renameSync(join(f.sources, pdfPath), join(f.sources, moved));
+  m.event("rename", moved);
+  rmSync(join(f.sources, docxPath));
+  m.event("delete", docxPath);
+  writeFileSync(join(f.sources, "Added.pdf"), pdf);
+  m.event("create", "Added.pdf");
+  assert(h.modal.closed);
+  await m.peers[0].exited;
+  await turn();
+  await m.run();
+  assert.equal((await m.search("EDIT-42")).length, 2);
+  assert.equal(h.modal.hits.find((hit) => hit.sourcePath === moved).sourcePath, moved);
+  assert.equal((await m.search("REQ-17")).length, 1);
+  assert.equal(h.modal.hits[0].sourcePath, "Added.pdf");
+  assert.equal(m.peers.length, 2);
+  m.registration.uncertain();
+  assert(h.modal.closed);
+});
+
+test("managed mixed invalidates a selected operation on an intervening hint and drains on dispose", async (t) => {
+  const entered = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  let closed = false;
+  const m = harness(t, (ops) => ({
+    ...ops,
+    async selected(paths) {
+      entered.resolve();
+      await release.promise;
+      return ops.selected(paths);
+    },
+    async close() {
+      closed = true;
+      await ops.close();
+    },
+  }));
+  await m.run();
+  await m.search("REQ-17");
+  writeFileSync(join(m.f.sources, pdfPath), editedPdf);
+  m.event("modify", pdfPath);
+  m.h.modal.input.value = "EDIT-42";
+  const searching = m.h.modal.search();
+  await entered.promise;
+  m.event("modify", docxPath);
+  assert(m.h.modal.closed);
+  const disposing = m.registration.dispose();
+  await turn();
+  assert.equal(closed, false);
+  release.resolve();
+  await searching;
+  await disposing;
+  assert(closed);
+  assert.deepEqual(m.h.modal.hits, []);
+  await m.run();
+  assert.equal(m.peers.length, 1);
+});

@@ -515,3 +515,51 @@ of a real PDF or DOCX viewer, a host launcher, automatic actualization or
 permission to access a real Vault. The trusted host must independently
 establish actual viewer identity and exact locator rendering. No DOCX page
 number is inferred. No additional reader, extraction or index is introduced.
+
+### Managed named mixed actualization
+
+The explicit `registerManagedNamedMixedPilot` composes the existing managed
+hint coordinator and typed original modal with a **mixed** admitted
+maintenance authority for the same public synthetic root. Startup reconciles
+before starting the strict named-mixed reader. Modify hints coalesce up to
+sixteen admitted relative Markdown/PDF/DOCX paths. The next search processes
+only changed compatible revisions; notifications invalidate displayed hits
+immediately. A selected receipt never asserts corpus completeness: the strict
+reader still independently observes and verifies the entire physical plan.
+Unknown paths, create/delete/rename, overflow and uncertain or concurrent
+notifications require full reconciliation after retiring the old reader and
+outstanding operation. Ordinary rename notifications reconcile remove/add;
+only the existing explicit trusted move preserves logical identity on rename.
+
+`refreshChangedNamedMixed` uses the selected Markdown read/refresh pipeline,
+canonical staging, grouped Markdown completion and individual binary
+admission. The caller must supply the already-admitted extractor adapters;
+no parser executable or arbitrary options are accepted from the UI or IPC.
+The selected operation does not rewrite the identity catalogue and does not
+re-extract unchanged revisions. Pending work outside the selection or missing
+catalogue/index coordinates requires reconciliation. Durable interrupted
+claims require the existing explicit exact-generation recovery, never a blind
+claim reset. The same canonical index and physical source checks determine
+search disclosure, even following a failed refresh.
+
+`bindNamedMixedMaintenance` reuses the fixed Markdown maintenance owner's slot,
+framed request/reply validation, child retirement and authority rebind. It
+requires the pinned runtime and a trusted synchronous factory for an admitted
+mixed child with piped stdio. The factory must return an owned child or throw
+without leaving resources, and establish containment/retirement of any native
+descendants. The shared slot is process-local, not an interprocess lock for
+arbitrary external writers; existing trusted single-owner and canonical claim
+constraints still apply. The child uses `executeNamedMixedMaintenance` with
+its locally admitted adapters. The fixed standalone Markdown worker remains
+Markdown-only; no new native execution route is admitted here.
+
+This adapts project Apache-2.0 code at
+`b06c5a1e086dc757c5146da95609003f382058ea` under issue #7 comment 7739629520.
+`named-mixed-actualization.test.mjs` and `named-mixed-managed.test.mjs` exercise
+canonical selected writes, failures, structural reconciliation, invalidation,
+owner contention and disposal. The pinned test peer uses opaque synthetic
+binary identities and deterministic typed evidence, not a native parser.
+The development fallback is an asynchronous test adapter around synchronous
+canonical operations, not offload. No new dependency, database or normative
+KMM contract. Representative host, runtime-native extraction, lost-event,
+recovery and resource qualification remain P1 obligations.

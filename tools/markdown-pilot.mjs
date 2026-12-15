@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import {
-  MAX_MARKDOWN_BATCH,
   persistentMarkdownView,
   readMarkdownView,
   persistentNamedMixedView,
@@ -26,6 +25,7 @@ import {
   MAX_REQUEST_BYTES,
 } from "./fixture-child-protocol.mjs";
 import { collect } from "./fixture-search.mjs";
+import { validPaths, reconciliationRequired } from "./internal/markdown-maintenance-protocol.mjs";
 import {
   loadCatalog,
   catalogFingerprint,
@@ -34,7 +34,7 @@ import {
   saveCatalog,
 } from "./internal/markdown-catalog.mjs";
 import {
-  bindSelectedMarkdownReads,
+  bindSelectedNamedReads,
   observeMarkdown,
   observeNamedMixed,
 } from "./markdown-inventory.mjs";
@@ -186,15 +186,7 @@ function refreshNamedPilot(root, move, coordinates, adapters) {
   const observed = mixed ? observeNamedMixed(paths.sources) : observeMarkdown(paths.sources);
   const next = reconcileCatalog(previous, observed.files, move, coordinates);
   const plan = currentPlan(next.sources, observed, coordinates);
-  if (
-    mixed &&
-    plan.sources.some(
-      ({ profile }) =>
-        (profile === PDF_PROFILE && typeof adapters?.pdfExtractor !== "function") ||
-        (profile === DOCX_PROFILE && typeof adapters?.docxExtractor !== "function"),
-    )
-  )
-    throw Error("unavailable-extraction-profile");
+  if (mixed) requireAdapters(plan.sources, adapters);
   const options = { create: !paths.exists };
   const view = mixed
     ? persistentNamedMixedView(paths.db, "public", { ...adapters, ...options })
@@ -215,30 +207,45 @@ function refreshNamedPilot(root, move, coordinates, adapters) {
   }
 }
 
+function requireAdapters(sources, adapters) {
+  if (
+    sources.some(
+      ({ profile }) =>
+        (profile === PDF_PROFILE && typeof adapters?.pdfExtractor !== "function") ||
+        (profile === DOCX_PROFILE && typeof adapters?.docxExtractor !== "function"),
+    )
+  )
+    throw Error("unavailable-extraction-profile");
+}
+
 // A known-path hint schedules work; it does not prove that the rest of the
 // physical corpus is unchanged. Structural/uncertain state needs full refresh.
 export function refreshChangedMarkdown(root, request) {
-  if (
-    !exact(request, ["paths"]) ||
-    !Array.isArray(request.paths) ||
-    request.paths.length < 1 ||
-    request.paths.length > MAX_MARKDOWN_BATCH ||
-    !Array.from(request.paths).every(MARKDOWN_COORDINATES.path) ||
-    new Set(request.paths).size !== request.paths.length
-  )
+  return refreshChangedNamed(root, request, MARKDOWN_COORDINATES);
+}
+
+// Programmatic trusted synthetic adapter; no new native execution authority.
+export function refreshChangedNamedMixed(root, request, adapters) {
+  return refreshChangedNamed(root, request, MIXED_COORDINATES, adapters);
+}
+
+function refreshChangedNamed(root, request, coordinates, adapters) {
+  if (!exact(request, ["paths"]) || !validPaths(request.paths, coordinates))
     throw Error("invalid-refresh-hints");
   const paths = pilotPaths(root);
-  const incomplete = { corpusFreshness: "unverified", completeWithinPlan: false };
-  const required = { status: "reconciliation-required", ...incomplete };
+  const required = reconciliationRequired();
   if (!paths.exists) return required;
-  const binding = bindMarkdownPilotAuthority(root);
+  const mixed = coordinates === MIXED_COORDINATES;
+  const binding = bindNamedPilotAuthority(root, undefined, mixed);
   let view;
   try {
     const byPath = new Map(binding.sources.map(({ id, pathKey }) => [pathKey, id]));
     const selectedIds = new Set(request.paths.map((path) => byPath.get(path)));
     if (selectedIds.has(undefined)) return required;
-    const selected = bindSelectedMarkdownReads(paths.sources);
-    view = persistentMarkdownView(paths.db, "public");
+    const selected = bindSelectedNamedReads(paths.sources, coordinates);
+    view = mixed
+      ? persistentNamedMixedView(paths.db, "public", { ...adapters, create: false })
+      : persistentMarkdownView(paths.db, "public");
     const indexed = view.indexedSources();
     if (
       indexed.length !== byPath.size ||
@@ -255,6 +262,7 @@ export function refreshChangedMarkdown(root, request) {
         desired.push({
           id: byPath.get(pathKey),
           pathKey,
+          profile: coordinates.profile(pathKey),
           revision: sourceDigest(selected.read(pathKey, MAX_SOURCE_BYTES)),
         });
     } catch (error) {
@@ -263,11 +271,12 @@ export function refreshChangedMarkdown(root, request) {
     }
     selected.verify();
     binding.verify();
+    if (mixed) requireAdapters(desired, adapters);
     const changes = { processed: 0, unchanged: 0 };
     const targets = stageTargets(indexed, desired, new Set(), changes);
     stageAndReplace(view, targets, selected.read, changes);
     selected.verify();
-    return { status: "updated", ...incomplete, changes };
+    return { ...required, status: "updated", changes };
   } finally {
     try {
       binding.verify();
@@ -340,7 +349,7 @@ export function resolveNamedMixedPilot(root, reference, projectMarkdown = markdo
 // synthesized from indexed revisions, even when every selected hit verifies.
 function verifiedMarkdownCandidates(root, admitted, query) {
   const paths = pilotPaths(root);
-  const selected = bindSelectedMarkdownReads(paths.sources);
+  const selected = bindSelectedNamedReads(paths.sources);
   const view = readMarkdownView(paths.db, "public");
   try {
     const result = view.verifiedCandidates(admitted, query, selected.read);
@@ -382,7 +391,7 @@ function resolveSelectedMarkdown(root, catalog, reference, project = markdownEdi
   const admitted = catalog.find((row) => row.id === reference.sourceId);
   if (!admitted) throw Error("evidence-unavailable");
   const paths = pilotPaths(root);
-  const selected = bindSelectedMarkdownReads(paths.sources);
+  const selected = bindSelectedNamedReads(paths.sources);
   const view = readMarkdownView(paths.db, "public");
   try {
     const resolved = resolveAtPath(view, reference, admitted.pathKey, selected.read, project);

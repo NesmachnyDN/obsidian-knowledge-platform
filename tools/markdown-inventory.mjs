@@ -91,12 +91,12 @@ function observeNamed(root, coordinates) {
 // Bind only selected, catalogue-admitted originals, not the complete tree.
 // A missing original is not evidence; other unsafe coordinates refuse the
 // operation. Parent directories and successful reads are rechecked together.
-export function bindSelectedMarkdownReads(root) {
+export function bindSelectedNamedReads(root, coordinates = MARKDOWN_COORDINATES) {
   const device = lstatSync(root, { bigint: true }).dev;
   const directories = new Map([[root, directoryStat(root, device)]]);
   const files = new Map();
   function read(key, max) {
-    if (!MARKDOWN_COORDINATES.path(key)) throw Error("invalid-markdown-entry");
+    if (!coordinates.path(key)) throw Error("invalid-markdown-entry");
     let parent = root;
     const parents = key.split("/").slice(0, -1);
     if (parents.length > 32) throw Error("directory-depth-limit");
