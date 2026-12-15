@@ -35,7 +35,7 @@ function observeDirectory(root, relative, depth, state) {
       } else if (state.coordinates.profile(key) !== null) {
         if (!entry.isFile() || !state.coordinates.path(key)) throw Error("invalid-markdown-entry");
         const { digest, stat } = digestInventoryFile(
-          join(root, key),
+          state.prefix + key,
           state.device,
           Math.min(MAX_SOURCE_BYTES, MAX_CORPUS_BYTES - state.bytes),
         );
@@ -62,6 +62,7 @@ function observeNamed(root, coordinates) {
   const state = {
     device: lstatSync(root, { bigint: true }).dev,
     coordinates,
+    prefix: join(root, "/"),
     files: new Map(),
     directories: new Map(),
     count: 0,
@@ -73,7 +74,7 @@ function observeNamed(root, coordinates) {
     for (const [path, stat] of state.directories)
       unchanged(stat, directoryStat(path, state.device));
     for (const [key, { stat }] of state.files)
-      unchanged(stat, lstatSync(join(root, key), { bigint: true }));
+      unchanged(stat, lstatSync(state.prefix + key, { bigint: true }));
   }
   function read(key, max) {
     const expected = state.files.get(key);
