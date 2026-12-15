@@ -21,6 +21,14 @@ export function testMarkdownMaintenance(root) {
 }
 
 export function startMixedMaintenancePeer(root) {
+  return startFixedMixedPeer(root, false);
+}
+
+export function startMixedResourceMaintenancePeer(root) {
+  return startFixedMixedPeer(root, true);
+}
+
+function startFixedMixedPeer(root, resource) {
   // Fixed synthetic test peer; no native parser or arbitrary user input.
   const script = `
     import assert from "node:assert/strict";
@@ -29,12 +37,14 @@ export function startMixedMaintenancePeer(root) {
     import { encodeFrame } from "./tools/internal/fixture-stdio-frames.mjs";
     import { executeNamedMixedMaintenance } from "./tools/internal/markdown-maintenance-operation.mjs";
     import { pdfResult, docxResult } from "./tests/support/named-mixed-pilot.mjs";
+    import { pdfResource, docxResource } from "./tests/support/named-mixed-resource.mjs";
     assert(supportedRuntime());
     const frame = collect(0, MAX_REQUEST_BYTES + 4);
     assert.equal(frame.readUInt32BE(), frame.length - 4);
     const request = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(frame.subarray(4)));
     const reply = executeNamedMixedMaintenance(process.argv[1], request, {
-      pdfExtractor: pdfResult, docxExtractor: docxResult,
+      pdfExtractor: ${resource ? "pdfResource" : "pdfResult"},
+      docxExtractor: ${resource ? "docxResource" : "docxResult"},
     });
     process.stdout.end(encodeFrame(reply, MAX_RESPONSE_BYTES));
   `;

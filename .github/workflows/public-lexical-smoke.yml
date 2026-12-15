@@ -2,7 +2,12 @@ name: Public lexical runtime smoke
 
 on:
   push:
-    branches: [chore/okp-public-smoke-run, chore/okp-public-resource-run]
+    branches:
+      [
+        chore/okp-public-smoke-run,
+        chore/okp-public-resource-run,
+        chore/okp-public-composed-resource-run,
+      ]
 
 permissions:
   contents: read
@@ -174,6 +179,10 @@ jobs:
           }
           NODE
           node --input-type=module -e 'import { supportedRuntime } from "./tools/fixture-child-protocol.mjs"; if(!supportedRuntime())process.exit(1)'
+          if [ "$MODE" = chore/okp-public-composed-resource-run ]; then
+            node tests/check_named_mixed_resources.mjs
+            exit 0
+          fi
           if [ "$MODE" = chore/okp-public-resource-run ]; then
             for size in 100 1000 10000; do
               root="$WORK/resource-$size"
