@@ -33,6 +33,7 @@ import {
   MARKDOWN_COORDINATES,
   MIXED_COORDINATES,
   MAX_MARKDOWN_BATCH,
+  isNamedSourceId,
 } from "./source-coordinates.mjs";
 import { exact } from "./evidence-shape.mjs";
 import { bindNamedSources } from "./named-sources.mjs";
@@ -331,25 +332,22 @@ function bindPersistentView(
     revoke,
     close: () => db.close(),
   };
-  if (markdown) view.indexedSources = markdown.indexed;
-  if (coordinates === MARKDOWN_COORDINATES)
-    Object.assign(view, {
-      stageMany: staging.stageMany,
-      replaceMany: extraction.replaceMany,
-    });
-  if (coordinates === MIXED_COORDINATES) view.stageMixedMany = staging.stageMany;
+  if (markdown) {
+    const mixed = coordinates === MIXED_COORDINATES;
+    view.indexedSources = markdown.indexed;
+    view[mixed ? "stageMixedMany" : "stageMany"] = staging.stageMany;
+    view[mixed ? "replaceMarkdownMany" : "replaceMany"] = extraction.replaceMany;
+  }
   return view;
 }
 
-// Named views batch staging; mixed extraction and flat fixtures stay single-source.
+// Named staging and Markdown-only completion share the existing bound and UUID shape.
 function checkedBatch(entries, fields) {
   if (
     !Array.isArray(entries) ||
     entries.length === 0 ||
     entries.length > MAX_MARKDOWN_BATCH ||
-    !Array.from(entries).every(
-      (entry) => exact(entry, fields) && MARKDOWN_COORDINATES.id(entry.id),
-    ) ||
+    !Array.from(entries).every((entry) => exact(entry, fields) && isNamedSourceId(entry.id)) ||
     new Set(entries.map((entry) => entry.id)).size !== entries.length
   )
     throw Error("invalid-markdown-batch");
@@ -494,7 +492,7 @@ function bindExtraction(db, storage, admission, { scope, pdfExtractor, docxExtra
     replaceMany(entries, readSource) {
       checkedBatch(entries, ["id", "generation"]);
       for (const { generation } of entries) checkGeneration(generation);
-      return apply(admission.acquireMany(entries), readSource);
+      return apply(admission.acquireMarkdownMany(entries), readSource);
     },
   };
 }

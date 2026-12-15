@@ -1,3 +1,4 @@
+import { MD_PROFILE } from "../../core/extraction-profile.mjs";
 import { MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
 
 export function currentPlan(sources, observed, coordinates) {
@@ -61,15 +62,17 @@ export function stageAndReplace(view, targets, read, changes) {
   for (let offset = 0; offset < targets.length; offset += MAX_MARKDOWN_BATCH) {
     const group = targets.slice(offset, offset + MAX_MARKDOWN_BATCH);
     const staged = view.stageMixedMany
-      ? view.stageMixedMany(group)
+      ? view.stageMixedMany(
+          group.map(({ id, revision, pathKey, profile }) => ({ id, revision, pathKey, profile })),
+        )
       : view.stageMany
         ? view.stageMany(group.map(({ id, revision, pathKey }) => ({ id, revision, pathKey })))
         : group.map(({ id, revision, profile, pathKey }) =>
             view.stage(id, revision, profile, pathKey),
           );
     staged.forEach(({ generation, outcome }, i) => {
-      const { id } = group[i];
-      if (outcome === "pending") pending.push({ id, generation });
+      const { id, profile } = group[i];
+      if (outcome === "pending") pending.push({ id, generation, profile });
       else changes.unchanged++;
     });
   }
@@ -77,12 +80,24 @@ export function stageAndReplace(view, targets, read, changes) {
   // indexed bytes cannot prevent an otherwise within-budget refresh.
   for (let offset = 0; offset < pending.length; offset += MAX_MARKDOWN_BATCH) {
     const group = pending.slice(offset, offset + MAX_MARKDOWN_BATCH);
-    const complete = view.replaceMany
-      ? view.replaceMany(group, read)
-      : group.every(({ id, generation }) => view.replace(id, generation, read));
-    if (!complete) throw Error("refresh-not-ready");
+    if (!replaceGroup(view, group, read)) throw Error("refresh-not-ready");
     changes.processed += group.length;
   }
+}
+
+// Group only Markdown within the current window, at the first MD position.
+// Binary adapters retain individual durable admission and their relative order.
+function replaceGroup(view, group, read) {
+  const claims = group.map(({ id, generation }) => ({ id, generation }));
+  if (view.replaceMany) return view.replaceMany(claims, read);
+  const markdown = claims.filter((_claim, i) => group[i].profile === MD_PROFILE);
+  let replaced = false;
+  return group.every(({ id, generation, profile }) => {
+    if (!view.replaceMarkdownMany || profile !== MD_PROFILE)
+      return view.replace(id, generation, read);
+    if (!replaced) replaced = view.replaceMarkdownMany(markdown, read);
+    return replaced;
+  });
 }
 
 export function reconcileIndex(view, indexed, plan, read) {

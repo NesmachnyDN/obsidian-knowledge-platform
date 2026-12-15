@@ -372,10 +372,17 @@ The named mixed writer can stage at most 16 explicit
 `stageMixedMany`. The pilot uses that existing bounded staging mechanism
 before extraction. Invalid coordinates, unavailable adapters or conflicting
 paths refuse the entire staging group without changing previous generations.
-Each mixed replacement and its durable admission remain single-source;
-there is no grouped binary extraction or replay of already committed work.
-Markdown-only grouped staging/replacement and flat fixture APIs retain their
-existing contracts.
+The named mixed writer now also exposes `replaceMarkdownMany` with the same
+16-source bound and compact `{id, generation}` claims as Markdown-only
+replacement. All claims must be Markdown in the same reservation transaction
+before any original read. Any unavailable or non-Markdown claim refuses the
+whole group; completion is atomic under the existing corpus-byte guard.
+Within each bounded pending window the pilot completes its Markdown group
+at the first Markdown position, then continues the remaining binary sources
+in their original relative order. No binary group or replay of already
+committed work is introduced. Markdown-only and flat fixture APIs are
+unchanged. This adapts the existing Apache-2.0 admission and batch completion
+at accepted base 58093fe; no new dependencies or schema changes.
 
 After interruption, reopen the same catalogue and index. Completed compatible
 rows are reused. A pending claim from a killed holder must not be stolen: only
