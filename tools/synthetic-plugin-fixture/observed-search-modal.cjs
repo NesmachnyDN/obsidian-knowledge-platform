@@ -28,6 +28,7 @@ function coverageText(summary) {
 function createObservedSearchModal(Modal, app, session, navigate, dismissed) {
   const plugin = {
     app,
+    mixed: session.mixed === true,
     verified: session.searchMode === "verified",
     waitForIdle: session.waitForIdle === true,
     coverageText(response) {

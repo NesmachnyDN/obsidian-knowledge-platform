@@ -119,6 +119,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance) {
       if (
         session.sourceRoot !== vaultRoot ||
         session.scope !== "public" ||
+        session.mixed === true ||
         (maintenance && session.searchMode !== "verified")
       )
         throw Error("REVOKED");

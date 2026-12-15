@@ -2,10 +2,23 @@ import { pathToFileURL } from "node:url";
 
 import { persistentFixtureView } from "../core/fixture-lifecycle.mjs";
 import { withFixturePlan } from "./fixture-inventory.mjs";
+import { checkedMixedResult, validSearch } from "./fixture-child-protocol.mjs";
 import { collect, fixtureReader } from "./fixture-search.mjs";
 
 const MAX_REQUEST_BYTES = 4096;
 const MAX_CURRENT_BYTES = 3 * 1024 * 1024;
+
+function discoverCurrent(view, request) {
+  if (request.mixed === true && !validSearch(request.query)) throw Error("BAD_REQUEST");
+  const result = withFixturePlan(
+    request.root,
+    request.scope,
+    request.catalog,
+    (plan) => view.current(plan, request.query),
+    request.mixed,
+  );
+  return request.mixed ? checkedMixedResult(result) : result;
+}
 
 export function runLifecycleRequest(path, request) {
   const view = persistentFixtureView(path, request.scope, { create: request.action === "init" });
@@ -36,9 +49,7 @@ export function runLifecycleRequest(path, request) {
       case "current":
         return view.current(request.plan, request.query);
       case "discover-current":
-        return withFixturePlan(request.root, request.scope, request.catalog, (plan) =>
-          view.current(plan, request.query),
-        );
+        return discoverCurrent(view, request);
       case "repair":
         return view.repair();
       case "integrity":
@@ -69,7 +80,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       error?.code === "FIXTURE_ADMISSION_RECOVERY_REQUIRED"
         ? "Fixture lifecycle recovery required: wait for the owner and lock, then invalidate the exact pending generation.\n"
         : "Fixture lifecycle failed: invalid request, fixture, index or runtime.\n";
-    process.stderr.write(message);
+    process.stderr.write(
+      error?.message === "RESULT_LIMIT"
+        ? "RESULT_LIMIT: mixed response exceeds the bounded delivery contract.\n"
+        : message,
+    );
     process.exitCode = 1;
   }
 }

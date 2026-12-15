@@ -92,6 +92,16 @@ export function sizeWithin(value, limit) {
   }
 }
 
+// The mixed CLI and child admit exactly the same complete result. Reserve
+// space for every possible request ID; never truncate canonical evidence.
+export function checkedMixedResult(result) {
+  if (
+    !sizeWithin({ v: VERSION, id: Number.MAX_SAFE_INTEGER, ok: true, result }, MAX_RESPONSE_BYTES)
+  )
+    throw Error("RESULT_LIMIT");
+  return result;
+}
+
 function atom(value) {
   return (
     value === null ||

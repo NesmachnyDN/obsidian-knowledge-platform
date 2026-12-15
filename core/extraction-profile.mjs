@@ -7,7 +7,7 @@ export const MD_PROFILE = "markdown-yaml-2.9.1-lines-v1";
 export const PDF_PROFILE = "pdf-poppler-24.02.0-noble.11-native-lines-v1";
 const MAX_RESULT_BYTES = 1024 * 1024;
 
-function checkedUnit(unit) {
+export function checkedPdfUnit(unit) {
   if (
     !exact(unit, ["id", "locator", "excerpt"]) ||
     typeof unit.excerpt !== "string" ||
@@ -50,7 +50,7 @@ export function checkedPdfResult(value, revision) {
     !validOutcome(value)
   )
     throw Error("invalid-pdf-result");
-  const units = value.units.map(checkedUnit);
+  const units = value.units.map(checkedPdfUnit);
   let previous = 0;
   let bytes = 0;
   for (const unit of units) {

@@ -1,9 +1,10 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { checkedFixtureRoot, exact } from "../fixture-child-protocol.mjs";
+import { checkedFixtureRoot, checkedMixedResult, exact } from "../fixture-child-protocol.mjs";
 import { scopedCatalog, withFixturePlan } from "../fixture-inventory.mjs";
 import { readFixtureFile } from "../fixture-search.mjs";
-import { sourceDigest } from "../../core/lexical.mjs";
+import { bindOriginalResolver } from "../../core/original-resolver.mjs";
+import { lexicalReader, sourceDigest } from "../../core/lexical.mjs";
 import { bindCurrentCoverage } from "../../core/current-coverage.mjs";
 import { bindStorage, openLexicalStorage } from "../../core/lexical-storage.mjs";
 import { bindFixtureWriter } from "../../core/shared-fixture-binding.mjs";
@@ -23,7 +24,7 @@ function identity(path, directory = false, immutable = false) {
   );
 }
 
-export function currentFixtureBinding(root, scope, expected) {
+export function currentFixtureBinding(root, scope, expected, mixed = false) {
   checkedFixtureRoot(root);
   const sources = join(root, "sources"),
     db = join(root, "index.sqlite"),
@@ -37,7 +38,7 @@ export function currentFixtureBinding(root, scope, expected) {
   const before = coordinates();
   const raw = readFixtureFile(manifest, MAX_CATALOG_BYTES);
   const digest = sourceDigest(raw);
-  const token = sourceDigest(JSON.stringify([scope, before, digest]));
+  const token = sourceDigest(JSON.stringify([scope, before, digest, ...(mixed ? ["mixed"] : [])]));
   const input = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));
   if (
     !exact(input, ["catalog"]) ||
@@ -45,7 +46,7 @@ export function currentFixtureBinding(root, scope, expected) {
     input.catalog.length > MAX_CATALOG
   )
     throw Error("BAD_REQUEST");
-  const admitted = scopedCatalog(input.catalog, scope);
+  const admitted = scopedCatalog(input.catalog, scope, mixed);
   function verify() {
     if (
       JSON.stringify(coordinates()) !== JSON.stringify(before) ||
@@ -56,7 +57,7 @@ export function currentFixtureBinding(root, scope, expected) {
   }
   verify();
   if (expected !== undefined && token !== expected) throw Error("REVOKED");
-  return { sources, db, catalog: input.catalog, admitted, scope, token, verify };
+  return { sources, db, catalog: input.catalog, admitted, scope, token, verify, mixed };
 }
 
 export function openObservedFixture(binding) {
@@ -65,16 +66,30 @@ export function openObservedFixture(binding) {
   try {
     bindFixtureWriter(db, binding.scope, false, undefined);
     if (db.prepare("PRAGMA journal_mode").get().journal_mode !== "wal") throw Error("BAD_REQUEST");
-    const current = bindCurrentCoverage(db, bindStorage(db), binding.scope, false);
+    const storage = bindStorage(db);
+    const current = bindCurrentCoverage(db, storage, binding.scope, false);
+    const resolve = binding.mixed
+      ? bindOriginalResolver(
+          db,
+          storage,
+          lexicalReader(storage, (entry) => entry.scope === binding.scope),
+          false,
+        )
+      : undefined;
     binding.verify();
     return {
+      ...(binding.mixed ? { resolve } : {}),
       search(term, predicate, limit) {
         binding.verify();
-        const result = withFixturePlan(binding.sources, binding.scope, binding.catalog, (plan) =>
-          current(plan, { term, predicate, limit }),
+        const result = withFixturePlan(
+          binding.sources,
+          binding.scope,
+          binding.catalog,
+          (plan) => current(plan, { term, predicate, limit }),
+          binding.mixed,
         );
         binding.verify();
-        return result;
+        return binding.mixed ? checkedMixedResult(result) : result;
       },
       close: () => db.close(),
     };

@@ -13,12 +13,21 @@ import {
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { exact } from "../core/evidence-shape.mjs";
-import { MD_PROFILE } from "../core/extraction-profile.mjs";
-import { isFixtureId, MAX_CORPUS_BYTES, MAX_SOURCES, sourceDigest } from "../core/lexical.mjs";
+import { DOCX_PROFILE, MD_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
+import { isFixtureId, MAX_CORPUS_BYTES, MAX_SOURCES } from "../core/lexical.mjs";
 import { MAX_SOURCE_BYTES } from "../core/markdown.mjs";
 import { digestFixtureFile, readFixtureFile } from "./fixture-search.mjs";
 
-export function scopedCatalog(catalog, scope) {
+export function fixtureProfile(extension, mixed = false) {
+  if (typeof mixed !== "boolean") throw Error("invalid-fixture-mode");
+  if (extension === ".md") return MD_PROFILE;
+  if (mixed && extension === ".pdf") return PDF_PROFILE;
+  if (mixed && extension === ".docx") return DOCX_PROFILE;
+  return null;
+}
+
+export function scopedCatalog(catalog, scope, mixed = false) {
+  fixtureProfile(".md", mixed);
   if (
     !["public", "restricted"].includes(scope) ||
     !Array.isArray(catalog) ||
@@ -103,23 +112,23 @@ export function digestInventoryFile(path, device, maxBytes) {
   return checkedInventoryFile(path, device, maxBytes, digestFixtureFile);
 }
 
-function observe(root, rootStat, admitted) {
+function observe(root, rootStat, admitted, mixed) {
   const { seen, excluded } = entries(root, admitted);
   const proofs = new Map();
   let total = 0;
   const sources = [];
   for (const [name, entry] of admitted) {
-    const profile = entry.extension === ".md" ? MD_PROFILE : null;
+    const profile = fixtureProfile(entry.extension, mixed);
     let revision = null;
     if (profile !== null && seen.has(name)) {
       const path = join(root, name);
-      const { bytes, stat } = readInventoryFile(
+      const { digest, stat } = digestInventoryFile(
         path,
         rootStat.dev,
         Math.min(MAX_SOURCE_BYTES, MAX_CORPUS_BYTES - total),
       );
-      total += bytes.length;
-      revision = sourceDigest(bytes);
+      total += Number(stat.size);
+      revision = digest;
       proofs.set(path, stat);
     }
     sources.push({ id: entry.id, pathKey: entry.pathKey, revision, profile });
@@ -129,8 +138,8 @@ function observe(root, rootStat, admitted) {
 
 // Synchronous observer and consumer; final recheck before any result is returned.
 // This is not an atomic snapshot against a hostile concurrent filesystem writer.
-export function withFixturePlan(directory, scope, catalog, consume) {
-  const admitted = scopedCatalog(catalog, scope);
+export function withFixturePlan(directory, scope, catalog, consume, mixed = false) {
+  const admitted = scopedCatalog(catalog, scope, mixed);
   const canonical = realpathSync(directory);
   const fd = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   try {
@@ -143,7 +152,7 @@ export function withFixturePlan(directory, scope, catalog, consume) {
       unchanged(stat, lstatSync(canonical, { bigint: true }));
     }
     verifyRoot();
-    const { plan, proofs, membership } = observe(root, stat, admitted);
+    const { plan, proofs, membership } = observe(root, stat, admitted, mixed);
     verifyRoot();
     const result = consume(plan);
     // Directory timestamps can have insufficient granularity for rapid changes.
