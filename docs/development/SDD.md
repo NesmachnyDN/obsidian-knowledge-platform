@@ -92,6 +92,10 @@ Separate source from durable private data and reproducible caches. Git contains 
 
 Record retained locations, reason, closure outcome and measured disk impact in the existing task history or local maintenance receipt; never publish private paths or contents. Do not create a separate tracking service or new automated quality gate. Default target: two permanent author checkouts across OKP/KMM and one disposable reviewer checkout at a time, with documented exceptions. If cleanup is blocked, retain and classify the affected path without blocking unrelated delivery.
 
+## Commit identity
+
+Before creating any commit in this public repository, verify repository-local Git configuration and use the authenticated GitHub author's noreply email (normally `ID+LOGIN@users.noreply.github.com`). Set it with `git config --local user.email` when needed, using the account's verified GitHub noreply address; never invent an identity. Verify the effective author and committer identities (including environment overrides) with `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT` without printing private addresses. Recheck before each commit; if the address cannot be verified or is overridden by a private address, stop until corrected. Keep GitHub email privacy protection enabled; do not change global Git settings, publish private email addresses, or rewrite published history to satisfy this rule. This is a local preparation procedure, not a new automated quality gate.
+
 ## Profiles
 
 ITERATION: focused tests, quality checks, exact-head review and CI. PHASE_CLOSE: also milestone integration, resource/operational acceptance and recovery evidence. Require the [cumulative PHASE_CLOSE review](CODE_QUALITY_STANDARDS.md#cumulative-phase_close-review) against the last accepted phase baseline in addition to the existing acceptance criteria. DOCS_ONLY: proportionate checks without fabricated runtime tests. ISSUE_ONLY: scope/duplicate/privacy check, no repository edits.

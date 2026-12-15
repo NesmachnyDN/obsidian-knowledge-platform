@@ -1,8 +1,8 @@
 # Proposed P1a.5 fixture local-child adapter boundary
 
 This is a draft within the [accepted P1](p1-basic-search.md) /
-[ADR-0001](../docs/adr/0001-embedded-lexical-core.md) local-child exploration
-and [isolated P1a.4 witness](../docs/discovery/p1a4-host-parity-witness.md).
+[ADR-0001](../adr/0001-embedded-lexical-core.md) local-child exploration
+and [isolated P1a.4 witness](../discovery/p1a4-host-parity-witness.md).
 No production authorization, security architecture, support, installation,
 operational, UI, IPC-budget, resource, Vault or P1a acceptance. Implementation
 base: `6a23560aee7fbd3bba609b3cc73b976e0815c4a3` (green P1a.4 integration).

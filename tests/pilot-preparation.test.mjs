@@ -7,11 +7,8 @@ import { test } from "node:test";
 
 import { preparePilot } from "../tools/pilot-stage.mjs";
 import { FIXTURES, supportedRuntime } from "../tools/fixture-child-protocol.mjs";
-import {
-  navigateOriginal,
-  registerObservedPilot,
-} from "../tools/synthetic-plugin-fixture/observed-pilot.cjs";
-import { createObservedSearchModal } from "../tools/synthetic-plugin-fixture/observed-search-modal.cjs";
+import { navigateOriginal, registerObservedPilot } from "../plugin/synthetic/observed-pilot.cjs";
+import { createObservedSearchModal } from "../plugin/synthetic/observed-search-modal.cjs";
 import {
   prepareMarkdownPilot,
   refreshMarkdownPilot,

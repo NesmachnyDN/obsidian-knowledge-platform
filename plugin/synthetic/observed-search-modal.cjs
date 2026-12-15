@@ -1,6 +1,6 @@
 const { isDeepStrictEqual } = require("node:util");
 const { CURRENT_OUTCOMES, CURRENT_FRESHNESS } = require("../../core/current-coverage.mjs");
-const { createSearchModal } = require("./search-modal.cjs");
+const { createSearchModal } = require("../../tools/synthetic-plugin-fixture/search-modal.cjs");
 
 function counts(keys, values) {
   return keys.map((key) => key + ": " + values[key]).join(", ");

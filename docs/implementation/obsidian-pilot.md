@@ -1,5 +1,7 @@
 # Obsidian adapter
 
+> Implementation notes by increment. Status statements and receipts describe the original bounded slice, not current host admission or phase acceptance. Run commands from the repository root at the applicable reviewed revision. Current constraints are in the product/contract/ADR documents and issue history.
+
 User interface and host integration. No independent indexing or ingestion authority. Implementation follows P0 runtime decision.
 
 ## Disposable observed-current pilot preparation
@@ -45,7 +47,7 @@ a real Vault writer, an automatic scheduler, or host/runtime acceptance.
 
 The future separately admitted synthetic host harness can use
 `registerObservedPilot(Modal, plugin, vaultRoot, start)` from
-`tools/synthetic-plugin-fixture/observed-pilot.cjs`. Its trusted session
+`plugin/synthetic/observed-pilot.cjs`. Its trusted session
 factory must bind the same synthetic source directory and public scope.
 The controller registers the existing modal through one command and
 invalidates results on standard Vault modify/create/delete/rename events.

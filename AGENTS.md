@@ -1,17 +1,27 @@
 # Engineering contract
 
-Follow [CAD v4.0 — Manual Orchestration](docs/development/CAD.md): the main OKP ChatGPT session is the sole implementation author through RDC; other models are independent read-only reviewers only.
-
-Read README.md, SPEC.md, ARCHITECTURE.md, ROADMAP.md, REUSE.md and docs/development/SDD.md and CODE_QUALITY_STANDARDS.md before editing. Read applicable ADRs and the current issue/PR. The product is public: only public or synthetic inputs, no personal or corporate material, credentials, actual vaults, private logs, or unreviewed donor code.
-
-Use spec-driven development (SDD), Product Value First and Reuse First, Build Last. Trace each change to a requirement and a bounded roadmap slice. Inspect relevant existing implementations and established libraries first; record source revision, license, disposition, limitations and tests. Do not invent infrastructure without a demonstrated need. Keep decisions and technical ownership explicit. Do not treat proposed architecture or technology candidates as accepted.
-
-Use feature branches from develop, draft PRs to develop, and separately authorized release PRs from develop to main. Run make setup once per clone, make quick during implementation and make accept before review. No bypass of hooks, CI, branch protection, tests, coverage or suppressions. Changes to gate rules, exclusions, thresholds and tools require a dedicated owner-authorized PR. No self-approval. Independent exact-HEAD full-diff review is mandatory; a green check is not independent review. Apply the [mandatory architecture and code review checklist](docs/development/CODE_QUALITY_STANDARDS.md#mandatory-architecture-and-code-review) for every PR and the cumulative review at PHASE_CLOSE; record evidence and resolve blocking findings before approval. Verify remote base/head, CI and [applicable merge authority](docs/development/SDD.md#cad-v40-bounded-develop-authority) before merge. After merge and post-merge CI, perform Product Alignment Review and select the next smallest useful slice.
-
-Before creating any commit in this public repository, verify repository-local Git configuration and use the authenticated GitHub author's noreply email (normally `ID+LOGIN@users.noreply.github.com`). Set it with `git config --local user.email` when needed, using the account's verified GitHub noreply address; never invent an identity. Verify the effective author and committer identities (including environment overrides) with `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT` without printing private addresses. Recheck before each commit; if the address cannot be verified or is overridden by a private address, stop until corrected. Keep GitHub email privacy protection enabled; do not change global Git settings, publish private email addresses, or rewrite published history to satisfy this rule. This is a local preparation procedure, not a new automated quality gate.
-
-Before implementation, the delegated lead architect/EM must record and approve the applicable bounded discovery decision and acceptance contract under the [owner delegation](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7642064972). Do not wait for case-by-case owner approval of in-scope architectural, technology, model/package or product-priority decisions. Architectural approval is not independent technical acceptance and cannot waive actual safety, rights, privacy, resource or verification constraints. Do not modify the other product or legacy repositories merely because they are accessible. GitHub is the authoritative execution history.
-
-Reuse the permanent source checkout and follow [Workspace lifecycle](docs/development/SDD.md#workspace-lifecycle). Preserve active or unique code, private knowledge artifacts and evidence; classify before cleanup and record Workspace Closure after delivery. Do not create permanent worktrees by default or remove unknown data.
-
-Prioritize the practical Markdown/Properties Obsidian pilot and follow the [proportionate synthetic smoke and pilot progression](docs/development/SDD.md#proportionate-synthetic-smoke-and-pilot-progression). Do not require custom preflight infrastructure for public synthetic tests. Keep full operational and quality acceptance separate; do not make lexical search wait for KMM.
+- Read the [documentation index](docs/README.md), product SPEC/ROADMAP/acceptance,
+  architecture, reuse, applicable ADRs/contracts, and the current issue/PR before
+  editing. Read [CAD](docs/development/CAD.md), [SDD](docs/development/SDD.md) and
+  [quality standards](docs/development/CODE_QUALITY_STANDARDS.md).
+- Follow CAD v4.0: the main OKP ChatGPT session is the sole implementation author
+  through RDC; other models are independent read-only reviewers only. Record the
+  bounded architecture/acceptance decision before implementation. GitHub is the
+  execution history. Preserve separate KMM ownership.
+- Product Value First, Reuse First, Build Last. Trace each change to accepted
+  scope; record reuse provenance/license, limitations and tests. Do not treat
+  proposals as approved architecture. Prioritize usable Markdown/Properties
+  search, without making lexical search depend on KMM.
+- Public/synthetic inputs only in this repository and public evidence. Never
+  expose credentials, private/corporate material, real Vaults or unreviewed
+  donor code. Follow the applicable host/native execution boundary.
+- Use the existing Gitflow, unchanged make quick/accept and hosted CI,
+  independent exact-base/HEAD full-diff review, all mandatory review dimensions,
+  protected merge, post-merge CI, Product Alignment and Workspace Closure.
+  No self-approval, bypass or gate changes without separate authorization.
+- Follow the SDD [commit identity](docs/development/SDD.md#commit-identity),
+  [workspace lifecycle](docs/development/SDD.md#workspace-lifecycle) and
+  [synthetic smoke/pilot progression](docs/development/SDD.md#proportionate-synthetic-smoke-and-pilot-progression).
+  Do not invent preflight infrastructure or write to unrelated repositories.
+- Directory-level AGENTS.md files add only local invariants. Follow the nearest
+  applicable instructions in addition to this file.

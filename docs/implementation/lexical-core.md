@@ -1,5 +1,7 @@
 # Shared core
 
+> Implementation notes by increment. Status statements and receipts describe the original bounded slice, not current host admission or phase acceptance. Run commands from the repository root at the applicable reviewed revision. Current constraints are in the product/contract/ADR documents and issue history.
+
 Application contracts, source/evidence, retrieval and orchestration. Independent of Obsidian UI. Add modules only for accepted slices.
 
 ## P1a.2 fixture-only entry point

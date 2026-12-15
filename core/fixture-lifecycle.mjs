@@ -16,11 +16,11 @@ import {
   lexicalReader,
   sourceDigest,
 } from "./lexical.mjs";
-import { bindStorage, openLexicalStorage, transaction } from "./lexical-storage.mjs";
+import { bindStorage, openLexicalStorage, transaction } from "./storage/lexical-storage.mjs";
 import { bindCurrentCoverage } from "./current-coverage.mjs";
-import { bindFixtureMaintenance } from "./fixture-repair.mjs";
+import { bindFixtureMaintenance } from "./storage/fixture-repair.mjs";
 import { bindFixtureAdmission } from "./fixture-admission.mjs";
-import { bindFixtureWriter } from "./shared-fixture-binding.mjs";
+import { bindFixtureWriter } from "./storage/shared-fixture-binding.mjs";
 import { bindOriginalResolver, validMarkdownReference } from "./original-resolver.mjs";
 import { parseMarkdown } from "./markdown.mjs";
 import {

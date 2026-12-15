@@ -2,8 +2,8 @@ import { lstatSync, realpathSync } from "node:fs";
 
 import { MD_PROFILE } from "./extraction-profile.mjs";
 import { lexicalReader } from "./lexical.mjs";
-import { bindStorage, openLexicalStorage } from "./lexical-storage.mjs";
-import { bindingFence } from "./shared-fixture-binding.mjs";
+import { bindStorage, openLexicalStorage } from "./storage/lexical-storage.mjs";
+import { bindingFence } from "./storage/shared-fixture-binding.mjs";
 
 // Internal trusted-coordinate proof only; not a new database or an external CLI mode.
 export function readSharedFixtureView(path, binding) {

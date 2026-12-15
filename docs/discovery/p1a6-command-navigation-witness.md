@@ -1,13 +1,13 @@
 # P1a.6 disposable Obsidian command and exact navigation witness
 
 Optional **evidence-only** witness for CAP/AC-01, -02 and -08 under the
-[accepted P1 contract](../../contracts/p1-basic-search.md) and
+[accepted P1 contract](../contracts/p1-basic-search.md) and
 [ADR-0001](../adr/0001-embedded-lexical-core.md). Applies to OKP
 `b8a703ac1cd376934bf3943ac46522bb66a11b76`, the
 [green integrated P1a.5 base](https://github.com/NesmachnyDN/obsidian-knowledge-platform/actions/runs/48356631726).
 The existing [P1a.4 exact-vector sandbox](p1a4-host-parity-witness.md) is reused
 through four explicitly checked substitutions, and the same
-[P1a.5 pinned fixture worker](../../contracts/p1a5-fixture-child.md) and its
+[P1a.5 pinned fixture worker](../contracts/p1a5-fixture-child.md) and its
 owned-session binder are loaded unchanged. No ship-ready Obsidian plugin,
 installed command, new dependency or application runtime is provided.
 

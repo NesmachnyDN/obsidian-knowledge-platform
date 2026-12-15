@@ -4,7 +4,7 @@ Bounded implementation under CAP-01/02/08, AC-01/02/08, IAC-01/02 and
 [decision 7656286066](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7656286066).
 Base OKP `131f0a58bdbd4160b80eb70d24f53350640c0ca5`; counterpart KMM
 `cf32564e46f40ac5190df8311bce6071e77ddf89`. The immutable
-[consumer pin](../../contracts/kmm-integration.md) is unchanged. The witness
+[consumer pin](../contracts/kmm-integration.md) is unchanged. The witness
 consumes the original KMM JSON at `0ba1de759447b443c28405ab0c7d7773e5350b84`
 and verifies its SHA-256, with no copied normative cases, parser dependency
 or runtime package lookup. The hosted workflow fetches this one public

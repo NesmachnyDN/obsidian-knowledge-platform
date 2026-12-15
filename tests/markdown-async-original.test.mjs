@@ -274,7 +274,7 @@ test("owned original requests enforce deadlines, IDs, reply size and cancellatio
 });
 
 test("actual navigation adapter checks async originals before and after editor opening", async (t) => {
-  const { navigateOriginal } = await import("../tools/synthetic-plugin-fixture/observed-pilot.cjs");
+  const { navigateOriginal } = await import("../plugin/synthetic/observed-pilot.cjs");
   for (const alteration of ["none", "source", "editor", "target", "authority"]) {
     const f = fixture(t);
     const session = framed(t, f, "verified");

@@ -1,3 +1,9 @@
+import { readFileSync } from "node:fs";
+
+const BINDING_SQL = readFileSync(
+  new URL("./schema/0005-fixture-binding.sql", import.meta.url),
+  "utf8",
+);
 const DIGEST = /^[0-9a-f]{64}$/u;
 
 export function bindingFence(db, { scope, epoch, manifest }) {
@@ -21,9 +27,7 @@ export function bindFixtureWriter(db, scope, create, binding) {
   if (db.prepare("PRAGMA journal_mode").get().journal_mode !== "wal")
     throw Error("invalid-binding");
   if (create) {
-    db.exec(
-      "CREATE TABLE fixture_binding (singleton INTEGER, epoch TEXT, scope TEXT, manifest TEXT)",
-    );
+    db.exec(BINDING_SQL);
     db.prepare("INSERT INTO fixture_binding VALUES(1,?,?,?)").run(epoch, scope, manifest);
   }
   const fence = bindingFence(db, { scope, epoch, manifest });

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { registerManagedMarkdownPilot } from "../tools/synthetic-plugin-fixture/observed-pilot.cjs";
+import { registerManagedMarkdownPilot } from "../plugin/synthetic/observed-pilot.cjs";
 import {
   prepareMarkdownPilot,
   searchMarkdownPilot,

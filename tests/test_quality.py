@@ -11,6 +11,19 @@ class QualityTests(unittest.TestCase):
     def test_baseline(self) -> None:
         self.assertEqual(inventory_findings([Path(p) for p in REQUIRED]), [])
 
+    def test_relocated_required_documents_cannot_be_substituted_at_root(self) -> None:
+        moved = {
+            "docs/product/SPEC.md",
+            "docs/product/ROADMAP.md",
+            "docs/product/ACCEPTANCE.md",
+            "docs/architecture/ARCHITECTURE.md",
+            "docs/architecture/REUSE.md",
+        }
+        self.assertTrue(moved <= REQUIRED)
+        paths = [Path(p) for p in REQUIRED - moved] + [Path(p).name for p in moved]
+        findings = inventory_findings([Path(p) for p in paths])
+        self.assertEqual(findings, [f"Missing required file: {p}" for p in sorted(moved)])
+
     def test_missing_and_private(self) -> None:
         findings = inventory_findings([Path(".env"), Path("unknown/module.py")])
         self.assertTrue(any("Missing required" in item for item in findings))
