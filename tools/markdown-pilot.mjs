@@ -20,6 +20,7 @@ import { unchanged } from "./fixture-inventory.mjs";
 import { markdownEditorTarget } from "./internal/markdown-editor-target.mjs";
 import {
   supportedRuntime,
+  checkedMixedResult,
   validSearch,
   MAX_REQUEST_BYTES,
   validMarkdownPilotRoot,
@@ -439,13 +440,26 @@ export function prepareMarkdownPilot() {
   }
 }
 
+// Only a navigation target crosses the CLI boundary, not the original text.
+function cliResolution({ hit, original }) {
+  const { path, from, to } = original;
+  return { hit, target: hit.profile ? original : { path, from, to } };
+}
+
 function run(args) {
   const [action, root, from, to] = args;
   if (action === "--prepare" && args.length === 1) return prepareMarkdownPilot();
   if (action === "--refresh" && args.length === 2) return refreshMarkdownPilot(root);
   if (action === "--move" && args.length === 4) return refreshMarkdownPilot(root, { from, to });
   if (
-    ["--search", "--search-verified", "--resolve", "--refresh-changed"].includes(action) &&
+    [
+      "--search",
+      "--search-verified",
+      "--resolve",
+      "--refresh-changed",
+      "--search-mixed",
+      "--resolve-mixed",
+    ].includes(action) &&
     args.length === 2
   ) {
     const input = JSON.parse(
@@ -454,11 +468,10 @@ function run(args) {
     if (action === "--refresh-changed") return refreshChangedMarkdown(root, input);
     if (action === "--search") return searchMarkdownPilot(root, input);
     if (action === "--search-verified") return searchVerifiedMarkdownCandidates(root, input);
-    const {
-      hit,
-      original: { path, from, to },
-    } = resolveMarkdownPilot(root, input);
-    return { hit, target: { path, from, to } };
+    if (action === "--search-mixed") return checkedMixedResult(searchNamedMixedPilot(root, input));
+    if (action === "--resolve-mixed")
+      return checkedMixedResult(cliResolution(resolveNamedMixedPilot(root, input)));
+    return cliResolution(resolveMarkdownPilot(root, input));
   }
   throw Error("invalid-arguments");
 }
