@@ -3,8 +3,12 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import test from "node:test";
-import { bindMarkdownMaintenance } from "../tools/internal/markdown-maintenance.mjs";
+import {
+  bindMarkdownMaintenance,
+  bindNamedMixedMaintenance,
+} from "../tools/internal/markdown-maintenance.mjs";
 import { ownMaintenanceChild } from "../tools/internal/markdown-maintenance-child.mjs";
 import { executeMarkdownMaintenance } from "../tools/internal/markdown-maintenance-operation.mjs";
 import {
@@ -14,6 +18,9 @@ import {
 } from "../tools/internal/markdown-maintenance-protocol.mjs";
 import { encodeFrame, frameReader } from "../tools/internal/fixture-stdio-frames.mjs";
 import { MAX_RESPONSE_BYTES, supportedRuntime } from "../tools/fixture-child-protocol.mjs";
+
+import { startMixedMaintenancePeer } from "./support/markdown-maintenance.mjs";
+import { setup, pdfPath, docxPath } from "./support/named-mixed-pilot.mjs";
 
 const token = "a".repeat(64);
 const request = { op: "selected", token, paths: ["Note.md"] };
@@ -26,8 +33,9 @@ const reply = {
     changes: { processed: 1, unchanged: 0 },
   },
 };
-function childHarness(t, timeout) {
+function controlledChild(t) {
   const child = Object.assign(new EventEmitter(), {
+    pid: 12345,
     stdin: new PassThrough(),
     stdout: new PassThrough(),
     kills: [],
@@ -36,9 +44,13 @@ function childHarness(t, timeout) {
     child.kills.push(signal);
     return true;
   };
-  const operation = ownMaintenanceChild(child, request, timeout);
-  operation.done.catch(() => {});
   t.after(() => child.emit("close", 0, null));
+  return child;
+}
+function childHarness(t, timeout) {
+  const child = controlledChild(t);
+  const operation = ownMaintenanceChild(child, request, { timeoutMs: timeout });
+  operation.done.catch(() => {});
   return {
     child,
     operation,
@@ -180,4 +192,132 @@ test("response byte flood and request encoding failure still retire before rejec
   const bad = ownMaintenanceChild(other.child, { text: "x".repeat(MAX_RESPONSE_BYTES) });
   other.child.emit("close", 0, null);
   await assert.rejects(bad.done, /BAD_REQUEST/u);
+});
+
+test(
+  "mixed factory cannot reenter maintenance or mutate the validated selection",
+  { skip: !supportedRuntime() },
+  async (t) => {
+    const f = setup(t);
+    f.refresh();
+    const paths = [pdfPath];
+    let starts = 0,
+      nested;
+    const start = () => {
+      if (++starts === 1) {
+        nested = Promise.all([
+          assert.rejects(ops.reconcile(), /BUSY/u),
+          assert.rejects(ops.selected([docxPath]), /BUSY/u),
+        ]);
+        paths.push(docxPath);
+      }
+      return startMixedMaintenancePeer(f.root);
+    };
+    const ops = bindNamedMixedMaintenance(f.root, start);
+    t.after(() => ops.close());
+    const result = await ops.selected(paths);
+    await nested;
+    assert.equal(starts, 1);
+    assert.deepEqual(result.changes, { processed: 0, unchanged: 1 });
+    assert.deepEqual((await ops.selected([pdfPath, docxPath])).changes, {
+      processed: 0,
+      unchanged: 2,
+    });
+  },
+);
+
+test(
+  "mixed close during factory startup cancels the adopted child and holds the owner",
+  { skip: !supportedRuntime() },
+  async (t) => {
+    const f = setup(t);
+    f.refresh();
+    const child = controlledChild(t);
+    let closing;
+    const start = () => {
+      closing = ops.close();
+      assert.equal(ops.close(), closing);
+      return child;
+    };
+    const ops = bindNamedMixedMaintenance(f.root, start);
+    const rejected = assert.rejects(ops.reconcile(), /MAINTENANCE_FAILED/u);
+    assert.equal(ops.close(), closing);
+    assert.deepEqual(child.kills, ["SIGKILL"]);
+    assert.equal(child.stdin.readableLength, 0, "no request may be dispatched after startup close");
+    let retired = false;
+    void closing.then(() => {
+      retired = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(retired, false);
+    assert.throws(() => bindNamedMixedMaintenance(f.root, start), /BUSY/u);
+    assert.throws(() => bindMarkdownMaintenance(f.root), /BUSY/u);
+    child.emit("close", null, "SIGKILL");
+    await Promise.all([closing, rejected]);
+    const next = bindNamedMixedMaintenance(f.root, start);
+    t.after(() => next.close());
+    assert.equal(ops.close(), closing);
+    assert.throws(() => bindNamedMixedMaintenance(f.root, start), /BUSY/u);
+  },
+);
+
+test(
+  "mixed factory throw during close releases only the failed startup reservation",
+  { skip: !supportedRuntime() },
+  async (t) => {
+    const f = setup(t);
+    f.refresh();
+    let closing;
+    const start = () => {
+      closing = ops.close();
+      throw Error("synthetic factory failure");
+    };
+    const ops = bindNamedMixedMaintenance(f.root, start);
+    await assert.rejects(ops.reconcile(), /^Error: MAINTENANCE_FAILED$/u);
+    await closing;
+    assert.equal(ops.close(), closing);
+    const next = bindNamedMixedMaintenance(f.root, () => startMixedMaintenancePeer(f.root));
+    t.after(() => next.close());
+    assert.deepEqual((await next.selected([pdfPath])).changes, { processed: 0, unchanged: 1 });
+  },
+);
+
+test(
+  "mixed asynchronous spawn error retires before ownership is reusable",
+  { skip: !supportedRuntime() },
+  async (t) => {
+    const f = setup(t);
+    f.refresh();
+    let child,
+      exited = false;
+    const ops = bindNamedMixedMaintenance(f.root, () => {
+      child = spawn(join(f.root, "absent-executable"), [], { stdio: ["pipe", "pipe", "ignore"] });
+      child.once("close", () => {
+        exited = true;
+      });
+      return child;
+    });
+    t.after(() => ops.close());
+    const rejected = assert.rejects(ops.reconcile(), /MAINTENANCE_FAILED/u);
+    const closing = ops.close();
+    assert.throws(() => bindNamedMixedMaintenance(f.root, () => child), /BUSY/u);
+    await Promise.all([closing, rejected]);
+    assert(exited);
+    const next = bindNamedMixedMaintenance(f.root, () => startMixedMaintenancePeer(f.root));
+    await next.close();
+  },
+);
+
+test("unstarted maintenance child is never signalled and waits for close", async (t) => {
+  for (const pid of [undefined, 0]) {
+    const child = controlledChild(t);
+    child.pid = pid;
+    const operation = ownMaintenanceChild(child, request, { cancelled: true });
+    const rejected = assert.rejects(operation.done, /CLOSED/u);
+    child.emit("error", Error("synthetic spawn error"));
+    assert.deepEqual(child.kills, []);
+    assert.equal(child.stdin.readableLength, 0);
+    child.emit("close", null, null);
+    await rejected;
+  }
 });

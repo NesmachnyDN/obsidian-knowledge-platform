@@ -16,6 +16,7 @@ export const docxPath = "Требования к системе.docx";
 export const pdf = Buffer.from("named PDF revision A");
 export const editedPdf = Buffer.from("named PDF revision B");
 export const docx = Buffer.from("named DOCX revision A");
+export const editedDocx = Buffer.from("named DOCX revision B");
 export const pdfLocator = {
   kind: "pdf-page",
   page: 1,
@@ -36,6 +37,7 @@ export const identity = (f) =>
   new Map(loadCatalog(f.catalog, MIXED_COORDINATES).map(({ id, pathKey }) => [pathKey, id]));
 
 export function docxResult(raw) {
+  assert(raw.equals(docx) || raw.equals(editedDocx));
   return {
     revision: sourceDigest(raw),
     profile: DOCX_PROFILE,
@@ -45,9 +47,27 @@ export function docxResult(raw) {
     units: [
       {
         id: "word/document.xml:0.3",
-        locator: docxLocator,
+        locator: raw.equals(docx) ? docxLocator : { ...docxLocator, endChar: 15 },
         label: "heading",
-        excerpt: "REQ-17 Договор",
+        excerpt: raw.equals(docx) ? "REQ-17 Договор" : "EDIT-42 Договор",
+      },
+    ],
+  };
+}
+
+export function pdfResult(raw) {
+  assert(raw.equals(pdf) || raw.equals(editedPdf));
+  return {
+    revision: sourceDigest(raw),
+    profile: PDF_PROFILE,
+    outcome: "partial",
+    reason: "native-text-only",
+    properties: [],
+    units: [
+      {
+        id: "p1l3",
+        locator: pdfLocator,
+        excerpt: raw.equals(pdf) ? "REQ-17 План" : "EDIT-42 План",
       },
     ],
   };
@@ -66,26 +86,11 @@ export function setup(t) {
   const adapters = {
     pdfExtractor(raw) {
       pdfCalls++;
-      assert(raw.equals(pdf) || raw.equals(editedPdf));
       if (failing) throw Error("synthetic-extractor-interruption");
-      return {
-        revision: sourceDigest(raw),
-        profile: PDF_PROFILE,
-        outcome: "partial",
-        reason: "native-text-only",
-        properties: [],
-        units: [
-          {
-            id: "p1l3",
-            locator: pdfLocator,
-            excerpt: raw.equals(pdf) ? "REQ-17 План" : "EDIT-42 План",
-          },
-        ],
-      };
+      return pdfResult(raw);
     },
     docxExtractor(raw) {
       docxCalls++;
-      assert.deepEqual(raw, docx);
       return docxResult(raw);
     },
   };

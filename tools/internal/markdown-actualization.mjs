@@ -2,7 +2,7 @@ import { MARKDOWN_COORDINATES, MAX_MARKDOWN_BATCH } from "../../core/source-coor
 
 // The caller supplies an already-owned asynchronous maintenance boundary.
 // Do not treat a Promise wrapper around synchronous I/O as thread offload.
-export function bindMarkdownActualization(operations) {
+export function bindMarkdownActualization(operations, coordinates = MARKDOWN_COORDINATES) {
   let full = true,
     busy = false,
     closed = false,
@@ -21,7 +21,7 @@ export function bindMarkdownActualization(operations) {
         closed ||
         busy ||
         event !== "modify" ||
-        !MARKDOWN_COORDINATES.path(path) ||
+        !coordinates.path(path) ||
         (pending.size === MAX_MARKDOWN_BATCH && !pending.has(path))
       )
         requireFull();

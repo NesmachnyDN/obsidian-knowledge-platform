@@ -12,21 +12,22 @@ export const reconciliationRequired = () => ({
   completeWithinPlan: false,
 });
 export const validToken = (token) => typeof token === "string" && /^[a-f0-9]{64}$/u.test(token);
-export function validPaths(paths) {
+export function validPaths(paths, coordinates = MARKDOWN_COORDINATES) {
   return (
     Array.isArray(paths) &&
     paths.length > 0 &&
     paths.length <= MAX_MARKDOWN_BATCH &&
-    Array.from(paths).every(MARKDOWN_COORDINATES.path) &&
+    Array.from(paths).every(coordinates.path) &&
     new Set(paths).size === paths.length
   );
 }
-export function validMaintenanceRequest(request) {
+export function validMaintenanceRequest(request, coordinates = MARKDOWN_COORDINATES) {
   return (
     exact(request, ["op", "token", ...(request?.op === "selected" ? ["paths"] : [])]) &&
     validToken(request.token) &&
     sizeWithin(request, MAX_REQUEST_BYTES) &&
-    (request.op === "reconcile" || (request.op === "selected" && validPaths(request.paths)))
+    (request.op === "reconcile" ||
+      (request.op === "selected" && validPaths(request.paths, coordinates)))
   );
 }
 export function validMaintenanceReply(reply, request) {

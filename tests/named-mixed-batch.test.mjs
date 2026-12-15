@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DOCX_PROFILE, MD_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
 import { MAX_MARKDOWN_BATCH, persistentNamedMixedView } from "../core/fixture-lifecycle.mjs";
-import { sourceDigest } from "../core/lexical.mjs";
+import { MAX_CORPUS_BYTES, sourceDigest } from "../core/lexical.mjs";
 import { refreshNamedMixedPilot } from "../tools/markdown-pilot.mjs";
 import { stageAndReplace } from "../tools/internal/named-pilot-reconcile.mjs";
-import { setup, pdf, docx } from "./support/named-mixed-pilot.mjs";
+import { setup, identity, pdf, docx } from "./support/named-mixed-pilot.mjs";
+import { rowId } from "./support/markdown-pilot.mjs";
 
 const raw = Buffer.from("BATCH-17\n");
 const updated = Buffer.from("EDITED-17\n");
@@ -199,5 +201,122 @@ test("mixed reconciliation coalesces only within the existing pending window", (
   assert.deepEqual(changes, { processed: 19, unchanged: 0 });
   assert.equal(view.search("BATCH-17").length, 7);
   assert.deepEqual(f.calls(), [7, 7]);
+  assert(view.integrity());
+});
+
+test("named mixed refresh rolls back the second Markdown evidence write after a binary prefix", (t) => {
+  const f = setup(t);
+  f.refresh();
+  writeFileSync(join(f.sources, "00-prefix.pdf"), pdf);
+  for (const path of ["01-group.md", "02-group.md"]) writeFileSync(join(f.sources, path), raw);
+  const sql = new DatabaseSync(f.db);
+  try {
+    sql.exec(`CREATE TRIGGER test_mixed_abort BEFORE INSERT ON evidence
+      WHEN (SELECT path_key FROM source WHERE id=new.source)='02-group.md'
+      BEGIN SELECT RAISE(ABORT,'mixed-second-evidence'); END`);
+    assert.throws(f.refresh, /mixed-second-evidence/u);
+    const ids = identity(f);
+    const prefix = ids.get("00-prefix.pdf");
+    const retained = rowId(f, prefix);
+    assert.deepEqual(f.calls(), [2, 1]);
+    assert.deepEqual(f.search("BATCH-17").hits, []);
+    assert.equal(f.search("BATCH-17").summary.outcomes.pending, 2);
+    vacant(f);
+    sql.exec("DROP TRIGGER test_mixed_abort");
+    assert.equal(f.refresh().changes.processed, 2);
+    assert.equal(f.search("BATCH-17").hits.length, 2);
+    assert.deepEqual(identity(f), ids);
+    assert.equal(rowId(f, prefix), retained);
+    assert.deepEqual(f.calls(), [2, 1]);
+  } finally {
+    sql.close();
+  }
+});
+
+test("mixed budget rechecks a binary peer commit before grouped Markdown publication", (t) => {
+  const { f, view, peer } = opened(t);
+  const a = entry("Budget-a.md"),
+    b = entry("Budget-b.md"),
+    p = entry("Budget.pdf", PDF_PROFILE, pdf);
+  const claims = stage(view, [a, b, p]);
+  const md = claims.slice(0, 2);
+  const binary = claims[2];
+  const sql = new DatabaseSync(f.db);
+  try {
+    // White-box charge, not representative resource measurement.
+    const total = sql.prepare("SELECT sum(bytes) AS total FROM source");
+    const charge = view.indexedSources().find((row) => row.outcome === "complete");
+    const prior = sql.prepare("SELECT bytes FROM source WHERE id=?").get(charge.id).bytes;
+    const remaining = Math.max(2 * raw.length, pdf.length);
+    sql
+      .prepare("UPDATE source SET bytes=? WHERE id=?")
+      .run(prior + MAX_CORPUS_BYTES - remaining - total.get().total, charge.id);
+    // Permit the peer binary to consume enough of the remaining aggregate to
+    // prevent the two Markdown rows from committing together.
+    assert(pdf.length > 0 && pdf.length <= remaining);
+    let committed = false;
+    assert.throws(
+      () =>
+        view.replaceMarkdownMany(md, () => {
+          if (!committed) {
+            committed = peer.replace(binary.id, binary.generation, () => pdf);
+            assert(committed);
+          }
+          return raw;
+        }),
+      /corpus-byte-limit/u,
+    );
+    assert.equal(total.get().total, MAX_CORPUS_BYTES - remaining + pdf.length);
+    assert.equal(view.search("BATCH-17").length, 0);
+    vacant(f);
+    assert(view.remove(binary.id, binary.generation));
+    assert(view.replaceMarkdownMany(md, () => raw));
+    assert.equal(total.get().total, MAX_CORPUS_BYTES - remaining + 2 * raw.length);
+    sql.prepare("UPDATE source SET bytes=? WHERE id=?").run(prior, charge.id);
+    assert(view.integrity());
+  } finally {
+    sql.close();
+  }
+});
+
+test("reaped mixed Markdown holder requires explicit generation recovery without reextracting binary evidence", (t) => {
+  const { f, view } = opened(t);
+  const entries = [entry("Killed-a.md"), entry("Killed-b.md")];
+  const claims = stage(view, entries);
+  const before = f.calls();
+  const script = `import {persistentNamedMixedView} from './core/fixture-lifecycle.mjs';
+    import {writeSync} from 'node:fs';
+    const view=persistentNamedMixedView(process.argv[1], 'public');
+    view.replaceMarkdownMany(JSON.parse(process.argv[2]), () => {
+      writeSync(1,"GROUP\\n");
+      process.kill(process.pid, "SIGKILL");
+    });`;
+  const child = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", script, f.db, JSON.stringify(claims)],
+    { encoding: "utf8", timeout: 10000 },
+  );
+  assert.ifError(child.error);
+  assert.equal(child.signal, "SIGKILL", child.stderr);
+  assert.equal(child.stdout, "GROUP\n");
+  assert.equal(view.replaceMarkdownMany(claims, deny), false);
+  assert.deepEqual(view.search("BATCH-17"), []);
+  const sql = new DatabaseSync(f.db, { readOnly: true });
+  try {
+    for (const { id, generation } of claims) {
+      const row = sql.prepare("SELECT generation,outcome,detail FROM source WHERE id=?").get(id);
+      assert.equal(row.generation, generation);
+      assert.equal(row.outcome, "pending");
+      assert(JSON.parse(row.detail).fixtureAdmission);
+    }
+  } finally {
+    sql.close();
+  }
+  for (const { id, generation } of claims) assert(view.remove(id, generation));
+  const next = stage(view, entries);
+  assert(next.every((claim, i) => claim.generation !== claims[i].generation));
+  assert(view.replaceMarkdownMany(next, () => raw));
+  assert.equal(view.search("BATCH-17").length, 2);
+  assert.deepEqual(f.calls(), before);
   assert(view.integrity());
 });

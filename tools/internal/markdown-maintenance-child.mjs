@@ -4,7 +4,11 @@ import { validMaintenanceReply } from "./markdown-maintenance-protocol.mjs";
 
 // Own exactly one already-spawned child. Settlement always follows stdio/process close,
 // including failures; an unretired process never releases the owner's writer slot.
-export function ownMaintenanceChild(child, request, timeoutMs = 60_000) {
+export function ownMaintenanceChild(
+  child,
+  request,
+  { timeoutMs = 60_000, cancelled = false } = {},
+) {
   const done = Promise.withResolvers();
   let failure,
     reply,
@@ -12,8 +16,11 @@ export function ownMaintenanceChild(child, request, timeoutMs = 60_000) {
     closed = false;
   const deadline = performance.now() + timeoutMs;
   function stop(code) {
-    failure ??= code;
-    if (!closed) child.kill("SIGKILL");
+    if (failure) return;
+    failure = code;
+    // A failed spawn can expose a handle with no positive PID before its
+    // asynchronous error/close. Never signal that handle (PID 0 is a group).
+    if (!closed && Number.isSafeInteger(child.pid) && child.pid > 0) child.kill("SIGKILL");
   }
   const timer = setTimeout(() => stop("TIMEOUT"), timeoutMs);
   const reader = frameReader(
@@ -25,14 +32,14 @@ export function ownMaintenanceChild(child, request, timeoutMs = 60_000) {
     },
     () => stop("BAD_RESPONSE"),
   );
-  child.stdout.on("data", (chunk) => {
+  child.stdout?.on("data", (chunk) => {
     received += chunk.length;
     if (performance.now() >= deadline) stop("TIMEOUT");
     else if (received > MAX_RESPONSE_BYTES + 4) stop("BAD_RESPONSE");
     else reader.push(chunk);
   });
-  child.stdout.on("error", () => stop("CHILD_EXIT"));
-  child.stdin.on("error", () => stop("CHILD_EXIT"));
+  child.stdout?.on("error", () => stop("CHILD_EXIT"));
+  child.stdin?.on("error", () => stop("CHILD_EXIT"));
   child.on("error", () => stop("CHILD_EXIT"));
   child.once("close", (code, signal) => {
     closed = true;
@@ -42,10 +49,14 @@ export function ownMaintenanceChild(child, request, timeoutMs = 60_000) {
     if (failure) done.reject(Error(failure));
     else done.resolve(reply);
   });
-  try {
-    child.stdin.end(encodeFrame(request, MAX_REQUEST_BYTES));
-  } catch {
-    stop("BAD_REQUEST");
+  if (cancelled) stop("CLOSED");
+  else if (!child.stdin || !child.stdout) stop("CHILD_EXIT");
+  else {
+    try {
+      child.stdin.end(encodeFrame(request, MAX_REQUEST_BYTES));
+    } catch {
+      stop("BAD_REQUEST");
+    }
   }
   return { done: done.promise, cancel: () => stop("CLOSED") };
 }

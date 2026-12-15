@@ -156,23 +156,45 @@ function registerNamedMixedPilot(Modal, plugin, root, start, openBinary) {
   return registerOwnedPilot(Modal, plugin, vaultRoot, start, undefined, openBinary).dispose;
 }
 
-// This adapter is only for the already-owned disposable Markdown pilot.
-// A qualified caller must still supply an admitted session factory.
+// A qualified caller must supply an admitted session factory and maintenance
+// executor. The mixed executor must explicitly bind the mixed authority.
 function registerManagedMarkdownPilot(Modal, plugin, root, start, operations) {
+  return registerManagedPilot(Modal, plugin, root, start, operations);
+}
+
+function registerManagedNamedMixedPilot(Modal, plugin, root, start, operations, openBinary) {
+  if (typeof openBinary !== "function") throw Error("REVOKED");
+  return registerManagedPilot(Modal, plugin, root, start, operations, openBinary);
+}
+
+function registerManagedPilot(Modal, plugin, root, start, operations, openBinary) {
   if (!validMarkdownPilotRoot(root)) throw Error("REVOKED");
   const vaultRoot = join(root, "sources");
+  const mixed = Boolean(openBinary);
   if (
     plugin.app.vault.adapter.getBasePath() !== vaultRoot ||
     operations?.sourceRoot !== vaultRoot ||
     operations.scope !== "public" ||
+    mixed !== (operations.mixed === true) ||
     !["verify", "selected", "reconcile", "close"].every(
       (key) => typeof operations[key] === "function",
     )
   )
     throw Error("REVOKED");
   const { bindMarkdownActualization } = require("../../tools/internal/markdown-actualization.mjs");
-  const maintenance = bindMarkdownActualization(operations);
-  const { dispose, notify } = registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance);
+  const { MARKDOWN_COORDINATES, MIXED_COORDINATES } = require("../../core/source-coordinates.mjs");
+  const maintenance = bindMarkdownActualization(
+    operations,
+    mixed ? MIXED_COORDINATES : MARKDOWN_COORDINATES,
+  );
+  const { dispose, notify } = registerOwnedPilot(
+    Modal,
+    plugin,
+    vaultRoot,
+    start,
+    maintenance,
+    openBinary,
+  );
   return { dispose, uncertain: () => notify("uncertain") };
 }
 
@@ -252,7 +274,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
         (mixed
           ? session.mixed !== true || session.searchMode !== "named-mixed"
           : session.mixed === true || session.searchMode === "named-mixed") ||
-        (maintenance && session.searchMode !== "verified")
+        (maintenance && !mixed && session.searchMode !== "verified")
       )
         throw Error("REVOKED");
       const guarded = {
@@ -342,6 +364,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
 module.exports = {
   registerObservedPilot,
   registerManagedMarkdownPilot,
+  registerManagedNamedMixedPilot,
   registerNamedMixedPilot,
   navigateOriginal,
 };

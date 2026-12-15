@@ -1,25 +1,45 @@
 import {
   bindMarkdownPilotAuthority,
+  bindNamedMixedPilotAuthority,
   refreshChangedMarkdown,
+  refreshChangedNamedMixed,
   refreshMarkdownPilot,
+  refreshNamedMixedPilot,
 } from "../markdown-pilot.mjs";
+import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
 import { validMaintenanceRequest } from "./markdown-maintenance-protocol.mjs";
 
-// Called only after runtime admission by the fixed worker. Exported for synthetic tests.
+// Called only after runtime admission by the fixed Markdown worker.
 export function executeMarkdownMaintenance(root, request) {
-  if (!validMaintenanceRequest(request)) throw Error("BAD_REQUEST");
-  const authority = bindMarkdownPilotAuthority(root, request.token);
+  return executeNamedMaintenance(root, request, MARKDOWN_COORDINATES);
+}
+
+// Only a trusted, already-admitted mixed executor may supply binary adapters.
+// This is not a new IPC operation or permission to launch a native parser.
+export function executeNamedMixedMaintenance(root, request, adapters) {
+  return executeNamedMaintenance(root, request, MIXED_COORDINATES, adapters);
+}
+
+function executeNamedMaintenance(root, request, coordinates, adapters) {
+  if (!validMaintenanceRequest(request, coordinates)) throw Error("BAD_REQUEST");
+  const mixed = coordinates === MIXED_COORDINATES;
+  const bind = mixed ? bindNamedMixedPilotAuthority : bindMarkdownPilotAuthority;
+  const authority = bind(root, request.token);
   let next;
   try {
     authority.verify();
     if (request.op === "selected") {
-      const result = refreshChangedMarkdown(root, { paths: request.paths });
+      const paths = { paths: request.paths };
+      const result = mixed
+        ? refreshChangedNamedMixed(root, paths, adapters)
+        : refreshChangedMarkdown(root, paths);
       authority.verify();
       return { token: authority.token, result };
     }
-    refreshMarkdownPilot(root);
+    if (mixed) refreshNamedMixedPilot(root, adapters);
+    else refreshMarkdownPilot(root);
     authority.verifyCoordinates();
-    next = bindMarkdownPilotAuthority(root);
+    next = bind(root);
     authority.verifyCoordinates();
     return { token: next.token, result: null };
   } finally {
