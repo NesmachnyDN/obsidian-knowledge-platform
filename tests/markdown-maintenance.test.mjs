@@ -35,6 +35,7 @@ const reply = {
 };
 function controlledChild(t) {
   const child = Object.assign(new EventEmitter(), {
+    pid: 12345,
     stdin: new PassThrough(),
     stdout: new PassThrough(),
     kills: [],
@@ -48,7 +49,7 @@ function controlledChild(t) {
 }
 function childHarness(t, timeout) {
   const child = controlledChild(t);
-  const operation = ownMaintenanceChild(child, request, timeout);
+  const operation = ownMaintenanceChild(child, request, { timeoutMs: timeout });
   operation.done.catch(() => {});
   return {
     child,
@@ -242,6 +243,7 @@ test(
     const rejected = assert.rejects(ops.reconcile(), /MAINTENANCE_FAILED/u);
     assert.equal(ops.close(), closing);
     assert.deepEqual(child.kills, ["SIGKILL"]);
+    assert.equal(child.stdin.readableLength, 0, "no request may be dispatched after startup close");
     let retired = false;
     void closing.then(() => {
       retired = true;
@@ -305,3 +307,17 @@ test(
     await next.close();
   },
 );
+
+test("unstarted maintenance child is never signalled and waits for close", async (t) => {
+  for (const pid of [undefined, 0]) {
+    const child = controlledChild(t);
+    child.pid = pid;
+    const operation = ownMaintenanceChild(child, request, { cancelled: true });
+    const rejected = assert.rejects(operation.done, /CLOSED/u);
+    child.emit("error", Error("synthetic spawn error"));
+    assert.deepEqual(child.kills, []);
+    assert.equal(child.stdin.readableLength, 0);
+    child.emit("close", null, null);
+    await rejected;
+  }
+});

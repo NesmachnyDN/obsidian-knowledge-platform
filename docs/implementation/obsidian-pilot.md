@@ -549,7 +549,9 @@ mixed child with piped stdio. The factory must return an owned child or throw
 without leaving resources, and establish containment/retirement of any native
 descendants. The operation is reserved before the trusted factory runs. A reentrant
 request is refused, and close during startup cancels the returned child and
-waits for retirement before releasing the slot. The shared slot is
+waits for retirement before releasing the slot, without dispatching the
+request. An unsuccessful spawn without a positive PID is never signalled;
+retirement still requires close. The shared slot is
 process-local, not an interprocess lock for
 arbitrary external writers; existing trusted single-owner and canonical claim
 constraints still apply. The child uses `executeNamedMixedMaintenance` with

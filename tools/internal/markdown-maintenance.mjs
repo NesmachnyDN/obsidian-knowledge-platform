@@ -60,7 +60,8 @@ function bindMaintenance(root, coordinates, start) {
     const operation = { done: settled.promise, child: undefined };
     active = operation;
     try {
-      operation.child = ownMaintenanceChild(start(), request);
+      const child = start();
+      operation.child = ownMaintenanceChild(child, request, { cancelled: closed });
       if (closed) operation.child.cancel();
       const reply = await operation.child.done;
       if (closed) throw Error("CLOSED");
