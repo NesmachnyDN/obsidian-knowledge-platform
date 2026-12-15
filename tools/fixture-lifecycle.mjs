@@ -36,8 +36,12 @@ export function runLifecycleRequest(path, request) {
       case "current":
         return view.current(request.plan, request.query);
       case "discover-current":
-        return withFixturePlan(request.root, request.scope, request.catalog, (plan) =>
-          view.current(plan, request.query),
+        return withFixturePlan(
+          request.root,
+          request.scope,
+          request.catalog,
+          (plan) => view.current(plan, request.query),
+          request.mixed,
         );
       case "repair":
         return view.repair();

@@ -14,6 +14,7 @@ serveFramedFixtures(
   scope,
   actualRuntime(),
   true,
-  () => openObservedFixture(currentFixtureBinding(root, scope, token)),
+  () =>
+    openObservedFixture(currentFixtureBinding(root, scope, token, process.argv[5] === "--mixed")),
   (result) => ({ result }),
 );

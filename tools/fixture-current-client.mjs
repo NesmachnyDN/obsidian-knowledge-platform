@@ -28,19 +28,25 @@ export function bindObservedChild(child, binding, options) {
     resultOf: (message) => message.result,
   });
   const original = bindCurrentOriginal(binding);
-  return bindObservedSession(session, binding, binding.sources, binding.scope, original);
+  return {
+    ...bindObservedSession(session, binding, binding.sources, binding.scope, original),
+    ...(binding.mixed ? { mixed: true } : {}),
+  };
 }
 
-export function startObservedFixture(root, scope) {
+export function startObservedFixture(root, scope, mixed = false) {
   if (!supportedRuntime()) throw Error("INCOMPATIBLE");
   let binding;
   try {
-    binding = currentFixtureBinding(root, scope);
+    binding = currentFixtureBinding(root, scope, undefined, mixed);
   } catch {
     throw Error("BAD_REQUEST");
   }
   try {
-    return bindObservedChild(spawnOwnedReader(WORKER, root, [scope, binding.token]), binding);
+    return bindObservedChild(
+      spawnOwnedReader(WORKER, root, [scope, binding.token, ...(mixed ? ["--mixed"] : [])]),
+      binding,
+    );
   } catch {
     throw Error("CHILD_EXIT");
   }

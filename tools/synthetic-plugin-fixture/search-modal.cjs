@@ -1,4 +1,5 @@
 const { validSearch } = require("../fixture-child-protocol.mjs");
+const { PDF_PROFILE, DOCX_PROFILE } = require("../../core/extraction-profile.mjs");
 
 const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/u;
 
@@ -27,6 +28,34 @@ function propertyInputs(form) {
     attr: { type: "text", maxlength: "256" },
   });
   return { key, type, value };
+}
+
+function mixedLocation(hit) {
+  const path = hit.sourcePath ?? hit.sourceId;
+  if (hit.profile === PDF_PROFILE)
+    return path + ".pdf: page " + hit.locator.page + ", line " + hit.locator.line;
+  if (hit.profile === DOCX_PROFILE) {
+    const { part, path: elements, cellRange } = hit.locator;
+    return (
+      path +
+      ".docx: " +
+      part +
+      " [" +
+      elements.join(".") +
+      "]" +
+      (cellRange ? " cell [" + cellRange.join(",") + ")" : "")
+    );
+  }
+  return path + ".md:" + hit.line;
+}
+
+function resultLocation(hit, plugin, observed, response) {
+  if (plugin.mixed) return mixedLocation(hit);
+  const path =
+    observed && (plugin.verified || response.summary.basis === "trusted-markdown-plan")
+      ? hit.sourcePath
+      : (observed ? (hit.sourcePath ?? hit.sourceId) : hit.sourceId) + ".md";
+  return path + ":" + hit.line;
 }
 
 function setModalBusy(modal, waitForIdle, value) {
@@ -62,7 +91,9 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
           text: "Verified candidates only. Corpus freshness and completeness unverified.",
         });
       const form = this.contentEl.createEl("form");
-      const label = form.createEl("label", { text: "Search Markdown fixtures" });
+      const label = form.createEl("label", {
+        text: plugin.mixed ? "Search mixed fixtures" : "Search Markdown fixtures",
+      });
       this.input = label.createEl("input", { attr: { type: "text", maxlength: "256" } });
       this.filter = propertyInputs(form);
       this.submit = form.createEl("button", { text: "Search", attr: { type: "submit" } });
@@ -159,13 +190,9 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
             ? "No current matches."
             : "No results.";
       for (const hit of hits) {
-        const path =
-          observed && (plugin.verified || response.summary.basis === "trusted-markdown-plan")
-            ? hit.sourcePath
-            : (observed ? (hit.sourcePath ?? hit.sourceId) : hit.sourceId) + ".md";
         const row = this.results.createEl("li");
         const button = row.createEl("button", {
-          text: path + ":" + hit.line + " — " + hit.excerpt,
+          text: resultLocation(hit, plugin, observed, response) + " — " + hit.excerpt,
           attr: { type: "button" },
         });
         button.addEventListener("click", () => {

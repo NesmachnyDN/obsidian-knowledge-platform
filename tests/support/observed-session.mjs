@@ -13,7 +13,14 @@ const q = { term: "TOKEN", predicate: null, limit: 5 };
 export function launch(t, binding, path = supportedRuntime() ? worker : peer, args = []) {
   const child = spawn(
     process.execPath,
-    [...args, path, binding.root, binding.scope, binding.token],
+    [
+      ...args,
+      path,
+      binding.root,
+      binding.scope,
+      binding.token,
+      ...(binding.mixed ? ["--mixed"] : []),
+    ],
     {
       env: { LANG: "C.UTF-8" },
       stdio: ["pipe", "pipe", "ignore"],
@@ -23,19 +30,19 @@ export function launch(t, binding, path = supportedRuntime() ? worker : peer, ar
   t.after(() => child.kill("SIGKILL"));
   return child;
 }
-export function bindingFor(root, scope = "public") {
-  return { ...currentFixtureBinding(root, scope), root };
+export function bindingFor(root, scope = "public", mixed = false) {
+  return { ...currentFixtureBinding(root, scope, undefined, mixed), root };
 }
-export function session(t, root, scope = "public") {
+export function session(t, root, scope = "public", mixed = false) {
   if (supportedRuntime()) {
-    const client = startObservedFixture(root, scope);
+    const client = startObservedFixture(root, scope, mixed);
     t.after(() => client.revoke());
     return client;
   }
-  const b = bindingFor(root, scope);
+  const b = bindingFor(root, scope, mixed);
   return bindObservedChild(launch(t, b), b, { expectedRuntime: actualRuntime() });
 }
-export function cli(f, scope = "public", query = q) {
+export function cli(f, scope = "public", query = q, mixed = false) {
   return JSON.parse(
     execFileSync(
       process.execPath,
@@ -47,6 +54,7 @@ export function cli(f, scope = "public", query = q) {
           scope,
           catalog: f.catalog,
           query,
+          ...(mixed ? { mixed: true } : {}),
         }),
         stdio: ["pipe", "pipe", "pipe"],
         timeout: 5000,

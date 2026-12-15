@@ -7,6 +7,9 @@ import {
   MAX_RESPONSE_BYTES,
 } from "../fixture-child-protocol.mjs";
 import { MAX_SOURCE_BYTES } from "../../core/markdown.mjs";
+import { checkedPdfUnit, MD_PROFILE, PDF_PROFILE } from "../../core/extraction-profile.mjs";
+import { checkedDocxUnit } from "../../core/docx-evidence.mjs";
+import { fixtureProfile } from "../fixture-inventory.mjs";
 import { MAX_SOURCES } from "../../core/lexical.mjs";
 import { FIXTURE_COORDINATES, MARKDOWN_COORDINATES } from "../../core/source-coordinates.mjs";
 import { validateMarkdownCatalog } from "./markdown-catalog.mjs";
@@ -48,26 +51,39 @@ function validSummary(s, planned, basis) {
   );
 }
 
-export function hitValid(hit, byId) {
+export function hitValid(hit, byId, mixed = false) {
   const entry = byId.get(hit?.sourceId);
-  if (!entry || entry.extension !== ".md") return false;
+  if (!entry) return false;
+  const profile = fixtureProfile(entry.extension, mixed);
   const moved = entry.pathKey !== entry.id;
-  return (
-    exact(hit, [
-      "sourceId",
-      "revision",
-      "id",
-      "start",
-      "end",
-      "line",
-      "excerpt",
-      ...(moved ? ["sourcePath"] : []),
-    ]) &&
-    (!moved || hit.sourcePath === entry.pathKey) &&
-    typeof hit.revision === "string" &&
-    /^[a-f0-9]{64}$/u.test(hit.revision) &&
-    validLocator(hit, MAX_SOURCE_BYTES)
-  );
+  const base = ["sourceId", "revision", "id", "excerpt", ...(moved ? ["sourcePath"] : [])];
+  if (
+    profile === null ||
+    (moved && hit.sourcePath !== entry.pathKey) ||
+    typeof hit.revision !== "string" ||
+    !/^[a-f0-9]{64}$/u.test(hit.revision)
+  )
+    return false;
+  if (profile === MD_PROFILE)
+    return exact(hit, [...base, "start", "end", "line"]) && validLocator(hit, MAX_SOURCE_BYTES);
+  return typedHitValid(hit, profile, base);
+}
+
+function typedHitValid(hit, profile, base) {
+  const pdf = profile === PDF_PROFILE;
+  if (
+    hit.profile !== profile ||
+    !exact(hit, [...base, "profile", "locator", ...(pdf ? [] : ["label"])])
+  )
+    return false;
+  try {
+    const { id, locator, excerpt, label } = hit;
+    if (pdf) checkedPdfUnit({ id, locator, excerpt });
+    else checkedDocxUnit({ id, locator, excerpt, label });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function validCandidateResult(result, limit) {
@@ -86,7 +102,7 @@ export function checkedMarkdownSearchMode(mode) {
   return mode;
 }
 
-function bindReply(byId, basis, mode = "strict") {
+function bindReply(byId, basis, mode = "strict", mixed = false) {
   return (message, op, id, scope, limit) => {
     if (op === "close" || message.ok === false) return validReply(message, op, id, scope, limit);
     return (
@@ -100,14 +116,14 @@ function bindReply(byId, basis, mode = "strict") {
         : exact(message.result, ["summary", "hits"]) &&
           validSummary(message.result.summary, byId.size, basis)) &&
       message.result.hits.length <= limit &&
-      message.result.hits.every((hit) => hitValid(hit, byId))
+      message.result.hits.every((hit) => hitValid(hit, byId, mixed))
     );
   };
 }
 
 export function observedReply(binding) {
   const byId = new Map([...binding.admitted.values()].map((entry) => [entry.id, entry]));
-  return bindReply(byId, FIXTURE_COORDINATES.basis);
+  return bindReply(byId, FIXTURE_COORDINATES.basis, "strict", binding.mixed);
 }
 
 // The caller obtains this catalogue from the owning synthetic authority, never
