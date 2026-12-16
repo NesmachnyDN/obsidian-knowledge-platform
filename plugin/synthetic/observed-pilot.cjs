@@ -210,6 +210,33 @@ function ownedNavigation(app, session, admitted, openBinary, quarantine) {
     );
 }
 
+// Registration may fail after the host retains a callback. Revoke admission
+// before exposing the failure; the owner must await the existing retirement.
+function registerPilotCallbacks(plugin, { mixed, managed, callback }, notify, dispose) {
+  try {
+    plugin.addCommand({
+      id: mixed
+        ? "named-mixed-search-fixture"
+        : managed
+          ? "managed-markdown-search-fixture"
+          : "observed-search-fixture",
+      name: mixed
+        ? "Search named mixed OKP pilot"
+        : managed
+          ? "Search managed OKP Markdown pilot"
+          : "Search observed OKP synthetic pilot",
+      callback,
+    });
+    for (const event of ["modify", "create", "delete", "rename"])
+      plugin.registerEvent(plugin.app.vault.on(event, (file) => notify(event, file?.path)));
+  } catch (cause) {
+    const retirement = Promise.resolve(dispose());
+    // The receipt still rejects for the owner, even if observed later.
+    void retirement.catch(() => {});
+    throw Object.assign(new Error("PILOT_UNAVAILABLE", { cause }), { retirement });
+  }
+}
+
 function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBinary) {
   const mixed = Boolean(openBinary);
   const { app } = plugin;
@@ -218,8 +245,10 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     opening,
     closing,
     disposed = false,
+    registered = false,
     quarantined = false;
-  const admitted = () => !disposed && !quarantined && app.vault.adapter.getBasePath() === vaultRoot;
+  const admitted = () =>
+    registered && !disposed && !quarantined && app.vault.adapter.getBasePath() === vaultRoot;
   function quarantine() {
     quarantined = true;
     active?.close();
@@ -309,20 +338,8 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
       throw Error("PILOT_UNAVAILABLE");
     }
   }
-  plugin.addCommand({
-    id: mixed
-      ? "named-mixed-search-fixture"
-      : maintenance
-        ? "managed-markdown-search-fixture"
-        : "observed-search-fixture",
-    name: mixed
-      ? "Search named mixed OKP pilot"
-      : maintenance
-        ? "Search managed OKP Markdown pilot"
-        : "Search observed OKP synthetic pilot",
-    callback: maintenance ? prepare : open,
-  });
   function notify(event, path) {
+    if (!registered) return;
     if (opening) {
       opening.invalidated = true;
       if (!disposed) maintenance.hint("uncertain");
@@ -336,29 +353,32 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     active?.invalidate();
     if (maintenance?.hint(event, path)) active?.close();
   }
-  for (const event of ["modify", "create", "delete", "rename"])
-    plugin.registerEvent(app.vault.on(event, (file) => notify(event, file?.path)));
-  return {
+  function dispose() {
+    if (closing) return closing;
+    disposed = true;
+    const pending = [opening?.done, owned?.exited, active?.idle];
+    active?.close();
+    if (maintenance || mixed)
+      closing = (async () => {
+        try {
+          // Keep the owner until both transport and navigation
+          // operation have retired; startup cannot admit after disposal.
+          await Promise.all(pending);
+          if (quarantined) throw Error("UNRETIRED");
+        } finally {
+          await maintenance?.close();
+        }
+      })();
+    return closing;
+  }
+  registerPilotCallbacks(
+    plugin,
+    { mixed, managed: Boolean(maintenance), callback: maintenance ? prepare : open },
     notify,
-    dispose() {
-      if (closing) return closing;
-      disposed = true;
-      const pending = [opening?.done, owned?.exited, active?.idle];
-      active?.close();
-      if (maintenance || mixed)
-        closing = (async () => {
-          try {
-            // Keep the owner until both transport and navigation
-            // operation have retired; startup cannot admit after disposal.
-            await Promise.all(pending);
-            if (quarantined) throw Error("UNRETIRED");
-          } finally {
-            await maintenance?.close();
-          }
-        })();
-      return closing;
-    },
-  };
+    dispose,
+  );
+  registered = true;
+  return { notify, dispose };
 }
 
 module.exports = {
