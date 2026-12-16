@@ -14,6 +14,7 @@ import {
 } from "../tools/markdown-pilot.mjs";
 import { supportedRuntime, MAX_REQUEST_BYTES } from "../tools/fixture-child-protocol.mjs";
 import { mixedSearchCliAsync } from "./support/named-mixed-pilot.mjs";
+import { checkNamedRepresentative } from "./support/named-mixed-representative.mjs";
 import { driverIntervals } from "./support/p1-resource-measure.mjs";
 import { createObservedSearchModal } from "../plugin/synthetic/observed-search-modal.cjs";
 import { Modal } from "./support/modal-test-double.mjs";
@@ -402,4 +403,10 @@ test("unretired registration failure never authorizes outer trial removal", asyn
     (error) => error === failure,
   );
   assert(existsSync(f.root));
+});
+
+test("frozen representative Markdown oracle through strict named mixed search", () => {
+  const result = checkNamedRepresentative(100);
+  assert.equal(result.markdown.sources, 93);
+  assert.equal(result.queries, 63);
 });
