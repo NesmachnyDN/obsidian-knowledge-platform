@@ -72,3 +72,38 @@ for (const size of [1000, 10000])
 This is Markdown quality and locator evidence, not a representative mixed
 binary workload, real Obsidian/CLI transport parity, ranking generalization,
 resource qualification or native/host admission. No real Vault is used.
+
+### Distinct scalable binary-load inputs — preparation only
+
+The [bounded decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7759703290)
+and separate [frozen authority](../../tests/fixtures/p1b-binary-load/authority.json)
+define a measurement-only workload of 100, 1,000 and 10,000 actual public
+synthetic files: 90% Markdown (the ordered prefix of the existing public
+materializer, including every public seed), 5% PDF and 5% DOCX. This is not a
+claim about an actual Vault's format distribution or a new phase acceptance
+gate. It does not replace the historical seven-binary oracle, which includes
+scan, invalid, blank, columns and furniture cases.
+
+The test-only generator reuses the existing deterministic PDF and OOXML
+constructors. Binary inputs are distinct, with varying lengths, one or two
+PDF pages and Russian/English DOCX heading, list and merged-cell content.
+The original marker rule, fixed before extraction, is:
+
+- PDF `LOAD-PDF-{index:06d}`: exactly one occurrence on page `1 + index % 2`,
+  expected partial in the existing native-text-only profile; no inferred
+  semantic structure or pretense of measured word geometry.
+- DOCX `LOAD-DOCX-{index:06d}`: exactly one occurrence in
+  `word/document.xml`, child path `[0, 1 + list_count, 1, 0, 1]`, where
+  `list_count = 2 + 3 * (index % 4)`; cell range `[0, 1, 0, 2]`, whole
+  marker code-point span, expected complete within the bounded supported
+  structural subset.
+
+The manifest hashes filename, NUL, public scope, NUL, SHA-256 of the actual
+file bytes and LF in ascending filename order. Static controls verify all
+three actual corpora and the original authored anchor locations, unique
+binary digests, exact prefixes, size bounds and public-only seed inclusion.
+No native conversion, parser admission, search result, binary throughput or
+actual host qualification is demonstrated. A future native trial requires
+separate reviewed authority for these new inputs and all applicable
+isolation, runtime and resource checks; do not activate the old pinned
+five-file PDF witness on these new files.
