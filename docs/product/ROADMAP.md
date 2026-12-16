@@ -23,6 +23,8 @@ does not block this slice. Deliver in observable steps:
 2. Bind that runtime through the existing child admission and prove CLI/worker parity.
 3. Run real Obsidian interactive search/navigation on an isolated synthetic Vault;
    package a reproducible local pilot and qualify install/remove/rollback.
+   [Source payload preparation](../implementation/obsidian-pilot.md#standalone-synthetic-pilot-payload-preparation)
+   may precede host qualification; it does not authorize activation.
 4. Proceed to explicitly scoped user-Vault pilot only after applicable host,
    privacy, security, lifecycle and resource checks.
 5. Add one qualified extraction route per PDF/DOCX format. Use new predeclared
