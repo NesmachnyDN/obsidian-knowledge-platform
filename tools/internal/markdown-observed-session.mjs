@@ -29,6 +29,7 @@ export function bindMarkdownObservedChild(
   options,
   mode = "strict",
   ownedOriginal = false,
+  asyncAuthority = false,
 ) {
   const session = bindFramedFixtureChild(child, binding.scope, {
     ...options,
@@ -48,6 +49,7 @@ export function bindMarkdownObservedChild(
           ? binding.originalVerified
           : binding.original,
       ownedOriginal,
+      asyncAuthority,
     ),
     searchMode: mode,
   };

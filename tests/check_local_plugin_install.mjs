@@ -143,7 +143,28 @@ try {
     pathToFileURL(join(installed, "payload/tools/internal/portable-markdown-pilot.mjs")).href
   );
   const rebound = await bindPortableMarkdownPilot(fixture.root);
-  await rebound.operations.close();
+  const loadInstalled = (name) =>
+    import(pathToFileURL(join(installed, "payload/tools/internal", name)).href);
+  const { admitPortableWorker } = await loadInstalled("portable-worker.mjs");
+  const { bindPortableMarkdownMaintenance } = await loadInstalled("markdown-maintenance.mjs");
+  const ticket = await admitPortableWorker(fixture.root);
+  const checking = rebound.operations.verifyAsync();
+  const rejected = assert.rejects(checking, /REVOKED|CLOSED/u);
+  const overlap = assert.rejects(rebound.operations.selected([notePath]), /BUSY/u);
+  const closing = rebound.operations.close();
+  assert.throws(() => bindPortableMarkdownMaintenance(fixture.root, ticket), /BUSY/u);
+  await overlap;
+  await rejected;
+  await closing;
+  const last = bindPortableMarkdownMaintenance(fixture.root, ticket);
+  const updating = last.selected([notePath]);
+  const cancelled = assert.rejects(updating, /REVOKED|CLOSED/u);
+  const retired = last.close();
+  assert.throws(() => bindPortableMarkdownMaintenance(fixture.root, ticket), /BUSY/u);
+  await cancelled;
+  await retired;
+  assert.deepEqual(liveWorkers(), []);
+  await bindPortableMarkdownMaintenance(fixture.root, ticket).close();
   plugin = undefined;
   // Restore the synthetic note deliberately changed by the test. Installation
   // and removal themselves must not mutate notes or the disabled profile list.

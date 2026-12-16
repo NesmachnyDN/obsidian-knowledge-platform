@@ -36,7 +36,8 @@ export function bindMarkdownActualization(operations, coordinates = MARKDOWN_COO
       const at = generation;
       const current = () => !closed && generation === at;
       try {
-        await operations.verify();
+        if (operations.verifyAsync) await operations.verifyAsync();
+        else await operations.verify();
         if (!current()) return false;
         if (!full && pending.size) {
           const result = await operations.selected([...pending]);

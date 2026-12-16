@@ -40,12 +40,15 @@ export function startObservedNamedMixedFixture(root) {
 export function startPortableMarkdownFixture(root, ticket, mode = "verified") {
   checkPortableWorker(ticket, root);
   checkMode(mode);
-  return startNamedReader(root, mode, (root, mode, token) =>
-    spawnPortableReader(ticket, root, mode, token),
+  return startNamedReader(
+    root,
+    mode,
+    (root, mode, token) => spawnPortableReader(ticket, root, mode, token),
+    true,
   );
 }
 
-function startNamedReader(root, mode, launch) {
+function startNamedReader(root, mode, launch, asyncAuthority = false) {
   const mixed = mode === "named-mixed";
   let binding;
   try {
@@ -59,7 +62,7 @@ function startNamedReader(root, mode, launch) {
     child = launch(root, mode, binding.token);
     const session = mixed
       ? bindNamedMixedObservedChild(child, binding)
-      : bindMarkdownObservedChild(child, binding, undefined, mode, true);
+      : bindMarkdownObservedChild(child, binding, undefined, mode, true, asyncAuthority);
     void session.exited.then(binding.close);
     return session;
   } catch {
