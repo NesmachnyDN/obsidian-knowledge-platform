@@ -712,8 +712,8 @@ node tools/local-plugin.mjs install "$ARTIFACT" "$DIGEST" "$ROOT" .obsidian
 node tools/local-plugin.mjs remove "$DIGEST" "$ROOT" .obsidian
 ```
 
-Install refuses an existing plugin directory, verifies a fresh staged copy,
-then renames it into place. Remove requires a disabled quiescent profile and the
+Install refuses an existing plugin directory, normalizes modes in the fresh
+private staging tree, verifies the staged copy, then renames it into place. Remove requires a disabled quiescent profile and the
 same independently retained digest; unknown or modified members are preserved
 by refusing removal. Rollback is removal of this exact disabled install, then
 optional reinstall of the previously verified artifact; no existing install is

@@ -20,6 +20,8 @@ const [artifact, digest] = process.argv.slice(2);
 assert.equal(process.argv.length, 4);
 assert.notEqual(process.getuid(), 0);
 assert.deepEqual(Object.keys(networkInterfaces()), ["lo"]);
+// Reproduce ZenBook's directory-copy permission regression deterministically.
+process.umask(0o002);
 await assert.rejects(import("node:sqlite"), { code: "ERR_UNKNOWN_BUILTIN_MODULE" });
 await verifyArtifact(artifact, digest);
 const worker = join(artifact, "payload/runtime/node");
@@ -155,8 +157,16 @@ try {
   installed = await installDisabledPlugin(artifact, digest, fixture.root, config);
   await removeDisabledPlugin(digest, fixture.root, config);
   assert.deepEqual(readdirSync(plugins), []);
+  const defaultPlugins = join(fixture.sources, ".obsidian", "plugins");
+  mkdirSync(defaultPlugins, { mode: 0o700 });
+  const defaultInstall = await installDisabledPlugin(artifact, digest, fixture.root, ".obsidian");
+  assert.equal(defaultInstall, join(defaultPlugins, entry.PLUGIN_ID));
+  await verifyArtifact(defaultInstall, digest);
+  await removeDisabledPlugin(digest, fixture.root, ".obsidian");
+  assert.deepEqual(readdirSync(defaultPlugins), []);
+  assert.deepEqual(readFileSync(note), original);
   console.log(
-    "Installed main fail-closed; actual portable worker via source host double; search/CLI parity, update, navigation, unload, ownership, tamper refusal, disabled install/remove/reinstall and original preservation PASS",
+    "Installed main fail-closed; actual portable worker via source host double; search/CLI parity, update, navigation, unload, ownership, tamper refusal, disabled default/custom config install/remove/reinstall with umask 0002 and original preservation PASS",
   );
 } finally {
   if (plugin) {

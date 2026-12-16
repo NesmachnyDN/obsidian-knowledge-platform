@@ -173,6 +173,9 @@ export async function installDisabledPlugin(artifact, expected, root, configDir)
   const scratch = mkdtempSync(join(dirname(target), ".okp-install-"));
   try {
     cpSync(artifact, scratch, { recursive: true, force: false, errorOnExist: true });
+    // cpSync creates directories under the process umask. The private
+    // staging tree must match the sealed package modes before publication.
+    normalizeModes(scratch);
     await verifyArtifact(scratch, expected);
     if (disabledProfile(root, configDir) !== target || !missing(target))
       throw Error("INSTALL_COORDINATE_CHANGED");
