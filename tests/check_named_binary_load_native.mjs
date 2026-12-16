@@ -11,10 +11,11 @@ assert.equal(process.getuid(), 65532);
 const modes = new Map([
   ["chore/okp-public-binary-load-run", 100],
   ["chore/okp-public-binary-load-1000-run", 1000],
+  ["chore/okp-public-binary-load-10000-run", 10000],
 ]);
 const size = modes.get(process.env.MODE);
 assert(size);
-const group = size === 1000 ? cgroup() : undefined;
+const group = size !== 100 ? cgroup() : undefined;
 const baseline = group ? groupCounters(group) : undefined;
 if (baseline) assert.equal(baseline.swapBytes, 0);
 

@@ -177,3 +177,51 @@ all named phases and cleanup; phase sums exclude gaps. No swap is allowed.
 No thresholds are relaxed: this is one diagnostic trial on 1,000 public
 synthetic inputs, not formal P1 resource/operational acceptance or actual
 Obsidian, and no larger activation is inferred.
+
+### Scoped 10,000-source native characterization
+
+The [decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7761846058)
+and [freeze](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7761865049)
+admit only the separate [1,000-binary authority](../../tests/fixtures/p1b-binary-load/native10000.json)
+in the existing 9,000 Markdown / 500 PDF / 500 DOCX corpus. The opt-in
+`chore/okp-public-binary-load-10000-run` mode is limited to one reviewed
+attempt; the previous two binary-load modes retain their exact admission and
+strict-query behavior. The same 180-second container deadline, CPU, memory,
+swap, PID, native package and per-converter limits apply. The 1 GiB aggregate
+tmpfs is redistributed to 768 MiB scratch and 256 MiB `/tmp` only in this
+mode, because original-file blocks plus the derived index exceed the previous
+64 MiB mount allocation. This is not a higher aggregate budget.
+
+PR92 measured 51.17% of aggregate CPU in binary gold and CLI checks and
+33.89% in initial build. Repeating the full physical inventory for every
+binary marker at 10k would multiply the cost of the test oracle. Instead,
+on this **owned quiescent synthetic corpus only**, check one complete
+physical observation and canonical current-coverage plan, then audit all
+1,000 binary markers, outcomes, locators, scoped core hits and original
+resolutions, and all 2,000 core negative controls, using the existing
+index and original resolver. Recheck the observation, restored source
+manifest and exact catalogue/index digests. This is not a new product
+search mode, not a bypass for mutable user data, and not 1,000 strict
+end-to-end queries.
+
+The independently predeclared strict sample is identical for both formats:
+50 indices, `10*i+i%4` for `i=0..48`, plus `499`. On these 100
+positive strict queries, compare to the core result and report raw latency
+and nearest-rank p50/p95. At positions 0, 5, 10, 15, 20, 25, 30, 35, 40
+and 49 in each format's sample, also perform strict original resolution
+and the two strict negative controls (20 original resolutions and 40
+negative strict queries). CLI parity remains first/last of each format
+and the typed Markdown case. Retain all 63 strict Markdown judgments and
+23 distinct original resolutions, full edit/rename/delete/restore lifecycle,
+integrity, initial 500+500 conversions, no extra conversions on unchanged,
+Markdown edit or PDF rename, and exactly one additional DOCX restoration
+conversion. Explicit receipt fields distinguish core and strict counts;
+all three sizes have marker-double tests in the existing engineering gate.
+
+The prior phase measurement semantics apply unchanged. Positive strict
+samples at the larger size are stratified, not identical document queries
+to the 1k sample. The 10k trial is a distinct diagnostic and is not the
+formal ZenBook CPU, UI, RSS, scratch-peak or product acceptance trial.
+If the bounded attempt fails or exceeds limits, retain the evidence and
+hold the affected scope. Do not retry blindly, alter thresholds or infer
+host/native production admission or phase closure.

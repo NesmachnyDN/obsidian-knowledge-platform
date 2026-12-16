@@ -7,8 +7,18 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import { DOCX_PROFILE, MD_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
-import { persistentFixtureView } from "../core/fixture-lifecycle.mjs";
-import { sourceDigest } from "../core/lexical.mjs";
+import {
+  persistentFixtureView,
+  persistentMarkdownView,
+  persistentNamedMixedView,
+} from "../core/fixture-lifecycle.mjs";
+import { MAX_SOURCES, sourceDigest } from "../core/lexical.mjs";
+import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../core/source-coordinates.mjs";
+import {
+  markdownObservedReply,
+  namedMixedObservedReply,
+} from "../tools/internal/current-fixture-reply.mjs";
+import { resourceId } from "./support/named-mixed-resource.mjs";
 
 const raw = Buffer.from("TOKEN\n");
 const revision = sourceDigest(raw);
@@ -269,5 +279,87 @@ test("scope and mismatch precede decoding; corrupt current diagnostics or outcom
     assert.equal(reader.current(plan([])).summary.unplanned, 1);
   } finally {
     sql.close();
+  }
+});
+
+test("named capacity separates absent catalogue identities from physical entries", (t) => {
+  const { db, reader } = fixture(t);
+  const fixed = Array.from({ length: MAX_SOURCES }, (_, i) =>
+    entry("b" + String(i).padStart(6, "0"), { revision: i === 0 ? null : revision }),
+  );
+  assert.throws(() => reader.current(plan(fixed, 1)), /invalid-current-plan/u);
+  const rows = Array.from({ length: MAX_SOURCES }, (_, i) => ({
+    id: resourceId(i),
+    pathKey: `n${i}.md`,
+  }));
+  const sources = rows.map((row) => ({ ...row, revision, profile: MD_PROFILE }));
+  const missing = [{ ...sources[0], revision: null }, ...sources.slice(1)];
+  for (const [create, coordinates] of [
+    [persistentMarkdownView, MARKDOWN_COORDINATES],
+    [persistentNamedMixedView, MIXED_COORDINATES],
+  ]) {
+    const view = create(db + "." + coordinates.basis + ".sqlite", "public", { create: true });
+    try {
+      const current = view.current(plan(missing, 1));
+      assert.equal(current.summary.planned, MAX_SOURCES);
+      assert.equal(current.summary.excluded, 1);
+      assert.equal(current.sources[0].reason, "revision-unverified");
+      assert.deepEqual(view.current(plan(missing, 1), query).hits, []);
+      for (const invalid of [
+        plan(sources, 1),
+        plan(missing, 2),
+        plan(missing, MAX_SOURCES + 1),
+        plan([...missing, { ...sources[0], id: resourceId(MAX_SOURCES), pathKey: "overflow.md" }]),
+      ])
+        assert.throws(() => view.current(invalid), /invalid-current-plan/u);
+    } finally {
+      view.close();
+    }
+  }
+});
+
+test("named reply at capacity requires a feasible absent-identity count", () => {
+  const rows = Array.from({ length: MAX_SOURCES }, (_, i) => ({
+    id: resourceId(i),
+    pathKey: `n${i}.md`,
+  }));
+  for (const [bind, coordinates] of [
+    [markdownObservedReply, MARKDOWN_COORDINATES],
+    [namedMixedObservedReply, MIXED_COORDINATES],
+  ]) {
+    const validate = bind(rows);
+    const summary = {
+      basis: coordinates.basis,
+      planned: MAX_SOURCES,
+      excluded: 1,
+      unplanned: 0,
+      outcomes: {
+        pending: 1,
+        complete: MAX_SOURCES - 1,
+        partial: 0,
+        empty: 0,
+        failed: 0,
+        unsupported: 0,
+      },
+      freshness: { current: MAX_SOURCES - 1, stale: 0, unverified: 1 },
+      completeWithinPlan: false,
+    };
+    const check = (s) =>
+      validate(
+        { v: 1, id: 1, ok: true, result: { summary: s, hits: [] } },
+        "search",
+        1,
+        "public",
+        5,
+      );
+    assert(check(summary));
+    for (const bad of [
+      { ...summary, excluded: 2 },
+      { ...summary, excluded: MAX_SOURCES + 1 },
+      { ...summary, freshness: { current: MAX_SOURCES - 1, stale: 1, unverified: 0 } },
+      { ...summary, outcomes: { ...summary.outcomes, pending: 0, complete: MAX_SOURCES } },
+      { ...summary, planned: MAX_SOURCES + 1 },
+    ])
+      assert(!check(bad));
   }
 });

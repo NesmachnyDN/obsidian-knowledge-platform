@@ -23,6 +23,7 @@ import {
   CURRENT_OUTCOMES,
   CURRENT_FRESHNESS,
   completeWithinPlan,
+  currentCountsWithinBounds,
 } from "../../core/current-coverage.mjs";
 function count(n) {
   return Number.isSafeInteger(n) && n >= 0 && n <= MAX_SOURCES;
@@ -47,11 +48,19 @@ function validSummary(s, planned, basis) {
     ]) &&
     s.basis === basis &&
     s.planned === planned &&
-    count(s.excluded) &&
     count(s.unplanned) &&
-    planned + s.excluded <= MAX_SOURCES &&
     counts(s.outcomes, CURRENT_OUTCOMES, planned) &&
     counts(s.freshness, CURRENT_FRESHNESS, planned) &&
+    // The named reply has aggregate counters, not the absent-path set.
+    // The owner enforces exact physical capacity; only a feasible number of
+    // pending/unverified identities can account for absent planned paths.
+    currentCountsWithinBounds(
+      planned,
+      s.excluded,
+      basis === FIXTURE_COORDINATES.basis
+        ? 0
+        : Math.min(s.freshness.unverified, s.outcomes.pending),
+    ) &&
     s.completeWithinPlan === completeWithinPlan(planned, s.unplanned, s.outcomes, s.freshness)
   );
 }
