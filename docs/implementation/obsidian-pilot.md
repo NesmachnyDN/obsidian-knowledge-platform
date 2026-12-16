@@ -672,3 +672,62 @@ The development fallback is an asynchronous test adapter around synchronous
 canonical operations, not offload. No new dependency, database or normative
 KMM contract. Representative host, runtime-native extraction, lost-event,
 recovery and resource qualification remain P1 obligations.
+
+## Local desktop plugin artifact (INSTALL-01)
+
+The local Linux x64 package is a **disabled synthetic pilot**, not a released
+community plugin or permission to launch Obsidian. The host allowlist is empty
+at this revision: the assembled `main.js` rejects activation before accessing
+Vault coordinates or launching a worker. `minAppVersion` is manifest metadata,
+not security qualification. The loader uses the official `PluginManifest.dir`,
+`Vault.configDir` and `FileSystemAdapter.getBasePath()` contracts. The
+[pinned official declaration](https://github.com/obsidianmd/obsidian-api/blob/3dd534d82a0bba0cc383657c95d83fa351646d72/obsidian.d.ts#L7422-L7427)
+defines `manifest.dir` as a Vault path, not an absolute filesystem path;
+`getBasePath()` provides the absolute Vault root (lines 4499–4503), and
+`configDir` identifies the configuration folder (lines 10255–10261).
+Declaration SHA-256: `e6e2edfbeb61fcd325002208983356c199551cd9d791e529c5cdd3f3b6e2eea8`.
+The entry requires the exact Vault-relative `<configDir>/plugins/okp-basic-search`
+coordinate before joining it to the qualified absolute Vault root. An absent,
+absolute, noncanonical or wrong config path is refused. The current
+inventory permits only a single canonical hidden config directory, including
+custom names. Visible or nested config paths are refused, not indexed.
+
+From a clean, exact independently reviewed commit, using the previously
+qualified publisher archive, prepare and verify the artifact locally:
+
+```sh
+node tools/local-plugin.mjs build /absolute/path/to/node-v22.24.0-linux-x64.tar.xz
+node tools/local-plugin.mjs verify "$ARTIFACT" "$DIGEST"
+```
+
+The build prints the fresh artifact path, commit, receipt SHA-256, entry count
+and byte count. Preserve the digest independently of the artifact. It is an
+integrity receipt, not a signature or protection from an active same-UID
+attacker. The builder uses the existing explicit source manifest, the locked
+production YAML dependency installed offline with scripts disabled, the pinned
+Node executable and publisher license. No global installation or network
+fallback. It records file membership, modes, sizes and exact SHA-256; a missing
+cache entry, archive, runtime or changed content fails closed.
+
+For an already prepared owned synthetic pilot, with Obsidian **not running**,
+prepare the intended hidden config directory with `community-plugins.json`
+containing `[]` and an empty or existing private `plugins` directory. The
+operator chooses the actual config directory, e.g. `.obsidian` or `.local-okp`.
+The installer does not create, enable or rewrite profile configuration:
+
+```sh
+node tools/local-plugin.mjs install "$ARTIFACT" "$DIGEST" "$ROOT" .obsidian
+node tools/local-plugin.mjs remove "$DIGEST" "$ROOT" .obsidian
+```
+
+Install refuses an existing plugin directory, normalizes modes in the fresh
+private staging tree, verifies the staged copy, then renames it into place. Remove requires a disabled quiescent profile and the
+same independently retained digest; unknown or modified members are preserved
+by refusing removal. Exact permission modes are checked for the artifact root
+and nested directories (`0700`), including special bits, and the integrity
+receipt (`0600`); mode-only modifications are not repaired or removed. Rollback is removal of this exact disabled install, then
+optional reinstall of the previously verified artifact; no existing install is
+overwritten. Never remove while an owner or child is active. The tool does not
+claim crash-atomic recursive removal or adversarial concurrent file protection.
+Real Vault installation, host activation, actual UI and full lifecycle/resource
+acceptance remain separate. Test doubles are not an admitted Obsidian runtime.

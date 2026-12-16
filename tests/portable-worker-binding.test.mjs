@@ -87,6 +87,7 @@ test(
 
 test("portable runtime exposes no unmanaged maintenance launcher", () => {
   assert.deepEqual(Object.keys(portableWorker).sort(), [
+    "PORTABLE_NODE_SHA256",
     "admitPortableWorker",
     "checkPortableWorker",
     "spawnPortableReader",

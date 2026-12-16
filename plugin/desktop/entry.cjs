@@ -1,0 +1,112 @@
+// Assembled as main.js by the local artifact builder; the factory is not
+// exported by the installed main.js. No host is admitted at this revision.
+const { lstatSync, realpathSync } = require("node:fs");
+const { dirname, basename, join, isAbsolute, resolve } = require("node:path");
+
+const PLUGIN_ID = "okp-basic-search";
+
+function checkedConfigDir(configDir) {
+  // The existing source inventory excludes hidden subtrees, not arbitrary
+  // visible configuration folders. Refuse those rather than index them.
+  if (typeof configDir !== "string" || !/^\.[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$/u.test(configDir))
+    throw Error("INVALID_CONFIG_DIR");
+  return configDir;
+}
+
+function ownedDirectory(path) {
+  const stat = lstatSync(path);
+  if (
+    !stat.isDirectory() ||
+    stat.uid !== process.getuid() ||
+    (stat.mode & 0o022) !== 0 ||
+    realpathSync(path) !== path
+  )
+    throw Error("INVALID_PLUGIN_DIRECTORY");
+  return path;
+}
+
+function locate(plugin, FileSystemAdapter) {
+  const { vault } = plugin.app;
+  if (!(vault.adapter instanceof FileSystemAdapter)) throw Error("INCOMPATIBLE");
+  const source = vault.adapter.getBasePath();
+  if (!isAbsolute(source) || resolve(source) !== source || basename(source) !== "sources")
+    throw Error("INVALID_PILOT_ROOT");
+  const config = checkedConfigDir(vault.configDir);
+  const relative = `${config}/plugins/${PLUGIN_ID}`;
+  if (plugin.manifest.id !== PLUGIN_ID || plugin.manifest.dir !== relative)
+    throw Error("INVALID_PLUGIN_DIRECTORY");
+  for (const path of [source, join(source, config), join(source, config, "plugins")])
+    ownedDirectory(path);
+  return { root: dirname(source), directory: ownedDirectory(join(source, relative)) };
+}
+
+function loadPayload(directory) {
+  const payload = ownedDirectory(join(directory, "payload"));
+  const { bindPortableMarkdownPilot } = require(
+    join(payload, "tools/internal/portable-markdown-pilot.mjs"),
+  );
+  const { registerManagedMarkdownPilot } = require(
+    join(payload, "plugin/synthetic/observed-pilot.cjs"),
+  );
+  return { bind: bindPortableMarkdownPilot, register: registerManagedMarkdownPilot };
+}
+
+// The installed entry calls this factory without overrides. Only synthetic
+// source-level tests supply a host policy or loader. This is not a security
+// boundary against modification of code by the trusted local owner.
+function createDesktopPlugin(
+  { Plugin, Modal, FileSystemAdapter },
+  admitHost = () => false,
+  load = loadPayload,
+) {
+  return class OkpBasicSearch extends Plugin {
+    #retired = false;
+    #loading;
+    #dispose;
+    #retirement;
+
+    async onload() {
+      if (this.#retired || this.#loading) throw Error("REVOKED");
+      if (admitHost() !== true) throw Error("HOST_NOT_ADMITTED");
+      const location = locate(this, FileSystemAdapter);
+      if (this.#retired) throw Error("REVOKED");
+      this.#loading = this.#activate(location);
+      await this.#loading;
+    }
+
+    async #activate({ root, directory }) {
+      const { bind, register } = load(directory);
+      const pilot = await bind(root);
+      if (this.#retired) {
+        await pilot.operations.close();
+        return;
+      }
+      try {
+        this.#dispose = register(Modal, this, root, pilot.start, pilot.operations).dispose;
+      } catch (error) {
+        await (error.retirement ?? pilot.operations.close());
+        throw error;
+      }
+      if (this.#retired) await this.#dispose();
+    }
+
+    onunload() {
+      if (this.#retired) return;
+      // Obsidian need not await onunload. Revoke existing callbacks now;
+      // a pending bind sees #retired and closes its transferred owner.
+      this.#retired = true;
+      try {
+        this.#retirement = Promise.resolve(this.#dispose ? this.#dispose() : this.#loading);
+      } catch (error) {
+        this.#retirement = Promise.reject(error);
+      }
+      void this.#retirement.catch(() => console.error("OKP retirement failed"));
+    }
+
+    get retirement() {
+      return this.#retirement;
+    }
+  };
+}
+
+module.exports = { createDesktopPlugin, checkedConfigDir, ownedDirectory, PLUGIN_ID };
