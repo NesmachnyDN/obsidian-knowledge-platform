@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { strictAttribution } from "./support/native-load-attribution.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
 import { pdfResource, docxResource, resourceInput } from "./support/named-mixed-resource.mjs";
 import {
@@ -80,8 +81,32 @@ test("10k predeclared strict sample covers both boundaries and all structure var
 });
 
 test("10k named mixed marker doubles verify every binary anchor and bounded strict sample", () => {
-  const result = checkNamedBinaryLoad(markerAdapters(10000), undefined, { size: 10000 });
+  const events = [];
+  const result = checkNamedBinaryLoad(markerAdapters(10000), undefined, {
+    size: 10000,
+    attributeStrict: strictAttribution,
+    checkpoint: (event) => events.push(event),
+  });
   assert.equal(result.sources, 10000);
+  const expectedPhases = [
+    "prepare",
+    "build",
+    "unchanged",
+    "editAndRestore",
+    "renameAndRestore",
+    "deleteAndRestore",
+    "strictAttribution",
+    "markdownGold",
+    "binaryGoldAndCli",
+    "cleanup",
+  ];
+  assert.deepEqual(
+    events,
+    expectedPhases.flatMap((phase) => [
+      { event: "phaseStart", phase },
+      { event: "phaseComplete", phase },
+    ]),
+  );
   assert.equal(result.queries, 63);
   assert.equal(result.binaryMarkers, 1000);
   assert.equal(result.negativeBinaryQueries, 2000);
@@ -94,4 +119,14 @@ test("10k named mixed marker doubles verify every binary anchor and bounded stri
   assert.equal(search.strictBinaryOriginals, 20);
   assert.equal(search.strictNegativeBinaryQueries, 40);
   assert.equal(search.rawMs.length, 100);
+  assert.deepEqual(
+    result.strictCost.map(({ hits }) => hits),
+    [1, 1, 1, 0],
+  );
+  for (const { phases } of result.strictCost) {
+    assert.equal(Object.keys(phases).length, 9);
+    assert(
+      Object.values(phases).every(({ wallUs, parentCpuUs }) => wallUs >= 0 && parentCpuUs >= 0),
+    );
+  }
 });

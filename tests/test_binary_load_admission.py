@@ -1,9 +1,11 @@
 """Exercise the fixed authority without activating any native extraction."""
 
+import json
 import unittest
-from unittest.mock import patch
+from time import perf_counter_ns
+from unittest.mock import Mock, patch
 
-from tests.binary_load_native_peer import admit
+from tests.binary_load_native_peer import admit, encode_reply, extract_timed
 from tests.p1b_binary_load_fixtures import docx_document, pdf_document
 
 
@@ -79,3 +81,84 @@ class BinaryLoadAdmissionTests(unittest.TestCase):
         ):
             authority.read_bytes.return_value = b"{}"
             admit(pdf_document(0), "pdf", 10000)
+
+    def test_timing_envelope_preserves_result_and_legacy_shape(self) -> None:
+        result: dict[str, object] = {"outcome": "partial", "units": ["тест"]}
+        for size in (100, 1000):
+            self.assertEqual(
+                json.loads(encode_reply(result, size, perf_counter_ns(), 0, 0, 0)), result
+            )
+        reply = json.loads(encode_reply(result, 10000, perf_counter_ns(), 0, 0, 0))
+        self.assertEqual(reply["result"], result)
+        self.assertEqual(
+            set(reply["timing"]),
+            {
+                "admissionUs",
+                "nativeUs",
+                "inventoryUs",
+                "peerCpuUs",
+                "waitedChildCpuUs",
+                "mainWallUs",
+            },
+        )
+        self.assertTrue(all(type(v) is int and v >= 0 for v in reply["timing"].values()))
+        with self.assertRaises(AssertionError):
+            encode_reply({"x": "x" * (1024 * 1024)}, 10000, perf_counter_ns(), 0, 0, 0)
+        near_limit: dict[str, object] = {"x": "x" * (1024 * 1024 - 20)}
+        self.assertLessEqual(
+            len(encode_reply(near_limit, 1000, perf_counter_ns(), 0, 0, 0)), 1024 * 1024
+        )
+        with self.assertRaises(AssertionError):
+            encode_reply(near_limit, 10000, perf_counter_ns(), 0, 0, 0)
+
+    def test_timing_preserves_native_inventory_order(self) -> None:
+        for kind in ("pdf", "docx"):
+            with (
+                patch("tests.binary_load_native_peer.pdf_native.extract") as pdf,
+                patch("tests.binary_load_native_peer.docx_native.extract") as docx,
+                patch("tests.binary_load_native_peer.native_inventory") as inventory,
+            ):
+                observed = Mock()
+                for name, mock in (("pdf", pdf), ("docx", docx), ("inventory", inventory)):
+                    observed.attach_mock(mock, name)
+                pdf.return_value = docx.return_value = {"ok": True}
+                result, native, checks = extract_timed(kind, b"fixture")
+                events = [call[0] for call in observed.mock_calls]
+                self.assertEqual(result, {"ok": True})
+                self.assertGreaterEqual(native, 0)
+                self.assertGreaterEqual(checks, 0)
+                if kind == "pdf":
+                    self.assertEqual(checks, 0)
+                    self.assertEqual(events, ["pdf"])
+                else:
+                    self.assertEqual(events, ["inventory", "docx", "inventory"])
+
+    def test_inventory_timing_exact_clock_and_fail_closed(self) -> None:
+        with (
+            patch(
+                "tests.binary_load_native_peer.perf_counter_ns",
+                side_effect=[0, 1000, 2000, 5000, 6000, 8000],
+            ),
+            patch(
+                "tests.binary_load_native_peer.docx_native.extract",
+                return_value={"outcome": "complete"},
+            ),
+            patch("tests.binary_load_native_peer.native_inventory"),
+        ):
+            self.assertEqual(extract_timed("docx", b"fixture"), ({"outcome": "complete"}, 3, 3))
+        for fail_after in (False, True):
+            with (
+                patch(
+                    "tests.binary_load_native_peer.docx_native.extract",
+                    return_value={"outcome": "complete"},
+                ) as extract,
+                patch(
+                    "tests.binary_load_native_peer.native_inventory",
+                    side_effect=[None, ValueError("unqualified-native-closure")]
+                    if fail_after
+                    else ValueError("unqualified-native-closure"),
+                ),
+            ):
+                with self.assertRaisesRegex(ValueError, "unqualified-native-closure"):
+                    extract_timed("docx", b"fixture")
+                self.assertEqual(extract.call_count, int(fail_after))

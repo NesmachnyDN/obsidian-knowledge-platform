@@ -225,3 +225,73 @@ formal ZenBook CPU, UI, RSS, scratch-peak or product acceptance trial.
 If the bounded attempt fails or exceeds limits, retain the evidence and
 hold the affected scope. Do not retry blindly, alter thresholds or infer
 host/native production admission or phase closure.
+
+### Native cost attribution on the same 10,000-source witness
+
+The [bounded decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7763932312)
+adds measurements to the existing 10k witness, without extending admission,
+changing native profiles, replacing any oracle or increasing the deadline
+or other resource limits. The earlier 100/1,000 peer replies retain their
+original shape. For the 10k peer, the original extraction result is wrapped
+with integer microsecond measurements and checked against the same 1 MiB
+output limit. The envelope measures Python main wall time (including result
+serialization), exact fixture admission, extractor wall time, DOCX native
+inventory wall time, absolute Python process CPU (including interpreter
+startup/imports), and CPU of waited child processes (including Poppler).
+The Node driver measures each synchronous adapter boundary including
+launch, pipe exchange and JSON parsing, parent CPU and cgroup CPU.
+Initial 500 PDF / 500 DOCX calls and the single DOCX restoration are reported
+separately, with sums, per-call raw wall durations and nearest-rank p50/p95.
+
+Wall outside Python main also includes pre-main startup/imports, response
+transport, serialization tail, parent parsing and measurement overhead; it
+is not an exclusive process-launch measurement. Native extractor wall
+includes its own child launches and internal processing. Cgroup CPU is not
+a precise per-process clock; signed residuals are retained, not clamped.
+Build CPU outside measured adapter boundaries includes observation, catalog,
+Markdown processing, admission/commit, indexing and measurement overhead,
+not an exclusive SQLite cost. The previous whole-build and whole-trial
+measurements remain present.
+
+A separate test-only quiescent diagnostic uses four fixed strict queries
+(typed ERR-42, first PDF, last DOCX and absent PDF marker). For each, the
+real strict query is timed and compared for exact hit and summary parity
+with separately measured existing path validation, catalogue load, physical
+observation, plan construction, read-only view open, current query, physical
+recheck and close. No production path is replaced. These are sequential
+warm-cache component measurements in an owned synthetic corpus, not a
+reconstruction of the full strict authority protocol; they cannot be
+subtracted as exact causal components of the real strict latency. Existing
+final input/catalogue/index digest checks and full lifecycle remain required.
+The added measurements are not formal ZenBook resource acceptance, not
+general native admission, and not a basis for relaxing freshness checks.
+
+#### Recoverable attribution after the first deadline failure
+
+The [first exact 10k attribution attempt](https://github.com/NesmachnyDN/obsidian-knowledge-platform/actions/runs/49762148015)
+verified the signed runtime, effective controls and cleanup, but was killed
+at the unchanged 180-second deadline plus five-second termination grace.
+No final receipt or phase timings survived. The precise slow phase and
+cause are unknown; this is not evidence of a particular product regression.
+The [bounded corrective decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7765614005)
+retains the full workload and controls and adds recoverable numeric log
+checkpoints only in the 10k attribution driver. Preparation and measured
+phases emit start and completed events; a failed task has no completed
+event. Completed phase records include the existing phase counters and
+the strict diagnostic includes the four measured parity results. Every
+50 completed adapter responses per format (plus the single restored DOCX)
+emit all validated per-call numeric fields, in bounded batches with
+one-based per-format positions. These are adapter-boundary observations,
+not proof of durable index commit. An incomplete batch can be lost on
+termination; partial checkpoints never imply successful final acceptance.
+The synchronous log writes occur outside the individual adapter sample
+interval, but are included in enclosing build/trial costs. Per-call
+counter reads retain CPU and swap before/after; memory current/peak
+remain recorded at full phase and trial boundaries. The same strict
+diagnostic runs after lifecycle and the initial digest snapshot, before
+the two expensive gold phases, to preserve its evidence if a later phase
+fails. This changes diagnostic cache/order conditions, not production
+search or any oracle. All final digests, counts, gold, lifecycle and
+cleanup remain mandatory. No deadline or admission change. The raw sample
+batches permit independent reconciliation of the final totals and wall
+percentiles; no causal or formal resource acceptance is inferred.
