@@ -1,9 +1,13 @@
-// Existing standalone spawn options; portable host admission is a separate concern.
+// Shared fixed worker transport. The standalone wrapper retains its own runtime.
 import { spawn } from "node:child_process";
 
 export function spawnOwnedReader(worker, root, args) {
-  return spawn(process.execPath, [worker, root, ...args], {
-    env: { LANG: "C.UTF-8" },
+  return spawnOwnedWorker(process.execPath, worker, root, args);
+}
+
+export function spawnOwnedWorker(executable, worker, root, args, env = { LANG: "C.UTF-8" }) {
+  return spawn(executable, [worker, root, ...args], {
+    env,
     cwd: root,
     stdio: ["pipe", "pipe", "ignore"],
     shell: false,

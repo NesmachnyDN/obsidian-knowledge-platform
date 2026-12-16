@@ -55,6 +55,9 @@ tools/internal/named-pilot-reader.mjs
 tools/internal/named-pilot-reconcile.mjs
 tools/internal/observed-session.mjs
 tools/internal/owned-reader-launch.mjs
+tools/internal/portable-executable.mjs
+tools/internal/portable-markdown-pilot.mjs
+tools/internal/portable-worker.mjs
 tools/markdown-inventory.mjs
 tools/markdown-maintenance-worker.mjs
 tools/markdown-pilot.mjs

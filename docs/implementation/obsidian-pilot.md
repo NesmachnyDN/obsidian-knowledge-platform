@@ -60,6 +60,40 @@ standalone runtime pin; a portable worker launch binding and actual host
 admission are separate obligations. No catalogue checks or resource ceilings
 are relaxed.
 
+### Fixed portable Markdown worker binding
+
+The source-only named host preparation entry is
+`tools/internal/portable-markdown-pilot.mjs` (`bindPortableMarkdownPilot(root)`).
+It accepts only the existing synthetic root shape. Prepare the previously
+qualified Linux x64 Node 22.24.0 executable at the absolute canonical location
+`runtime/node` relative to the trusted payload root, as a regular single-link
+read-only executable (for example mode 0555). This executable is **not** a
+tracked source payload member. Its pinned SHA-256 is
+`72e21d4997cdf1d1b4046a02d2d8556a5efae6d1d734d077674bc6b1e83a117e`.
+Use the already verified publisher archive; do not substitute PATH Node,
+Electron, or a different build.
+
+Preparation asynchronously hashes a bounded descriptor (128 MiB maximum)
+and checks physical identity before and after the read. The opaque capability
+binds the synthetic root and rechecks canonical path and exact file metadata
+before each fixed reader or maintenance spawn. Missing, writable, linked,
+substituted, mismatched or inaccessible executables fail closed, including
+when the admitting nonroot owner lacks execute permission. The metadata check is not
+a fresh cryptographic hash per search: the trusted local owner must keep the
+payload and runtime immutable during use. It is not protection against an
+active same-UID attacker racing exec or tampering with package code. Workers
+retain independent exact Node/SQLite 3.54.1 admission. No caller-supplied
+executable, script, environment or shell; the standalone wrappers retain
+their existing runtime guards.
+
+The returned `operations` and synchronous verified reader `start` are
+compatible with the existing managed adapter. They share its existing
+maintenance owner slot and process-exit settlement. No unmanaged portable
+maintenance launcher is exposed. The owner must close
+operations and retire readers before replacement. The portable binding
+does not register an Obsidian plugin, enable a native extractor, or prove
+actual host unload, installation, UI responsiveness or P1 acceptance.
+
 ## Standalone synthetic pilot payload preparation
 
 The [explicit payload manifest](../../tools/pilot-payload.files) selects the

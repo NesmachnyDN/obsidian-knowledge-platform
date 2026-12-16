@@ -39,6 +39,7 @@ test("fresh host-facing module loads do not require SQLite", () => {
     "./tools/internal/markdown-observed-session.mjs",
     "./tools/internal/markdown-catalog.mjs",
     "./tools/internal/named-pilot-reader.mjs",
+    "./tools/internal/portable-markdown-pilot.mjs",
   ]) {
     withoutSqlite("await import(process.argv[1]);", path);
   }

@@ -8,26 +8,44 @@ import {
 } from "./markdown-observed-session.mjs";
 import { bindNamedPilotAuthority } from "./named-pilot-authority.mjs";
 import { spawnOwnedReader } from "./owned-reader-launch.mjs";
+import { checkPortableWorker, spawnPortableReader } from "./portable-worker.mjs";
 
 const MARKDOWN_WORKER = fileURLToPath(new URL("../markdown-read-worker.mjs", import.meta.url));
 
 // Standalone synthetic reader only: this is not an Obsidian host launcher.
 export function startObservedMarkdownFixture(root, mode = "strict") {
   if (!supportedRuntime()) throw Error("INCOMPATIBLE");
+  checkMode(mode);
+  return startNamedReader(root, mode, standalone);
+}
+
+function checkMode(mode) {
   try {
     checkedMarkdownSearchMode(mode);
   } catch {
     throw Error("BAD_REQUEST");
   }
-  return startNamedReader(root, mode);
+}
+
+function standalone(root, mode, token) {
+  return spawnOwnedReader(MARKDOWN_WORKER, root, [mode, token]);
 }
 
 export function startObservedNamedMixedFixture(root) {
   if (!supportedRuntime()) throw Error("INCOMPATIBLE");
-  return startNamedReader(root, "named-mixed");
+  return startNamedReader(root, "named-mixed", standalone);
 }
 
-function startNamedReader(root, mode) {
+// Only the already-admitted fixed portable capability is accepted here.
+export function startPortableMarkdownFixture(root, ticket, mode = "verified") {
+  checkPortableWorker(ticket, root);
+  checkMode(mode);
+  return startNamedReader(root, mode, (root, mode, token) =>
+    spawnPortableReader(ticket, root, mode, token),
+  );
+}
+
+function startNamedReader(root, mode, launch) {
   const mixed = mode === "named-mixed";
   let binding;
   try {
@@ -38,7 +56,7 @@ function startNamedReader(root, mode) {
   let child;
   try {
     binding.verify();
-    child = spawnOwnedReader(MARKDOWN_WORKER, root, [mode, binding.token]);
+    child = launch(root, mode, binding.token);
     const session = mixed
       ? bindNamedMixedObservedChild(child, binding)
       : bindMarkdownObservedChild(child, binding, undefined, mode, true);
