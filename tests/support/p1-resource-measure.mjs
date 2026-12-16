@@ -173,3 +173,57 @@ export function startResourceTrial(db) {
   }
   return { timing, finish };
 }
+
+// Continuous timer intervals, including observations straddling a phase
+// boundary. Nominal 10 ms interval is included; this is not renderer input lag.
+// The caller supplies monotonic timestamps and owns the one timer.
+export function driverIntervals(start) {
+  let phase = null,
+    epoch = 0,
+    last = { at: start, phase, epoch };
+  const all = [],
+    groups = new Map(),
+    long = [];
+  let longCount = 0;
+  function sample(at) {
+    assert(Number.isFinite(at) && at >= last.at);
+    const ms = at - last.at;
+    const label = phase !== null && last.epoch === epoch ? phase : "boundary";
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(ms);
+    all.push(ms);
+    if (ms > 100) {
+      longCount++;
+      // Keep bounded raw examples, including the worst observed interval.
+      long.push({ ms, from: last.phase, to: phase, label });
+      long.sort((a, b) => b.ms - a.ms);
+      if (long.length > 32) long.pop();
+    }
+    last = { at, phase, epoch };
+  }
+  function stats(values) {
+    const sorted = [...values].sort((a, b) => a - b);
+    return {
+      samples: sorted.length,
+      p95Ms: sorted.length >= 20 ? sorted[Math.ceil(sorted.length * 0.95) - 1] : null,
+      maxMs: sorted.at(-1) ?? null,
+    };
+  }
+  return {
+    phase(name) {
+      phase = name;
+      epoch++;
+    },
+    sample,
+    report(at = last.at) {
+      assert(Number.isFinite(at) && at >= last.at);
+      return {
+        terminalPartial: { ms: at - last.at, from: last.phase, to: phase },
+        all: stats(all),
+        groups: Object.fromEntries([...groups].map(([label, values]) => [label, stats(values)])),
+        longCount,
+        longestOver100Ms: [...long],
+      };
+    },
+  };
+}

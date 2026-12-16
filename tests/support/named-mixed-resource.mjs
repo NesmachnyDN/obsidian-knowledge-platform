@@ -19,6 +19,7 @@ import { saveCatalog } from "../../tools/internal/markdown-catalog.mjs";
 const manifests = new Map([
   [100, "7f7381f66ea29da82b74839bb9f6b3b1c387838238541e1950365ddeff43fe63"],
   [1000, "0dd6a7f80d0a8eda01a8002f01c014c06c718e1dca3c761c87370a3d78357046"],
+  [10000, "e80805553934eda4a413b012a0673a6aa8e241d8faa6b410b3d9e9f280558d93"],
 ]);
 const digits = (i) => String(i).padStart(6, "0");
 export const marker = (i) => "ANCHOR-" + digits(i);
@@ -26,7 +27,7 @@ export const resourcePath = (i) => digits(i) + [".md", ".pdf", ".docx"][i % 3];
 export const resourceId = (i) => "00000000-0000-4000-8000-" + String(i).padStart(12, "0");
 
 export function resourceInput(i) {
-  assert(Number.isSafeInteger(i) && i >= 0 && i < 1000);
+  assert(Number.isSafeInteger(i) && i >= 0 && i < 10000);
   const prefix = i % 3 === 0 ? "---\nkind: adr\n---\n" + marker(i) + "\n" : marker(i) + "\n";
   const remaining = 3000 - prefix.length;
   return Buffer.from(
@@ -131,7 +132,11 @@ export function resourceFixture(size) {
     saveCatalog(f.catalog, sources, MIXED_COORDINATES);
     return { ...f, manifest: verifyResourceInputs(f) };
   } catch (error) {
-    rmSync(root, { recursive: true, force: true });
+    try {
+      rmSync(root, { recursive: true, force: true });
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], "fixture preparation and cleanup failed");
+    }
     throw error;
   }
 }

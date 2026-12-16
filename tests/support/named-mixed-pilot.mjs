@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DOCX_PROFILE, PDF_PROFILE } from "../../core/extraction-profile.mjs";
 import { sourceDigest } from "../../core/lexical.mjs";
+import { MAX_REQUEST_BYTES } from "../../tools/fixture-child-protocol.mjs";
 import { MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
 import { loadCatalog } from "../../tools/internal/markdown-catalog.mjs";
 import { refreshNamedMixedPilot, searchNamedMixedPilot } from "../../tools/markdown-pilot.mjs";
@@ -130,4 +131,87 @@ export function mixedCli(root, action, input) {
     encoding: "utf8",
     timeout: 5000,
   });
+}
+
+// The injected launch/clock are test seams for the owned CLI completion
+// path only. The composed driver supplies the one fixed admitted CLI below.
+export async function completeMixedCli(launch, input, now = () => performance.now()) {
+  const deadline = now() + 5000;
+  const result = Promise.withResolvers();
+  const errors = [];
+  let timedOut = false;
+  const child = launch(
+    {
+      encoding: "utf8",
+      timeout: 5000,
+      maxBuffer: 1024 * 1024,
+      killSignal: "SIGKILL",
+      shell: false,
+    },
+    (error, stdout) => result.resolve({ error, stdout }),
+  );
+  // The callback outcome never rejects a detached Promise. Node emits close
+  // even after a failed spawn (which may have no stdin or owned PID).
+  const closed = new Promise((resolve) => child.once("close", resolve));
+  function stopOwnedChild() {
+    if (
+      Number.isSafeInteger(child.pid) &&
+      child.pid > 0 &&
+      child.exitCode === null &&
+      child.signalCode === null &&
+      !child.killed
+    ) {
+      try {
+        child.kill("SIGKILL");
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+  }
+  const timer = setTimeout(
+    () => {
+      timedOut = true;
+      stopOwnedChild();
+    },
+    Math.max(0, Math.ceil(deadline - now())),
+  );
+  try {
+    try {
+      if (child.stdin) {
+        child.stdin.on("error", (error) => errors.push(error));
+        child.stdin.end(input);
+      } else {
+        stopOwnedChild();
+      }
+    } catch (error) {
+      errors.push(error);
+      stopOwnedChild();
+    }
+    const { error, stdout } = await result.promise;
+    await closed;
+    if (timedOut || now() >= deadline) errors.push(Error("CLI deadline exceeded"));
+    if (error) errors.push(error);
+    else if (!child.stdin) errors.push(Error("CLI stdin unavailable"));
+    if (errors.length > 1) throw new AggregateError(errors, "CLI execution failed");
+    if (errors.length === 1) throw errors[0];
+    return stdout;
+  } finally {
+    clearTimeout(timer);
+    await closed;
+  }
+}
+
+// Fixed CLI, no caller-selected executable, action, runtime or limits.
+export async function mixedSearchCliAsync(root, input) {
+  assert(typeof input === "string" && Buffer.byteLength(input) <= MAX_REQUEST_BYTES);
+  return completeMixedCli(
+    (options, callback) =>
+      execFile(
+        process.execPath,
+        ["tools/markdown-pilot.mjs", "--search-mixed", root],
+        options,
+        callback,
+      ),
+    input,
+  );
 }

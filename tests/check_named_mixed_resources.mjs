@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { monitorEventLoopDelay, performance } from "node:perf_hooks";
+import { performance } from "node:perf_hooks";
 import { setTimeout as delay, setImmediate as turn } from "node:timers/promises";
 import { registerManagedNamedMixedPilot } from "../plugin/synthetic/observed-pilot.cjs";
 import { persistentNamedMixedView } from "../core/fixture-lifecycle.mjs";
@@ -14,7 +14,7 @@ import { startObservedNamedMixedFixture } from "../tools/fixture-current-client.
 import { bindNamedMixedMaintenance } from "../tools/internal/markdown-maintenance.mjs";
 import { hostHarness } from "./support/pilot-host-harness.mjs";
 import { startMixedResourceMaintenancePeer } from "./support/markdown-maintenance.mjs";
-import { mixedCli } from "./support/named-mixed-pilot.mjs";
+import { mixedSearchCliAsync } from "./support/named-mixed-pilot.mjs";
 import { discardDerived } from "./support/markdown-pilot.mjs";
 import {
   marker,
@@ -34,7 +34,7 @@ import {
   resourceQuery,
   searchResourceModal,
 } from "./support/named-mixed-resource-oracle.mjs";
-import { cgroup, groupCounters, dbBytes } from "./support/p1-resource-measure.mjs";
+import { cgroup, groupCounters, dbBytes, driverIntervals } from "./support/p1-resource-measure.mjs";
 
 function openIndex(f, create = false) {
   return persistentNamedMixedView(f.db, "public", { create });
@@ -55,7 +55,8 @@ async function managed(f, receipts) {
   const operations = bindNamedMixedMaintenance(f.root, () =>
     startMixedResourceMaintenancePeer(f.root, receipts),
   );
-  let registration;
+  let registration, lastSessionSearch;
+  let searchSequence = 0;
   try {
     registration = registerManagedNamedMixedPilot(
       h.CaptureModal,
@@ -64,7 +65,21 @@ async function managed(f, receipts) {
       () => {
         const session = startObservedNamedMixedFixture(f.root);
         sessions.push(session);
-        return session;
+        return {
+          ...session,
+          async search(query) {
+            const at = performance.now(),
+              cpu = process.cpuUsage();
+            const result = await session.search(query);
+            const delta = process.cpuUsage(cpu);
+            lastSessionSearch = {
+              sequence: ++searchSequence,
+              wallMs: performance.now() - at,
+              parentCpuUs: delta.user + delta.system,
+            };
+            return result;
+          },
+        };
       },
       operations,
       (target) => {
@@ -88,7 +103,11 @@ async function managed(f, receipts) {
     );
   } catch (error) {
     // Bind failed before the caller obtained ownership; retire the writer.
-    await operations.close();
+    try {
+      await operations.close();
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], "registration and retirement failed");
+    }
     throw error;
   }
   return {
@@ -107,6 +126,7 @@ async function managed(f, receipts) {
       await turn();
     },
     search: (term, property = false) => searchResourceModal(h.modal, term, property),
+    sessionSearch: () => lastSessionSearch,
     event: (name, path) => h.handlers.get(name)({ path }),
     async dispose() {
       await registration.dispose();
@@ -120,21 +140,18 @@ function timing(fixture) {
     phases = {};
   const initial = groupCounters(group);
   assert.equal(initial.swapBytes, 0);
-  const lag = monitorEventLoopDelay({ resolution: 10 });
+  const lag = driverIntervals(performance.now());
+  const timer = setInterval(() => lag.sample(performance.now()), 10);
   async function phase(name, task) {
+    lag.phase(name);
     console.log("COMPOSED_PHASE " + name + " START");
-    lag.enable();
     try {
-      await delay(20);
-      lag.reset();
       const before = groupCounters(group),
         at = performance.now();
       const result = await task();
       const wallMs = performance.now() - at,
         after = groupCounters(group);
       assert(after.cpuUs >= before.cpuUs && after.swapBytes === 0);
-      // Include a sampling turn after synchronous work; lag is a driver timer, not UI input.
-      await delay(20);
       phases[name] = {
         wallMs,
         cpuBeforeUs: before.cpuUs,
@@ -145,36 +162,47 @@ function timing(fixture) {
         swapBytes: after.swapBytes,
         parentRssBytes: process.memoryUsage().rss,
         db: fixture() ? dbBytes(fixture().db) : null,
-        lagSamples: lag.count,
-        lagP95Ms: lag.percentile(95) / 1e6,
-        lagMaxMs: lag.max / 1e6,
       };
-      assert(lag.count > 0);
       console.log("COMPOSED_PHASE " + name + " OK");
       return result;
     } catch (error) {
       console.log("COMPOSED_PHASE " + name + " FAIL");
       throw error;
     } finally {
-      lag.disable();
+      lag.phase(null);
     }
   }
-  return { initial, phases, phase, final: () => groupCounters(group) };
+  return {
+    initial,
+    phases,
+    phase,
+    final: () => groupCounters(group),
+    async stop() {
+      // Observe the last synchronous/boundary interval before retiring the timer.
+      try {
+        await delay(20);
+      } finally {
+        clearInterval(timer);
+      }
+      return lag.report(performance.now());
+    },
+  };
 }
 
-function cliParity(f, term, property, hits) {
-  const cli = mixedCli(f.root, "--search-mixed", JSON.stringify(resourceQuery(term, property)));
-  assert.equal(cli.status, 0, cli.stderr);
-  assert.deepEqual(JSON.parse(cli.stdout), { summary: resourceSummary(f.size), hits });
+async function cliParity(f, term, property, hits, cliWaits) {
+  const at = performance.now();
+  const stdout = await mixedSearchCliAsync(f.root, JSON.stringify(resourceQuery(term, property)));
+  cliWaits.push({ term, property, wallMs: performance.now() - at });
+  assert.deepEqual(JSON.parse(stdout), { summary: resourceSummary(f.size), hits });
 }
 
-async function gold(m, f, compareCli = false) {
+async function gold(m, f, cliWaits) {
   const hits = [];
   for (const i of [0, 1, 2, f.size - 1]) {
     const found = await m.search(marker(i));
     hits.push(checkHit(found, i));
     checkResourceCoverage(m.h.modal.coverage.textContent, f.size);
-    if (compareCli) cliParity(f, marker(i), false, found);
+    if (cliWaits) await cliParity(f, marker(i), false, found, cliWaits);
   }
   for (const [term, property, expected] of [
     ["ANCHOR-999999", false, []],
@@ -185,26 +213,38 @@ async function gold(m, f, compareCli = false) {
     const found = await m.search(term, property);
     assert.deepEqual(found, expected);
     checkResourceCoverage(m.h.modal.coverage.textContent, f.size);
-    if (compareCli) cliParity(f, term, property, found);
+    if (cliWaits) await cliParity(f, term, property, found, cliWaits);
   }
   return hits;
 }
 
 async function warm(m, size) {
   const rawMs = [],
+    sessionSamples = [],
     hash = createHash("sha256");
   for (let i = 0; i < 3; i++) checkHit(await m.search(marker(i)), i);
   for (let j = 0; j < 100; j++) {
     const i = (j * 499 + 17) % size,
       at = performance.now();
+    const previous = m.sessionSearch().sequence;
     const hits = await m.search(marker(i));
-    rawMs.push(performance.now() - at);
+    const elapsed = performance.now() - at;
+    rawMs.push(elapsed);
+    const sample = m.sessionSearch();
+    assert.equal(sample.sequence, previous + 1);
+    assert(sample.wallMs <= elapsed);
+    sessionSamples.push({
+      wallMs: sample.wallMs,
+      parentCpuUs: sample.parentCpuUs,
+      outsideSessionMs: elapsed - sample.wallMs,
+    });
     checkHit(hits, i);
     hash.update(JSON.stringify(hits));
   }
   const sorted = [...rawMs].sort((a, b) => a - b);
   return {
     rawMs,
+    sessionSamples,
     p50Ms: sorted[49],
     p95Ms: sorted[94],
     maxMs: sorted[99],
@@ -276,13 +316,28 @@ async function deleteRestore(m, f) {
   return checkHit(hits, 3, hits[0].sourceId);
 }
 
+async function cleanupRoot(f, phase) {
+  try {
+    await phase("cleanupRoot", () => rmSync(f.root, { recursive: true }));
+  } catch (error) {
+    try {
+      if (existsSync(f.root)) rmSync(f.root, { recursive: true });
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], "root cleanup and fallback failed");
+    }
+    throw error;
+  }
+  assert(!existsSync(f.root));
+}
+
 async function trial(size) {
-  let f, m, result, failure, cleanupFailure;
+  let f, m, result, failure, cleanupFailure, lag;
   const start = new Date().toISOString(),
     at = performance.now();
   const measure = timing(() => f),
     { phase } = measure,
-    receipts = [];
+    receipts = [],
+    cliWaits = [];
   try {
     await phase("fixtureGeneration", () => {
       f = resourceFixture(size);
@@ -301,8 +356,8 @@ async function trial(size) {
     assert.equal(before.sources.length, size - Math.ceil(size / 3));
     const first = await phase("firstQuery", () => m.search(marker(0)));
     checkHit(first, 0);
-    await phase("coldCli", () => cliParity(f, marker(0), false, first));
-    const expected = await phase("goldAndCliParity", () => gold(m, f, true));
+    await phase("coldCli", () => cliParity(f, marker(0), false, first, cliWaits));
+    const expected = await phase("goldAndCliParity", () => gold(m, f, cliWaits));
     const queries = await phase("warmWithWarmups", () => warm(m, size));
     const updateToVisibleMs = await phase("selectedEditAndRestore", () => edit(m, f));
     await phase("navigationAndReopen", () => navigation(m));
@@ -345,6 +400,7 @@ async function trial(size) {
       start,
       updateToVisibleMs,
       queries,
+      cliWaits,
       extractionReceipts: receipts,
     };
   } catch (error) {
@@ -353,16 +409,11 @@ async function trial(size) {
     try {
       // Only remove owned scratch after every owner has retired.
       await m?.dispose();
-      if (f) {
-        try {
-          await phase("cleanupRoot", () => rmSync(f.root, { recursive: true }));
-        } finally {
-          if (existsSync(f.root)) rmSync(f.root, { recursive: true });
-        }
-        assert(!existsSync(f.root));
-      }
+      if (f) await cleanupRoot(f, phase);
     } catch (cleanupError) {
       cleanupFailure = cleanupError;
+    } finally {
+      lag = await measure.stop();
     }
   }
   if (failure && cleanupFailure)
@@ -386,6 +437,7 @@ async function trial(size) {
         phasedCpuMs,
         unallocatedCpuMs: cgroupCpuMs - phasedCpuMs,
         finalParentRssBytes: process.memoryUsage().rss,
+        driverIntervals: lag,
         phases: measure.phases,
         cleanup: true,
       }),
@@ -393,5 +445,7 @@ async function trial(size) {
 }
 
 assert(supportedRuntime(), "exact pinned runtime required");
-assert.equal(process.argv.length, 2);
-await trial(1000);
+assert.equal(process.argv.length, 3);
+const size = Number(process.argv[2]);
+assert([100, 1000, 10000].includes(size) && String(size) === process.argv[2]);
+await trial(size);
