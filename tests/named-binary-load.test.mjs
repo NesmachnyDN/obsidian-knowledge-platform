@@ -81,11 +81,32 @@ test("10k predeclared strict sample covers both boundaries and all structure var
 });
 
 test("10k named mixed marker doubles verify every binary anchor and bounded strict sample", () => {
+  const events = [];
   const result = checkNamedBinaryLoad(markerAdapters(10000), undefined, {
     size: 10000,
     attributeStrict: strictAttribution,
+    checkpoint: (event) => events.push(event),
   });
   assert.equal(result.sources, 10000);
+  const expectedPhases = [
+    "prepare",
+    "build",
+    "unchanged",
+    "editAndRestore",
+    "renameAndRestore",
+    "deleteAndRestore",
+    "strictAttribution",
+    "markdownGold",
+    "binaryGoldAndCli",
+    "cleanup",
+  ];
+  assert.deepEqual(
+    events,
+    expectedPhases.flatMap((phase) => [
+      { event: "phaseStart", phase },
+      { event: "phaseComplete", phase },
+    ]),
+  );
   assert.equal(result.queries, 63);
   assert.equal(result.binaryMarkers, 1000);
   assert.equal(result.negativeBinaryQueries, 2000);

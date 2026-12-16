@@ -132,3 +132,33 @@ class BinaryLoadAdmissionTests(unittest.TestCase):
                     self.assertEqual(events, ["pdf"])
                 else:
                     self.assertEqual(events, ["inventory", "docx", "inventory"])
+
+    def test_inventory_timing_exact_clock_and_fail_closed(self) -> None:
+        with (
+            patch(
+                "tests.binary_load_native_peer.perf_counter_ns",
+                side_effect=[0, 1000, 2000, 5000, 6000, 8000],
+            ),
+            patch(
+                "tests.binary_load_native_peer.docx_native.extract",
+                return_value={"outcome": "complete"},
+            ),
+            patch("tests.binary_load_native_peer.native_inventory"),
+        ):
+            self.assertEqual(extract_timed("docx", b"fixture"), ({"outcome": "complete"}, 3, 3))
+        for fail_after in (False, True):
+            with (
+                patch(
+                    "tests.binary_load_native_peer.docx_native.extract",
+                    return_value={"outcome": "complete"},
+                ) as extract,
+                patch(
+                    "tests.binary_load_native_peer.native_inventory",
+                    side_effect=[None, ValueError("unqualified-native-closure")]
+                    if fail_after
+                    else ValueError("unqualified-native-closure"),
+                ),
+            ):
+                with self.assertRaisesRegex(ValueError, "unqualified-native-closure"):
+                    extract_timed("docx", b"fixture")
+                self.assertEqual(extract.call_count, int(fail_after))

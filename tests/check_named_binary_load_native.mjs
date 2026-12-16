@@ -1,5 +1,6 @@
 // Separately activated actual hosted native witness, not a default test.
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { supportedRuntime } from "../tools/fixture-child-protocol.mjs";
 import { cgroup, groupCounters } from "./support/p1-resource-measure.mjs";
@@ -46,7 +47,13 @@ function cli(root, action, request) {
     }),
   );
 }
-const attribution = size === 10000 ? nativeAttribution(group, convert) : null;
+// Flush each bounded checkpoint to the hosted log even if the outer deadline
+// later kills the synchronous witness. Partial records are never acceptance.
+const checkpoint =
+  size === 10000
+    ? (record) => writeFileSync(1, "Native binary load checkpoint " + JSON.stringify(record) + "\n")
+    : undefined;
+const attribution = checkpoint ? nativeAttribution(group, convert, checkpoint) : null;
 const extract = attribution ? attribution.convert : convert;
 const receipt = checkNamedBinaryLoad(
   {
@@ -54,7 +61,7 @@ const receipt = checkNamedBinaryLoad(
     docxExtractor: (raw) => extract("docx", raw),
   },
   cli,
-  { size, group, attributeStrict: attribution ? strictAttribution : undefined },
+  { size, group, attributeStrict: attribution ? strictAttribution : undefined, checkpoint },
 );
 if (attribution) receipt.nativeAttribution = attribution.report(receipt);
 if (group) {

@@ -265,3 +265,33 @@ subtracted as exact causal components of the real strict latency. Existing
 final input/catalogue/index digest checks and full lifecycle remain required.
 The added measurements are not formal ZenBook resource acceptance, not
 general native admission, and not a basis for relaxing freshness checks.
+
+#### Recoverable attribution after the first deadline failure
+
+The [first exact 10k attribution attempt](https://github.com/NesmachnyDN/obsidian-knowledge-platform/actions/runs/49762148015)
+verified the signed runtime, effective controls and cleanup, but was killed
+at the unchanged 180-second deadline plus five-second termination grace.
+No final receipt or phase timings survived. The precise slow phase and
+cause are unknown; this is not evidence of a particular product regression.
+The [bounded corrective decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7765614005)
+retains the full workload and controls and adds recoverable numeric log
+checkpoints only in the 10k attribution driver. Preparation and measured
+phases emit start and completed events; a failed task has no completed
+event. Completed phase records include the existing phase counters and
+the strict diagnostic includes the four measured parity results. Every
+50 completed adapter responses per format (plus the single restored DOCX)
+emit all validated per-call numeric fields, in bounded batches with
+one-based per-format positions. These are adapter-boundary observations,
+not proof of durable index commit. An incomplete batch can be lost on
+termination; partial checkpoints never imply successful final acceptance.
+The synchronous log writes occur outside the individual adapter sample
+interval, but are included in enclosing build/trial costs. Per-call
+counter reads retain CPU and swap before/after; memory current/peak
+remain recorded at full phase and trial boundaries. The same strict
+diagnostic runs after lifecycle and the initial digest snapshot, before
+the two expensive gold phases, to preserve its evidence if a later phase
+fails. This changes diagnostic cache/order conditions, not production
+search or any oracle. All final digests, counts, gold, lifecycle and
+cleanup remain mandatory. No deadline or admission change. The raw sample
+batches permit independent reconciliation of the final totals and wall
+percentiles; no causal or formal resource acceptance is inferred.

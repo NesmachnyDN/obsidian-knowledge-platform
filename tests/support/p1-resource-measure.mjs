@@ -11,19 +11,27 @@ export function cgroup() {
   assert(relative?.startsWith("/"));
   return "/sys/fs/cgroup" + relative;
 }
-export function groupCounters(group) {
-  const field = (name) => {
-    const value = Number(readFileSync(join(group, name), "utf8").trim());
-    assert(Number.isSafeInteger(value) && value >= 0);
-    return value;
-  };
+function groupField(group, name) {
+  const value = Number(readFileSync(join(group, name), "utf8").trim());
+  assert(Number.isSafeInteger(value) && value >= 0);
+  return value;
+}
+function groupCpu(group) {
   const cpu = readFileSync(join(group, "cpu.stat"), "utf8").match(/^usage_usec (\d+)$/mu);
   assert(cpu);
+  const value = Number(cpu[1]);
+  assert(Number.isSafeInteger(value) && value >= 0);
+  return value;
+}
+export function groupCpuAndSwap(group) {
+  return { cpuUs: groupCpu(group), swapBytes: groupField(group, "memory.swap.current") };
+}
+export function groupCounters(group) {
   return {
-    cpuUs: Number(cpu[1]),
-    memoryBytes: field("memory.current"),
-    servicePeakBytes: field("memory.peak"),
-    swapBytes: field("memory.swap.current"),
+    cpuUs: groupCpu(group),
+    memoryBytes: groupField(group, "memory.current"),
+    servicePeakBytes: groupField(group, "memory.peak"),
+    swapBytes: groupField(group, "memory.swap.current"),
   };
 }
 export function dbBytes(db) {

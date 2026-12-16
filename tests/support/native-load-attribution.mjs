@@ -7,7 +7,7 @@ import { pilotPaths } from "../../tools/internal/named-pilot-paths.mjs";
 import { currentPlan } from "../../tools/internal/named-pilot-reconcile.mjs";
 import { observeNamedMixed } from "../../tools/markdown-inventory.mjs";
 import { searchNamedMixedPilot } from "../../tools/markdown-pilot.mjs";
-import { groupCounters } from "./p1-resource-measure.mjs";
+import { groupCpuAndSwap } from "./p1-resource-measure.mjs";
 
 const peerFields = [
   "admissionUs",
@@ -52,25 +52,38 @@ export function summarizeNative(samples) {
   };
 }
 
-export function nativeAttribution(group, convert) {
+export function nativeAttribution(group, convert, checkpoint) {
   const calls = { pdf: [], docx: [] };
   return {
     convert(kind, raw) {
-      const before = groupCounters(group);
+      assert(["pdf", "docx"].includes(kind));
+      const samples = calls[kind];
+      assert(samples.length < (kind === "pdf" ? 500 : 501), "adapter-count-limit");
+      const before = groupCpuAndSwap(group);
       assert.equal(before.swapBytes, 0);
       const cpu = process.cpuUsage(),
         start = performance.now();
       const response = convert(kind, raw);
       const wallUs = elapsed(start),
         usage = process.cpuUsage(cpu);
-      const after = groupCounters(group);
+      const after = groupCpuAndSwap(group);
       assert.equal(after.swapBytes, 0);
       const sample = nativeSample(kind, response, {
         wallUs,
         parentCpuUs: usage.user + usage.system,
         cgroupCpuUs: after.cpuUs - before.cpuUs,
       });
-      calls[kind].push(sample);
+      samples.push(sample);
+      const count = samples.length;
+      const batchSize = count % 50 === 0 ? 50 : kind === "docx" && count === 501 ? 1 : 0;
+      if (batchSize && checkpoint) {
+        checkpoint({
+          event: "adapterSamples",
+          kind,
+          first: count - batchSize + 1,
+          samples: samples.slice(-batchSize),
+        });
+      }
       return response.result;
     },
     report(receipt) {

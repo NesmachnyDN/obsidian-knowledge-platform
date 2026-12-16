@@ -275,15 +275,26 @@ function checkBinary(root, mapping, admitted, cli, summary) {
   };
 }
 
-function phaseRunner(group, db, phases) {
+export function phaseRunner(group, db, phases, checkpoint) {
   return (name, task) => {
-    if (!group) return task();
+    checkpoint?.({ event: "phaseStart", phase: name });
+    if (!group) {
+      const result = task();
+      checkpoint?.({ event: "phaseComplete", phase: name });
+      return result;
+    }
     const result = measure(group, db, phases, name, task);
     const scratch = ["/scratch", "/tmp"].map((path) => {
       const s = statfsSync(path);
       return (s.blocks - s.bfree) * s.bsize;
     });
     phases[name].scratchUsedBytes = scratch.reduce((a, b) => a + b, 0);
+    checkpoint?.({
+      event: "phaseComplete",
+      phase: name,
+      metrics: phases[name],
+      ...(name === "strictAttribution" ? { strictCost: result } : {}),
+    });
     return result;
   };
 }
@@ -395,16 +406,21 @@ function checkLifecycle(root, wrapped, mapping, summary, timing) {
   });
 }
 
-export function checkNamedBinaryLoad(adapters, cli, { size = 100, group, attributeStrict } = {}) {
+export function checkNamedBinaryLoad(
+  adapters,
+  cli,
+  { size = 100, group, attributeStrict, checkpoint } = {},
+) {
   const admitted = binaryAuthority(size),
     summary = expectedSummary(size);
   const root = mkdtempSync("/tmp/okp-markdown-pilot-");
   const db = join(root, "index.sqlite"),
     phases = {},
-    timing = phaseRunner(group, db, phases);
+    timing = phaseRunner(group, db, phases, checkpoint);
   try {
     const sources = join(root, "sources"),
       catalog = join(root, "identity.json");
+    checkpoint?.({ event: "phaseStart", phase: "prepare" });
     materialize(sources, size);
     const names = verifyInputs(sources, admitted, size);
     const mapping = new Map(names.map((name, i) => [name, resourceId(i)]));
@@ -413,6 +429,7 @@ export function checkNamedBinaryLoad(adapters, cli, { size = 100, group, attribu
       [...mapping].map(([pathKey, id]) => ({ id, pathKey })),
       MIXED_COORDINATES,
     );
+    checkpoint?.({ event: "phaseComplete", phase: "prepare" });
     const calls = { pdf: 0, docx: 0 },
       count = size / 20;
     const wrapped = {
@@ -448,6 +465,9 @@ export function checkNamedBinaryLoad(adapters, cli, { size = 100, group, attribu
       assert.deepEqual(calls, { pdf: count, docx: count + 1 });
     }
     const before = { catalogue: digest(readFileSync(catalog)), index: digest(readFileSync(db)) };
+    const strictCost = attributeStrict
+      ? timing("strictAttribution", () => attributeStrict(root, summary))
+      : undefined;
     const mdMapping = new Map(
       names.filter((n) => n.endsWith(".md")).map((n) => [n.slice(0, -3), mapping.get(n)]),
     );
@@ -461,9 +481,6 @@ export function checkNamedBinaryLoad(adapters, cli, { size = 100, group, attribu
       const q = query("ERR-42", { key: "kind", type: "string", value: "adr" });
       assert.deepEqual(cli(root, "--search-mixed", q), searchNamedMixedPilot(root, q));
     }
-    const strictCost = attributeStrict
-      ? timing("strictAttribution", () => attributeStrict(root, summary))
-      : undefined;
     assert.deepEqual(calls, { pdf: count, docx: count + (size !== 100 ? 1 : 0) });
     assert.deepEqual(verifyInputs(sources, admitted, size), names);
     assert.deepEqual(
