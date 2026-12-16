@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { bindMarkdownPilotAuthority, bindNamedMixedPilotAuthority } from "../markdown-pilot.mjs";
+import { bindNamedPilotAuthority } from "./named-pilot-authority.mjs";
 import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
 import { supportedRuntime, sizeWithin, MAX_REQUEST_BYTES } from "../fixture-child-protocol.mjs";
 import { ownMaintenanceChild } from "./markdown-maintenance-child.mjs";
@@ -35,7 +35,7 @@ function bindMaintenance(root, coordinates, start) {
   if (!supportedRuntime()) throw Error("INCOMPATIBLE");
   if (owners.has(root)) throw Error("BUSY");
   const mixed = coordinates === MIXED_COORDINATES;
-  const bind = mixed ? bindNamedMixedPilotAuthority : bindMarkdownPilotAuthority;
+  const bind = (root, expected) => bindNamedPilotAuthority(root, expected, mixed);
   let authority = bind(root);
   owners.add(root);
   let active,

@@ -3,8 +3,7 @@
 import { lstatSync, opendirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../core/source-coordinates.mjs";
-import { MAX_CORPUS_BYTES, MAX_SOURCES } from "../core/lexical.mjs";
-import { MAX_SOURCE_BYTES } from "../core/markdown.mjs";
+import { MAX_CORPUS_BYTES, MAX_SOURCES, MAX_SOURCE_BYTES } from "../core/source-primitives.mjs";
 import { digestInventoryFile, readInventoryFile, unchanged } from "./fixture-inventory.mjs";
 
 function directoryStat(path, device) {

@@ -1,5 +1,5 @@
 const { isDeepStrictEqual } = require("node:util");
-const { CURRENT_OUTCOMES, CURRENT_FRESHNESS } = require("../../core/current-coverage.mjs");
+const { CURRENT_OUTCOMES, CURRENT_FRESHNESS } = require("../../core/coverage-contract.mjs");
 const { createSearchModal } = require("../../tools/synthetic-plugin-fixture/search-modal.cjs");
 
 function counts(keys, values) {

@@ -1,6 +1,7 @@
 import { isMap, isScalar, isSeq, parseDocument } from "yaml";
 
-export const MAX_SOURCE_BYTES = 64 * 1024;
+import { MAX_SOURCE_BYTES } from "./source-primitives.mjs";
+export { MAX_SOURCE_BYTES } from "./source-primitives.mjs";
 const MAX_HEADER_BYTES = 8 * 1024;
 const MAX_PROPERTIES = 64;
 const MAX_UNITS = 128;

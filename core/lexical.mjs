@@ -1,16 +1,14 @@
-import { createHash } from "node:crypto";
-
 import { checkedDocxUnit } from "./docx-evidence.mjs";
 import { readLocator } from "./evidence-locator.mjs";
 import { DOCX_PROFILE, PDF_PROFILE, profileFields } from "./extraction-profile.mjs";
 import { bindStorage, openLexicalStorage, transaction } from "./storage/lexical-storage.mjs";
 
-import { MAX_SOURCE_BYTES, parseMarkdown } from "./markdown.mjs";
+import { parseMarkdown } from "./markdown.mjs";
+import { MAX_SOURCES, MAX_CORPUS_BYTES, sourceDigest, checkedRead } from "./source-primitives.mjs";
 import { FIXTURE_COORDINATES, isFixtureId } from "./source-coordinates.mjs";
 export { isFixtureId } from "./source-coordinates.mjs";
 
-export const MAX_SOURCES = 10_000;
-export const MAX_CORPUS_BYTES = 32 * 1024 * 1024;
+export { MAX_SOURCES, MAX_CORPUS_BYTES, sourceDigest, checkedRead } from "./source-primitives.mjs";
 const MAX_RESULTS = 20;
 const MAX_QUERY_CHARS = 256;
 
@@ -65,16 +63,6 @@ function validation(term, predicate, limit) {
     throw Error("invalid-query");
   if (predicate !== null && !isPredicate(predicate)) throw Error("invalid-predicate");
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_RESULTS) throw Error("invalid-limit");
-}
-
-export function sourceDigest(raw) {
-  return createHash("sha256").update(raw).digest("hex");
-}
-
-export function checkedRead(read, id) {
-  const raw = read(id, MAX_SOURCE_BYTES);
-  if (!(raw instanceof Uint8Array) || raw.length > MAX_SOURCE_BYTES) throw Error("source-limit");
-  return raw;
 }
 
 function readUnit(row) {

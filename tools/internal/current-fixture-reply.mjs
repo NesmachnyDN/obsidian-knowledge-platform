@@ -6,11 +6,10 @@ import {
   sizeWithin,
   MAX_RESPONSE_BYTES,
 } from "../fixture-child-protocol.mjs";
-import { MAX_SOURCE_BYTES } from "../../core/markdown.mjs";
+import { MAX_SOURCE_BYTES, MAX_SOURCES } from "../../core/source-primitives.mjs";
 import { checkedPdfUnit, MD_PROFILE, PDF_PROFILE } from "../../core/extraction-profile.mjs";
 import { checkedDocxUnit } from "../../core/docx-evidence.mjs";
 import { fixtureProfile } from "../fixture-inventory.mjs";
-import { MAX_SOURCES } from "../../core/lexical.mjs";
 import { extname } from "node:path";
 import {
   FIXTURE_COORDINATES,
@@ -24,7 +23,7 @@ import {
   CURRENT_FRESHNESS,
   completeWithinPlan,
   currentCountsWithinBounds,
-} from "../../core/current-coverage.mjs";
+} from "../../core/coverage-contract.mjs";
 function count(n) {
   return Number.isSafeInteger(n) && n >= 0 && n <= MAX_SOURCES;
 }

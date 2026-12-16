@@ -13,7 +13,7 @@ import {
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { exact } from "../../core/evidence-shape.mjs";
-import { MAX_SOURCES, sourceDigest } from "../../core/lexical.mjs";
+import { MAX_SOURCES, sourceDigest } from "../../core/source-primitives.mjs";
 import { MARKDOWN_COORDINATES } from "../../core/source-coordinates.mjs";
 import { digestInventoryFile, readInventoryFile } from "../fixture-inventory.mjs";
 

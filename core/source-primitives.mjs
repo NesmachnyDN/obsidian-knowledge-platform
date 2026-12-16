@@ -1,0 +1,16 @@
+// Shared source limits and byte identity; no storage or parser dependency.
+import { createHash } from "node:crypto";
+
+export const MAX_SOURCE_BYTES = 64 * 1024;
+export const MAX_SOURCES = 10_000;
+export const MAX_CORPUS_BYTES = 32 * 1024 * 1024;
+
+export function sourceDigest(raw) {
+  return createHash("sha256").update(raw).digest("hex");
+}
+
+export function checkedRead(read, id) {
+  const raw = read(id, MAX_SOURCE_BYTES);
+  if (!(raw instanceof Uint8Array) || raw.length > MAX_SOURCE_BYTES) throw Error("source-limit");
+  return raw;
+}
