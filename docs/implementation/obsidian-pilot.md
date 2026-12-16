@@ -680,7 +680,15 @@ community plugin or permission to launch Obsidian. The host allowlist is empty
 at this revision: the assembled `main.js` rejects activation before accessing
 Vault coordinates or launching a worker. `minAppVersion` is manifest metadata,
 not security qualification. The loader uses the official `PluginManifest.dir`,
-`Vault.configDir` and `FileSystemAdapter.getBasePath()` contracts; the current
+`Vault.configDir` and `FileSystemAdapter.getBasePath()` contracts. The
+[pinned official declaration](https://github.com/obsidianmd/obsidian-api/blob/3dd534d82a0bba0cc383657c95d83fa351646d72/obsidian.d.ts#L7422-L7427)
+defines `manifest.dir` as a Vault path, not an absolute filesystem path;
+`getBasePath()` provides the absolute Vault root (lines 4499–4503), and
+`configDir` identifies the configuration folder (lines 10255–10261).
+Declaration SHA-256: `e6e2edfbeb61fcd325002208983356c199551cd9d791e529c5cdd3f3b6e2eea8`.
+The entry requires the exact Vault-relative `<configDir>/plugins/okp-basic-search`
+coordinate before joining it to the qualified absolute Vault root. An absent,
+absolute, noncanonical or wrong config path is refused. The current
 inventory permits only a single canonical hidden config directory, including
 custom names. Visible or nested config paths are refused, not indexed.
 
@@ -715,7 +723,9 @@ node tools/local-plugin.mjs remove "$DIGEST" "$ROOT" .obsidian
 Install refuses an existing plugin directory, normalizes modes in the fresh
 private staging tree, verifies the staged copy, then renames it into place. Remove requires a disabled quiescent profile and the
 same independently retained digest; unknown or modified members are preserved
-by refusing removal. Rollback is removal of this exact disabled install, then
+by refusing removal. Exact permission modes are checked for the artifact root
+and nested directories (`0700`), including special bits, and the integrity
+receipt (`0600`); mode-only modifications are not repaired or removed. Rollback is removal of this exact disabled install, then
 optional reinstall of the previously verified artifact; no existing install is
 overwritten. Never remove while an owner or child is active. The tool does not
 claim crash-atomic recursive removal or adversarial concurrent file protection.

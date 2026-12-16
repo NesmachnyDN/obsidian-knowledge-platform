@@ -70,8 +70,18 @@ test("custom hidden config and manifest path resolve exactly; unsafe coordinates
     assert.throws(() => checkedConfigDir(invalid), /INVALID_CONFIG_DIR/u);
   }
   const manifest = plugin.manifest;
-  plugin.manifest = { ...manifest, dir: "wrong" };
-  await assert.rejects(plugin.onload(), /INVALID_PLUGIN_DIRECTORY/u);
+  for (const dir of [
+    undefined,
+    directory,
+    "wrong",
+    ".obsidian/plugins/" + PLUGIN_ID,
+    `./${manifest.dir}`,
+    `${manifest.dir}/`,
+    `.custom-obsidian/plugins/../plugins/${PLUGIN_ID}`,
+  ]) {
+    plugin.manifest = { ...manifest, dir };
+    await assert.rejects(plugin.onload(), /INVALID_PLUGIN_DIRECTORY/u);
+  }
   plugin.manifest = manifest;
   const adapter = plugin.app.vault.adapter;
   plugin.app.vault.adapter = {};
@@ -218,6 +228,24 @@ test("inventory refuses missing payload, changed bytes, unexpected entries and l
   rmSync(unexpected);
   chmodSync(file, 0o666);
   await assert.rejects(verifyArtifact(root, result.digest), /INVALID_ARTIFACT_FILE/u);
+});
+
+test("sealed root, receipt and directory modes are exact", async (t) => {
+  const root = temporary(t);
+  const nested = join(root, "nested");
+  mkdirSync(nested, { mode: 0o700 });
+  const result = await sealArtifact(root);
+  for (const [path, original, changed] of [
+    [root, 0o700, 0o755],
+    [join(root, "integrity.json"), 0o600, 0o640],
+    [nested, 0o700, 0o750],
+    [nested, 0o700, 0o1700],
+  ]) {
+    chmodSync(path, changed);
+    await assert.rejects(verifyArtifact(root, result.digest), /ARTIFACT_MODE_MISMATCH/u);
+    chmodSync(path, original);
+  }
+  await assert.rejects(verifyArtifact(root, result.digest), /ARTIFACT_INCOMPLETE/u);
 });
 
 test("builder rejects dirty checkout or unqualified runtime archive", async (t) => {

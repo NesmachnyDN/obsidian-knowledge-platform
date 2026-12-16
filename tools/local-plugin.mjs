@@ -51,8 +51,13 @@ function regularFile(path, max) {
   return stat;
 }
 
+function artifactDirectory(path) {
+  ownedDirectory(path);
+  if ((lstatSync(path).mode & 0o7777) !== 0o700) throw Error("ARTIFACT_MODE_MISMATCH");
+}
+
 async function inventory(root) {
-  ownedDirectory(root);
+  artifactDirectory(root);
   const entries = [];
   let bytes = 0;
   async function visit(directory) {
@@ -62,8 +67,8 @@ async function inventory(root) {
       if (entries.length >= MAX_ENTRIES) throw Error("ARTIFACT_LIMIT");
       const key = relative(root, path);
       if (lstatSync(path).isDirectory()) {
-        ownedDirectory(path);
-        entries.push({ path: key, directory: true, mode: lstatSync(path).mode & 0o777 });
+        artifactDirectory(path);
+        entries.push({ path: key, directory: true, mode: lstatSync(path).mode & 0o7777 });
         await visit(path);
       } else {
         const stat = regularFile(path, MAX_BYTES - bytes);
@@ -89,13 +94,15 @@ export async function sealArtifact(root) {
   const { entries, bytes } = await inventory(root);
   const file = join(root, INTEGRITY);
   writeFileSync(file, receipt(entries), { flag: "wx", mode: 0o600 });
+  chmodSync(file, 0o600);
   return { digest: await digestFile(file), entries: entries.length, bytes };
 }
 
 export async function verifyArtifact(root, expected) {
-  ownedDirectory(root);
+  artifactDirectory(root);
   const file = join(root, INTEGRITY);
-  regularFile(file, 1024 * 1024);
+  if ((regularFile(file, 1024 * 1024).mode & 0o7777) !== 0o600)
+    throw Error("ARTIFACT_MODE_MISMATCH");
   if (!/^[a-f0-9]{64}$/u.test(expected) || (await digestFile(file)) !== expected)
     throw Error("ARTIFACT_DIGEST_MISMATCH");
   const { entries } = await inventory(root);

@@ -2,7 +2,16 @@
 // offline PID/network namespace, with the development host's SQLite disabled.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
@@ -68,6 +77,7 @@ try {
   class Plugin {
     constructor() {
       Object.assign(this, h.plugin);
+      // Official PluginManifest.dir is Vault-relative, not an absolute OS path.
       this.manifest = { id: entry.PLUGIN_ID, dir: `${config}/plugins/${entry.PLUGIN_ID}` };
     }
   }
@@ -146,6 +156,26 @@ try {
   );
   assert.equal(readFileSync(unknown, "utf8"), "preserve me");
   rmSync(unknown);
+  const receipt = join(installed, "integrity.json"),
+    receiptBytes = readFileSync(receipt);
+  for (const [path, originalMode, modifiedMode] of [
+    [installed, 0o700, 0o755],
+    [receipt, 0o600, 0o640],
+    [join(installed, "payload"), 0o700, 0o750],
+    [join(installed, "payload"), 0o700, 0o1700],
+  ]) {
+    chmodSync(path, modifiedMode);
+    await assert.rejects(
+      removeDisabledPlugin(digest, fixture.root, config),
+      /ARTIFACT_MODE_MISMATCH/u,
+    );
+    assert.equal(lstatSync(path).mode & 0o7777, modifiedMode);
+    assert.deepEqual(readFileSync(receipt), receiptBytes);
+    assert.deepEqual(readFileSync(note), original);
+    assert.equal(readFileSync(enabled, "utf8"), "[]\n");
+    chmodSync(path, originalMode);
+    await verifyArtifact(installed, digest);
+  }
   writeFileSync(enabled, JSON.stringify([entry.PLUGIN_ID]));
   await assert.rejects(removeDisabledPlugin(digest, fixture.root, config), /PROFILE_NOT_DISABLED/u);
   writeFileSync(enabled, "[]\n");
@@ -166,7 +196,7 @@ try {
   assert.deepEqual(readdirSync(defaultPlugins), []);
   assert.deepEqual(readFileSync(note), original);
   console.log(
-    "Installed main fail-closed; actual portable worker via source host double; search/CLI parity, update, navigation, unload, ownership, tamper refusal, disabled default/custom config install/remove/reinstall with umask 0002 and original preservation PASS",
+    "Installed main fail-closed; actual portable worker via source host double; search/CLI parity, update, navigation, unload, ownership, content and mode-only tamper refusal/preservation, disabled default/custom config install/remove/reinstall with umask 0002 and original preservation PASS",
   );
 } finally {
   if (plugin) {
