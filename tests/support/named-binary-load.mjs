@@ -395,7 +395,7 @@ function checkLifecycle(root, wrapped, mapping, summary, timing) {
   });
 }
 
-export function checkNamedBinaryLoad(adapters, cli, { size = 100, group } = {}) {
+export function checkNamedBinaryLoad(adapters, cli, { size = 100, group, attributeStrict } = {}) {
   const admitted = binaryAuthority(size),
     summary = expectedSummary(size);
   const root = mkdtempSync("/tmp/okp-markdown-pilot-");
@@ -461,6 +461,9 @@ export function checkNamedBinaryLoad(adapters, cli, { size = 100, group } = {}) 
       const q = query("ERR-42", { key: "kind", type: "string", value: "adr" });
       assert.deepEqual(cli(root, "--search-mixed", q), searchNamedMixedPilot(root, q));
     }
+    const strictCost = attributeStrict
+      ? timing("strictAttribution", () => attributeStrict(root, summary))
+      : undefined;
     assert.deepEqual(calls, { pdf: count, docx: count + (size !== 100 ? 1 : 0) });
     assert.deepEqual(verifyInputs(sources, admitted, size), names);
     assert.deepEqual(
@@ -478,6 +481,7 @@ export function checkNamedBinaryLoad(adapters, cli, { size = 100, group } = {}) 
       buildParentCpuUs: usage.user + usage.system,
       indexBytes: lstatSync(db).size,
       ...before,
+      ...(strictCost ? { strictCost } : {}),
       ...(size !== 100 ? { search, phases } : {}),
     };
   } finally {

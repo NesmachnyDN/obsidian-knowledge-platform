@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { supportedRuntime } from "../tools/fixture-child-protocol.mjs";
 import { cgroup, groupCounters } from "./support/p1-resource-measure.mjs";
+import { nativeAttribution, strictAttribution } from "./support/native-load-attribution.mjs";
 import { checkNamedBinaryLoad } from "./support/named-binary-load.mjs";
 
 assert(supportedRuntime());
@@ -45,14 +46,17 @@ function cli(root, action, request) {
     }),
   );
 }
+const attribution = size === 10000 ? nativeAttribution(group, convert) : null;
+const extract = attribution ? attribution.convert : convert;
 const receipt = checkNamedBinaryLoad(
   {
-    pdfExtractor: (raw) => convert("pdf", raw),
-    docxExtractor: (raw) => convert("docx", raw),
+    pdfExtractor: (raw) => extract("pdf", raw),
+    docxExtractor: (raw) => extract("docx", raw),
   },
   cli,
-  { size, group },
+  { size, group, attributeStrict: attribution ? strictAttribution : undefined },
 );
+if (attribution) receipt.nativeAttribution = attribution.report(receipt);
 if (group) {
   const end = groupCounters(group);
   assert.equal(end.swapBytes, 0);
