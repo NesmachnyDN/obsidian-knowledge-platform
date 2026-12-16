@@ -1,0 +1,55 @@
+"""Fixed 100-source public hosted native witness, not a product worker."""
+
+import hashlib
+import json
+import os
+import resource
+import socket
+import sys
+from pathlib import Path
+from typing import Any
+
+from tests.check_p1b_docx import native_inventory
+from worker import docx_native, pdf_native
+
+AUTHORITY = Path(__file__).parent / "fixtures/p1b-binary-load/native100.json"
+PIN = "fbc0c9e01fda94ea4a478871980874f585af6818e696f287f3c4ea19c4c3e83c"
+
+
+def admit(raw: bytes, kind: str) -> None:
+    if kind not in ("pdf", "docx") or not 0 < len(raw) <= pdf_native.MAX_INPUT:
+        raise ValueError("fixture-not-admitted")
+    frozen = AUTHORITY.read_bytes()
+    if hashlib.sha256(frozen).hexdigest() != PIN:
+        raise ValueError("invalid-authority")
+    docs: dict[str, Any] = json.loads(frozen)
+    identity = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+    if not any(docs[f"load-{kind}-{i:06d}.{kind}"] == identity for i in range(5)):
+        raise ValueError("fixture-not-admitted")
+
+
+def main() -> None:
+    if sys.argv[1:] not in (["pdf"], ["docx"]):
+        raise ValueError("fixture-not-admitted")
+    kind = sys.argv[1]
+    assert os.getuid() == 65532 and Path.cwd() == Path("/src")
+    assert {name for _, name in socket.if_nameindex()} == {"lo"}
+    assert all(os.statvfs(p).f_flag & os.ST_RDONLY for p in ("/", "/src", "/input"))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (pdf_native.MAX_OUTPUT, pdf_native.MAX_OUTPUT))
+    cpu = 10 if kind == "pdf" else 5
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
+    raw = sys.stdin.buffer.read(pdf_native.MAX_INPUT + 1)
+    admit(raw, kind)
+    if kind == "pdf":
+        result = pdf_native.extract(raw, Path("/scratch/tmp"), pdf_native.run_tool)
+    else:
+        native_inventory()
+        result = docx_native.extract(raw)
+        native_inventory()
+    reply = json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    assert len(reply) <= pdf_native.MAX_OUTPUT
+    sys.stdout.buffer.write(reply)
+
+
+if __name__ == "__main__":
+    main()

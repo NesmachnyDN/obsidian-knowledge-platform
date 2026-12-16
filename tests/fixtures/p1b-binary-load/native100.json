@@ -1,0 +1,42 @@
+{
+  "load-pdf-000000.pdf": {
+    "bytes": 967,
+    "sha256": "fcd5ccabcf7f0a615061da8337d6427d87d289b466270b2aabc8be7698ba05fa"
+  },
+  "load-docx-000000.docx": {
+    "bytes": 1645,
+    "sha256": "a9cd2e7a4b94fdb738b894429a58ecd18144f316e7a41b6d4ac5bcc837804e2d"
+  },
+  "load-pdf-000001.pdf": {
+    "bytes": 2478,
+    "sha256": "88d080934f79038e1bbc3962c406ad722aa86a61bf5bf7621c656e4e0eb7890a"
+  },
+  "load-docx-000001.docx": {
+    "bytes": 2023,
+    "sha256": "c8e6264b7651ee6620c93636944b25b3ad55d58a5bfc868a2a3cd0c318a43a5c"
+  },
+  "load-pdf-000002.pdf": {
+    "bytes": 1894,
+    "sha256": "0aefba6662d4842aa487b5a0ee56f079dd198aaf7736821145cb0bb9a95ab035"
+  },
+  "load-docx-000002.docx": {
+    "bytes": 2401,
+    "sha256": "f3f75546e83cb9d81ea19bb3553d2ea6a98acd062bbfbcad702acad4477ae0eb"
+  },
+  "load-pdf-000003.pdf": {
+    "bytes": 4340,
+    "sha256": "b630457f4167dd9130bdbd41f4bec2a9fa62bec54e5c0e7f7e3a84726268de15"
+  },
+  "load-docx-000003.docx": {
+    "bytes": 2781,
+    "sha256": "f12c1fc92acfdf9f3372d2263bdf7fad21c08097d0a8100704dd63f3e7d9e34c"
+  },
+  "load-pdf-000004.pdf": {
+    "bytes": 967,
+    "sha256": "82ff20e27c6139db4a12f21dfa5d615668ea7bf2157bd22bd4ebdbe0b066033d"
+  },
+  "load-docx-000004.docx": {
+    "bytes": 1645,
+    "sha256": "79de710a6a6f833da33a48c7abeb64c64f69ba3409d1a3166215292864fd8982"
+  }
+}

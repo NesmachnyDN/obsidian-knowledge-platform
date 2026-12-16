@@ -2,7 +2,12 @@ name: Public native PDF qualification
 
 on:
   push:
-    branches: [chore/okp-public-pdf-run, chore/okp-public-mixed-resource-run]
+    branches:
+      [
+        chore/okp-public-pdf-run,
+        chore/okp-public-mixed-resource-run,
+        chore/okp-public-binary-load-run,
+      ]
 
 permissions:
   contents: read
@@ -171,9 +176,11 @@ jobs:
           echo "Qualified temporary image $image bytes $size"
           test "$size" -le 536870912
           donor=https://raw.githubusercontent.com/NesmachnyDN/obsidian-knowledge-search/85fdb98a391375dbeef1c2086bae039fae1fb923/benchmarks/extraction/fixtures
-          for file in policy.pdf scan.pdf malformed.pdf policy.docx; do
-            curl --fail --silent --show-error --proto '=https' --connect-timeout 15 --max-time 60 --max-filesize 65536 --output "$work/input/$file" "$donor/$file"
-          done
+          if [ "$GITHUB_REF_NAME" != chore/okp-public-binary-load-run ]; then
+            for file in policy.pdf scan.pdf malformed.pdf policy.docx; do
+              curl --fail --silent --show-error --proto '=https' --connect-timeout 15 --max-time 60 --max-filesize 65536 --output "$work/input/$file" "$donor/$file"
+            done
+          fi
           cat > "$work/verify.sh" <<'VERIFY'
           set -euo pipefail
           /usr/bin/python3 - <<'PYTHON'
@@ -198,6 +205,23 @@ jobs:
           print("Offline, read-only and effective resource limits verified")
           PYTHON
           mkdir /scratch/fixtures /scratch/home /scratch/cache /scratch/tmp
+          if [ "$MODE" = chore/okp-public-binary-load-run ]; then
+            /usr/bin/python3 - <<'PYTHON'
+          import os
+          from pathlib import Path
+          assert not list(Path("/input").iterdir())
+          scratch, tmp = (os.statvfs(path) for path in ("/scratch", "/tmp"))
+          assert not tmp.f_flag & os.ST_RDONLY
+          assert tmp.f_blocks * tmp.f_frsize <= 64 * 1024**2
+          assert scratch.f_blocks * scratch.f_frsize + tmp.f_blocks * tmp.f_frsize <= 1024**3
+          assert not list(Path("/tmp").iterdir())
+          print("New binary-load mode: combined tmpfs limit verified; no donor files")
+          PYTHON
+            sha256sum -c /opt/docx-native.sha256
+            /opt/node/bin/node tests/check_named_binary_load_native.mjs
+            test -z "$(ls -A /tmp)"
+            exit 0
+          fi
           cp /input/{policy,scan,malformed}.pdf /scratch/fixtures/
           if [ "$MODE" = chore/okp-public-mixed-resource-run ]; then
             sha256sum -c /opt/docx-native.sha256
@@ -224,11 +248,16 @@ jobs:
           sha256sum -c /opt/docx-native.sha256
           /opt/node/bin/node tests/check_p1b_mixed.mjs
           VERIFY
+          tmpfs=(--tmpfs /scratch:rw,nosuid,nodev,size=1g,mode=1777)
+          if [ "$GITHUB_REF_NAME" = chore/okp-public-binary-load-run ]; then
+            tmpfs=(--tmpfs /scratch:rw,nosuid,nodev,size=960m,mode=1777
+                   --tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777)
+          fi
           timeout --kill-after=5s 180 docker run --rm --name "$name" --pull never \
             --network none --read-only --user 65532:65532 --cap-drop ALL \
             --security-opt no-new-privileges --cgroupns private \
             --memory 2g --memory-swap 2g --cpus 2 --pids-limit 128 \
-            --tmpfs /scratch:rw,nosuid,nodev,size=1g,mode=1777 \
+            "${tmpfs[@]}" \
             --mount "type=bind,src=$work/src,dst=/src,readonly" \
             --mount "type=bind,src=$work/input,dst=/input,readonly" \
             --mount "type=bind,src=$work/verify.sh,dst=/verify.sh,readonly" \

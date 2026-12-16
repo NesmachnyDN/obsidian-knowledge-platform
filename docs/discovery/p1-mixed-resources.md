@@ -107,3 +107,37 @@ actual host qualification is demonstrated. A future native trial requires
 separate reviewed authority for these new inputs and all applicable
 isolation, runtime and resource checks; do not activate the old pinned
 five-file PDF witness on these new files.
+
+### Scoped native trial of the 100-source binary-load corpus
+
+The [decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7759930396)
+and [pre-conversion freeze](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7759943693)
+bound this candidate to exactly five PDFs and five DOCX documents in the
+100-source corpus. The separate [per-file authority](../../tests/fixtures/p1b-binary-load/native100.json)
+is checked before any native call, including exact format, length and
+digest. The existing native peers, authorities, fixed profiles and native
+worker implementations remain unchanged.
+
+The optional `chore/okp-public-binary-load-run` mode of the existing
+public native PDF workflow requires independent exact-source and activation
+review before a single hosted attempt. It uses the same pinned image,
+signed Ubuntu packages, Node/SQLite pair, read-only source, no network,
+nonroot user, cgroup and deadline controls. Its total scratch tmpfs ceiling
+is unchanged (960 MiB scratch and 64 MiB for the existing named-pilot
+`/tmp` coordinate). No donor files are fetched in this mode. The test-only
+peer checks the frozen byte allowlist, then calls the existing native worker
+with the same per-document CPU, wall, input and output limits; no arbitrary
+file or format selection is admitted.
+
+The named mixed witness uses one canonical index and the existing 63 public
+Markdown judgments and original resolver. It checks all ten binary
+markers, typed locators and outcomes, 20 negative binary queries, exact
+CLI search/resolve parity, unchanged refresh with no additional native
+conversion, integrity, unchanged source/catalogue/closed DB and cleanup.
+The ordinary engineering test uses explicitly marker-only doubles, not
+native extraction. A successful hosted attempt would demonstrate only the
+bounded synthetic case; no real Obsidian or production parser/host security
+admission, formal resource verdict, or phase closure. Parent build CPU
+excludes child conversion CPU; wall time and closed index size are
+characterization only. Larger corpus activation needs separate scope and
+review; the historic seven-binary qualification remains unchanged.
