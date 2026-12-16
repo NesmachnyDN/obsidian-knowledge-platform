@@ -33,6 +33,15 @@ root; Markdown contracts now live in `docs/contracts/`.
 No code currently occupies that root. Any removal from the gate configuration
 requires its separately authorized change under SDD.
 
+For source-level managed adapter registration, callbacks remain inadmissible
+until command and event registration completes. A partial registration
+failure throws `PILOT_UNAVAILABLE` with the original `cause` and an awaitable
+`retirement` receipt from the existing disposal path. Any retained callbacks
+are inert; the future admitted host owner must roll back host registrations
+and await successful retirement before replacement. Rejected retirement is
+not permission to replace the owner. This is not actual Obsidian lifecycle
+or install/remove qualification.
+
 ## Standalone synthetic pilot payload preparation
 
 The [explicit payload manifest](../../tools/pilot-payload.files) selects the
