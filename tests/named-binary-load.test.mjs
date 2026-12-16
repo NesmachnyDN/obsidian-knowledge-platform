@@ -5,9 +5,9 @@ import { pdfResource, docxResource, resourceInput } from "./support/named-mixed-
 import { binaryAuthority, checkNamedBinaryLoad } from "./support/named-binary-load.mjs";
 
 // Explicit marker-only doubles; no native conversion or full structure claim.
-function markerDouble(raw, kind) {
+function markerDouble(raw, kind, size = 100) {
   const revision = sourceDigest(raw);
-  const entry = Object.entries(binaryAuthority()).find(
+  const entry = Object.entries(binaryAuthority(size)).find(
     ([name, spec]) => name.endsWith("." + kind) && spec.sha256 === revision,
   );
   assert(entry);
@@ -49,4 +49,21 @@ test("binary load witness uses one named index and exact predeclared markers wit
   assert.equal(result.queries, 63);
   assert.equal(result.cli, false);
   assert.deepEqual(result.calls, { pdf: 5, docx: 5 });
+});
+
+test("scaled named binary witness covers edit, rename, delete and restored exact inputs", () => {
+  const result = checkNamedBinaryLoad(
+    {
+      pdfExtractor: (raw) => markerDouble(raw, "pdf", 1000),
+      docxExtractor: (raw) => markerDouble(raw, "docx", 1000),
+    },
+    undefined,
+    { size: 1000 },
+  );
+  assert.equal(result.sources, 1000);
+  assert.equal(result.binaryMarkers, 100);
+  assert.equal(result.negativeBinaryQueries, 200);
+  assert.equal(result.queries, 63);
+  assert.equal(result.search.rawMs.length, 100);
+  assert.deepEqual(result.calls, { pdf: 50, docx: 51 });
 });

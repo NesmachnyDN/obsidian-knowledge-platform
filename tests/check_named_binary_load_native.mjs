@@ -2,11 +2,22 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { supportedRuntime } from "../tools/fixture-child-protocol.mjs";
+import { cgroup, groupCounters } from "./support/p1-resource-measure.mjs";
 import { checkNamedBinaryLoad } from "./support/named-binary-load.mjs";
 
 assert(supportedRuntime());
 assert.equal(process.cwd(), "/src");
 assert.equal(process.getuid(), 65532);
+const modes = new Map([
+  ["chore/okp-public-binary-load-run", 100],
+  ["chore/okp-public-binary-load-1000-run", 1000],
+]);
+const size = modes.get(process.env.MODE);
+assert(size);
+const group = size === 1000 ? cgroup() : undefined;
+const baseline = group ? groupCounters(group) : undefined;
+if (baseline) assert.equal(baseline.swapBytes, 0);
+
 function convert(kind, raw) {
   return JSON.parse(
     execFileSync(
@@ -33,15 +44,18 @@ function cli(root, action, request) {
     }),
   );
 }
-console.log(
-  "Native binary load receipt",
-  JSON.stringify(
-    checkNamedBinaryLoad(
-      {
-        pdfExtractor: (raw) => convert("pdf", raw),
-        docxExtractor: (raw) => convert("docx", raw),
-      },
-      cli,
-    ),
-  ),
+const receipt = checkNamedBinaryLoad(
+  {
+    pdfExtractor: (raw) => convert("pdf", raw),
+    docxExtractor: (raw) => convert("docx", raw),
+  },
+  cli,
+  { size, group },
 );
+if (group) {
+  const end = groupCounters(group);
+  assert.equal(end.swapBytes, 0);
+  assert(end.cpuUs >= baseline.cpuUs);
+  receipt.container = { baseline, end, totalCpuMs: (end.cpuUs - baseline.cpuUs) / 1000 };
+}
+console.log("Native binary load receipt", JSON.stringify(receipt));
