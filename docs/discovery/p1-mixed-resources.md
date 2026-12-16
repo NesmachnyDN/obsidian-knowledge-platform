@@ -141,3 +141,39 @@ admission, formal resource verdict, or phase closure. Parent build CPU
 excludes child conversion CPU; wall time and closed index size are
 characterization only. Larger corpus activation needs separate scope and
 review; the historic seven-binary qualification remains unchanged.
+
+### Scoped 1,000-source native characterization
+
+The [decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7760324413)
+and [freeze](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7760342232)
+extend the existing witness to the distinct
+[100-file binary authority](../../tests/fixtures/p1b-binary-load/native1000.json)
+(50 PDF, 50 DOCX, 900 Markdown). The separate opt-in
+`chore/okp-public-binary-load-1000-run` mode selects only this frozen
+1,000-source corpus; the 100-source mode and older native authorities remain
+bounded as before. No arbitrary native input is admitted. The standard
+container and per-converter bounds remain unchanged.
+
+Before independent activation, the 1,000-source marker-only double test
+checks the same canonical lifecycle and gold oracle as the hosted driver:
+63 public Markdown judgments, 100 original binary markers and 200 negative
+binary queries. Initial extraction must call each converter exactly 50
+times, unchanged refresh and a known-path Markdown edit/restore must call
+neither, PDF rename/restore retains identity and compatible extraction, and
+DOCX delete/restore makes one new admitted DOCX conversion (new identity,
+old reference unavailable). The restored corpus and all current gold
+judgments are checked again; CLI search/resolve parity is exercised on the
+first and last binary of each format and the typed Markdown case. The
+100-source mode retains its original full binary parity checks.
+
+Resource characterization reuses the existing cgroup phase measurement.
+It includes CPU of exited converter and CLI children. Cgroup memory current
+and lifetime peak include file cache/tmpfs and are not process-tree RSS;
+parent RSS is recorded separately. Scratch and DB/WAL/SHM are checkpoint
+occupancy, not continuous maxima. The 100 positive binary strict searches
+produce raw latency values and nearest-rank p50/p95; these are in-process
+queries, not actual UI latency. Container totals span input preparation,
+all named phases and cleanup; phase sums exclude gaps. No swap is allowed.
+No thresholds are relaxed: this is one diagnostic trial on 1,000 public
+synthetic inputs, not formal P1 resource/operational acceptance or actual
+Obsidian, and no larger activation is inferred.

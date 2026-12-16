@@ -1,4 +1,4 @@
-"""Fixed 100-source public hosted native witness, not a product worker."""
+"""Fixed public hosted native witness, not a product worker."""
 
 import hashlib
 import json
@@ -16,15 +16,26 @@ AUTHORITY = Path(__file__).parent / "fixtures/p1b-binary-load/native100.json"
 PIN = "fbc0c9e01fda94ea4a478871980874f585af6818e696f287f3c4ea19c4c3e83c"
 
 
-def admit(raw: bytes, kind: str) -> None:
+LARGE_AUTHORITY = AUTHORITY.with_name("native1000.json")
+LARGE_PIN = "e15a6b8334c6416b54aba3eb7746d0695f3bddb263170ad4b6a4611ef285ed1e"
+MODES = {
+    "chore/okp-public-binary-load-run": 100,
+    "chore/okp-public-binary-load-1000-run": 1000,
+}
+
+
+def admit(raw: bytes, kind: str, size: int = 100) -> None:
     if kind not in ("pdf", "docx") or not 0 < len(raw) <= pdf_native.MAX_INPUT:
         raise ValueError("fixture-not-admitted")
-    frozen = AUTHORITY.read_bytes()
-    if hashlib.sha256(frozen).hexdigest() != PIN:
+    if size not in (100, 1000):
+        raise ValueError("fixture-not-admitted")
+    path, pin = (AUTHORITY, PIN) if size == 100 else (LARGE_AUTHORITY, LARGE_PIN)
+    frozen = path.read_bytes()
+    if hashlib.sha256(frozen).hexdigest() != pin:
         raise ValueError("invalid-authority")
     docs: dict[str, Any] = json.loads(frozen)
     identity = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
-    if not any(docs[f"load-{kind}-{i:06d}.{kind}"] == identity for i in range(5)):
+    if not any(docs[f"load-{kind}-{i:06d}.{kind}"] == identity for i in range(size // 20)):
         raise ValueError("fixture-not-admitted")
 
 
@@ -39,7 +50,10 @@ def main() -> None:
     cpu = 10 if kind == "pdf" else 5
     resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
     raw = sys.stdin.buffer.read(pdf_native.MAX_INPUT + 1)
-    admit(raw, kind)
+    size = MODES.get(os.environ.get("MODE", ""))
+    if size is None:
+        raise ValueError("fixture-not-admitted")
+    admit(raw, kind, size)
     if kind == "pdf":
         result = pdf_native.extract(raw, Path("/scratch/tmp"), pdf_native.run_tool)
     else:

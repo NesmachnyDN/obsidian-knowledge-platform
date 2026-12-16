@@ -7,6 +7,7 @@ on:
         chore/okp-public-pdf-run,
         chore/okp-public-mixed-resource-run,
         chore/okp-public-binary-load-run,
+        chore/okp-public-binary-load-1000-run,
       ]
 
 permissions:
@@ -176,7 +177,7 @@ jobs:
           echo "Qualified temporary image $image bytes $size"
           test "$size" -le 536870912
           donor=https://raw.githubusercontent.com/NesmachnyDN/obsidian-knowledge-search/85fdb98a391375dbeef1c2086bae039fae1fb923/benchmarks/extraction/fixtures
-          if [ "$GITHUB_REF_NAME" != chore/okp-public-binary-load-run ]; then
+          if [[ "$GITHUB_REF_NAME" != chore/okp-public-binary-load-run && "$GITHUB_REF_NAME" != chore/okp-public-binary-load-1000-run ]]; then
             for file in policy.pdf scan.pdf malformed.pdf policy.docx; do
               curl --fail --silent --show-error --proto '=https' --connect-timeout 15 --max-time 60 --max-filesize 65536 --output "$work/input/$file" "$donor/$file"
             done
@@ -205,7 +206,7 @@ jobs:
           print("Offline, read-only and effective resource limits verified")
           PYTHON
           mkdir /scratch/fixtures /scratch/home /scratch/cache /scratch/tmp
-          if [ "$MODE" = chore/okp-public-binary-load-run ]; then
+          if [[ "$MODE" = chore/okp-public-binary-load-run || "$MODE" = chore/okp-public-binary-load-1000-run ]]; then
             /usr/bin/python3 - <<'PYTHON'
           import os
           from pathlib import Path
@@ -249,7 +250,7 @@ jobs:
           /opt/node/bin/node tests/check_p1b_mixed.mjs
           VERIFY
           tmpfs=(--tmpfs /scratch:rw,nosuid,nodev,size=1g,mode=1777)
-          if [ "$GITHUB_REF_NAME" = chore/okp-public-binary-load-run ]; then
+          if [[ "$GITHUB_REF_NAME" = chore/okp-public-binary-load-run || "$GITHUB_REF_NAME" = chore/okp-public-binary-load-1000-run ]]; then
             tmpfs=(--tmpfs /scratch:rw,nosuid,nodev,size=960m,mode=1777
                    --tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777)
           fi

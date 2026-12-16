@@ -31,3 +31,25 @@ class BinaryLoadAdmissionTests(unittest.TestCase):
         ):
             authority.read_bytes.return_value = b"{}"
             admit(pdf_document(0), "pdf")
+
+    def test_scaled_authority_is_distinct_and_exact(self) -> None:
+        for kind, generate in (("pdf", pdf_document), ("docx", docx_document)):
+            for index in range(50):
+                raw = generate(index)
+                admit(raw, kind, 1000)
+                with self.assertRaisesRegex(ValueError, "fixture-not-admitted"):
+                    admit(raw + b"X", kind, 1000)
+                if index >= 5:
+                    with self.assertRaisesRegex(ValueError, "fixture-not-admitted"):
+                        admit(raw, kind)
+            for size in (1000, 10000, 101):
+                with self.assertRaisesRegex(ValueError, "fixture-not-admitted"):
+                    admit(generate(50), kind, size)
+
+    def test_scaled_authority_cannot_be_substituted(self) -> None:
+        with (
+            patch("tests.binary_load_native_peer.LARGE_AUTHORITY") as authority,
+            self.assertRaisesRegex(ValueError, "invalid-authority"),
+        ):
+            authority.read_bytes.return_value = b"{}"
+            admit(pdf_document(0), "pdf", 1000)
