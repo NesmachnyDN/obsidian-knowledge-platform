@@ -23,15 +23,21 @@ The trial starts from the frozen source/catalogue and an empty canonical
 derived index. Managed startup uses actual child reconciliation. Search
 exercises the actual admitted reader/IPC and modal test double, three
 warmups and 100 timed positive queries across formats, plus independent
-identity/revision, typed locator, negative and Properties checks. Fresh CLI
-parity includes process startup but does not flush OS caches. A selected
+identity/revision, exact byte/typed locator, outcome counts, negative and
+Properties checks. Gold CLI parity compares complete summaries and hits
+across all formats and filters. A separate fresh CLI sample includes process
+startup but does not flush OS caches. A selected
 normal-note edit invalidates old results, refreshes the exact revision and
 restores the original. Typed navigation uses the existing editor test double
 and a synthetic binary lease, not actual viewers. Delete/restore reconciles
-the catalogue (remove/add may assign a new UUID); rebuild preserves the
-resulting catalogue and ordered checked hits. Canonical binary source rows
-are compared across unchanged binary revisions, not a direct extractor-call
-counter. Retire all owners before integrity and derived discard/rebuild;
+the catalogue (remove/add assigns a new UUID); all other identities remain
+unchanged. Rebuild preserves the resulting catalogue and ordered checked hits.
+Canonical binary source and evidence rows are compared across unchanged
+binary revisions. The fixed synthetic maintenance peer emits a bounded count
+receipt on a separate test-only pipe after each successful operation; actual
+PDF/DOCX adapter calls must equal the initial build counts before discard and
+twice those counts after rebuild. No native extraction or product protocol
+change is implied. Retire all owners before integrity and derived discard/rebuild;
 verify original manifest and cleanup. Actual process interruption at this
 scale is not exercised by this witness.
 
@@ -45,7 +51,11 @@ an extra observation turn after the phase; it is not excess delay or
 real UI responsiveness. In particular synchronous CLI/fixture/integrity
 driver work is not renderer work. Query samples include modal result
 delivery/rendering in the double, not real Obsidian. The selected edit
-latency is a single observation, not p95. Fixture generation and final
-root removal are outside timed phases. No 10k or three-trial qualification
+latency is a single observation, not p95. Short phases may have too few lag
+samples for meaningful percentiles. Whole-trial monotonic wall and raw
+cgroup CPU counters include fixture generation, root removal and interphase
+work; each phase records raw CPU boundaries, and unallocated CPU is reported
+separately. Phase start/terminal markers localize failures or timeouts. The
+outer service remains responsible for process-tree and mount cleanup. No 10k or three-trial qualification
 claim; native/host admission and formal resource/recovery acceptance remain
 open. Do not change budgets or infer P1 closure from this witness.

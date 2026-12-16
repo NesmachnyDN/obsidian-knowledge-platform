@@ -1,7 +1,6 @@
 // Opt-in hosted characterization. No actual Obsidian, native extraction or real Vault.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { monitorEventLoopDelay, performance } from "node:perf_hooks";
@@ -10,14 +9,13 @@ import { registerManagedNamedMixedPilot } from "../plugin/synthetic/observed-pil
 import { persistentNamedMixedView } from "../core/fixture-lifecycle.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
 import { MIXED_COORDINATES } from "../core/source-coordinates.mjs";
-import { PDF_PROFILE, DOCX_PROFILE } from "../core/extraction-profile.mjs";
 import { actualRuntime, supportedRuntime } from "../tools/fixture-child-protocol.mjs";
 import { startObservedNamedMixedFixture } from "../tools/fixture-current-client.mjs";
 import { bindNamedMixedMaintenance } from "../tools/internal/markdown-maintenance.mjs";
 import { hostHarness } from "./support/pilot-host-harness.mjs";
 import { startMixedResourceMaintenancePeer } from "./support/markdown-maintenance.mjs";
 import { mixedCli } from "./support/named-mixed-pilot.mjs";
-import { discardDerived, q } from "./support/markdown-pilot.mjs";
+import { discardDerived } from "./support/markdown-pilot.mjs";
 import {
   marker,
   resourcePath,
@@ -25,9 +23,17 @@ import {
   resourceInput,
   resourceFixture,
   verifyResourceInputs,
-  pdfResource,
-  docxResource,
 } from "./support/named-mixed-resource.mjs";
+import {
+  canonicalResourceSnapshot,
+  checkResourceCatalog,
+  checkExtractionCounts,
+  checkResourceHit as checkHit,
+  checkResourceCoverage,
+  resourceSummary,
+  resourceQuery,
+  searchResourceModal,
+} from "./support/named-mixed-resource-oracle.mjs";
 import { cgroup, groupCounters, dbBytes } from "./support/p1-resource-measure.mjs";
 
 function openIndex(f, create = false) {
@@ -42,23 +48,12 @@ function integrity(f) {
     view.close();
   }
 }
-function binaryRows(f) {
-  const db = new DatabaseSync(f.db, { readOnly: true });
-  try {
-    return db
-      .prepare("SELECT * FROM source WHERE profile IN (?,?) ORDER BY id")
-      .all(PDF_PROFILE, DOCX_PROFILE);
-  } finally {
-    db.close();
-  }
-}
-
-async function managed(f) {
+async function managed(f, receipts) {
   const h = hostHarness(f),
     sessions = [],
     selected = [];
   const operations = bindNamedMixedMaintenance(f.root, () =>
-    startMixedResourceMaintenancePeer(f.root),
+    startMixedResourceMaintenancePeer(f.root, receipts),
   );
   let registration;
   try {
@@ -111,20 +106,7 @@ async function managed(f) {
       await sessions.at(-1).exited;
       await turn();
     },
-    async search(term, property = false) {
-      h.modal.input.value = term;
-      h.modal.filter.key.value = property ? "kind" : "";
-      h.modal.filter.type.value = property ? "string" : "";
-      h.modal.filter.value.value = property ? "adr" : "";
-      await h.modal.search();
-      assert(!h.modal.closed);
-      assert.equal(
-        h.modal.status.textContent,
-        h.modal.hits.length ? "Select a result." : "No current matches.",
-      );
-      assert.equal(h.modal.results.children.length, h.modal.hits.length);
-      return h.modal.hits;
-    },
+    search: (term, property = false) => searchResourceModal(h.modal, term, property),
     event: (name, path) => h.handlers.get(name)({ path }),
     async dispose() {
       await registration.dispose();
@@ -133,32 +115,14 @@ async function managed(f) {
   };
 }
 
-function checkHit(hits, i, id = resourceId(i), bytes = resourceInput(i)) {
-  assert.equal(hits.length, 1);
-  const [hit] = hits;
-  assert.equal(hit.sourceId, id);
-  assert.equal(hit.sourcePath, resourcePath(i));
-  assert.equal(hit.revision, sourceDigest(bytes));
-  assert.equal(hit.profile, [undefined, PDF_PROFILE, DOCX_PROFILE][i % 3]);
-  if (i % 3 === 0) {
-    assert.equal(bytes.subarray(hit.start, hit.end).toString("utf8"), hit.excerpt);
-  } else {
-    const expected = (i % 3 === 1 ? pdfResource(bytes) : docxResource(bytes)).units[0];
-    assert.deepEqual(
-      { id: hit.id, locator: hit.locator, excerpt: hit.excerpt },
-      { id: expected.id, locator: expected.locator, excerpt: expected.excerpt },
-    );
-  }
-  return hit;
-}
-
-function timing(f) {
+function timing(fixture) {
   const group = cgroup(),
     phases = {};
   const initial = groupCounters(group);
   assert.equal(initial.swapBytes, 0);
   const lag = monitorEventLoopDelay({ resolution: 10 });
   async function phase(name, task) {
+    console.log("COMPOSED_PHASE " + name + " START");
     lag.enable();
     try {
       await delay(20);
@@ -173,37 +137,56 @@ function timing(f) {
       await delay(20);
       phases[name] = {
         wallMs,
+        cpuBeforeUs: before.cpuUs,
+        cpuAfterUs: after.cpuUs,
         cgroupCpuMs: (after.cpuUs - before.cpuUs) / 1000,
         cgroupMemoryBytes: after.memoryBytes,
         servicePeakBytes: after.servicePeakBytes,
         swapBytes: after.swapBytes,
         parentRssBytes: process.memoryUsage().rss,
-        db: dbBytes(f.db),
+        db: fixture() ? dbBytes(fixture().db) : null,
         lagSamples: lag.count,
         lagP95Ms: lag.percentile(95) / 1e6,
         lagMaxMs: lag.max / 1e6,
       };
       assert(lag.count > 0);
+      console.log("COMPOSED_PHASE " + name + " OK");
       return result;
+    } catch (error) {
+      console.log("COMPOSED_PHASE " + name + " FAIL");
+      throw error;
     } finally {
       lag.disable();
     }
   }
-  return { initial, phases, phase };
+  return { initial, phases, phase, final: () => groupCounters(group) };
 }
 
-async function gold(m, size) {
+function cliParity(f, term, property, hits) {
+  const cli = mixedCli(f.root, "--search-mixed", JSON.stringify(resourceQuery(term, property)));
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.deepEqual(JSON.parse(cli.stdout), { summary: resourceSummary(f.size), hits });
+}
+
+async function gold(m, f, compareCli = false) {
   const hits = [];
-  for (const i of [0, 1, 2, size - 1]) hits.push(checkHit(await m.search(marker(i)), i));
-  assert.equal((await m.search("ANCHOR-999999")).length, 0);
-  checkHit(await m.search(marker(0), true), 0);
-  assert.deepEqual(await m.search(marker(1), true), []);
-  assert.match(
-    m.h.modal.coverage.textContent,
-    new RegExp("Planned: " + size + "; excluded: 0; unplanned: 0", "u"),
-  );
-  assert.match(m.h.modal.coverage.textContent, new RegExp("current: " + size + "(?:,|\\.)", "u"));
-  assert.match(m.h.modal.coverage.textContent, /incomplete within plan/u);
+  for (const i of [0, 1, 2, f.size - 1]) {
+    const found = await m.search(marker(i));
+    hits.push(checkHit(found, i));
+    checkResourceCoverage(m.h.modal.coverage.textContent, f.size);
+    if (compareCli) cliParity(f, marker(i), false, found);
+  }
+  for (const [term, property, expected] of [
+    ["ANCHOR-999999", false, []],
+    [marker(0), true, [hits[0]]],
+    [marker(1), true, []],
+    [marker(1), false, [hits[1]]],
+  ]) {
+    const found = await m.search(term, property);
+    assert.deepEqual(found, expected);
+    checkResourceCoverage(m.h.modal.coverage.textContent, f.size);
+    if (compareCli) cliParity(f, term, property, found);
+  }
   return hits;
 }
 
@@ -241,7 +224,7 @@ async function edit(m, f) {
   assert.deepEqual(m.h.modal.hits, []);
   await m.h.modal.select(old);
   assert.deepEqual(m.h.selected, []);
-  checkHit(await m.search("UPDATED-000000"), 0, resourceId(0), changed);
+  checkHit(await m.search("UPDATED-000000"), 0, resourceId(0), changed, "UPDATED-000000");
   const updateToVisibleMs = performance.now() - started;
   assert.deepEqual(await m.search(marker(0)), []);
   writeFileSync(file, original);
@@ -278,7 +261,8 @@ async function deleteRestore(m, f) {
   await m.retired();
   await m.open();
   assert.deepEqual(await m.search(marker(3)), []);
-  assert.match(m.h.modal.coverage.textContent, new RegExp("Planned: " + (f.size - 1) + ";", "u"));
+  checkResourceCoverage(m.h.modal.coverage.textContent, f.size - 1);
+  checkResourceCatalog(f, null);
   writeFileSync(file, resourceInput(3), { mode: 0o600 });
   m.event("create", path);
   await m.retired();
@@ -287,58 +271,70 @@ async function deleteRestore(m, f) {
   assert.equal(hits.length, 1);
   assert(MIXED_COORDINATES.id(hits[0].sourceId));
   assert.notEqual(hits[0].sourceId, resourceId(3));
+  checkResourceCoverage(m.h.modal.coverage.textContent, f.size);
+  checkResourceCatalog(f, hits[0].sourceId);
   return checkHit(hits, 3, hits[0].sourceId);
 }
 
 async function trial(size) {
-  const f = resourceFixture(size);
-  const measure = timing(f),
-    { phase } = measure;
-  let m, result;
-  const start = new Date().toISOString();
+  let f, m, result, failure, cleanupFailure;
+  const start = new Date().toISOString(),
+    at = performance.now();
+  const measure = timing(() => f),
+    { phase } = measure,
+    receipts = [];
   try {
+    await phase("fixtureGeneration", () => {
+      f = resourceFixture(size);
+    });
     m = await phase("initialBuildAndReady", async () => {
       openIndex(f, true).close();
-      const next = await managed(f);
-      m = next;
-      await next.open();
-      return next;
+      m = await managed(f, receipts);
+      await m.open();
+      return m;
     });
-    const before = await phase("initialBinarySnapshot", () => binaryRows(f));
-    assert.equal(before.length, size - Math.ceil(size / 3));
+    const before = await phase("initialCanonicalSnapshot", () => {
+      checkResourceCatalog(f);
+      checkExtractionCounts(receipts, size, 1);
+      return canonicalResourceSnapshot(f);
+    });
+    assert.equal(before.sources.length, size - Math.ceil(size / 3));
     const first = await phase("firstQuery", () => m.search(marker(0)));
     checkHit(first, 0);
-    const expected = await phase("gold", () => gold(m, size));
+    await phase("coldCli", () => cliParity(f, marker(0), false, first));
+    const expected = await phase("goldAndCliParity", () => gold(m, f, true));
     const queries = await phase("warmWithWarmups", () => warm(m, size));
-    await phase("coldCli", () => {
-      const cli = mixedCli(f.root, "--search-mixed", JSON.stringify(q(marker(0))));
-      assert.equal(cli.status, 0, cli.stderr);
-      assert.deepEqual(JSON.parse(cli.stdout).hits, first);
-    });
     const updateToVisibleMs = await phase("selectedEditAndRestore", () => edit(m, f));
     await phase("navigationAndReopen", () => navigation(m));
     const restored = await phase("deleteRestoreAndReopen", () => deleteRestore(m, f));
     const catalogue = readFileSync(f.catalog);
     await phase("retire", () => m.dispose());
     m = undefined;
-    await phase("integrityBeforeRebuild", () => integrity(f));
-    assert.deepEqual(binaryRows(f), before);
+    await phase("integrityBeforeRebuild", () => {
+      integrity(f);
+      assert.deepEqual(canonicalResourceSnapshot(f), before);
+      checkExtractionCounts(receipts, size, 1);
+    });
     await phase("discardDerived", () => discardDerived(f));
     assert.deepEqual(dbBytes(f.db), { db: 0, "-wal": 0, "-shm": 0 });
     await phase("rebuildAndReady", async () => {
       openIndex(f, true).close();
-      m = await managed(f);
+      m = await managed(f, receipts);
       await m.open();
     });
     await phase("rebuiltGold", async () => {
-      assert.deepEqual(await gold(m, size), expected);
+      assert.deepEqual(await gold(m, f), expected);
       assert.deepEqual(await m.search(marker(3)), [restored]);
       assert.deepEqual(readFileSync(f.catalog), catalogue);
+      checkExtractionCounts(receipts, size, 2);
     });
     await phase("finalRetire", () => m.dispose());
     m = undefined;
-    await phase("rebuiltIntegrity", () => integrity(f));
-    const finalManifest = verifyResourceInputs(f);
+    const finalManifest = await phase("rebuiltIntegrityAndManifest", () => {
+      integrity(f);
+      canonicalResourceSnapshot(f);
+      return verifyResourceInputs(f);
+    });
     await phase("cleanupDerived", () => discardDerived(f));
     assert.deepEqual(dbBytes(f.db), { db: 0, "-wal": 0, "-shm": 0 });
     result = {
@@ -347,20 +343,53 @@ async function trial(size) {
       manifest: f.manifest,
       finalManifest,
       start,
-      end: new Date().toISOString(),
-      initial: measure.initial,
-      phases: measure.phases,
       updateToVisibleMs,
       queries,
+      extractionReceipts: receipts,
     };
+  } catch (error) {
+    failure = error;
   } finally {
-    // Do not remove the root before successful owner retirement. On failure,
-    // the existing hosted service owns process-tree retirement and scratch.
-    await m?.dispose();
-    rmSync(f.root, { recursive: true });
+    try {
+      // Only remove owned scratch after every owner has retired.
+      await m?.dispose();
+      if (f) {
+        try {
+          await phase("cleanupRoot", () => rmSync(f.root, { recursive: true }));
+        } finally {
+          if (existsSync(f.root)) rmSync(f.root, { recursive: true });
+        }
+        assert(!existsSync(f.root));
+      }
+    } catch (cleanupError) {
+      cleanupFailure = cleanupError;
+    }
   }
-  assert(!existsSync(f.root));
-  console.log("COMPOSED_MIXED_RESOURCE " + JSON.stringify({ ...result, cleanup: true }));
+  if (failure && cleanupFailure)
+    throw new AggregateError([failure, cleanupFailure], "trial and cleanup failed");
+  if (failure) throw failure;
+  if (cleanupFailure) throw cleanupFailure;
+  const final = measure.final(),
+    wallMs = performance.now() - at;
+  const cgroupCpuMs = (final.cpuUs - measure.initial.cpuUs) / 1000;
+  const phasedCpuMs = Object.values(measure.phases).reduce((sum, p) => sum + p.cgroupCpuMs, 0);
+  assert(cgroupCpuMs >= phasedCpuMs - 0.001 && final.swapBytes === 0);
+  console.log(
+    "COMPOSED_MIXED_RESOURCE " +
+      JSON.stringify({
+        ...result,
+        end: new Date().toISOString(),
+        initial: measure.initial,
+        final,
+        wallMs,
+        cgroupCpuMs,
+        phasedCpuMs,
+        unallocatedCpuMs: cgroupCpuMs - phasedCpuMs,
+        finalParentRssBytes: process.memoryUsage().rss,
+        phases: measure.phases,
+        cleanup: true,
+      }),
+  );
 }
 
 assert(supportedRuntime(), "exact pinned runtime required");
