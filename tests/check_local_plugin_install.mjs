@@ -1,0 +1,168 @@
+// Supplemental actual installed-artifact witness. Run in a fresh nonroot,
+// offline PID/network namespace, with the development host's SQLite disabled.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { networkInterfaces } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { runInNewContext } from "node:vm";
+import entry from "../plugin/desktop/entry.cjs";
+import {
+  installDisabledPlugin,
+  removeDisabledPlugin,
+  verifyArtifact,
+} from "../tools/local-plugin.mjs";
+import { hostHarness } from "./support/pilot-host-harness.mjs";
+
+const [artifact, digest] = process.argv.slice(2);
+assert.equal(process.argv.length, 4);
+assert.notEqual(process.getuid(), 0);
+assert.deepEqual(Object.keys(networkInterfaces()), ["lo"]);
+await assert.rejects(import("node:sqlite"), { code: "ERR_UNKNOWN_BUILTIN_MODULE" });
+await verifyArtifact(artifact, digest);
+const worker = join(artifact, "payload/runtime/node");
+const cli = join(artifact, "payload/tools/markdown-pilot.mjs");
+function execute(node, script, args, input) {
+  return JSON.parse(
+    execFileSync(node, [script, ...args], { input, encoding: "utf8", env: {}, timeout: 10000 }),
+  );
+}
+function liveWorkers() {
+  return readdirSync("/proc")
+    .filter((name) => /^\d+$/u.test(name))
+    .filter((name) => {
+      if (Number(name) === process.pid) return false;
+      try {
+        return /\/tools\/markdown-(?:read|maintenance)-worker\.mjs/u.test(
+          readFileSync(`/proc/${name}/cmdline`, "utf8"),
+        );
+      } catch {
+        return false;
+      }
+    });
+}
+const fixture = execute(worker, cli, ["--prepare"]);
+const config = ".local-okp-test",
+  profile = join(fixture.sources, config);
+const enabled = join(profile, "community-plugins.json"),
+  plugins = join(profile, "plugins");
+const notePath = "Архитектура/Решение 17.md",
+  note = join(fixture.sources, notePath);
+let plugin, installed;
+try {
+  mkdirSync(plugins, { recursive: true, mode: 0o700 });
+  writeFileSync(enabled, "[]\n", { mode: 0o600 });
+  const original = readFileSync(note);
+  installed = await installDisabledPlugin(artifact, digest, fixture.root, config);
+  assert.equal(installed, join(plugins, entry.PLUGIN_ID));
+  await verifyArtifact(installed, digest);
+  await assert.rejects(
+    installDisabledPlugin(artifact, digest, fixture.root, config),
+    /PLUGIN_ALREADY_PRESENT/u,
+  );
+  const h = hostHarness(fixture);
+  class Plugin {
+    constructor() {
+      Object.assign(this, h.plugin);
+      this.manifest = { id: entry.PLUGIN_ID, dir: `${config}/plugins/${entry.PLUGIN_ID}` };
+    }
+  }
+  class FileSystemAdapter {
+    getBasePath() {
+      return fixture.sources;
+    }
+  }
+  const api = { Plugin, Modal: h.CaptureModal, FileSystemAdapter };
+  h.plugin.app.vault.adapter = new FileSystemAdapter();
+  h.plugin.app.vault.configDir = config;
+  // Exercise the exact installed main.js with an API double. No production
+  // override exists; the separately tested source factory admits only this double.
+  const main = join(installed, "main.js"),
+    module = { exports: {} };
+  const require = createRequire(main);
+  runInNewContext(readFileSync(main, "utf8"), {
+    module,
+    require: (name) => (name === "obsidian" ? api : require(name)),
+    process,
+    console,
+  });
+  const denied = new module.exports();
+  await assert.rejects(denied.onload(), /HOST_NOT_ADMITTED/u);
+  assert.equal(h.commands.length, 0);
+  assert.deepEqual(liveWorkers(), []);
+  assert.equal(module.exports.createDesktopPlugin, undefined);
+  const C = entry.createDesktopPlugin(api, () => true);
+  plugin = new C();
+  await plugin.onload();
+  assert.equal(h.commands.length, 1);
+  const run = h.commands[0].callback;
+  await run();
+  const modal = h.modal;
+  const oracle = (term) =>
+    execute(
+      join(installed, "payload/runtime/node"),
+      join(installed, "payload/tools/markdown-pilot.mjs"),
+      ["--search-verified", fixture.root],
+      JSON.stringify({ term, predicate: null, limit: 5 }),
+    ).hits;
+  modal.input.value = "REQ-17";
+  await modal.search();
+  assert.deepEqual(modal.hits, oracle("REQ-17"));
+  assert.equal(modal.hits.length, 1);
+  const before = modal.hits[0];
+  writeFileSync(note, "---\nkind: adr\n---\nINSTALL-17\n");
+  h.handlers.get("modify")({ path: notePath });
+  assert.deepEqual(modal.hits, []);
+  modal.input.value = "INSTALL-17";
+  await modal.search();
+  assert.deepEqual(modal.hits, oracle("INSTALL-17"));
+  assert.equal(modal.hits.length, 1);
+  assert.equal(modal.hits[0].sourceId, before.sourceId);
+  assert.notEqual(modal.hits[0].revision, before.revision);
+  await modal.select(modal.hits[0]);
+  assert.deepEqual(h.selected, [{ from: { line: 3, ch: 0 }, to: { line: 3, ch: 10 } }]);
+  plugin.onunload();
+  await plugin.retirement;
+  await run();
+  assert.deepEqual(liveWorkers(), []);
+  const { bindPortableMarkdownPilot } = await import(
+    pathToFileURL(join(installed, "payload/tools/internal/portable-markdown-pilot.mjs")).href
+  );
+  const rebound = await bindPortableMarkdownPilot(fixture.root);
+  await rebound.operations.close();
+  plugin = undefined;
+  // Restore the synthetic note deliberately changed by the test. Installation
+  // and removal themselves must not mutate notes or the disabled profile list.
+  writeFileSync(note, original);
+  const unknown = join(installed, "unknown.txt");
+  writeFileSync(unknown, "preserve me", { mode: 0o600 });
+  await assert.rejects(
+    removeDisabledPlugin(digest, fixture.root, config),
+    /ARTIFACT_CONTENT_MISMATCH/u,
+  );
+  assert.equal(readFileSync(unknown, "utf8"), "preserve me");
+  rmSync(unknown);
+  writeFileSync(enabled, JSON.stringify([entry.PLUGIN_ID]));
+  await assert.rejects(removeDisabledPlugin(digest, fixture.root, config), /PROFILE_NOT_DISABLED/u);
+  writeFileSync(enabled, "[]\n");
+  await removeDisabledPlugin(digest, fixture.root, config);
+  assert.equal(existsSync(installed), false);
+  assert.deepEqual(readdirSync(plugins), []);
+  assert.deepEqual(readFileSync(note), original);
+  assert.equal(readFileSync(enabled, "utf8"), "[]\n");
+  installed = await installDisabledPlugin(artifact, digest, fixture.root, config);
+  await removeDisabledPlugin(digest, fixture.root, config);
+  assert.deepEqual(readdirSync(plugins), []);
+  console.log(
+    "Installed main fail-closed; actual portable worker via source host double; search/CLI parity, update, navigation, unload, ownership, tamper refusal, disabled install/remove/reinstall and original preservation PASS",
+  );
+} finally {
+  if (plugin) {
+    plugin.onunload();
+    await plugin.retirement;
+  }
+  assert.deepEqual(liveWorkers(), []);
+  rmSync(fixture.root, { recursive: true });
+}

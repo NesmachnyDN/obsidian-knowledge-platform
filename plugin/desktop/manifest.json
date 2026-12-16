@@ -1,0 +1,9 @@
+{
+  "id": "okp-basic-search",
+  "name": "Obsidian Knowledge Platform — Basic Search",
+  "version": "0.1.0",
+  "minAppVersion": "1.15.1",
+  "description": "Local synthetic Markdown search pilot; host activation requires separate qualification.",
+  "author": "OKP contributors",
+  "isDesktopOnly": true
+}
