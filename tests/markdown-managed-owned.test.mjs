@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { rmSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { supportedRuntime } from "../tools/fixture-child-protocol.mjs";
@@ -9,6 +9,7 @@ import { prepareMarkdownPilot } from "../tools/markdown-pilot.mjs";
 import { registerManagedMarkdownPilot } from "../plugin/synthetic/observed-pilot.cjs";
 import { hostHarness } from "./support/pilot-host-harness.mjs";
 import { initial } from "./support/markdown-pilot.mjs";
+import { registerResourceOwner, cleanupResourceTrial } from "./support/owned-resource-cleanup.mjs";
 
 test(
   "pinned managed pilot composes actual reader and writer, navigates and drains before ownership transfer",
@@ -18,18 +19,21 @@ test(
     const h = hostHarness(f),
       sessions = [];
     const release = Promise.withResolvers();
-    let registration;
+    let registration, failure;
     try {
-      registration = registerManagedMarkdownPilot(
-        h.CaptureModal,
-        h.plugin,
-        f.root,
-        () => {
-          const session = startObservedMarkdownFixture(f.root, "verified");
-          sessions.push(session);
-          return session;
-        },
-        bindMarkdownMaintenance(f.root),
+      const operations = bindMarkdownMaintenance(f.root);
+      registration = await registerResourceOwner(operations, () =>
+        registerManagedMarkdownPilot(
+          h.CaptureModal,
+          h.plugin,
+          f.root,
+          () => {
+            const session = startObservedMarkdownFixture(f.root, "verified");
+            sessions.push(session);
+            return session;
+          },
+          operations,
+        ),
       );
       const run = h.commands[0].callback;
       await run();
@@ -89,14 +93,20 @@ test(
         release.resolve();
         await selecting;
       }
+    } catch (error) {
+      failure = error;
     } finally {
       release.resolve();
-      await registration?.dispose();
-      for (const session of sessions) {
-        session.revoke();
-        await session.exited;
-      }
-      rmSync(f.root, { recursive: true, force: true });
+      const owner = registration && {
+        async dispose() {
+          await registration.dispose();
+          for (const session of sessions) {
+            session.revoke();
+            await session.exited;
+          }
+        },
+      };
+      await cleanupResourceTrial(f, owner, (_name, task) => task(), failure);
     }
   },
 );

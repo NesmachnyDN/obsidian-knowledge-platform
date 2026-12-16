@@ -310,6 +310,56 @@ test("registration transfers ownership only on success and preserves retirement 
   );
 });
 
+for (const rejected of [false, true]) {
+  test(`transferred registration receipt ${rejected ? "rejects and preserves" : "resolves before removing"} scratch`, async (t) => {
+    const f = ownedRoot(t);
+    const retirement = Error("writer retirement failed");
+    const release = Promise.withResolvers();
+    const primary = Object.assign(Error("PILOT_UNAVAILABLE"), { retirement: release.promise });
+    let closes = 0,
+      cleanupCalls = 0,
+      finished = false;
+    const operations = {
+      async close() {
+        closes++;
+      },
+    };
+    async function trial() {
+      let failure;
+      try {
+        await registerResourceOwner(operations, () => {
+          throw primary;
+        });
+      } catch (error) {
+        failure = error;
+      }
+      await cleanupResourceTrial(
+        f,
+        undefined,
+        (name, task) => {
+          assert.equal(name, "cleanupRoot");
+          cleanupCalls++;
+          return task();
+        },
+        failure,
+      );
+    }
+    const result = assert
+      .rejects(trial(), rejected ? paired(primary, retirement) : (error) => error === primary)
+      .then(() => {
+        finished = true;
+      });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert(existsSync(f.root));
+    assert.deepEqual([closes, cleanupCalls, finished], [0, 0, false]);
+    if (rejected) release.reject(retirement);
+    else release.resolve();
+    await result;
+    assert.equal(existsSync(f.root), rejected);
+    assert.deepEqual([closes, cleanupCalls, finished], [0, rejected ? 0 : 1, true]);
+  });
+}
+
 test("root cleanup fallback preserves the original and aggregates a distinct removal failure", async (t) => {
   const primary = Error("cleanup phase failed"),
     fallback = Error("fallback removal failed");
