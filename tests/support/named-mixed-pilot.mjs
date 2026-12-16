@@ -133,15 +133,14 @@ export function mixedCli(root, action, input) {
   });
 }
 
-// Same fixed CLI and bounds as the synchronous gold helper, but the composed
-// modal driver must remain schedulable while the separate CLI process exits.
-export async function mixedSearchCliAsync(root, input) {
-  assert(typeof input === "string" && Buffer.byteLength(input) <= MAX_REQUEST_BYTES);
+// The injected launch/clock are test seams for the owned CLI completion
+// path only. The composed driver supplies the one fixed admitted CLI below.
+export async function completeMixedCli(launch, input, now = () => performance.now()) {
+  const deadline = now() + 5000;
   const result = Promise.withResolvers();
-  let inputError;
-  const child = execFile(
-    process.execPath,
-    ["tools/markdown-pilot.mjs", "--search-mixed", root],
+  const errors = [];
+  let timedOut = false;
+  const child = launch(
     {
       encoding: "utf8",
       timeout: 5000,
@@ -149,19 +148,70 @@ export async function mixedSearchCliAsync(root, input) {
       killSignal: "SIGKILL",
       shell: false,
     },
-    (error, stdout) => {
-      if (error || inputError) result.reject(error ?? inputError);
-      else result.resolve(stdout);
-    },
+    (error, stdout) => result.resolve({ error, stdout }),
   );
+  // The callback outcome never rejects a detached Promise. Node emits close
+  // even after a failed spawn (which may have no stdin or owned PID).
   const closed = new Promise((resolve) => child.once("close", resolve));
-  child.stdin.on("error", (error) => {
-    inputError = error;
-  });
-  child.stdin.end(input);
+  function stopOwnedChild() {
+    if (
+      Number.isSafeInteger(child.pid) &&
+      child.pid > 0 &&
+      child.exitCode === null &&
+      child.signalCode === null &&
+      !child.killed
+    ) {
+      try {
+        child.kill("SIGKILL");
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+  }
+  const timer = setTimeout(
+    () => {
+      timedOut = true;
+      stopOwnedChild();
+    },
+    Math.max(0, Math.ceil(deadline - now())),
+  );
   try {
-    return await result.promise;
+    try {
+      if (child.stdin) {
+        child.stdin.on("error", (error) => errors.push(error));
+        child.stdin.end(input);
+      } else {
+        stopOwnedChild();
+      }
+    } catch (error) {
+      errors.push(error);
+      stopOwnedChild();
+    }
+    const { error, stdout } = await result.promise;
+    await closed;
+    if (timedOut || now() >= deadline) errors.push(Error("CLI deadline exceeded"));
+    if (error) errors.push(error);
+    else if (!child.stdin) errors.push(Error("CLI stdin unavailable"));
+    if (errors.length > 1) throw new AggregateError(errors, "CLI execution failed");
+    if (errors.length === 1) throw errors[0];
+    return stdout;
   } finally {
+    clearTimeout(timer);
     await closed;
   }
+}
+
+// Fixed CLI, no caller-selected executable, action, runtime or limits.
+export async function mixedSearchCliAsync(root, input) {
+  assert(typeof input === "string" && Buffer.byteLength(input) <= MAX_REQUEST_BYTES);
+  return completeMixedCli(
+    (options, callback) =>
+      execFile(
+        process.execPath,
+        ["tools/markdown-pilot.mjs", "--search-mixed", root],
+        options,
+        callback,
+      ),
+    input,
+  );
 }

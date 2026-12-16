@@ -215,3 +215,23 @@ test("continuous driver intervals retain long boundary gaps and do not invent sh
   assert.deepEqual(result.longestOver100Ms, [{ ms: 125, from: "a", to: "b", label: "boundary" }]);
   assert.throws(() => lag.sample(100));
 });
+
+test("driver interval evidence counts all strict threshold exceedances and bounds examples", () => {
+  const lag = driverIntervals(0);
+  lag.phase("a");
+  lag.sample(100);
+  let at = 100;
+  for (let ms = 101; ms <= 140; ms++) {
+    at += ms;
+    lag.sample(at);
+  }
+  lag.phase(null);
+  const r = lag.report(at + 7);
+  assert.equal(r.all.samples, 41);
+  assert.equal(r.longCount, 40);
+  assert.equal(r.longestOver100Ms.length, 32);
+  assert.equal(r.longestOver100Ms[0].ms, 140);
+  assert.equal(r.longestOver100Ms.at(-1).ms, 109);
+  assert.deepEqual(r.terminalPartial, { ms: 7, from: "a", to: null });
+  assert.throws(() => lag.report(at - 1));
+});

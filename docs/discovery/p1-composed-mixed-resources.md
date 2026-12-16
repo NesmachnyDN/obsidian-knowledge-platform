@@ -30,7 +30,10 @@ identity/revision, exact byte/typed locator, outcome counts, negative and
 Properties checks. Gold CLI parity compares complete summaries and hits
 across all formats and filters. A separate fresh CLI sample includes process
 startup but does not flush OS caches. CLI invocations are asynchronous with the
-existing 5 s deadline and bounded output; each wait time is recorded separately. A selected
+existing 5 s deadline and bounded output; successful output is accepted only
+after complete child close strictly before the monotonic deadline. Spawn and
+stream errors fail closed, including absent stdin. Each wait time is recorded
+separately. A selected
 normal-note edit invalidates old results, refreshes the exact revision and
 restores the original. Typed navigation uses the existing editor test double
 and a synthetic binary lease, not actual viewers. Delete/restore reconciles
@@ -54,7 +57,9 @@ latency. Continuous 10 ms driver timer intervals include the nominal
 interval and observations straddling phase boundaries; they are not excess
 delay or actual UI input latency. Boundary observations are reported separately
 rather than discarded/reset, with the largest intervals above 100 ms and count
-of all such intervals. Short groups with fewer than 20 samples report no p95.
+of all such completed intervals. The terminal partial interval is reported
+separately, not mixed into ordinary timer percentiles. Short groups with fewer
+than 20 samples report no p95.
 Synchronous fixture/integrity work remains driver work, not renderer work.
 Each of the 100 timed modal queries additionally reports the paired guarded
 session call wall time, parent process CPU during that call, and remaining

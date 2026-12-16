@@ -184,7 +184,7 @@ function timing(fixture) {
       } finally {
         clearInterval(timer);
       }
-      return lag.report();
+      return lag.report(performance.now());
     },
   };
 }

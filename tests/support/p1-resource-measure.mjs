@@ -215,8 +215,10 @@ export function driverIntervals(start) {
       epoch++;
     },
     sample,
-    report() {
+    report(at = last.at) {
+      assert(Number.isFinite(at) && at >= last.at);
       return {
+        terminalPartial: { ms: at - last.at, from: last.phase, to: phase },
         all: stats(all),
         groups: Object.fromEntries([...groups].map(([label, values]) => [label, stats(values)])),
         longCount,
