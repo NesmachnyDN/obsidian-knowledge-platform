@@ -1,5 +1,5 @@
 import { spawnOwnedWorker } from "./owned-reader-launch.mjs";
-import { checkPortableWorker, spawnPortableMaintenance } from "./portable-worker.mjs";
+import { checkPortableWorker } from "./portable-worker.mjs";
 import { fileURLToPath } from "node:url";
 import { bindNamedPilotAuthority } from "./named-pilot-authority.mjs";
 import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
@@ -32,7 +32,9 @@ export function bindNamedMixedMaintenance(root, start) {
 // Same owner map and process-retirement contract as the standalone path.
 export function bindPortableMarkdownMaintenance(root, ticket) {
   checkPortableWorker(ticket, root);
-  return bindMaintenance(root, MARKDOWN_COORDINATES, () => spawnPortableMaintenance(ticket, root));
+  return bindMaintenance(root, MARKDOWN_COORDINATES, () =>
+    spawnOwnedWorker(checkPortableWorker(ticket, root), worker, root, [], {}),
+  );
 }
 
 function bindMaintenance(root, coordinates, start) {

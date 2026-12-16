@@ -77,7 +77,8 @@ Preparation asynchronously hashes a bounded descriptor (128 MiB maximum)
 and checks physical identity before and after the read. The opaque capability
 binds the synthetic root and rechecks canonical path and exact file metadata
 before each fixed reader or maintenance spawn. Missing, writable, linked,
-substituted or mismatched executables fail closed. The metadata check is not
+substituted, mismatched or inaccessible executables fail closed, including
+when the admitting nonroot owner lacks execute permission. The metadata check is not
 a fresh cryptographic hash per search: the trusted local owner must keep the
 payload and runtime immutable during use. It is not protection against an
 active same-UID attacker racing exec or tampering with package code. Workers
@@ -87,7 +88,8 @@ their existing runtime guards.
 
 The returned `operations` and synchronous verified reader `start` are
 compatible with the existing managed adapter. They share its existing
-maintenance owner slot and process-exit settlement. The owner must close
+maintenance owner slot and process-exit settlement. No unmanaged portable
+maintenance launcher is exposed. The owner must close
 operations and retire readers before replacement. The portable binding
 does not register an Obsidian plugin, enable a native extractor, or prove
 actual host unload, installation, UI responsiveness or P1 acceptance.

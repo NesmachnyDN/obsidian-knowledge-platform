@@ -1,7 +1,7 @@
 // Admit a read-only executable by bounded asynchronous descriptor hashing.
 // This helper does not launch anything or select a product runtime.
 import { createHash } from "node:crypto";
-import { constants, lstatSync, realpathSync } from "node:fs";
+import { accessSync, constants, lstatSync, realpathSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { unchanged } from "../fixture-inventory.mjs";
 
@@ -21,6 +21,11 @@ function inspect(path) {
     realpathSync(path) !== path
   )
     throw Error("INCOMPATIBLE");
+  // access uses real IDs; reject changed effective credentials rather than
+  // admitting an executable under a different permission class.
+  if (process.getuid() !== process.geteuid() || process.getgid() !== process.getegid())
+    throw Error("INCOMPATIBLE");
+  accessSync(path, constants.X_OK);
   return stat;
 }
 

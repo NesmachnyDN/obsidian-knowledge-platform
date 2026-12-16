@@ -16,7 +16,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { admitExecutable } from "../tools/internal/portable-executable.mjs";
-import { admitPortableWorker, checkPortableWorker } from "../tools/internal/portable-worker.mjs";
+import * as portableWorker from "../tools/internal/portable-worker.mjs";
+const { admitPortableWorker, checkPortableWorker } = portableWorker;
 import { bindPortableMarkdownPilot } from "../tools/internal/portable-markdown-pilot.mjs";
 import { startPortableMarkdownFixture } from "../tools/internal/named-pilot-reader.mjs";
 import { bindPortableMarkdownMaintenance } from "../tools/internal/markdown-maintenance.mjs";
@@ -65,6 +66,31 @@ test("permissions, empty and oversized files fail closed", async (t) => {
   truncateSync(path, 128 * 1024 * 1024 + 1);
   chmodSync(path, 0o500);
   await assert.rejects(admitExecutable(path, digest), /INCOMPATIBLE/u);
+});
+
+test(
+  "nonroot owner cannot execute using another permission class",
+  { skip: process.getuid() === 0 },
+  async (t) => {
+    const { path } = fixture(t);
+    chmodSync(path, 0o454);
+    await assert.rejects(admitExecutable(path, digest), /INCOMPATIBLE/u);
+    chmodSync(path, 0o500);
+    const verify = await admitExecutable(path, digest);
+    verify();
+    chmodSync(path, 0o454);
+    assert.throws(verify, /INCOMPATIBLE/u);
+    chmodSync(path, 0o500);
+    assert.throws(verify, /INCOMPATIBLE/u);
+  },
+);
+
+test("portable runtime exposes no unmanaged maintenance launcher", () => {
+  assert.deepEqual(Object.keys(portableWorker).sort(), [
+    "admitPortableWorker",
+    "checkPortableWorker",
+    "spawnPortableReader",
+  ]);
 });
 
 test("admitted identity retires permanently after replacement", async (t) => {

@@ -10,7 +10,6 @@ import { spawnOwnedWorker } from "./owned-reader-launch.mjs";
 const NODE = fileURLToPath(new URL("../../runtime/node", import.meta.url));
 const DIGEST = "72e21d4997cdf1d1b4046a02d2d8556a5efae6d1d734d077674bc6b1e83a117e";
 const READER = fileURLToPath(new URL("../markdown-read-worker.mjs", import.meta.url));
-const MAINTENANCE = fileURLToPath(new URL("../markdown-maintenance-worker.mjs", import.meta.url));
 const admitted = new WeakMap();
 
 export async function admitPortableWorker(root) {
@@ -26,16 +25,12 @@ export function checkPortableWorker(ticket, root) {
   const binding = admitted.get(ticket);
   if (!binding || binding.root !== root) throw Error("INCOMPATIBLE");
   binding.verify();
+  return NODE;
 }
 
 export function spawnPortableReader(ticket, root, mode, token) {
-  checkPortableWorker(ticket, root);
+  const executable = checkPortableWorker(ticket, root);
   checkedMarkdownSearchMode(mode);
   if (!validToken(token)) throw Error("BAD_REQUEST");
-  return spawnOwnedWorker(NODE, READER, root, [mode, token]);
-}
-
-export function spawnPortableMaintenance(ticket, root) {
-  checkPortableWorker(ticket, root);
-  return spawnOwnedWorker(NODE, MAINTENANCE, root, [], {});
+  return spawnOwnedWorker(executable, READER, root, [mode, token]);
 }
