@@ -5,10 +5,13 @@ owned reader and maintenance child, not actual Obsidian or P1 acceptance.
 [Decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7753632809)
 reuses project Apache-2.0 code and the previously frozen 3 KB corpus
 ([earlier development witness](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7753532062)).
-The 100 and 1,000-source prefix manifest digests are unchanged. Binary
+The 100, 1,000 and 10,000-source prefix manifest digests are unchanged. Binary
 inputs are opaque synthetic bytes with predeclared PDF/DOCX typed evidence;
 no native parser is launched. The 100-source fixture test runs in ordinary
-CI. The opt-in witness uses exactly 1,000 sources and one fresh trial.
+CI. The scaled opt-in witness runs one fresh process/trial per size
+(100, 1,000 and 10,000) serially in the same service; it stops on failure.
+[Follow-up decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7754819510).
+The prior 1,000-source receipt remains historical and unmodified.
 
 After independent exact-candidate source/activation review, push that exact
 candidate to the existing public lexical workflow's dedicated
@@ -26,7 +29,8 @@ warmups and 100 timed positive queries across formats, plus independent
 identity/revision, exact byte/typed locator, outcome counts, negative and
 Properties checks. Gold CLI parity compares complete summaries and hits
 across all formats and filters. A separate fresh CLI sample includes process
-startup but does not flush OS caches. A selected
+startup but does not flush OS caches. CLI invocations are asynchronous with the
+existing 5 s deadline and bounded output; each wait time is recorded separately. A selected
 normal-note edit invalidates old results, refreshes the exact revision and
 restores the original. Typed navigation uses the existing editor test double
 and a synthetic binary lease, not actual viewers. Delete/restore reconciles
@@ -46,16 +50,25 @@ that exit during each phase, cgroup memory snapshots and cumulative service
 peak (including charged scratch), parent RSS samples, sampled swap, and
 DB/WAL/SHM boundary sizes. It does not measure continuous process-tree RSS,
 host idle/peak delta, total temporary footprint or real renderer input
-latency. Node event-loop delay includes the 10 ms sampling interval and
-an extra observation turn after the phase; it is not excess delay or
-real UI responsiveness. In particular synchronous CLI/fixture/integrity
-driver work is not renderer work. Query samples include modal result
-delivery/rendering in the double, not real Obsidian. The selected edit
-latency is a single observation, not p95. Short phases may have too few lag
-samples for meaningful percentiles. Whole-trial monotonic wall and raw
+latency. Continuous 10 ms driver timer intervals include the nominal
+interval and observations straddling phase boundaries; they are not excess
+delay or actual UI input latency. Boundary observations are reported separately
+rather than discarded/reset, with the largest intervals above 100 ms and count
+of all such intervals. Short groups with fewer than 20 samples report no p95.
+Synchronous fixture/integrity work remains driver work, not renderer work.
+Each of the 100 timed modal queries additionally reports the paired guarded
+session call wall time, parent process CPU during that call, and remaining
+modal wall time. The session duration includes reader search, authority checks,
+serialization and scheduling; it is not pure IPC overhead. No subtraction of
+separate processes or profiled times establishes native FTS or IPC CPU.
+Query samples include modal result delivery/rendering in the double, not real
+Obsidian. The selected edit latency is a single observation, not p95. Whole-trial monotonic wall and raw
 cgroup CPU counters include fixture generation, root removal and interphase
 work; each phase records raw CPU boundaries, and unallocated CPU is reported
 separately. Phase start/terminal markers localize failures or timeouts. The
-outer service remains responsible for process-tree and mount cleanup. No 10k or three-trial qualification
-claim; native/host admission and formal resource/recovery acceptance remain
-open. Do not change budgets or infer P1 closure from this witness.
+outer service remains responsible for process-tree and mount cleanup. The
+cumulative service peak may include earlier sizes in the same service, not
+an isolated per-size peak; raw initial/final counters disclose this. Even a
+successful scaled run is one trial per size, not three-trial qualification.
+Native/host admission and formal resource/recovery acceptance remain open.
+Do not change budgets or infer P1 closure from this witness.

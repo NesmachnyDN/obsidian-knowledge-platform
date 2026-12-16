@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DOCX_PROFILE, PDF_PROFILE } from "../../core/extraction-profile.mjs";
 import { sourceDigest } from "../../core/lexical.mjs";
+import { MAX_REQUEST_BYTES } from "../../tools/fixture-child-protocol.mjs";
 import { MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
 import { loadCatalog } from "../../tools/internal/markdown-catalog.mjs";
 import { refreshNamedMixedPilot, searchNamedMixedPilot } from "../../tools/markdown-pilot.mjs";
@@ -130,4 +131,37 @@ export function mixedCli(root, action, input) {
     encoding: "utf8",
     timeout: 5000,
   });
+}
+
+// Same fixed CLI and bounds as the synchronous gold helper, but the composed
+// modal driver must remain schedulable while the separate CLI process exits.
+export async function mixedSearchCliAsync(root, input) {
+  assert(typeof input === "string" && Buffer.byteLength(input) <= MAX_REQUEST_BYTES);
+  const result = Promise.withResolvers();
+  let inputError;
+  const child = execFile(
+    process.execPath,
+    ["tools/markdown-pilot.mjs", "--search-mixed", root],
+    {
+      encoding: "utf8",
+      timeout: 5000,
+      maxBuffer: 1024 * 1024,
+      killSignal: "SIGKILL",
+      shell: false,
+    },
+    (error, stdout) => {
+      if (error || inputError) result.reject(error ?? inputError);
+      else result.resolve(stdout);
+    },
+  );
+  const closed = new Promise((resolve) => child.once("close", resolve));
+  child.stdin.on("error", (error) => {
+    inputError = error;
+  });
+  child.stdin.end(input);
+  try {
+    return await result.promise;
+  } finally {
+    await closed;
+  }
 }

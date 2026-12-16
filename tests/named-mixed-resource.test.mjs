@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { collectResourceExtractionReceipt } from "./support/markdown-maintenance.mjs";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -11,6 +12,9 @@ import {
   refreshNamedMixedPilot,
   searchNamedMixedPilot,
 } from "../tools/markdown-pilot.mjs";
+import { supportedRuntime, MAX_REQUEST_BYTES } from "../tools/fixture-child-protocol.mjs";
+import { mixedSearchCliAsync } from "./support/named-mixed-pilot.mjs";
+import { driverIntervals } from "./support/p1-resource-measure.mjs";
 import { createObservedSearchModal } from "../plugin/synthetic/observed-search-modal.cjs";
 import { Modal } from "./support/modal-test-double.mjs";
 import {
@@ -36,6 +40,7 @@ import {
 test("resource fixture is frozen and synthetic adapters reject unapproved bytes", async (t) => {
   assert.throws(() => resourceFixture(101));
   assert.throws(() => resourceInput(-1));
+  assert.throws(() => resourceInput(10000));
   assert.throws(() => pdfResource(resourceInput(2)));
   assert.throws(() => docxResource(Buffer.from("invalid")));
   const f = resourceFixture(100);
@@ -69,6 +74,17 @@ test("resource fixture is frozen and synthetic adapters reject unapproved bytes"
   assert.throws(() => checkExtractionCounts([[34, 33]], 100, 1));
   assert.throws(() => checkExtractionCounts([null], 100, 1));
   checkResourceCatalog(f);
+  const input = JSON.stringify(resourceQuery(marker(1)));
+  await assert.rejects(mixedSearchCliAsync(f.root, "x".repeat(MAX_REQUEST_BYTES + 1)));
+  if (supportedRuntime()) {
+    assert.deepEqual(
+      JSON.parse(await mixedSearchCliAsync(f.root, input)),
+      searchNamedMixedPilot(f.root, resourceQuery(marker(1))),
+    );
+    await assert.rejects(mixedSearchCliAsync(f.root, "{}"));
+  } else {
+    await assert.rejects(mixedSearchCliAsync(f.root, input));
+  }
   const snapshot = canonicalResourceSnapshot(f);
   for (const i of [0, 1, 2, 99]) {
     const { hits, summary } = searchNamedMixedPilot(f.root, resourceQuery(marker(i)));
@@ -140,6 +156,7 @@ test("resource extraction receipt is bounded and collected before process retire
     ["[33,33]", 0, [33, 33]],
     ["[33,33]", 1, null],
     ["[33,", 0, null],
+    ["", 0, null],
     [" ".repeat(128) + "[33,33]", 0, null],
   ]) {
     const receipts = [];
@@ -159,4 +176,42 @@ test("resource extraction receipt is bounded and collected before process retire
     await once(child, "close");
     assert.deepEqual(receipts, [expected]);
   }
+});
+
+test("10k resource authority is the frozen exact prefix extension", () => {
+  const digest = createHash("sha256");
+  for (let i = 0; i < 10000; i++) {
+    const raw = resourceInput(i);
+    assert.equal(raw.length, 3000);
+    digest.update(resourcePath(i) + "\0" + createHash("sha256").update(raw).digest("hex") + "\n");
+  }
+  assert.equal(
+    digest.digest("hex"),
+    "e80805553934eda4a413b012a0673a6aa8e241d8faa6b410b3d9e9f280558d93",
+  );
+  assert.equal(pdfResource(resourceInput(9997)).units[0].excerpt, marker(9997));
+  assert.equal(docxResource(resourceInput(9998)).units[0].excerpt, marker(9998));
+});
+
+test("continuous driver intervals retain long boundary gaps and do not invent short-phase p95", () => {
+  const lag = driverIntervals(0);
+  lag.phase("a");
+  lag.sample(10);
+  lag.sample(20);
+  lag.phase(null);
+  lag.phase("b");
+  lag.sample(145);
+  lag.sample(155);
+  lag.phase(null);
+  lag.phase("b");
+  lag.sample(165);
+  for (let i = 1; i <= 20; i++) lag.sample(165 + i * 10);
+  const result = lag.report();
+  assert.deepEqual(result.groups.a, { samples: 1, p95Ms: null, maxMs: 10 });
+  assert.deepEqual(result.groups.boundary, { samples: 3, p95Ms: null, maxMs: 125 });
+  assert.deepEqual(result.groups.b, { samples: 21, p95Ms: 10, maxMs: 10 });
+  assert.deepEqual(result.all, { samples: 25, p95Ms: 10, maxMs: 125 });
+  assert.equal(result.longCount, 1);
+  assert.deepEqual(result.longestOver100Ms, [{ ms: 125, from: "a", to: "b", label: "boundary" }]);
+  assert.throws(() => lag.sample(100));
 });

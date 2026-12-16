@@ -180,7 +180,9 @@ jobs:
           NODE
           node --input-type=module -e 'import { supportedRuntime } from "./tools/fixture-child-protocol.mjs"; if(!supportedRuntime())process.exit(1)'
           if [ "$MODE" = chore/okp-public-composed-resource-run ]; then
-            node tests/check_named_mixed_resources.mjs
+            for size in 100 1000 10000; do
+              node tests/check_named_mixed_resources.mjs "$size"
+            done
             exit 0
           fi
           if [ "$MODE" = chore/okp-public-resource-run ]; then
