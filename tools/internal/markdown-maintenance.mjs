@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { spawnOwnedWorker } from "./owned-reader-launch.mjs";
+import { checkPortableWorker, spawnPortableMaintenance } from "./portable-worker.mjs";
 import { fileURLToPath } from "node:url";
 import { bindNamedPilotAuthority } from "./named-pilot-authority.mjs";
 import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
@@ -12,13 +13,9 @@ const owners = new Set();
 // Standalone synthetic owner only. Authority checks and successful rebind remain
 // synchronous; canonical source observation, extraction and writes run in a child.
 export function bindMarkdownMaintenance(root) {
+  if (!supportedRuntime()) throw Error("INCOMPATIBLE");
   return bindMaintenance(root, MARKDOWN_COORDINATES, () =>
-    spawn(process.execPath, [worker, root], {
-      stdio: ["pipe", "pipe", "ignore"],
-      env: {},
-      cwd: root,
-      shell: false,
-    }),
+    spawnOwnedWorker(process.execPath, worker, root, [], {}),
   );
 }
 
@@ -28,11 +25,17 @@ export function bindMarkdownMaintenance(root) {
 // and child lifecycle are used for both modes.
 export function bindNamedMixedMaintenance(root, start) {
   if (typeof start !== "function") throw Error("BAD_REQUEST");
+  if (!supportedRuntime()) throw Error("INCOMPATIBLE");
   return bindMaintenance(root, MIXED_COORDINATES, start);
 }
 
+// Same owner map and process-retirement contract as the standalone path.
+export function bindPortableMarkdownMaintenance(root, ticket) {
+  checkPortableWorker(ticket, root);
+  return bindMaintenance(root, MARKDOWN_COORDINATES, () => spawnPortableMaintenance(ticket, root));
+}
+
 function bindMaintenance(root, coordinates, start) {
-  if (!supportedRuntime()) throw Error("INCOMPATIBLE");
   if (owners.has(root)) throw Error("BUSY");
   const mixed = coordinates === MIXED_COORDINATES;
   const bind = (root, expected) => bindNamedPilotAuthority(root, expected, mixed);
