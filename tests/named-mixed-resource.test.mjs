@@ -3,8 +3,8 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { collectResourceExtractionReceipt } from "./support/markdown-maintenance.mjs";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { persistentNamedMixedView } from "../core/fixture-lifecycle.mjs";
 import {
@@ -35,6 +35,9 @@ import {
   verifyResourceInputs,
   pdfResource,
   docxResource,
+  registerResourceOwner,
+  cleanupResourceRoot,
+  cleanupResourceTrial,
 } from "./support/named-mixed-resource.mjs";
 
 test("resource fixture is frozen and synthetic adapters reject unapproved bytes", async (t) => {
@@ -234,4 +237,169 @@ test("driver interval evidence counts all strict threshold exceedances and bound
   assert.equal(r.longestOver100Ms.at(-1).ms, 109);
   assert.deepEqual(r.terminalPartial, { ms: 7, from: "a", to: null });
   assert.throws(() => lag.report(at - 1));
+});
+
+function paired(first, second) {
+  return (error) =>
+    error instanceof AggregateError &&
+    error.errors.length === 2 &&
+    error.errors[0] === first &&
+    error.errors[1] === second;
+}
+
+function ownedRoot(t) {
+  const root = mkdtempSync("/tmp/okp-resource-cleanup-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  return { root };
+}
+
+test("failed resource preparation preserves the primary error and a failed cleanup", (t) => {
+  const primary = Error("source setup failed"),
+    cleanup = Error("root removal failed");
+  for (const failCleanup of [false, true]) {
+    let root;
+    assert.throws(
+      () =>
+        resourceFixture(100, {
+          createSources(path) {
+            root = dirname(path);
+            t.after(() => rmSync(root, { recursive: true, force: true }));
+            throw primary;
+          },
+          removeRoot: failCleanup
+            ? (path) => {
+                assert.equal(path, root);
+                throw cleanup;
+              }
+            : undefined,
+        }),
+      failCleanup ? paired(primary, cleanup) : (error) => error === primary,
+    );
+    assert.equal(existsSync(root), failCleanup);
+  }
+});
+
+test("registration transfers ownership only on success and preserves retirement failures", async () => {
+  const primary = Error("registration failed"),
+    cleanup = Error("writer retirement failed");
+  let closed = 0;
+  const operations = {
+    async close() {
+      closed++;
+    },
+  };
+  const registration = {};
+  assert.equal(await registerResourceOwner(operations, () => registration), registration);
+  assert.equal(closed, 0);
+  const register = () => {
+    throw primary;
+  };
+  await assert.rejects(registerResourceOwner(operations, register), (error) => error === primary);
+  assert.equal(closed, 1);
+  await assert.rejects(
+    registerResourceOwner(
+      {
+        async close() {
+          throw cleanup;
+        },
+      },
+      register,
+    ),
+    paired(primary, cleanup),
+  );
+});
+
+test("root cleanup fallback preserves the original and aggregates a distinct removal failure", async (t) => {
+  const primary = Error("cleanup phase failed"),
+    fallback = Error("fallback removal failed");
+  const phase = async (name) => {
+    assert.equal(name, "cleanupRoot");
+    throw primary;
+  };
+  const first = ownedRoot(t);
+  await assert.rejects(cleanupResourceRoot(first, phase), (error) => error === primary);
+  assert(!existsSync(first.root));
+  const second = ownedRoot(t);
+  await assert.rejects(
+    cleanupResourceRoot(second, phase, (path) => {
+      assert.equal(path, second.root);
+      throw fallback;
+    }),
+    paired(primary, fallback),
+  );
+  assert(existsSync(second.root));
+});
+
+test("failed retirement preserves scratch and both trial failures; successful retirement precedes removal", async (t) => {
+  const primary = Error("trial failed"),
+    retirement = Error("owner not retired");
+  const f = ownedRoot(t);
+  const retired = Promise.withResolvers();
+  let cleanupCalls = 0;
+  const phase = async (name, task) => {
+    assert.equal(name, "cleanupRoot");
+    cleanupCalls++;
+    return task();
+  };
+  const pending = cleanupResourceTrial(f, { dispose: () => retired.promise }, phase, primary);
+  assert(existsSync(f.root));
+  assert.equal(cleanupCalls, 0);
+  retired.reject(retirement);
+  await assert.rejects(pending, paired(primary, retirement));
+  assert(existsSync(f.root));
+  assert.equal(cleanupCalls, 0);
+  await assert.rejects(
+    cleanupResourceTrial(f, { async dispose() {} }, phase, primary),
+    (error) => error === primary,
+  );
+  assert(!existsSync(f.root));
+  assert.equal(cleanupCalls, 1);
+});
+
+test("trial cleanup-only failure is not hidden and never removes scratch after failed retirement", async (t) => {
+  const f = ownedRoot(t);
+  const failure = Error("retirement failed");
+  await assert.rejects(
+    cleanupResourceTrial(
+      f,
+      {
+        async dispose() {
+          throw failure;
+        },
+      },
+      () => assert.fail("cleanup called"),
+    ),
+    (error) => error === failure,
+  );
+  assert(existsSync(f.root));
+  await cleanupResourceTrial(f, undefined, (_name, task) => task());
+  assert(!existsSync(f.root));
+});
+
+test("unretired registration failure never authorizes outer trial removal", async (t) => {
+  const f = ownedRoot(t);
+  const primary = Error("registration failed"),
+    retirement = Error("retirement failed");
+  let failure;
+  await assert.rejects(
+    registerResourceOwner(
+      {
+        async close() {
+          throw retirement;
+        },
+      },
+      () => {
+        throw primary;
+      },
+    ),
+    (error) => {
+      failure = error;
+      return paired(primary, retirement)(error);
+    },
+  );
+  await assert.rejects(
+    cleanupResourceTrial(f, undefined, () => assert.fail("cleanup called"), failure),
+    (error) => error === failure,
+  );
+  assert(existsSync(f.root));
 });
