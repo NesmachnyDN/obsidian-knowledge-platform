@@ -87,7 +87,7 @@ function originalUnits(raw, units) {
   });
 }
 
-function collectExpected(sources, mapping, db) {
+export function collectExpected(sources, mapping, db) {
   const targets = new Map();
   const view = persistentNamedMixedView(db, "public");
   try {
@@ -140,7 +140,7 @@ function collectExpected(sources, mapping, db) {
   return targets;
 }
 
-function checkQueries(root, targets, summary) {
+export function checkQueries(root, targets, summary) {
   const cases = gold("oracle").cases.filter((row) => row[1] === "public");
   assert.equal(cases.length, 63);
   const seen = new Map();

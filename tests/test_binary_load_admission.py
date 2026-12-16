@@ -1,0 +1,33 @@
+"""Exercise the fixed authority without activating any native extraction."""
+
+import unittest
+from unittest.mock import patch
+
+from tests.binary_load_native_peer import admit
+from tests.p1b_binary_load_fixtures import docx_document, pdf_document
+
+
+class BinaryLoadAdmissionTests(unittest.TestCase):
+    def test_exact_bytes_and_format_only(self) -> None:
+        for kind, generate in (("pdf", pdf_document), ("docx", docx_document)):
+            for index in range(5):
+                raw = generate(index)
+                admit(raw, kind)
+                for bad, bad_kind in (
+                    (raw + b"X", kind),
+                    (raw, "other"),
+                    (raw, "docx" if kind == "pdf" else "pdf"),
+                    (generate(5), kind),
+                    (b"", kind),
+                    (b"x" * 65537, kind),
+                ):
+                    with self.assertRaisesRegex(ValueError, "fixture-not-admitted"):
+                        admit(bad, bad_kind)
+
+    def test_authority_cannot_be_substituted(self) -> None:
+        with (
+            patch("tests.binary_load_native_peer.AUTHORITY") as authority,
+            self.assertRaisesRegex(ValueError, "invalid-authority"),
+        ):
+            authority.read_bytes.return_value = b"{}"
+            admit(pdf_document(0), "pdf")
