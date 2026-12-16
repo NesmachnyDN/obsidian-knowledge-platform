@@ -93,7 +93,7 @@ async function navigateBinary(original, hit, current, verify, openBinary, signal
 async function navigateOriginal(app, session, hit, current, recheck, binary) {
   const check = async () => {
     if (!current()) throw Error("REVOKED");
-    const target = await session.original(hit);
+    const target = await session.original(hit, current);
     if (!current()) throw Error("REVOKED");
     return target;
   };
@@ -309,18 +309,18 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
       const guarded = {
         ...session,
         waitForIdle: Boolean(maintenance) || mixed,
-        async search(query) {
+        async search(query, current = () => true) {
           ensureAdmitted();
           try {
             if (maintenance && !(await maintenance.flush(false)))
               throw Error("RECONCILIATION_REQUIRED");
             ensureAdmitted();
-            if (active?.closed) throw Error("REVOKED");
+            if (active?.closed || !current()) throw Error("REVOKED");
           } catch (error) {
             active?.close();
             throw error;
           }
-          const result = await session.search(query);
+          const result = await session.search(query, current);
           ensureAdmitted();
           return result;
         },
@@ -356,6 +356,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
   function dispose() {
     if (closing) return closing;
     disposed = true;
+    maintenance?.hint("uncertain");
     const pending = [opening?.done, owned?.exited, active?.idle];
     active?.close();
     if (maintenance || mixed)

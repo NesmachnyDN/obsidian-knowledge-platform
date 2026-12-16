@@ -1,7 +1,7 @@
 // Supplemental actual installed-artifact witness. Run in a fresh nonroot,
 // offline PID/network namespace, with the development host's SQLite disabled.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import childProcess, { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -12,7 +12,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -54,6 +54,64 @@ function liveWorkers() {
       }
     });
 }
+// Deterministic interruption after real portable maintenance has reserved
+// ownership but before its asynchronous authority check can launch a child.
+async function checkManagedCancellation({ bind, register, fixture, notePath, oracle }, op, cause) {
+  const pilot = await bind(fixture.root),
+    h = hostHarness(fixture);
+  const originalSpawn = childProcess.spawn;
+  let registration,
+    closing,
+    interrupted = false,
+    armed = false,
+    lateLaunches = 0;
+  childProcess.spawn = function (command, args, ...rest) {
+    if (interrupted && args?.some((arg) => String(arg).endsWith("markdown-maintenance-worker.mjs")))
+      lateLaunches++;
+    return originalSpawn.call(this, command, args, ...rest);
+  };
+  syncBuiltinESMExports();
+  try {
+    const operations = {
+      ...pilot.operations,
+      [op](...args) {
+        const pending = pilot.operations[op](...args);
+        if (armed) {
+          interrupted = true;
+          if (cause === "dispose") closing = registration.dispose();
+          else h.handlers.get("modify")({ path: notePath });
+        }
+        return pending;
+      },
+    };
+    registration = register(h.CaptureModal, h.plugin, fixture.root, pilot.start, operations);
+    const run = h.commands[0].callback;
+    if (op === "selected") await run();
+    const term = "NO-LATE-" + op.toUpperCase() + "-" + cause.toUpperCase();
+    writeFileSync(join(fixture.sources, notePath), term + "\n");
+    if (op === "selected") h.handlers.get("modify")({ path: notePath });
+    assert.deepEqual(oracle(term), []);
+    armed = true;
+    if (op === "selected") {
+      h.modal.input.value = term;
+      await h.modal.search();
+    } else await run();
+    await closing;
+    assert.equal(interrupted, true);
+    assert.equal(lateLaunches, 0);
+    assert.deepEqual(oracle(term), []);
+    assert.deepEqual(h.modal?.hits ?? [], []);
+  } finally {
+    try {
+      await (registration ? registration.dispose() : pilot.operations.close());
+      assert.deepEqual(liveWorkers(), []);
+    } finally {
+      childProcess.spawn = originalSpawn;
+      syncBuiltinESMExports();
+    }
+  }
+}
+
 const fixture = execute(worker, cli, ["--prepare"]);
 const config = ".local-okp-test",
   profile = join(fixture.sources, config);
@@ -165,6 +223,24 @@ try {
   await retired;
   assert.deepEqual(liveWorkers(), []);
   await bindPortableMarkdownMaintenance(fixture.root, ticket).close();
+  const { registerManagedMarkdownPilot } = await import(
+    pathToFileURL(join(installed, "payload/plugin/synthetic/observed-pilot.cjs")).href
+  );
+  for (const op of ["selected", "reconcile"]) {
+    for (const cause of ["dispose", "notification"]) {
+      await checkManagedCancellation(
+        {
+          bind: bindPortableMarkdownPilot,
+          register: registerManagedMarkdownPilot,
+          fixture,
+          notePath,
+          oracle,
+        },
+        op,
+        cause,
+      );
+    }
+  }
   plugin = undefined;
   // Restore the synthetic note deliberately changed by the test. Installation
   // and removal themselves must not mutate notes or the disabled profile list.
@@ -217,7 +293,7 @@ try {
   assert.deepEqual(readdirSync(defaultPlugins), []);
   assert.deepEqual(readFileSync(note), original);
   console.log(
-    "Installed main fail-closed; actual portable worker via source host double; search/CLI parity, update, navigation, unload, ownership, content and mode-only tamper refusal/preservation, disabled default/custom config install/remove/reinstall with umask 0002 and original preservation PASS",
+    "Installed main fail-closed; actual portable worker via source host double; search/CLI parity, update, navigation, unload, ownership, managed pre-dispatch cancellation (selected/reconcile x dispose/notification), content and mode-only tamper refusal/preservation, disabled default/custom config install/remove/reinstall with umask 0002 and original preservation PASS",
   );
 } finally {
   if (plugin) {

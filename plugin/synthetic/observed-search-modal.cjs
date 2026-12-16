@@ -54,7 +54,7 @@ function createObservedSearchModal(Modal, app, session, navigate, dismissed) {
       const query = this.query;
       await session.ready;
       if (!current()) throw Error("REVOKED");
-      return session.search(query);
+      return session.search(query, current);
     },
     async open(hit, current, signal) {
       const recheck = async () => {

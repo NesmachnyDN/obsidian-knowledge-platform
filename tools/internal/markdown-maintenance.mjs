@@ -66,7 +66,7 @@ function bindMaintenance(root, coordinates, start, asyncAuthority = false) {
       checking = undefined;
     }
   }
-  async function run(op, paths) {
+  async function run(op, paths, current = () => true) {
     if (active || checking) throw Error("BUSY");
     if (!asyncAuthority) verify();
     else if (closed) throw Error("CLOSED");
@@ -82,7 +82,10 @@ function bindMaintenance(root, coordinates, start, asyncAuthority = false) {
     const operation = { done: settled.promise, child: undefined };
     active = operation;
     try {
-      if (asyncAuthority) await verifyAsync();
+      if (asyncAuthority) {
+        await verifyAsync();
+        if (!current()) throw Error("REVOKED");
+      }
       if (!sizeWithin(request, MAX_REQUEST_BYTES)) return reconciliationRequired();
       return await execute(op, request, operation);
     } finally {
@@ -133,8 +136,8 @@ function bindMaintenance(root, coordinates, start, asyncAuthority = false) {
           },
         }
       : {}),
-    selected: (paths) => run("selected", paths),
-    reconcile: () => run("reconcile"),
+    selected: (paths, current) => run("selected", paths, current),
+    reconcile: (current) => run("reconcile", undefined, current),
     close() {
       if (closing) return closing;
       closed = true;

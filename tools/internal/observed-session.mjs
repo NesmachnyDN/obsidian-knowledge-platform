@@ -1,4 +1,21 @@
 import { isDeepStrictEqual } from "node:util";
+import { validSearch, validRequest, VERSION } from "../fixture-child-protocol.mjs";
+
+function snapshotSearch(query) {
+  if (!validSearch(query)) throw Error("BAD_REQUEST");
+  const { term, predicate, limit } = query;
+  const input = {
+    term,
+    predicate:
+      predicate === null
+        ? null
+        : { key: predicate.key, type: predicate.type, value: predicate.value },
+    limit,
+  };
+  if (!validRequest({ v: VERSION, id: Number.MAX_SAFE_INTEGER, op: "search", input }))
+    throw Error("BAD_REQUEST");
+  return input;
+}
 
 // A delivery and navigation guard for an already-owned framed session.
 // This does not admit a runtime or establish transport authenticity.
@@ -74,8 +91,9 @@ export function bindObservedSession(
       })
     : session.exited;
   if (!asyncAuthority) void exited.then(retire);
-  function current(at) {
-    if (retired || (asyncOriginal && generation !== at)) throw Error("REVOKED");
+  function current(at, admitted = () => true) {
+    if (retired || (asyncOriginal && generation !== at) || (asyncAuthority && !admitted()))
+      throw Error("REVOKED");
   }
   function failed() {
     retire();
@@ -99,14 +117,14 @@ export function bindObservedSession(
     ...(original
       ? {
           original: asyncOriginal
-            ? async (hit) => {
+            ? async (hit, admitted) => {
                 const release = slot.reserve();
                 try {
                   const accepted = structuredClone(hit);
                   const at = generation;
                   if (asyncAuthority) {
                     await verifyAsync();
-                    current(at);
+                    current(at, admitted);
                     checkHit(accepted);
                   } else check(accepted);
                   if (navigating) throw Error("BUSY");
@@ -116,7 +134,7 @@ export function bindObservedSession(
                     result = await original(accepted);
                     if (asyncAuthority) {
                       await verifyAsync();
-                      current(at);
+                      current(at, admitted);
                       checkHit(accepted);
                     } else check(accepted);
                     current(at);
@@ -125,7 +143,7 @@ export function bindObservedSession(
                     if (asyncAuthority) await verifyAsync();
                     else verify();
                   }
-                  if (asyncAuthority) current(at);
+                  if (asyncAuthority) current(at, admitted);
                   return result;
                 } finally {
                   release();
@@ -159,7 +177,7 @@ export function bindObservedSession(
       if (cancelled) retire();
       return cancelled;
     },
-    async search(query) {
+    async search(query, admitted) {
       if (retired) throw Error("REVOKED");
       const release = slot.reserve();
       try {
@@ -167,13 +185,13 @@ export function bindObservedSession(
         const at = generation;
         // The asynchronous authority boundary must not permit mutation of the
         // request or late dispatch after an intervening cancel/revoke.
-        const request = asyncAuthority ? structuredClone(query) : query;
+        const request = asyncAuthority ? snapshotSearch(query) : query;
         if (asyncAuthority) {
           await verifyAsync();
-          current(at);
+          current(at, admitted);
         } else verify();
         const result = await session.search(request).finally(asyncAuthority ? verifyAsync : verify);
-        current(at);
+        current(at, admitted);
         if (original) latest = structuredClone(result.hits);
         return result;
       } finally {

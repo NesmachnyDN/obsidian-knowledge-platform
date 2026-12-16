@@ -198,3 +198,31 @@ test("late search and original delivery are denied when authority is lost after 
     await assert.rejects(session.search(q("again")), /REVOKED/u);
   }
 });
+
+test("portable query admission rejects malformed shapes before verification or copying", async (t) => {
+  const { session, calls, block } = guarded(t);
+  const cyclic = {};
+  cyclic.self = cyclic;
+  const malformed = [
+    Object.assign(Object.create({ inherited: true }), q("first")),
+    { ...q("first"), extra: cyclic },
+    q(
+      "first",
+      Object.assign(Object.create({ inherited: true }), {
+        key: "kind",
+        type: "string",
+        value: "adr",
+      }),
+    ),
+    q("first", { key: "kind", type: "list", value: cyclic }),
+    q("x".repeat(257)),
+  ];
+  const held = block();
+  try {
+    for (const query of malformed) await assert.rejects(session.search(query), /BAD_REQUEST/u);
+    assert.deepEqual(calls, []);
+  } finally {
+    held.resolve();
+    await session.close();
+  }
+});

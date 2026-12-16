@@ -745,3 +745,11 @@ the existing writer ownership until in-flight checks and child retirement
 settle. Worker and standalone verification remain synchronous; initial binding,
 full reconciliation rebind and actual renderer qualification remain separate.
 This is cooperative host I/O, not offload of all hashing or metadata work.
+
+The managed host carries the existing UI/actualization current-operation
+predicate across the new pre-dispatch await. Notification and disposal
+invalidate the pending predicate synchronously. An invalidated maintenance
+request must not start a child; the existing owner remains held until the
+verification and any already-owned process settle. The bounded search shape is
+validated before snapshotting its fields. This does not qualify renderer
+startup or full host retirement.
