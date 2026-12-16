@@ -48,6 +48,16 @@ change is implied. Retire all owners before integrity and derived discard/rebuil
 verify original manifest and cleanup. Actual process interruption at this
 scale is not exercised by this witness.
 
+The bounded [recovery follow-up](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7757426943)
+fault-injects diagnostic setup, registration, retirement, cleanup and CLI
+completion failures in ordinary tests. A registration failure with unconfirmed
+retirement preserves the owned scratch root; primary and cleanup errors are
+retained together. Failed retirement never authorizes root removal. The CLI
+tests cover descriptor exhaustion, synchronous launch failure, owned-PID
+guards, unsuccessful deadline signals and distinct callback/stream failures.
+These are deterministic diagnostic recovery checks, not real host, native
+parser or scale interruption qualification.
+
 The receipt contains per-phase wall time, cgroup CPU including descendants
 that exit during each phase, cgroup memory snapshots and cumulative service
 peak (including charged scratch), parent RSS samples, sampled swap, and

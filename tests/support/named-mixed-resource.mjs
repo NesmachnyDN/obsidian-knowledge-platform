@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -112,7 +113,7 @@ export function verifyResourceInputs(f) {
   return actual;
 }
 
-export function resourceFixture(size) {
+export function resourceFixture(size, { createSources = mkdirSync, removeRoot = rmSync } = {}) {
   assert(manifests.has(size));
   const root = mkdtempSync("/tmp/okp-markdown-pilot-");
   const f = {
@@ -123,7 +124,7 @@ export function resourceFixture(size) {
     db: join(root, "index.sqlite"),
   };
   try {
-    mkdirSync(f.sources, { mode: 0o700 });
+    createSources(f.sources, { mode: 0o700 });
     const sources = Array.from({ length: size }, (_, i) => {
       const pathKey = resourcePath(i);
       writeFileSync(join(f.sources, pathKey), resourceInput(i), { flag: "wx", mode: 0o600 });
@@ -133,10 +134,60 @@ export function resourceFixture(size) {
     return { ...f, manifest: verifyResourceInputs(f) };
   } catch (error) {
     try {
-      rmSync(root, { recursive: true, force: true });
+      removeRoot(root, { recursive: true, force: true });
     } catch (cleanupError) {
       throw new AggregateError([error, cleanupError], "fixture preparation and cleanup failed");
     }
     throw error;
   }
+}
+
+// The outer trial has no registered owner in this failure path.
+class UnretiredResourceRegistration extends AggregateError {}
+
+// Registration failure precedes transfer of ownership to the trial.
+export async function registerResourceOwner(operations, register) {
+  try {
+    return register();
+  } catch (error) {
+    try {
+      await operations.close();
+    } catch (cleanupError) {
+      throw new UnretiredResourceRegistration(
+        [error, cleanupError],
+        "registration and retirement failed",
+      );
+    }
+    throw error;
+  }
+}
+
+export async function cleanupResourceRoot(f, phase, removeRoot = rmSync) {
+  try {
+    await phase("cleanupRoot", () => removeRoot(f.root, { recursive: true }));
+  } catch (error) {
+    try {
+      if (existsSync(f.root)) removeRoot(f.root, { recursive: true });
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], "root cleanup and fallback failed");
+    }
+    throw error;
+  }
+  assert(!existsSync(f.root));
+}
+
+export async function cleanupResourceTrial(f, owner, phase, failure) {
+  if (failure instanceof UnretiredResourceRegistration) throw failure;
+  let cleanupFailure;
+  try {
+    // Failed retirement must never authorize removal of owned scratch.
+    await owner?.dispose();
+    if (f) await cleanupResourceRoot(f, phase);
+  } catch (error) {
+    cleanupFailure = error;
+  }
+  if (failure && cleanupFailure)
+    throw new AggregateError([failure, cleanupFailure], "trial and cleanup failed");
+  if (failure) throw failure;
+  if (cleanupFailure) throw cleanupFailure;
 }

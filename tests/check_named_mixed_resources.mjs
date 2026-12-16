@@ -1,7 +1,7 @@
 // Opt-in hosted characterization. No actual Obsidian, native extraction or real Vault.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay, setImmediate as turn } from "node:timers/promises";
@@ -23,6 +23,8 @@ import {
   resourceInput,
   resourceFixture,
   verifyResourceInputs,
+  registerResourceOwner,
+  cleanupResourceTrial,
 } from "./support/named-mixed-resource.mjs";
 import {
   canonicalResourceSnapshot,
@@ -55,10 +57,10 @@ async function managed(f, receipts) {
   const operations = bindNamedMixedMaintenance(f.root, () =>
     startMixedResourceMaintenancePeer(f.root, receipts),
   );
-  let registration, lastSessionSearch;
+  let lastSessionSearch;
   let searchSequence = 0;
-  try {
-    registration = registerManagedNamedMixedPilot(
+  const registration = await registerResourceOwner(operations, () =>
+    registerManagedNamedMixedPilot(
       h.CaptureModal,
       h.plugin,
       f.root,
@@ -100,16 +102,8 @@ async function managed(f, receipts) {
           },
         };
       },
-    );
-  } catch (error) {
-    // Bind failed before the caller obtained ownership; retire the writer.
-    try {
-      await operations.close();
-    } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], "registration and retirement failed");
-    }
-    throw error;
-  }
+    ),
+  );
   return {
     h,
     selected,
@@ -316,22 +310,8 @@ async function deleteRestore(m, f) {
   return checkHit(hits, 3, hits[0].sourceId);
 }
 
-async function cleanupRoot(f, phase) {
-  try {
-    await phase("cleanupRoot", () => rmSync(f.root, { recursive: true }));
-  } catch (error) {
-    try {
-      if (existsSync(f.root)) rmSync(f.root, { recursive: true });
-    } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], "root cleanup and fallback failed");
-    }
-    throw error;
-  }
-  assert(!existsSync(f.root));
-}
-
 async function trial(size) {
-  let f, m, result, failure, cleanupFailure, lag;
+  let f, m, result, failure, lag;
   const start = new Date().toISOString(),
     at = performance.now();
   const measure = timing(() => f),
@@ -407,19 +387,11 @@ async function trial(size) {
     failure = error;
   } finally {
     try {
-      // Only remove owned scratch after every owner has retired.
-      await m?.dispose();
-      if (f) await cleanupRoot(f, phase);
-    } catch (cleanupError) {
-      cleanupFailure = cleanupError;
+      await cleanupResourceTrial(f, m, phase, failure);
     } finally {
       lag = await measure.stop();
     }
   }
-  if (failure && cleanupFailure)
-    throw new AggregateError([failure, cleanupFailure], "trial and cleanup failed");
-  if (failure) throw failure;
-  if (cleanupFailure) throw cleanupFailure;
   const final = measure.final(),
     wallMs = performance.now() - at;
   const cgroupCpuMs = (final.cpuUs - measure.initial.cpuUs) / 1000;
