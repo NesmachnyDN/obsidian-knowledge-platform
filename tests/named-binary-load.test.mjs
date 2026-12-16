@@ -2,17 +2,18 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sourceDigest } from "../core/lexical.mjs";
 import { pdfResource, docxResource, resourceInput } from "./support/named-mixed-resource.mjs";
-import { binaryAuthority, checkNamedBinaryLoad } from "./support/named-binary-load.mjs";
+import {
+  binaryAuthority,
+  checkNamedBinaryLoad,
+  scaledBinarySample,
+} from "./support/named-binary-load.mjs";
 
 // Explicit marker-only doubles; no native conversion or full structure claim.
-function markerDouble(raw, kind, size = 100) {
+function markerDouble(raw, kind, byDigest) {
   const revision = sourceDigest(raw);
-  const entry = Object.entries(binaryAuthority(size)).find(
-    ([name, spec]) => name.endsWith("." + kind) && spec.sha256 === revision,
-  );
-  assert(entry);
-  const name = entry[0],
-    index = Number(name.split("-").at(-1).split(".")[0]);
+  const name = byDigest.get(revision);
+  assert(name?.endsWith("." + kind));
+  const index = Number(name.split("-").at(-1).split(".")[0]);
   const excerpt = name.slice(0, name.lastIndexOf(".")).toUpperCase();
   if (kind === "pdf") {
     const value = pdfResource(resourceInput(1));
@@ -39,11 +40,18 @@ function markerDouble(raw, kind, size = 100) {
   };
   return { ...value, revision };
 }
+function markerAdapters(size = 100) {
+  const byDigest = new Map(
+    Object.entries(binaryAuthority(size)).map(([name, spec]) => [spec.sha256, name]),
+  );
+  return {
+    pdfExtractor: (raw) => markerDouble(raw, "pdf", byDigest),
+    docxExtractor: (raw) => markerDouble(raw, "docx", byDigest),
+  };
+}
+
 test("binary load witness uses one named index and exact predeclared markers with synthetic doubles", () => {
-  const result = checkNamedBinaryLoad({
-    pdfExtractor: (raw) => markerDouble(raw, "pdf"),
-    docxExtractor: (raw) => markerDouble(raw, "docx"),
-  });
+  const result = checkNamedBinaryLoad(markerAdapters());
   assert.equal(result.sources, 100);
   assert.equal(result.binaryMarkers, 10);
   assert.equal(result.queries, 63);
@@ -52,18 +60,38 @@ test("binary load witness uses one named index and exact predeclared markers wit
 });
 
 test("scaled named binary witness covers edit, rename, delete and restored exact inputs", () => {
-  const result = checkNamedBinaryLoad(
-    {
-      pdfExtractor: (raw) => markerDouble(raw, "pdf", 1000),
-      docxExtractor: (raw) => markerDouble(raw, "docx", 1000),
-    },
-    undefined,
-    { size: 1000 },
-  );
+  const result = checkNamedBinaryLoad(markerAdapters(1000), undefined, { size: 1000 });
   assert.equal(result.sources, 1000);
   assert.equal(result.binaryMarkers, 100);
   assert.equal(result.negativeBinaryQueries, 200);
   assert.equal(result.queries, 63);
   assert.equal(result.search.rawMs.length, 100);
   assert.deepEqual(result.calls, { pdf: 50, docx: 51 });
+});
+
+test("10k predeclared strict sample covers both boundaries and all structure variants", () => {
+  const { positive, controls } = scaledBinarySample();
+  assert.equal(new Set(positive).size, 50);
+  assert.equal(new Set(controls).size, 10);
+  assert.deepEqual([positive[0], positive.at(-1), controls[0], controls.at(-1)], [0, 499, 0, 499]);
+  assert(controls.every((i) => positive.includes(i)));
+  assert.deepEqual([...new Set(positive.map((i) => i % 4))].sort(), [0, 1, 2, 3]);
+  assert.deepEqual([...new Set(controls.map((i) => i % 4))].sort(), [0, 1, 2, 3]);
+});
+
+test("10k named mixed marker doubles verify every binary anchor and bounded strict sample", () => {
+  const result = checkNamedBinaryLoad(markerAdapters(10000), undefined, { size: 10000 });
+  assert.equal(result.sources, 10000);
+  assert.equal(result.queries, 63);
+  assert.equal(result.binaryMarkers, 1000);
+  assert.equal(result.negativeBinaryQueries, 2000);
+  assert.deepEqual(result.calls, { pdf: 500, docx: 501 });
+  const { search } = result;
+  assert.equal(search.coreBinaryMarkers, 1000);
+  assert.equal(search.coreBinaryOriginals, 1000);
+  assert.equal(search.coreNegativeBinaryQueries, 2000);
+  assert.equal(search.strictBinaryMarkers, 100);
+  assert.equal(search.strictBinaryOriginals, 20);
+  assert.equal(search.strictNegativeBinaryQueries, 40);
+  assert.equal(search.rawMs.length, 100);
 });

@@ -15,17 +15,34 @@ export const CURRENT_OUTCOMES = Object.freeze([
 ]);
 export const CURRENT_FRESHNESS = Object.freeze(["current", "stale", "unverified"]);
 
+// A named catalogue can retain absent identities until the owner reconciles
+// it. Those identities count toward catalogue capacity, not physical files.
+export function currentCountsWithinBounds(planned, excluded, absent = 0) {
+  return (
+    Number.isSafeInteger(planned) &&
+    planned >= 0 &&
+    planned <= MAX_SOURCES &&
+    Number.isSafeInteger(excluded) &&
+    excluded >= 0 &&
+    excluded <= MAX_SOURCES &&
+    Number.isSafeInteger(absent) &&
+    absent >= 0 &&
+    absent <= planned &&
+    planned - absent + excluded <= MAX_SOURCES
+  );
+}
+
 function checkedPlan(plan, coordinates) {
+  const named = coordinates !== FIXTURE_COORDINATES;
   if (
     !exact(plan, ["sources", "excluded"]) ||
     !Array.isArray(plan.sources) ||
-    !Number.isSafeInteger(plan.excluded) ||
-    plan.excluded < 0 ||
-    plan.sources.length + plan.excluded > MAX_SOURCES
+    !currentCountsWithinBounds(plan.sources.length, plan.excluded, named ? plan.sources.length : 0)
   )
     throw Error("invalid-current-plan");
   const ids = new Set(),
     paths = new Set();
+  let absent = 0;
   const sources = Array.from(plan.sources, (entry) => {
     if (
       !exact(entry, ["id", "pathKey", "revision", "profile"]) ||
@@ -41,8 +58,11 @@ function checkedPlan(plan, coordinates) {
       throw Error("invalid-current-source");
     ids.add(entry.id);
     paths.add(entry.pathKey);
+    if (entry.revision === null) absent++;
     return { ...entry };
   });
+  if (named && !currentCountsWithinBounds(sources.length, plan.excluded, absent))
+    throw Error("invalid-current-plan");
   return { sources, excluded: plan.excluded, ids };
 }
 

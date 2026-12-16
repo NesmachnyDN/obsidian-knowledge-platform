@@ -18,18 +18,26 @@ PIN = "fbc0c9e01fda94ea4a478871980874f585af6818e696f287f3c4ea19c4c3e83c"
 
 LARGE_AUTHORITY = AUTHORITY.with_name("native1000.json")
 LARGE_PIN = "e15a6b8334c6416b54aba3eb7746d0695f3bddb263170ad4b6a4611ef285ed1e"
+SCALE_AUTHORITY = AUTHORITY.with_name("native10000.json")
+SCALE_PIN = "483e274877fc14ee345331d8a07a538ed209940037de698ca1d42f4321544986"
 MODES = {
     "chore/okp-public-binary-load-run": 100,
     "chore/okp-public-binary-load-1000-run": 1000,
+    "chore/okp-public-binary-load-10000-run": 10000,
 }
 
 
 def admit(raw: bytes, kind: str, size: int = 100) -> None:
     if kind not in ("pdf", "docx") or not 0 < len(raw) <= pdf_native.MAX_INPUT:
         raise ValueError("fixture-not-admitted")
-    if size not in (100, 1000):
+    authorities = {
+        100: (AUTHORITY, PIN),
+        1000: (LARGE_AUTHORITY, LARGE_PIN),
+        10000: (SCALE_AUTHORITY, SCALE_PIN),
+    }
+    if size not in authorities:
         raise ValueError("fixture-not-admitted")
-    path, pin = (AUTHORITY, PIN) if size == 100 else (LARGE_AUTHORITY, LARGE_PIN)
+    path, pin = authorities[size]
     frozen = path.read_bytes()
     if hashlib.sha256(frozen).hexdigest() != pin:
         raise ValueError("invalid-authority")

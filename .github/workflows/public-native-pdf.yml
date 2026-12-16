@@ -8,6 +8,7 @@ on:
         chore/okp-public-mixed-resource-run,
         chore/okp-public-binary-load-run,
         chore/okp-public-binary-load-1000-run,
+        chore/okp-public-binary-load-10000-run,
       ]
 
 permissions:
@@ -177,7 +178,7 @@ jobs:
           echo "Qualified temporary image $image bytes $size"
           test "$size" -le 536870912
           donor=https://raw.githubusercontent.com/NesmachnyDN/obsidian-knowledge-search/85fdb98a391375dbeef1c2086bae039fae1fb923/benchmarks/extraction/fixtures
-          if [[ "$GITHUB_REF_NAME" != chore/okp-public-binary-load-run && "$GITHUB_REF_NAME" != chore/okp-public-binary-load-1000-run ]]; then
+          if [[ "$GITHUB_REF_NAME" != chore/okp-public-binary-load-run && "$GITHUB_REF_NAME" != chore/okp-public-binary-load-1000-run && "$GITHUB_REF_NAME" != chore/okp-public-binary-load-10000-run ]]; then
             for file in policy.pdf scan.pdf malformed.pdf policy.docx; do
               curl --fail --silent --show-error --proto '=https' --connect-timeout 15 --max-time 60 --max-filesize 65536 --output "$work/input/$file" "$donor/$file"
             done
@@ -206,14 +207,16 @@ jobs:
           print("Offline, read-only and effective resource limits verified")
           PYTHON
           mkdir /scratch/fixtures /scratch/home /scratch/cache /scratch/tmp
-          if [[ "$MODE" = chore/okp-public-binary-load-run || "$MODE" = chore/okp-public-binary-load-1000-run ]]; then
+          if [[ "$MODE" = chore/okp-public-binary-load-run || "$MODE" = chore/okp-public-binary-load-1000-run || "$MODE" = chore/okp-public-binary-load-10000-run ]]; then
             /usr/bin/python3 - <<'PYTHON'
           import os
           from pathlib import Path
           assert not list(Path("/input").iterdir())
           scratch, tmp = (os.statvfs(path) for path in ("/scratch", "/tmp"))
           assert not tmp.f_flag & os.ST_RDONLY
-          assert tmp.f_blocks * tmp.f_frsize <= 64 * 1024**2
+          tmp_mib = 256 if os.environ["MODE"] == "chore/okp-public-binary-load-10000-run" else 64
+          assert tmp.f_blocks * tmp.f_frsize <= tmp_mib * 1024**2
+          assert scratch.f_blocks * scratch.f_frsize <= (1024 - tmp_mib) * 1024**2
           assert scratch.f_blocks * scratch.f_frsize + tmp.f_blocks * tmp.f_frsize <= 1024**3
           assert not list(Path("/tmp").iterdir())
           print("New binary-load mode: combined tmpfs limit verified; no donor files")
@@ -250,7 +253,10 @@ jobs:
           /opt/node/bin/node tests/check_p1b_mixed.mjs
           VERIFY
           tmpfs=(--tmpfs /scratch:rw,nosuid,nodev,size=1g,mode=1777)
-          if [[ "$GITHUB_REF_NAME" = chore/okp-public-binary-load-run || "$GITHUB_REF_NAME" = chore/okp-public-binary-load-1000-run ]]; then
+          if [ "$GITHUB_REF_NAME" = chore/okp-public-binary-load-10000-run ]; then
+            tmpfs=(--tmpfs /scratch:rw,nosuid,nodev,size=768m,mode=1777
+                   --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777)
+          elif [[ "$GITHUB_REF_NAME" = chore/okp-public-binary-load-run || "$GITHUB_REF_NAME" = chore/okp-public-binary-load-1000-run ]]; then
             tmpfs=(--tmpfs /scratch:rw,nosuid,nodev,size=960m,mode=1777
                    --tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777)
           fi

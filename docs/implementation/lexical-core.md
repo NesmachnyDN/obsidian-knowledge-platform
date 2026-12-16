@@ -367,6 +367,17 @@ connections; the connection-local SQLite data version avoids repeating the
 scan for its own valid writes. The flat fixture API retains its separate
 multi-scope contract; do not mix it with a named index.
 
+Named catalogue capacity and physical inventory capacity are independently
+bounded at 10,000. During a rename or removal before catalogue reconciliation,
+an absent original remains a planned pending/unverified identity but is not
+a physical file. Count present observed revisions plus excluded physical
+entries against the physical bound; keep absent identities in the coverage
+summary and never admit them as current hits. The strict owner observation
+still refuses an over-limit tree. Named reply validation checks feasibility
+against pending/unverified counts (the summary does not contain the exact
+absent subset); the owner checks the exact physical bound. The fixed fixture
+plan and reply keep their original combined capacity rule.
+
 The named mixed writer can stage at most 16 explicit
 `{id, revision, pathKey, profile}` records per transaction via
 `stageMixedMany`. The pilot uses that existing bounded staging mechanism
