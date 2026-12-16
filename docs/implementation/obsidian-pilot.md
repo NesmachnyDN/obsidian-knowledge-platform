@@ -33,6 +33,49 @@ root; Markdown contracts now live in `docs/contracts/`.
 No code currently occupies that root. Any removal from the gate configuration
 requires its separately authorized change under SDD.
 
+## Standalone synthetic pilot payload preparation
+
+The [explicit payload manifest](../../tools/pilot-payload.files) selects the
+existing CLI, owned read/maintenance paths, shared UI adapter and their
+reachable local modules, including both SQL resources. It also retains the
+project license and existing npm package/lock metadata. The sole non-builtin
+runtime dependency is locked YAML (ISC). Frozen host launchers, historical
+plugin manifests, native extraction workers, tests, profiles, sources and
+derived databases are not payload members.
+
+From the permanent clean checkout, select an independently accepted exact
+commit containing the manifest. Prepare a fresh disposable local directory
+using ordinary Git and npm; do not install into an existing Vault or profile:
+
+```bash
+(
+  set -euo pipefail
+  commit=$(git rev-parse HEAD)
+  stage=$(mktemp -d)
+  printf 'Preparation directory: %s\n' "$stage"
+  git show "$commit:tools/pilot-payload.files" > "$stage/payload.files"
+  mapfile -t paths < "$stage/payload.files"
+  test "${#paths[@]}" -gt 0
+  git archive --format=tar "$commit" -- "${paths[@]}" > "$stage/payload.tar"
+  sha256sum "$stage/payload.tar"
+  mkdir "$stage/payload"
+  tar -xf "$stage/payload.tar" -C "$stage/payload"
+  cd "$stage/payload"
+  npm ci --offline --omit=dev --ignore-scripts --no-audit --no-fund
+)
+```
+
+Record the selected commit, exact file membership, archive digest and installed
+dependency version/license/integrity against the lock. A missing cache entry
+fails preparation; do not substitute a different package or runtime. Retain
+test-only dependencies separately from the payload and test from outside the
+source checkout. This is source preparation, not a shipped plugin or a
+redistribution recipe. The admitted portable Node/SQLite pair and qualified
+Obsidian host are still prerequisites for actual worker/UI execution. Do not
+reuse the historical host manifest or launch a worker on an unsupported runtime.
+The existing install/remove/rollback, offline, parity, resource and operational
+acceptance obligations remain unchanged.
+
 ## Named mixed synthetic CLI
 
 For an existing **owned, populated synthetic** pilot with the named UUID
