@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "scope": "public",
+  "purpose": "measurement-only-binary-load",
+  "corpora": {
+    "100": {
+      "sha256": "c375fc6084a29f76683e9f41820945a8b5182aea1af0f466a6f0e05946940c28",
+      "bytes": 222741,
+      "md": 90,
+      "pdf": 5,
+      "docx": 5
+    },
+    "1000": {
+      "sha256": "1f63f02d951af5dbe03fa8a1136061cec0883dfef125272dde9b1f0d1647fef0",
+      "bytes": 2830898,
+      "md": 900,
+      "pdf": 50,
+      "docx": 50
+    },
+    "10000": {
+      "sha256": "ca5d5a4e2f6c0ae08c507b606c40fe08d9b75ca5fe4179de65d38d998275f126",
+      "bytes": 28983021,
+      "md": 9000,
+      "pdf": 500,
+      "docx": 500
+    }
+  }
+}
