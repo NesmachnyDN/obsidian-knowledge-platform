@@ -1,7 +1,6 @@
 // Capability for the fixed owned Markdown route; frozen clients never install it.
 import { isDeepStrictEqual } from "node:util";
-import { MAX_SOURCE_BYTES } from "../../core/markdown.mjs";
-import { sourceDigest } from "../../core/lexical.mjs";
+import { MAX_SOURCE_BYTES, sourceDigest } from "../../core/source-primitives.mjs";
 import { PDF_PROFILE, DOCX_PROFILE } from "../../core/extraction-profile.mjs";
 import {
   evidenceReference,
@@ -9,7 +8,7 @@ import {
   matchesMarkdown,
   validMarkdownReference,
   validNamedMixedReference,
-} from "../../core/original-resolver.mjs";
+} from "../../core/original-reference.mjs";
 import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
 import {
   exact,

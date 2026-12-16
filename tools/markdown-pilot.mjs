@@ -11,8 +11,7 @@ import {
 } from "../core/fixture-lifecycle.mjs";
 import { DOCX_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
 import { exact } from "../core/evidence-shape.mjs";
-import { sourceDigest } from "../core/lexical.mjs";
-import { MAX_SOURCE_BYTES } from "../core/markdown.mjs";
+import { sourceDigest, MAX_SOURCE_BYTES } from "../core/source-primitives.mjs";
 import { evidenceReference, validMarkdownReference } from "../core/original-resolver.mjs";
 import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../core/source-coordinates.mjs";
 import { unchanged } from "./fixture-inventory.mjs";
@@ -24,15 +23,10 @@ import {
   validSearch,
   MAX_REQUEST_BYTES,
 } from "./fixture-child-protocol.mjs";
-import { collect } from "./fixture-search.mjs";
+import { collect } from "./internal/fixture-file.mjs";
+import { bindNamedPilotAuthority } from "./internal/named-pilot-authority.mjs";
 import { validPaths, reconciliationRequired } from "./internal/markdown-maintenance-protocol.mjs";
-import {
-  loadCatalog,
-  catalogFingerprint,
-  observeCatalog,
-  reconcileCatalog,
-  saveCatalog,
-} from "./internal/markdown-catalog.mjs";
+import { loadCatalog, reconcileCatalog, saveCatalog } from "./internal/markdown-catalog.mjs";
 import {
   bindSelectedNamedReads,
   observeMarkdown,
@@ -45,65 +39,27 @@ import {
   stageTargets,
 } from "./internal/named-pilot-reconcile.mjs";
 
-// Bind a quiescent synthetic read channel to one catalogue and the same owned
-// directory/index identities. No persistent connection or cached revisions.
+// Preserve the standalone worker facade and existing synchronous exports.
 export function bindMarkdownPilotAuthority(root, expected) {
-  return bindNamedPilotAuthority(root, expected, false);
+  return bindPilotView(root, expected, false);
 }
 export function bindNamedMixedPilotAuthority(root, expected) {
-  return bindNamedPilotAuthority(root, expected, true);
+  return bindPilotView(root, expected, true);
 }
-function bindNamedPilotAuthority(root, expected, mixed) {
+function bindPilotView(root, expected, mixed) {
+  const authority = bindNamedPilotAuthority(root, expected, mixed);
   const rawOriginal = (_path, bytes) => bytes.toString("base64");
-  function coordinates() {
-    const paths = pilotPaths(root);
-    if (!paths.exists) throw Error("invalid-pilot-coordinate");
-    return [paths.root, paths.sources, paths.db].map((path) => {
-      const { dev, ino } = lstatSync(path, { bigint: true });
-      return `${dev}:${ino}`;
-    });
-  }
-  const before = coordinates();
-  const catalog = join(root, "identity.json");
-  const initial = observeCatalog(catalog, mixed ? MIXED_COORDINATES : MARKDOWN_COORDINATES);
-  const stamp = ["dev", "ino", "size", "mtimeNs", "ctimeNs"].map((key) =>
-    String(initial.stat[key]),
-  );
-  const token = sourceDigest(
-    JSON.stringify([
-      root,
-      "public",
-      before,
-      stamp,
-      initial.digest,
-      ...(mixed ? ["named-mixed"] : []),
-    ]),
-  );
-  if (expected !== undefined && token !== expected) throw Error("REVOKED");
-  let retired = false,
-    admitted;
+  let admitted;
   function retire() {
-    retired = true;
     admitted = undefined;
-  }
-  function verifyCoordinates() {
-    if (retired || coordinates().some((value, i) => value !== before[i])) throw Error("REVOKED");
-  }
-  function checkCoordinates() {
-    verifyCoordinates();
-    unchanged(initial.stat, lstatSync(catalog, { bigint: true }));
+    authority.close();
   }
   function verify() {
-    if (retired) throw Error("REVOKED");
     try {
-      checkCoordinates();
-      const actual = catalogFingerprint(catalog);
-      unchanged(initial.stat, actual.stat);
-      if (initial.digest !== actual.digest) throw Error("REVOKED");
-      checkCoordinates();
-    } catch {
-      retire();
-      throw Error("REVOKED");
+      authority.verify();
+    } catch (error) {
+      admitted = undefined;
+      throw error;
     }
   }
   function guardedSearch(search) {
@@ -120,7 +76,7 @@ function bindNamedPilotAuthority(root, expected, mixed) {
   // eligibility must still be checked in the canonical index on every query.
   function verified(query) {
     if (!validSearch(query)) throw Error("invalid-query");
-    admitted ??= new Map(initial.sources.map(({ id, pathKey }) => [id, pathKey]));
+    admitted ??= new Map(authority.sources.map(({ id, pathKey }) => [id, pathKey]));
     return verifiedMarkdownCandidates(root, admitted, query);
   }
   function guardedOriginal(resolve) {
@@ -135,36 +91,27 @@ function bindNamedPilotAuthority(root, expected, mixed) {
       }
     };
   }
-  verify();
-  const authority = {
-    sourceRoot: join(root, "sources"),
-    scope: "public",
-    token,
-    verifyCoordinates,
-    sources: Object.freeze(initial.sources.map((row) => Object.freeze(row))),
-    verify,
-    close: retire,
-  };
+  const bound = { ...authority, verify, close: retire };
   if (mixed)
     return {
-      ...authority,
+      ...bound,
       search: guardedSearch((query) => checkedMixedResult(searchNamedMixedPilot(root, query))),
       originalPayload: guardedOriginal((reference) =>
         resolveNamedMixedPilot(root, reference, rawOriginal),
       ),
     };
   return {
-    ...authority,
+    ...bound,
     search: guardedSearch((query) => searchMarkdownPilot(root, query)),
     searchVerified: guardedSearch(verified),
     original: guardedOriginal((reference) => resolveMarkdownPilot(root, reference)),
     originalVerified: guardedOriginal((reference) =>
-      resolveSelectedMarkdown(root, initial.sources, reference),
+      resolveSelectedMarkdown(root, authority.sources, reference),
     ),
     originalBytes: (mode) =>
       guardedOriginal((reference) =>
         mode === "verified"
-          ? resolveSelectedMarkdown(root, initial.sources, reference, rawOriginal)
+          ? resolveSelectedMarkdown(root, authority.sources, reference, rawOriginal)
           : resolveMarkdownPilot(root, reference, rawOriginal),
       ),
   };

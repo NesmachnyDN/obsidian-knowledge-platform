@@ -1,37 +1,22 @@
 // Plan-relative freshness, not physical discovery or a second canonical store.
 import { exact } from "./evidence-shape.mjs";
 import { MD_PROFILE, PDF_PROFILE, DOCX_PROFILE } from "./extraction-profile.mjs";
-import { lexicalReader, MAX_SOURCES } from "./lexical.mjs";
+import { lexicalReader } from "./lexical.mjs";
+import {
+  CURRENT_OUTCOMES,
+  CURRENT_FRESHNESS,
+  currentCountsWithinBounds,
+  completeWithinPlan,
+} from "./coverage-contract.mjs";
+export {
+  CURRENT_OUTCOMES,
+  CURRENT_FRESHNESS,
+  currentCountsWithinBounds,
+  completeWithinPlan,
+} from "./coverage-contract.mjs";
 import { FIXTURE_COORDINATES } from "./source-coordinates.mjs";
 
 const profiles = new Set([MD_PROFILE, PDF_PROFILE, DOCX_PROFILE, null]);
-export const CURRENT_OUTCOMES = Object.freeze([
-  "pending",
-  "complete",
-  "partial",
-  "empty",
-  "failed",
-  "unsupported",
-]);
-export const CURRENT_FRESHNESS = Object.freeze(["current", "stale", "unverified"]);
-
-// A named catalogue can retain absent identities until the owner reconciles
-// it. Those identities count toward catalogue capacity, not physical files.
-export function currentCountsWithinBounds(planned, excluded, absent = 0) {
-  return (
-    Number.isSafeInteger(planned) &&
-    planned >= 0 &&
-    planned <= MAX_SOURCES &&
-    Number.isSafeInteger(excluded) &&
-    excluded >= 0 &&
-    excluded <= MAX_SOURCES &&
-    Number.isSafeInteger(absent) &&
-    absent >= 0 &&
-    absent <= planned &&
-    planned - absent + excluded <= MAX_SOURCES
-  );
-}
-
 function checkedPlan(plan, coordinates) {
   const named = coordinates !== FIXTURE_COORDINATES;
   if (
@@ -109,15 +94,6 @@ function classify(entry, row) {
     freshness: "current",
     ...(["partial", "failed"].includes(row.outcome) ? diagnostics(row) : {}),
   };
-}
-
-export function completeWithinPlan(planned, unplanned, outcomes, freshness) {
-  return (
-    planned > 0 &&
-    unplanned === 0 &&
-    outcomes.complete + outcomes.empty === planned &&
-    freshness.current === planned
-  );
 }
 
 function summarize(plan, rows, basis, includeSources) {

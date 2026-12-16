@@ -14,9 +14,9 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { exact } from "../core/evidence-shape.mjs";
 import { sourceProfile } from "../core/extraction-profile.mjs";
-import { isFixtureId, MAX_CORPUS_BYTES, MAX_SOURCES } from "../core/lexical.mjs";
-import { MAX_SOURCE_BYTES } from "../core/markdown.mjs";
-import { digestFixtureFile, readFixtureFile } from "./fixture-search.mjs";
+import { isFixtureId } from "../core/source-coordinates.mjs";
+import { MAX_CORPUS_BYTES, MAX_SOURCES, MAX_SOURCE_BYTES } from "../core/source-primitives.mjs";
+import { digestFixtureFile, readFixtureFile } from "./internal/fixture-file.mjs";
 
 export function fixtureProfile(extension, mixed = false) {
   if (typeof mixed !== "boolean") throw Error("invalid-fixture-mode");

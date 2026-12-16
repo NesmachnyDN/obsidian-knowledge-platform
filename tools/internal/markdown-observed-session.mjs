@@ -10,7 +10,7 @@ import {
   namedMixedOriginalProtocol,
 } from "./markdown-original-protocol.mjs";
 import { bindObservedSession } from "./observed-session.mjs";
-import { evidenceReference } from "../../core/original-resolver.mjs";
+import { evidenceReference } from "../../core/original-reference.mjs";
 
 function asyncOriginal(session, reference, target) {
   return async (hit) => {

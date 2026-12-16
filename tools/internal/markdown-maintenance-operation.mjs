@@ -1,6 +1,4 @@
 import {
-  bindMarkdownPilotAuthority,
-  bindNamedMixedPilotAuthority,
   refreshChangedMarkdown,
   refreshChangedNamedMixed,
   refreshMarkdownPilot,
@@ -8,6 +6,7 @@ import {
 } from "../markdown-pilot.mjs";
 import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
 import { validMaintenanceRequest } from "./markdown-maintenance-protocol.mjs";
+import { bindNamedPilotAuthority } from "./named-pilot-authority.mjs";
 
 // Called only after runtime admission by the fixed Markdown worker.
 export function executeMarkdownMaintenance(root, request) {
@@ -23,7 +22,7 @@ export function executeNamedMixedMaintenance(root, request, adapters) {
 function executeNamedMaintenance(root, request, coordinates, adapters) {
   if (!validMaintenanceRequest(request, coordinates)) throw Error("BAD_REQUEST");
   const mixed = coordinates === MIXED_COORDINATES;
-  const bind = mixed ? bindNamedMixedPilotAuthority : bindMarkdownPilotAuthority;
+  const bind = (root, expected) => bindNamedPilotAuthority(root, expected, mixed);
   const authority = bind(root, request.token);
   let next;
   try {

@@ -1,0 +1,71 @@
+// Bind one immutable catalogue and the same owned physical coordinates.
+// Host and worker share this authority; it never opens or queries SQLite.
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
+import { sourceDigest } from "../../core/source-primitives.mjs";
+import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
+import { unchanged } from "../fixture-inventory.mjs";
+import { pilotPaths } from "./named-pilot-paths.mjs";
+import { observeCatalog, catalogFingerprint } from "./markdown-catalog.mjs";
+
+export function bindNamedPilotAuthority(root, expected, mixed) {
+  function coordinates() {
+    const paths = pilotPaths(root);
+    if (!paths.exists) throw Error("invalid-pilot-coordinate");
+    return [paths.root, paths.sources, paths.db].map((path) => {
+      const { dev, ino } = lstatSync(path, { bigint: true });
+      return `${dev}:${ino}`;
+    });
+  }
+  const before = coordinates();
+  const catalog = join(root, "identity.json");
+  const initial = observeCatalog(catalog, mixed ? MIXED_COORDINATES : MARKDOWN_COORDINATES);
+  const stamp = ["dev", "ino", "size", "mtimeNs", "ctimeNs"].map((key) =>
+    String(initial.stat[key]),
+  );
+  const token = sourceDigest(
+    JSON.stringify([
+      root,
+      "public",
+      before,
+      stamp,
+      initial.digest,
+      ...(mixed ? ["named-mixed"] : []),
+    ]),
+  );
+  if (expected !== undefined && token !== expected) throw Error("REVOKED");
+  let retired = false;
+  function retire() {
+    retired = true;
+  }
+  function verifyCoordinates() {
+    if (retired || coordinates().some((value, i) => value !== before[i])) throw Error("REVOKED");
+  }
+  function checkCoordinates() {
+    verifyCoordinates();
+    unchanged(initial.stat, lstatSync(catalog, { bigint: true }));
+  }
+  function verify() {
+    if (retired) throw Error("REVOKED");
+    try {
+      checkCoordinates();
+      const actual = catalogFingerprint(catalog);
+      unchanged(initial.stat, actual.stat);
+      if (initial.digest !== actual.digest) throw Error("REVOKED");
+      checkCoordinates();
+    } catch {
+      retire();
+      throw Error("REVOKED");
+    }
+  }
+  verify();
+  return {
+    sourceRoot: join(root, "sources"),
+    scope: "public",
+    token,
+    verifyCoordinates,
+    sources: Object.freeze(initial.sources.map((row) => Object.freeze(row))),
+    verify,
+    close: retire,
+  };
+}

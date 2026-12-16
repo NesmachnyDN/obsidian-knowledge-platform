@@ -42,6 +42,24 @@ and await successful retirement before replacement. Rejected retirement is
 not permission to replace the owner. This is not actual Obsidian lifecycle
 or install/remove qualification.
 
+### Storage-free named host boundary
+
+The named parent uses `tools/internal/named-pilot-authority.mjs`,
+`tools/internal/named-pilot-reader.mjs`, and the existing observed session and
+maintenance modules. The authority binds the same immutable catalogue, physical
+coordinates, and SHA-256 token as the standalone worker facade; it never opens
+SQLite. Shared source bounds/digests, coverage vocabulary, bounded descriptor
+I/O, and reference/reply validation have one storage-free implementation.
+`tools/markdown-pilot.mjs` retains the existing synchronous search and original
+resolution exports for the standalone/worker paths. The old
+`tools/fixture-current-client.mjs` exports are preserved; only explicit legacy
+standalone calls load the historical generic adapter, which may access SQLite
+for mixed original resolution. Future named host code must not use that legacy
+adapter. Named reader and maintenance entry points still enforce the existing
+standalone runtime pin; a portable worker launch binding and actual host
+admission are separate obligations. No catalogue checks or resource ceilings
+are relaxed.
+
 ## Standalone synthetic pilot payload preparation
 
 The [explicit payload manifest](../../tools/pilot-payload.files) selects the
