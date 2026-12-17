@@ -25,7 +25,7 @@ function assertSingleFrame(chunk) {
 
 // Owned, in-memory framed streams with asynchronous delivery. No child
 // executable, runtime qualification or Obsidian registration is implied.
-export function markdownFramedPeer(t, f, mode, workerMode) {
+export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = false) {
   const child = new EventEmitter();
   const mixed = mode === "named-mixed";
   const replyLimit = mixed ? MAX_ORIGINAL_REPLY_BYTES : MAX_RESPONSE_BYTES;
@@ -68,7 +68,7 @@ export function markdownFramedPeer(t, f, mode, workerMode) {
   const binding = mixed ? bindNamedMixedPilotAuthority(f.root) : bindMarkdownPilotAuthority(f.root);
   const options = { expectedRuntime: actualRuntime() };
   const session = mixed
-    ? bindNamedMixedObservedChild(child, binding, options)
+    ? bindNamedMixedObservedChild(child, binding, options, asyncAuthority)
     : bindMarkdownObservedChild(child, binding, options, mode);
   t.after(binding.close);
   bindMarkdownReadChannel(worker, f.root, workerMode, undefined, mixed);

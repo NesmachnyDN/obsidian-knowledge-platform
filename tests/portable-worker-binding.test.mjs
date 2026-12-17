@@ -19,7 +19,10 @@ import { admitExecutable } from "../tools/internal/portable-executable.mjs";
 import * as portableWorker from "../tools/internal/portable-worker.mjs";
 const { admitPortableWorker, checkPortableWorker } = portableWorker;
 import { bindPortableMarkdownPilot } from "../tools/internal/portable-markdown-pilot.mjs";
-import { startPortableMarkdownFixture } from "../tools/internal/named-pilot-reader.mjs";
+import {
+  startPortableMarkdownFixture,
+  startPortableNamedMixedFixture,
+} from "../tools/internal/named-pilot-reader.mjs";
 import { bindPortableMarkdownMaintenance } from "../tools/internal/markdown-maintenance.mjs";
 
 const bytes = Buffer.from("synthetic executable identity, never executed");
@@ -90,6 +93,7 @@ test("portable runtime exposes no unmanaged maintenance launcher", () => {
     "PORTABLE_NODE_SHA256",
     "admitPortableWorker",
     "checkPortableWorker",
+    "spawnPortableNamedMixedReader",
     "spawnPortableReader",
   ]);
 });
@@ -112,6 +116,11 @@ test("invalid roots and forged portable capabilities do not launch anything", as
   for (const ticket of [undefined, {}, Object.freeze({})]) {
     assert.throws(() => checkPortableWorker(ticket, root), /INCOMPATIBLE/u);
     await assert.rejects(startPortableMarkdownFixture(root, ticket), /INCOMPATIBLE/u);
+    await assert.rejects(startPortableNamedMixedFixture(root, ticket), /INCOMPATIBLE/u);
+    await assert.rejects(
+      startPortableMarkdownFixture(root, ticket, "a".repeat(64), "named-mixed"),
+      /BAD_REQUEST/u,
+    );
     await assert.rejects(bindPortableMarkdownMaintenance(root, ticket), /INCOMPATIBLE/u);
   }
 });

@@ -73,6 +73,27 @@ test("mixed owned original navigation resolves exact latest targets without extr
   unchanged();
 });
 
+test("async mixed authority preserves exact targets and refuses cancelled or obsolete hits", async (t) => {
+  const f = setup(t);
+  f.refresh();
+  const unchanged = readOnlyWitness(f);
+  const { session } = markdownFramedPeer(t, f, "named-mixed", "named-mixed", true);
+  await session.ready;
+  await assert.rejects(
+    session.search(query, () => false),
+    /REVOKED/u,
+  );
+  const hits = await checkTargets(session, f);
+  await assert.rejects(
+    session.original(hits[0], () => false),
+    /REVOKED/u,
+  );
+  await session.search(q("absent"));
+  await assert.rejects(session.original(hits[0]), /MISMATCH/u);
+  await session.close();
+  unchanged();
+});
+
 test("typed compact requests and replies require exact fields, profile and accepted locator", (t) => {
   const f = setup(t);
   f.refresh();
