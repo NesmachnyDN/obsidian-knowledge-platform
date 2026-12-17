@@ -1,7 +1,7 @@
 import { spawnOwnedWorker } from "./owned-reader-launch.mjs";
 import { checkPortableWorker } from "./portable-worker.mjs";
 import { fileURLToPath } from "node:url";
-import { bindNamedPilotAuthority } from "./named-pilot-authority.mjs";
+import { bindNamedPilotAuthority, bindNamedPilotAuthorityAsync } from "./named-pilot-authority.mjs";
 import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
 import { supportedRuntime, sizeWithin, MAX_REQUEST_BYTES } from "../fixture-child-protocol.mjs";
 import { ownMaintenanceChild } from "./markdown-maintenance-child.mjs";
@@ -30,22 +30,45 @@ export function bindNamedMixedMaintenance(root, start) {
 }
 
 // Same owner map and process-retirement contract as the standalone path.
-export function bindPortableMarkdownMaintenance(root, ticket) {
+export async function bindPortableMarkdownMaintenance(root, ticket) {
   checkPortableWorker(ticket, root);
-  return bindMaintenance(
-    root,
-    MARKDOWN_COORDINATES,
-    () => spawnOwnedWorker(checkPortableWorker(ticket, root), worker, root, [], {}),
-    true,
-  );
+  reserveOwner(root);
+  let authority;
+  try {
+    authority = await bindNamedPilotAuthorityAsync(root);
+    checkPortableWorker(ticket, root);
+    return ownedMaintenance(
+      root,
+      MARKDOWN_COORDINATES,
+      () => spawnOwnedWorker(checkPortableWorker(ticket, root), worker, root, [], {}),
+      authority,
+      true,
+    );
+  } catch (error) {
+    authority?.close();
+    owners.delete(root);
+    throw error;
+  }
 }
 
-function bindMaintenance(root, coordinates, start, asyncAuthority = false) {
+function reserveOwner(root) {
   if (owners.has(root)) throw Error("BUSY");
-  const mixed = coordinates === MIXED_COORDINATES;
-  const bind = (root, expected) => bindNamedPilotAuthority(root, expected, mixed);
-  let authority = bind(root);
   owners.add(root);
+}
+
+function bindMaintenance(root, coordinates, start) {
+  reserveOwner(root);
+  try {
+    const authority = bindNamedPilotAuthority(root, undefined, coordinates === MIXED_COORDINATES);
+    return ownedMaintenance(root, coordinates, start, authority);
+  } catch (error) {
+    owners.delete(root);
+    throw error;
+  }
+}
+
+function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = false) {
+  const mixed = coordinates === MIXED_COORDINATES;
   let active,
     checking,
     closed = false,
@@ -62,6 +85,7 @@ function bindMaintenance(root, coordinates, start, asyncAuthority = false) {
     try {
       await task;
       if (closed) throw Error("CLOSED");
+      return authority.token;
     } finally {
       checking = undefined;
     }
@@ -106,8 +130,11 @@ function bindMaintenance(root, coordinates, start, asyncAuthority = false) {
         else authority.verify();
       } else {
         authority.verifyCoordinates();
-        const next = bind(root, reply.token);
+        const next = asyncAuthority
+          ? await bindNamedPilotAuthorityAsync(root, reply.token, mixed)
+          : bindNamedPilotAuthority(root, reply.token, mixed);
         try {
+          if (closed) throw Error("CLOSED");
           authority.verifyCoordinates();
         } catch (error) {
           next.close();
@@ -132,7 +159,7 @@ function bindMaintenance(root, coordinates, start, asyncAuthority = false) {
       ? {
           verifyAsync: async () => {
             if (active) throw Error("BUSY");
-            await verifyAsync();
+            return verifyAsync();
           },
         }
       : {}),

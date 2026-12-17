@@ -8,22 +8,42 @@ import { unchanged } from "../fixture-inventory.mjs";
 import { pilotPaths } from "./named-pilot-paths.mjs";
 import {
   observeCatalog,
+  observeCatalogAsync,
   catalogFingerprint,
   catalogFingerprintAsync,
 } from "./markdown-catalog.mjs";
 
+function coordinates(root) {
+  const paths = pilotPaths(root);
+  if (!paths.exists) throw Error("invalid-pilot-coordinate");
+  return [paths.root, paths.sources, paths.db].map((path) => {
+    const { dev, ino } = lstatSync(path, { bigint: true });
+    return `${dev}:${ino}`;
+  });
+}
+
+function catalogProfile(mixed) {
+  return mixed ? MIXED_COORDINATES : MARKDOWN_COORDINATES;
+}
+
 export function bindNamedPilotAuthority(root, expected, mixed) {
-  function coordinates() {
-    const paths = pilotPaths(root);
-    if (!paths.exists) throw Error("invalid-pilot-coordinate");
-    return [paths.root, paths.sources, paths.db].map((path) => {
-      const { dev, ino } = lstatSync(path, { bigint: true });
-      return `${dev}:${ino}`;
-    });
-  }
-  const before = coordinates();
+  const before = coordinates(root);
+  const initial = observeCatalog(join(root, "identity.json"), catalogProfile(mixed));
+  const authority = bindObservedAuthority(root, expected, mixed, before, initial);
+  authority.verify();
+  return authority;
+}
+
+export async function bindNamedPilotAuthorityAsync(root, expected, mixed) {
+  const before = coordinates(root);
+  const initial = await observeCatalogAsync(join(root, "identity.json"), catalogProfile(mixed));
+  const authority = bindObservedAuthority(root, expected, mixed, before, initial);
+  await authority.verifyAsync();
+  return authority;
+}
+
+function bindObservedAuthority(root, expected, mixed, before, initial) {
   const catalog = join(root, "identity.json");
-  const initial = observeCatalog(catalog, mixed ? MIXED_COORDINATES : MARKDOWN_COORDINATES);
   const stamp = ["dev", "ino", "size", "mtimeNs", "ctimeNs"].map((key) =>
     String(initial.stat[key]),
   );
@@ -44,7 +64,8 @@ export function bindNamedPilotAuthority(root, expected, mixed) {
     retired = true;
   }
   function verifyCoordinates() {
-    if (retired || coordinates().some((value, i) => value !== before[i])) throw Error("REVOKED");
+    if (retired || coordinates(root).some((value, i) => value !== before[i]))
+      throw Error("REVOKED");
   }
   function checkCoordinates() {
     verifyCoordinates();
@@ -82,7 +103,6 @@ export function bindNamedPilotAuthority(root, expected, mixed) {
       checking = false;
     }
   }
-  verify();
   return {
     sourceRoot: join(root, "sources"),
     scope: "public",

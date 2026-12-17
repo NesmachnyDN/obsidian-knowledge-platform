@@ -86,13 +86,35 @@ retain independent exact Node/SQLite 3.54.1 admission. No caller-supplied
 executable, script, environment or shell; the standalone wrappers retain
 their existing runtime guards.
 
-The returned `operations` and synchronous verified reader `start` are
+The returned `operations` and asynchronous verified reader `start` are
 compatible with the existing managed adapter. They share its existing
 maintenance owner slot and process-exit settlement. No unmanaged portable
 maintenance launcher is exposed. The owner must close
 operations and retire readers before replacement. The portable binding
 does not register an Obsidian plugin, enable a native extractor, or prove
 actual host unload, installation, UI responsiveness or P1 acceptance.
+
+### Cooperative portable authority binding
+
+Initial portable owner binding, reader startup and full reconciliation rebind
+use the same descriptor/stat/digest and physical coordinate checks as the
+synchronous standalone authority. The bounded catalogue bytes are collected
+while hashing, with event-loop yields between decoding, parsing and validation;
+the second exact fingerprint remains mandatory. The standalone worker still
+uses synchronous binding. No extra index, process or dependency is introduced.
+
+The maintenance slot is reserved before awaiting authority and released on
+failed binding. The verified writer token is mandatory at reader binding; a
+replacement physical catalogue cannot be adopted during that handoff. During
+managed startup, the existing opening receipt survives until a late reader has
+retired; invalidation, disposal and loss of host
+admission prevent publication and pre-dispatch launch. Unconfirmed startup
+retirement quarantines the writer owner. All pending receipts settle before
+writer retirement is decided, including reentrant disposal. Observed loss of
+host admission latches startup invalidation and requires full reconciliation
+on restoration. A close during post-worker rebind rejects late adoption and
+retains ownership until settlement. These synthetic controls do not
+establish actual renderer latency or Obsidian lifecycle qualification.
 
 ## Standalone synthetic pilot payload preparation
 
