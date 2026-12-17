@@ -779,6 +779,17 @@ synthetic test peer with the admitted Node, not a native parser or a viewer.
 The desktop activation path remains Markdown-only until those independent
 boundaries are admitted.
 
+The shared packaged `serveMaintenance` entry admits exactly one bounded frame
+only after EOF, using the existing root and runtime checks. The fixed Markdown
+wrapper selects only its Markdown executor. A trusted mixed launcher supplies
+its executor and already-admitted adapters out of band, not through a frame.
+The installed synthetic mixed witness now executes that packaged entry and
+canonical mixed operation; the opaque adapter remains a test-only caller.
+Malformed, extra and stale-authority requests refuse mutation. This reuses the
+existing transport, not a native launch or descendant-containment admission.
+The separately accepted native100 result ([receipt](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7802061074))
+qualifies the frozen functional witness, not this integrated native launcher.
+
 The development fallback is an asynchronous test adapter around synchronous
 canonical operations, not offload. No new dependency, database or normative
 KMM contract. Representative host, runtime-native extraction, lost-event,
