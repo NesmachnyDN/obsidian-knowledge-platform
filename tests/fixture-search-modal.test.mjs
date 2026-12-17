@@ -7,6 +7,7 @@ import {
 } from "../tools/synthetic-plugin-fixture/search-modal.cjs";
 
 import { Modal } from "./support/modal-test-double.mjs";
+import { gold, query } from "./support/p1a-oracle.mjs";
 import { createObservedSearchModal } from "../plugin/synthetic/observed-search-modal.cjs";
 
 const first = { sourceId: "g02", line: 2, excerpt: "<b>marker</b>" };
@@ -246,6 +247,34 @@ test("property filter forwards exact text and numeric values with no coercion", 
   assert.equal(calls[2][1].predicate, null);
 });
 
+test("all frozen public Properties predicates can be expressed without coercion", async () => {
+  const { modal, calls } = setup(async () => []);
+  const cases = gold("oracle").cases.filter((row) => row[1] === "public");
+  assert.equal(cases.length, 63);
+  const options = new Set(modal.filter.type.children.map((option) => option.attr.value));
+  for (const [i, row] of cases.entries()) {
+    const expected = query(row);
+    const predicate = expected.predicate ?? null;
+    const type =
+      predicate?.type === "list"
+        ? "list-" + (predicate.value === null ? "null" : typeof predicate.value)
+        : (predicate?.type ?? "none");
+    assert(options.has(type), row[2]);
+    modal.input.value = expected.term;
+    modal.filter.key.value = predicate?.key ?? "";
+    modal.filter.type.value = type;
+    modal.filter.value.value = predicate === null ? "" : String(predicate.value);
+    await modal.search();
+    assert.deepEqual(calls[i], ["search", { term: expected.term, predicate, limit: 5 }], row[2]);
+  }
+  assert.equal(calls.length, 63);
+  modal.filter.key.value = "value";
+  modal.filter.type.value = "null";
+  modal.filter.value.value = "null";
+  await modal.search();
+  assert.deepEqual(calls.at(-1)[1].predicate, { key: "value", type: "null", value: null });
+});
+
 test("incomplete and invalid property filters never submit or disclose their values", async () => {
   const { modal, calls } = setup();
   modal.input.value = "marker";
@@ -258,6 +287,18 @@ test("incomplete and invalid property filters never submit or disclose their val
     ["version", "string", "private\u0085value"],
     ["version", "string", "a".repeat(257)],
     ["version", "unknown", "2"],
+    ["version", "boolean", "True"],
+    ["version", "boolean", "1"],
+    ["version", "boolean", " false"],
+    ["version", "date", "2026-2-01"],
+    ["version", "date", "2026-12-01T00:00:00Z"],
+    ["version", "null", ""],
+    ["version", "null", "NULL"],
+    ["version", "list-null", "0"],
+    ["version", "list-boolean", "False"],
+    ["version", "list-number", "9007199254740992"],
+    ["version", "list-date", "2026-12-01"],
+    ["version", "list-string", ""],
     ...[
       "",
       " 2",

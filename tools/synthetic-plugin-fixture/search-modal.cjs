@@ -3,12 +3,24 @@ const { PDF_PROFILE, DOCX_PROFILE } = require("../../core/extraction-profile.mjs
 
 const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/u;
 
+function propertyValue(type, raw) {
+  if (type === "string") return raw;
+  if (type === "number" && NUMBER.test(raw)) return Number(raw);
+  if (type === "boolean" && (raw === "true" || raw === "false")) return raw === "true";
+  if (type === "null" && raw === "null") return null;
+  if (type === "date" && /^\d{4}-\d{2}-\d{2}$/u.test(raw)) return raw;
+  return undefined;
+}
+
 function propertyPredicate(key, type, raw) {
   if (type === "none") return key === "" && raw === "" ? null : undefined;
   if (!raw || raw.length > 256 || /\p{Cc}/u.test(raw)) return undefined;
-  if (type === "string") return { key, type, value: raw };
-  if (type === "number" && NUMBER.test(raw)) return { key, type, value: Number(raw) };
-  return undefined;
+  const list = type.startsWith("list-");
+  const atomType = list ? type.slice(5) : type;
+  if (list && !["string", "number", "boolean", "null"].includes(atomType)) return undefined;
+  const value = propertyValue(atomType, raw);
+  if (value === undefined) return undefined;
+  return { key, type: list ? "list" : atomType, value };
 }
 
 function propertyInputs(form) {
@@ -20,6 +32,13 @@ function propertyInputs(form) {
     ["none", "No filter"],
     ["string", "Text"],
     ["number", "Number"],
+    ["boolean", "Boolean (true/false)"],
+    ["date", "Date (YYYY-MM-DD)"],
+    ["null", "Null (enter null)"],
+    ["list-string", "List contains text"],
+    ["list-number", "List contains number"],
+    ["list-boolean", "List contains boolean (true/false)"],
+    ["list-null", "List contains null (enter null)"],
   ]) {
     type.createEl("option", { text, attr: { value } });
   }
