@@ -1,0 +1,45 @@
+// Fixed packaged synthetic mixed route, not selected by desktop or IPC.
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { validMarkdownPilotRoot } from "../fixture-child-protocol.mjs";
+import { bindPortableNamedMixedPilot } from "./portable-markdown-pilot.mjs";
+import { admitNativeHost } from "./native-host.mjs";
+import { withNativeRetirement } from "./native-writer-retirement.mjs";
+
+const NODE = fileURLToPath(new URL("../../runtime/node", import.meta.url));
+const ENTRY = fileURLToPath(new URL("../native-mixed-worker-entry.sh", import.meta.url));
+// Exclusive trusted host subgroup, even across different root reservations.
+let active = false;
+
+export function nativeMixedFactory(root) {
+  if (!validMarkdownPilotRoot(root)) throw Error("BAD_REQUEST");
+  if (active || !admitNativeHost().empty()) throw Error("NATIVE_WRITER_BUSY");
+  return (executable, ownedRoot) => {
+    if (executable !== NODE || ownedRoot !== root) throw Error("INCOMPATIBLE");
+    const group = admitNativeHost();
+    if (active || !group.empty()) throw Error("NATIVE_WRITER_BUSY");
+    active = true;
+    let child;
+    try {
+      child = spawn("/usr/bin/bash", [ENTRY, root], {
+        cwd: root,
+        env: { LANG: "C.UTF-8" },
+        stdio: ["pipe", "pipe", "ignore"],
+        shell: false,
+      });
+    } catch (error) {
+      // A synchronous spawn failure has no child; release only on confirmed emptiness.
+      if (group.empty()) active = false;
+      throw error;
+    }
+    const proxy = withNativeRetirement(child, group);
+    proxy.once("close", () => {
+      active = false;
+    });
+    return proxy;
+  };
+}
+
+export function bindPortableNativeMixedPilot(root) {
+  return bindPortableNamedMixedPilot(root, nativeMixedFactory(root));
+}

@@ -877,3 +877,28 @@ validated before snapshotting its fields; noncanonical hidden, accessor or
 extra fields are refused rather than normalized. Host admission and UI
 currency are both checked before reader and maintenance dispatch. This does not qualify renderer
 startup or full host retirement.
+
+## Packaged native mixed launch boundary
+
+The accepted installed native witness (issue #7, comment
+[7803796358](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7803796358))
+demonstrated four admitted conversions and retirement in the existing mixed
+maintenance path. The packaged synthetic launcher promotes that fixed boundary,
+not the disposable witness or its four fixture identities.
+
+`bindPortableNativeMixedPilot` composes the existing mixed owner and reader
+with the fixed packaged writer. An independently admitted outer Linux host
+must supply a verified read-only native rootfs, empty input, public byte
+authority, read-only parent scope and the three private writer cgroup control
+mounts. No request chooses a converter, executable or path. The entry enrolls
+before IPC, and actual child close is acknowledged only after the dedicated
+subgroup is empty; a missing retirement fence retains ownership. The native
+peer sees only immutable stdin bytes and the packaged adapter subtree in its
+own offline nonroot namespace. It retains the admitted size, deadline, CPU,
+scratch and reply bounds; the synthetic authority is not a product index.
+
+The package is still disabled by default and the desktop entry remains
+Markdown-only. Host admission, verified runtime mounts and a fresh exact
+native activation decision are required before execution. Unit tests use
+non-executing doubles; they do not prove active-parser cancellation,
+Obsidian UI, or representative resource and operational qualification.
