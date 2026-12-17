@@ -1,9 +1,26 @@
 // Assembled as main.js by the local artifact builder; the factory is not
-// exported by the installed main.js. No host is admitted at this revision.
+// exported by the installed main.js. Development-only synthetic host admission.
 const { lstatSync, realpathSync } = require("node:fs");
 const { dirname, basename, join, isAbsolute, resolve } = require("node:path");
+const { networkInterfaces } = require("node:os");
 
 const PLUGIN_ID = "okp-basic-search";
+
+// The launcher, not this opt-in, provides filesystem/PID/profile isolation.
+// An ordinary desktop session and an unqualified runtime remain denied.
+function developmentHostAllowed(apiVersion, runtime = process, interfaces = networkInterfaces) {
+  return (
+    runtime.env.OKP_SYNTHETIC_HOST === "1" &&
+    runtime.type === "renderer" &&
+    runtime.platform === "linux" &&
+    runtime.arch === "x64" &&
+    runtime.versions.electron === "43.8.9" &&
+    runtime.versions.node === "24.22.1" &&
+    apiVersion === "1.15.1" &&
+    typeof Promise.withResolvers === "function" &&
+    Object.keys(interfaces()).join(",") === "lo"
+  );
+}
 
 function checkedConfigDir(configDir) {
   // The existing source inventory excludes hidden subtrees, not arbitrary
@@ -31,13 +48,16 @@ function locate(plugin, FileSystemAdapter) {
   const source = vault.adapter.getBasePath();
   if (!isAbsolute(source) || resolve(source) !== source || basename(source) !== "sources")
     throw Error("INVALID_PILOT_ROOT");
+  const root = dirname(source);
+  if (dirname(root) !== "/tmp" || !/^okp-markdown-pilot-[A-Za-z0-9]+$/u.test(basename(root)))
+    throw Error("INVALID_PILOT_ROOT");
   const config = checkedConfigDir(vault.configDir);
   const relative = `${config}/plugins/${PLUGIN_ID}`;
   if (plugin.manifest.id !== PLUGIN_ID || plugin.manifest.dir !== relative)
     throw Error("INVALID_PLUGIN_DIRECTORY");
   for (const path of [source, join(source, config), join(source, config, "plugins")])
     ownedDirectory(path);
-  return { root: dirname(source), directory: ownedDirectory(join(source, relative)) };
+  return { root, directory: ownedDirectory(join(source, relative)) };
 }
 
 function loadPayload(directory) {
@@ -51,12 +71,12 @@ function loadPayload(directory) {
   return { bind: bindPortableMarkdownPilot, register: registerManagedMarkdownPilot };
 }
 
-// The installed entry calls this factory without overrides. Only synthetic
-// source-level tests supply a host policy or loader. This is not a security
-// boundary against modification of code by the trusted local owner.
+// The installed entry calls this factory without overrides. The explicit
+// development opt-in is not operational admission or a sandbox. Only tests
+// supply a different policy or loader.
 function createDesktopPlugin(
-  { Plugin, Modal, FileSystemAdapter },
-  admitHost = () => false,
+  { Plugin, Modal, FileSystemAdapter, apiVersion },
+  admitHost = () => developmentHostAllowed(apiVersion),
   load = loadPayload,
 ) {
   return class OkpBasicSearch extends Plugin {
@@ -135,4 +155,10 @@ function createDesktopPlugin(
   };
 }
 
-module.exports = { createDesktopPlugin, checkedConfigDir, ownedDirectory, PLUGIN_ID };
+module.exports = {
+  createDesktopPlugin,
+  developmentHostAllowed,
+  checkedConfigDir,
+  ownedDirectory,
+  PLUGIN_ID,
+};
