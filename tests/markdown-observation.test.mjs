@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { sourceDigest } from "../core/lexical.mjs";
 import { MAX_SOURCE_BYTES } from "../core/markdown.mjs";
+import { MAX_NAMED_ENTRIES, MAX_SOURCES } from "../core/source-primitives.mjs";
 import { observeMarkdown, observeNamedMixed } from "../tools/markdown-inventory.mjs";
 import { fixture } from "./support/markdown-pilot.mjs";
 
@@ -77,4 +78,43 @@ test("normalized root prefix preserves nested Unicode paths and exact physical c
   writeFileSync(join(f.sources, key), Buffer.from("changed source bytes"));
   assert.throws(observed.verify, /fixture-inventory-changed/u);
   assert.throws(() => observed.read(key, MAX_SOURCE_BYTES), /fixture-inventory-changed/u);
+});
+
+test("named document capacity is independent of profile, directories and excluded entries", (t) => {
+  const f = fixture(t);
+  const folder = join(f.sources, "Nested");
+  mkdirSync(folder, { mode: 0o700 });
+  const hidden = join(f.sources, ".obsidian", "not-admitted.md");
+  writeFileSync(hidden, "HIDDEN", { mode: 0o600 });
+  for (let i = 1; i < MAX_SOURCES; i++)
+    writeFileSync(join(folder, "note-" + i + ".md"), "TOKEN", { mode: 0o600 });
+  const overflow = join(folder, "overflow.md");
+  for (const observe of [observeMarkdown, observeNamedMixed]) {
+    const result = observe(f.sources);
+    assert.equal(result.files.size, MAX_SOURCES);
+    assert.equal(result.excluded, 1);
+    assert(!result.files.has(".obsidian/not-admitted.md"));
+    assert.throws(
+      () => result.read(".obsidian/not-admitted.md", MAX_SOURCE_BYTES),
+      /unadmitted-markdown-path/u,
+    );
+    writeFileSync(overflow, "OVERFLOW");
+    assert.throws(() => observe(f.sources), /source-count-limit/u);
+    rmSync(overflow);
+  }
+  writeFileSync(join(folder, "overflow.pdf"), "binary");
+  assert.throws(() => observeNamedMixed(f.sources), /source-count-limit/u);
+  assert.equal(observeMarkdown(f.sources).excluded, 2);
+});
+
+test("named physical traversal remains bounded even with ignored entries", (t) => {
+  const f = fixture(t);
+  // One initial note, its containing directory and the hidden profile already exist.
+  for (let i = 3; i < MAX_NAMED_ENTRIES; i++) writeFileSync(join(f.sources, ".ignored-" + i), "");
+  const result = observeMarkdown(f.sources);
+  assert.equal(result.files.size, 1);
+  assert.equal(result.excluded, MAX_NAMED_ENTRIES - 2);
+  writeFileSync(join(f.sources, ".overflow"), "");
+  assert.throws(() => observeMarkdown(f.sources), /entry-count-limit/u);
+  assert.throws(() => observeNamedMixed(f.sources), /entry-count-limit/u);
 });

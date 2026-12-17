@@ -22,7 +22,12 @@ function checkedPlan(plan, coordinates) {
   if (
     !exact(plan, ["sources", "excluded"]) ||
     !Array.isArray(plan.sources) ||
-    !currentCountsWithinBounds(plan.sources.length, plan.excluded, named ? plan.sources.length : 0)
+    !currentCountsWithinBounds(
+      plan.sources.length,
+      plan.excluded,
+      named ? plan.sources.length : 0,
+      named,
+    )
   )
     throw Error("invalid-current-plan");
   const ids = new Set(),
@@ -46,7 +51,7 @@ function checkedPlan(plan, coordinates) {
     if (entry.revision === null) absent++;
     return { ...entry };
   });
-  if (named && !currentCountsWithinBounds(sources.length, plan.excluded, absent))
+  if (named && !currentCountsWithinBounds(sources.length, plan.excluded, absent, true))
     throw Error("invalid-current-plan");
   return { sources, excluded: plan.excluded, ids };
 }

@@ -352,8 +352,14 @@ stale or missing revisions do not return hits. Refresh discovers visible
 regular `.md` files recursively, preserves exact spelling, assigns UUIDv4 to
 new paths and retires absent bindings. It excludes hidden subtrees and other
 formats, refuses visible links and malformed candidates, and limits visited
-entries to 10,000, depth to 32, originals to 64 KiB each / 32 MiB total, and the
-catalogue to 16 MiB. The existing relative path bounds apply. A visible
+entries to 20,000 (including visible directories and excluded entries),
+with a separate 10,000 admitted-document and catalogue-identity limit.
+This bounded overhead permits a populated Obsidian profile without reducing
+document capacity. Hidden subtrees are not traversed; their roots still count
+as excluded entries. Named plan and reply counts use the same physical-entry
+ceiling, accounting for absent catalogue identities; the historical flat
+fixture limit remains 10,000. Depth remains 32, originals 64 KiB each /
+32 MiB total, and the catalogue 16 MiB. The existing relative path bounds apply. A visible
 replacement-character filename is refused conservatively.
 
 For an intentional rename, move the synthetic file yourself, then run
