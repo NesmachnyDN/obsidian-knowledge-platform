@@ -256,6 +256,84 @@ async function checkRebind({ bindMaintenance, ticket, fixture, oracle }) {
   }
 }
 
+// The actual installed payload must reserve its existing writer slot before
+// awaiting executable admission, even when the host does not await unload.
+async function checkActivationHandoff({ create, h, installed, oracle }) {
+  const instances = Array.from({ length: 5 }, create);
+  const [first, overlapping, replacement, failed, recovered] = instances;
+  const runtime = join(installed, "payload/runtime/node");
+  const originalOpen = fsPromises.open;
+  const entered = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  let held = false,
+    firstLoading,
+    firstRetired = false;
+  const baseline = h.commands.length;
+  fsPromises.open = async function (path, ...args) {
+    if (!held && path === runtime) {
+      held = true;
+      entered.resolve();
+      await release.promise;
+    }
+    return originalOpen.call(this, path, ...args);
+  };
+  syncBuiltinESMExports();
+  try {
+    firstLoading = first.onload();
+    await Promise.race([
+      entered.promise,
+      firstLoading.then(() => assert.fail("admission not held")),
+    ]);
+    first.onunload();
+    void first.retirement.then(() => {
+      firstRetired = true;
+    });
+    await assert.rejects(overlapping.onload(), /BUSY/u);
+    overlapping.onunload();
+    await overlapping.retirement;
+    assert.equal(firstRetired, false);
+    assert.equal(h.commands.length, baseline);
+    release.resolve();
+    await Promise.all([firstLoading, first.retirement]);
+    assert.equal(firstRetired, true);
+    await replacement.onload();
+    assert.equal(h.commands.length, baseline + 1);
+    await h.commands.at(-1).callback();
+    h.modal.input.value = "INSTALL-17";
+    await h.modal.search();
+    assert.deepEqual(h.modal.hits, oracle("INSTALL-17"));
+    assert.equal(h.modal.hits.length, 1);
+    replacement.onunload();
+    await replacement.retirement;
+    assert.deepEqual(liveWorkers(), []);
+    fsPromises.open = function (path, ...args) {
+      if (path === runtime) return Promise.reject(Error("injected admission failure"));
+      return originalOpen.call(this, path, ...args);
+    };
+    syncBuiltinESMExports();
+    await assert.rejects(failed.onload(), /INCOMPATIBLE/u);
+    failed.onunload();
+    await failed.retirement;
+    assert.equal(h.commands.length, baseline + 1);
+    fsPromises.open = originalOpen;
+    syncBuiltinESMExports();
+    await recovered.onload();
+    assert.equal(h.commands.length, baseline + 2);
+    recovered.onunload();
+    await recovered.retirement;
+  } finally {
+    release.resolve();
+    fsPromises.open = originalOpen;
+    syncBuiltinESMExports();
+    await firstLoading?.catch(() => {});
+    for (const owner of instances) {
+      owner.onunload();
+      await owner.retirement?.catch(() => {});
+    }
+    assert.deepEqual(liveWorkers(), []);
+  }
+}
+
 const fixture = execute(worker, cli, ["--prepare"]);
 const config = ".local-okp-test",
   profile = join(fixture.sources, config);
@@ -341,6 +419,7 @@ try {
   await plugin.retirement;
   await run();
   assert.deepEqual(liveWorkers(), []);
+  await checkActivationHandoff({ create: () => new C(), h, installed, oracle });
   const { bindPortableMarkdownPilot } = await import(
     pathToFileURL(join(installed, "payload/tools/internal/portable-markdown-pilot.mjs")).href
   );
@@ -454,7 +533,7 @@ try {
   assert.deepEqual(readdirSync(defaultPlugins), []);
   assert.deepEqual(readFileSync(note), original);
   console.log(
-    "Installed main fail-closed; actual portable worker via source host double; search/CLI parity, update, navigation, unload, ownership, async bind reservation/failure recovery, reader exact-token continuity, real post-worker rebind cancellation and reacquisition, managed pre-dispatch cancellation (selected/reconcile/start x dispose/notification/root), content and mode-only tamper refusal/preservation, disabled default/custom config install/remove/reinstall with umask 0002 and original preservation PASS",
+    "Installed main fail-closed; actual portable worker via source host double; search/CLI parity, update, navigation, unload, ownership, async bind reservation/failure recovery, reader exact-token continuity, real post-worker rebind cancellation and reacquisition, pending executable admission handoff and failed admission recovery, managed pre-dispatch cancellation (selected/reconcile/start x dispose/notification/root), content and mode-only tamper refusal/preservation, disabled default/custom config install/remove/reinstall with umask 0002 and original preservation PASS",
   );
 } finally {
   if (plugin) {

@@ -1,9 +1,14 @@
 import { spawnOwnedWorker } from "./owned-reader-launch.mjs";
-import { checkPortableWorker } from "./portable-worker.mjs";
+import { admitPortableWorker, checkPortableWorker } from "./portable-worker.mjs";
 import { fileURLToPath } from "node:url";
 import { bindNamedPilotAuthority, bindNamedPilotAuthorityAsync } from "./named-pilot-authority.mjs";
 import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
-import { supportedRuntime, sizeWithin, MAX_REQUEST_BYTES } from "../fixture-child-protocol.mjs";
+import {
+  supportedRuntime,
+  validMarkdownPilotRoot,
+  sizeWithin,
+  MAX_REQUEST_BYTES,
+} from "../fixture-child-protocol.mjs";
 import { ownMaintenanceChild } from "./markdown-maintenance-child.mjs";
 import { reconciliationRequired, validPaths } from "./markdown-maintenance-protocol.mjs";
 
@@ -32,18 +37,33 @@ export function bindNamedMixedMaintenance(root, start) {
 // Same owner map and process-retirement contract as the standalone path.
 export async function bindPortableMarkdownMaintenance(root, ticket) {
   checkPortableWorker(ticket, root);
+  const { operations } = await reservePortableOwner(root, () => ticket);
+  return operations;
+}
+
+// The same writer slot is held before executable admission starts. A pending
+// old activation cannot be overtaken by a replacement on the same root.
+export async function preparePortableMarkdownMaintenance(root) {
+  if (!validMarkdownPilotRoot(root)) throw Error("BAD_REQUEST");
+  return reservePortableOwner(root, () => admitPortableWorker(root));
+}
+
+async function reservePortableOwner(root, admit) {
   reserveOwner(root);
   let authority;
   try {
+    const ticket = await admit();
+    checkPortableWorker(ticket, root);
     authority = await bindNamedPilotAuthorityAsync(root);
     checkPortableWorker(ticket, root);
-    return ownedMaintenance(
+    const operations = ownedMaintenance(
       root,
       MARKDOWN_COORDINATES,
       () => spawnOwnedWorker(checkPortableWorker(ticket, root), worker, root, [], {}),
       authority,
       true,
     );
+    return { ticket, operations };
   } catch (error) {
     authority?.close();
     owners.delete(root);

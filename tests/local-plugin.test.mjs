@@ -201,6 +201,193 @@ test("registration failures release either transferred or untransferred owner", 
   }
 });
 
+test("reentrant unload during loader prevents binding and retires without an owner", async (t) => {
+  let binds = 0,
+    repeated,
+    receipt;
+  const { plugin } = pluginFixture(
+    t,
+    () => true,
+    () => {
+      repeated = assert.rejects(plugin.onload(), /REVOKED/u);
+      plugin.onunload();
+      receipt = plugin.retirement;
+      return {
+        bind() {
+          binds++;
+        },
+        register() {
+          assert.fail("registration after unload");
+        },
+      };
+    },
+  );
+  await plugin.onload();
+  await repeated;
+  assert.ok(receipt instanceof Promise);
+  await receipt;
+  assert.equal(plugin.retirement, receipt);
+  assert.equal(binds, 0);
+});
+
+test("reentrant unload during bind awaits transferred owner close", async (t) => {
+  const pending = Promise.withResolvers(),
+    close = Promise.withResolvers();
+  let closes = 0,
+    receipt,
+    settled = false;
+  const { plugin } = pluginFixture(
+    t,
+    () => true,
+    () => ({
+      bind() {
+        plugin.onunload();
+        receipt = plugin.retirement;
+        return pending.promise;
+      },
+      register() {
+        assert.fail("registration after unload");
+      },
+    }),
+  );
+  const loading = plugin.onload();
+  assert.ok(receipt instanceof Promise);
+  void receipt.then(() => {
+    settled = true;
+  });
+  try {
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(settled, false);
+    pending.resolve({
+      operations: {
+        close() {
+          closes++;
+          return close.promise;
+        },
+      },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(closes, 1);
+    assert.equal(settled, false);
+    plugin.onunload();
+    assert.equal(plugin.retirement, receipt);
+  } finally {
+    pending.resolve({ operations: { close: () => close.promise } });
+    close.resolve();
+    await Promise.all([loading, receipt]);
+  }
+  assert.equal(closes, 1);
+  assert.equal(settled, true);
+});
+
+test("reentrant unload during registration retires exactly once", async (t) => {
+  const close = Promise.withResolvers();
+  let disposals = 0,
+    receipt,
+    settled = false;
+  const { plugin } = pluginFixture(
+    t,
+    () => true,
+    () => ({
+      bind: async () => ({
+        operations: {
+          close() {
+            assert.fail("transferred close");
+          },
+        },
+      }),
+      register() {
+        plugin.onunload();
+        receipt = plugin.retirement;
+        return {
+          dispose() {
+            disposals++;
+            plugin.onunload();
+            assert.equal(plugin.retirement, receipt);
+            return close.promise;
+          },
+        };
+      },
+    }),
+  );
+  const loading = plugin.onload();
+  try {
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(receipt instanceof Promise);
+    void receipt.then(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(settled, false);
+    assert.equal(disposals, 1);
+  } finally {
+    close.resolve();
+    await Promise.all([loading, plugin.retirement]);
+  }
+  assert.equal(disposals, 1);
+  assert.equal(settled, true);
+});
+
+test("failed admission without ownership is not failed retirement", async (t) => {
+  const pending = Promise.withResolvers();
+  const { plugin } = pluginFixture(
+    t,
+    () => true,
+    () => ({
+      bind() {
+        plugin.onunload();
+        return pending.promise;
+      },
+      register() {
+        assert.fail("registration after failed admission");
+      },
+    }),
+  );
+  const loading = assert.rejects(plugin.onload(), /BUSY/u);
+  const receipt = plugin.retirement;
+  pending.reject(Error("BUSY"));
+  await loading;
+  await receipt;
+  assert.equal(plugin.retirement, receipt);
+});
+
+for (const rejects of [false, true]) {
+  test("partial registration retirement outcome is preserved: " + rejects, async (t) => {
+    const retired = Promise.withResolvers();
+    const failure = Object.assign(Error("registration failure"), { retirement: retired.promise });
+    const { plugin } = pluginFixture(
+      t,
+      () => true,
+      () => ({
+        bind: async () => ({
+          operations: {
+            close() {
+              assert.fail("transferred close");
+            },
+          },
+        }),
+        register() {
+          plugin.onunload();
+          throw failure;
+        },
+      }),
+    );
+    const loading = assert.rejects(
+      plugin.onload(),
+      rejects ? /UNRETIRED/u : /registration failure/u,
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    const receipt = plugin.retirement;
+    assert.ok(receipt instanceof Promise);
+    const settled = rejects ? assert.rejects(receipt, /UNRETIRED/u) : receipt;
+    if (rejects) retired.reject(Error("UNRETIRED"));
+    else retired.resolve();
+    await Promise.all([loading, settled]);
+    plugin.onunload();
+    assert.equal(plugin.retirement, receipt);
+  });
+}
+
 test("inventory refuses missing payload, changed bytes, unexpected entries and links", async (t) => {
   const root = temporary(t);
   const file = join(root, "manifest.json");

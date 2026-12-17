@@ -116,6 +116,24 @@ on restoration. A close during post-worker rebind rejects late adoption and
 retains ownership until settlement. These synthetic controls do not
 establish actual renderer latency or Obsidian lifecycle qualification.
 
+### Desktop activation and retirement handoff
+
+The desktop entry establishes the owner-settlement receipt before invoking
+the payload loader or binding. Reentrant unload stops admission immediately;
+an already transferred owner must settle its existing disposal receipt, even
+if the host does not await unload. Failed activation without a transferred
+owner is distinct from unconfirmed retirement. A rejected retirement receipt
+is not permission to replace an owner.
+
+Portable preparation reserves the existing maintenance slot before the
+asynchronous executable admission. A second activation of the same synthetic
+root is refused while the old admission or owner retirement is pending.
+Failed admission releases only its own reservation. No second writer registry,
+worker, timer, or index is introduced. This is source-level same-payload
+ownership; actual Obsidian module reload, cross-process quiescence and
+rollback remain separate. The existing disabled installer still requires an
+operator-confirmed stopped host; no live-host removal is admitted.
+
 ## Standalone synthetic pilot payload preparation
 
 The [explicit payload manifest](../../tools/pilot-payload.files) selects the

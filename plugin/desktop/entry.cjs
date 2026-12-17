@@ -61,45 +61,71 @@ function createDesktopPlugin(
 ) {
   return class OkpBasicSearch extends Plugin {
     #retired = false;
-    #loading;
+    #owner;
+    #closing = false;
     #dispose;
     #retirement;
 
     async onload() {
-      if (this.#retired || this.#loading) throw Error("REVOKED");
+      if (this.#retired || this.#owner) throw Error("REVOKED");
       if (admitHost() !== true) throw Error("HOST_NOT_ADMITTED");
-      const location = locate(this, FileSystemAdapter);
       if (this.#retired) throw Error("REVOKED");
-      this.#loading = this.#activate(location);
-      await this.#loading;
+      const location = locate(this, FileSystemAdapter);
+      if (this.#retired || this.#owner) throw Error("REVOKED");
+      // Install the settlement receipt before invoking any loader or bind.
+      // Activation failure and verified owner retirement are distinct outcomes.
+      this.#owner = Promise.withResolvers();
+      void this.#owner.promise.catch(() => {});
+      await this.#activate(location);
     }
 
     async #activate({ root, directory }) {
-      const { bind, register } = load(directory);
-      const pilot = await bind(root);
+      let pilot, register;
+      try {
+        const payload = load(directory);
+        if (this.#retired) {
+          this.#owner.resolve();
+          return;
+        }
+        register = payload.register;
+        pilot = await payload.bind(root);
+      } catch (error) {
+        // A failed portable bind has released its reserved owner slot.
+        this.#owner.resolve();
+        throw error;
+      }
       if (this.#retired) {
-        await pilot.operations.close();
+        await this.#retireOwner(() => pilot.operations.close());
         return;
       }
       try {
         this.#dispose = register(Modal, this, root, pilot.start, pilot.operations).dispose;
       } catch (error) {
-        await (error.retirement ?? pilot.operations.close());
+        await this.#retireOwner(() => error.retirement ?? pilot.operations.close());
         throw error;
       }
-      if (this.#retired) await this.#dispose();
+      if (this.#retired) await this.#retireOwner(this.#dispose);
+    }
+
+    #retireOwner(close) {
+      if (!this.#closing) {
+        this.#closing = true;
+        try {
+          void Promise.resolve(close()).then(this.#owner.resolve, this.#owner.reject);
+        } catch (error) {
+          this.#owner.reject(error);
+        }
+      }
+      return this.#owner.promise;
     }
 
     onunload() {
       if (this.#retired) return;
-      // Obsidian need not await onunload. Revoke existing callbacks now;
-      // a pending bind sees #retired and closes its transferred owner.
+      // Obsidian need not await onunload. Revoke callbacks synchronously and
+      // retain the same receipt through pending or reentrant activation.
       this.#retired = true;
-      try {
-        this.#retirement = Promise.resolve(this.#dispose ? this.#dispose() : this.#loading);
-      } catch (error) {
-        this.#retirement = Promise.reject(error);
-      }
+      this.#retirement = this.#owner?.promise ?? Promise.resolve();
+      if (this.#dispose) this.#retireOwner(this.#dispose);
       void this.#retirement.catch(() => console.error("OKP retirement failed"));
     }
 
