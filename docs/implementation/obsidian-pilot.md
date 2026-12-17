@@ -751,5 +751,7 @@ predicate across the new pre-dispatch await. Notification and disposal
 invalidate the pending predicate synchronously. An invalidated maintenance
 request must not start a child; the existing owner remains held until the
 verification and any already-owned process settle. The bounded search shape is
-validated before snapshotting its fields. This does not qualify renderer
+validated before snapshotting its fields; noncanonical hidden, accessor or
+extra fields are refused rather than normalized. Host admission and UI
+currency are both checked before reader and maintenance dispatch. This does not qualify renderer
 startup or full host retirement.

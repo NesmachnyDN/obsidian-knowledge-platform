@@ -203,7 +203,27 @@ test("portable query admission rejects malformed shapes before verification or c
   const { session, calls, block } = guarded(t);
   const cyclic = {};
   cyclic.self = cyclic;
+  const hiddenTerm = Object.defineProperty({ predicate: null, limit: 5, extra: cyclic }, "term", {
+    value: "first",
+  });
+  const hiddenValue = Object.defineProperty(
+    { key: "kind", type: "string", extra: cyclic },
+    "value",
+    { value: "adr" },
+  );
+  const accessor = Object.defineProperty(q("first"), "term", {
+    enumerable: true,
+    get: () => assert.fail("request getter executed"),
+  });
+  const hiddenHook = Object.defineProperty(q("first"), "toJSON", {
+    value: () => assert.fail("request serialization hook executed"),
+  });
   const malformed = [
+    accessor,
+    hiddenHook,
+    { ...q("first"), [Symbol("extra")]: cyclic },
+    hiddenTerm,
+    q("first", hiddenValue),
     Object.assign(Object.create({ inherited: true }), q("first")),
     { ...q("first"), extra: cyclic },
     q(

@@ -32,13 +32,14 @@ export function bindMarkdownActualization(operations, coordinates = MARKDOWN_COO
       else if (!full) pending.add(path);
       return full;
     },
-    async flush(allowFull) {
+    async flush(allowFull, admitted) {
       if (closed || busy) throw Error("REVOKED");
       busy = true;
       const settled = Promise.withResolvers();
       idle = settled.promise;
       const at = generation;
-      const current = () => !closed && generation === at;
+      const current = () =>
+        !closed && generation === at && (admitted === undefined || admitted() === true);
       try {
         if (operations.verifyAsync) await operations.verifyAsync();
         else await operations.verify();

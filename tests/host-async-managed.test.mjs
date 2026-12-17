@@ -82,33 +82,38 @@ function managedReader(t) {
 }
 
 for (const kind of ["search", "original"]) {
-  test(
-    "managed Vault notification prevents stale " + kind + " dispatch across verification",
-    async (t) => {
-      const { h, block, counts } = managedReader(t);
-      await h.commands[0].callback();
-      h.modal.input.value = "REQ-17";
-      if (kind === "original") await h.modal.search();
-      // Navigation first rechecks the hit (two authority checks), then requests original.
-      const held = block(kind === "search" ? 1 : 3);
-      const pending = kind === "search" ? h.modal.search() : h.modal.select(h.modal.hits[0]);
-      try {
-        await held.entered.promise;
-        const before = counts();
-        h.handlers.get("modify")({ path: initial });
-        held.release.resolve();
-        await pending;
-        assert.deepEqual(counts(), before);
-        assert.deepEqual(h.modal.hits, []);
-        assert.deepEqual(h.selected, []);
-        assert.deepEqual(h.opened, []);
-        assert.equal(h.modal.closed, false);
-        await h.modal.search();
-        assert.equal(h.modal.hits.length, 1);
-      } finally {
-        held.release.resolve();
-        await pending;
-      }
-    },
-  );
+  for (const cause of ["notification", "root"]) {
+    test(
+      "managed Vault " + cause + " prevents stale " + kind + " dispatch across verification",
+      async (t) => {
+        const { h, block, counts } = managedReader(t);
+        await h.commands[0].callback();
+        h.modal.input.value = "REQ-17";
+        if (kind === "original") await h.modal.search();
+        // Navigation first rechecks the hit (two authority checks), then requests original.
+        const held = block(kind === "search" ? 1 : 3);
+        const pending = kind === "search" ? h.modal.search() : h.modal.select(h.modal.hits[0]);
+        try {
+          await held.entered.promise;
+          const before = counts();
+          if (cause === "root") h.root = "/unadmitted";
+          else h.handlers.get("modify")({ path: initial });
+          held.release.resolve();
+          await pending;
+          assert.deepEqual(counts(), before);
+          assert.deepEqual(h.modal.hits, []);
+          assert.deepEqual(h.selected, []);
+          assert.deepEqual(h.opened, []);
+          if (cause === "notification") {
+            assert.equal(h.modal.closed, false);
+            await h.modal.search();
+            assert.equal(h.modal.hits.length, 1);
+          }
+        } finally {
+          held.release.resolve();
+          await pending;
+        }
+      },
+    );
+  }
 }

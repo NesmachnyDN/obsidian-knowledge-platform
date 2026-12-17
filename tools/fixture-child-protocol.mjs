@@ -80,7 +80,7 @@ export function exact(value, fields) {
   return (
     record(value) &&
     Object.keys(value).length === fields.length &&
-    fields.every((key) => Object.hasOwn(value, key))
+    fields.every((key) => Object.prototype.propertyIsEnumerable.call(value, key))
   );
 }
 

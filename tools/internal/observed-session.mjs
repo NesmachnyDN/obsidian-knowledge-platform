@@ -1,8 +1,23 @@
 import { isDeepStrictEqual } from "node:util";
-import { validSearch, validRequest, VERSION } from "../fixture-child-protocol.mjs";
+import { exact, validSearch, validRequest, VERSION } from "../fixture-child-protocol.mjs";
+
+// IPC query snapshots admit data fields only; do not normalize getters,
+// non-enumerable aliases, symbols or serialization hooks into valid requests.
+function dataFields(value, fields) {
+  return (
+    exact(value, fields) &&
+    Reflect.ownKeys(value).length === fields.length &&
+    fields.every((key) => Object.hasOwn(Object.getOwnPropertyDescriptor(value, key), "value"))
+  );
+}
 
 function snapshotSearch(query) {
-  if (!validSearch(query)) throw Error("BAD_REQUEST");
+  if (
+    !dataFields(query, ["term", "predicate", "limit"]) ||
+    (query.predicate !== null && !dataFields(query.predicate, ["key", "type", "value"])) ||
+    !validSearch(query)
+  )
+    throw Error("BAD_REQUEST");
   const { term, predicate, limit } = query;
   const input = {
     term,

@@ -79,6 +79,7 @@ async function checkManagedCancellation({ bind, register, fixture, notePath, ora
         if (armed) {
           interrupted = true;
           if (cause === "dispose") closing = registration.dispose();
+          else if (cause === "root") h.root = "/unadmitted";
           else h.handlers.get("modify")({ path: notePath });
         }
         return pending;
@@ -227,7 +228,7 @@ try {
     pathToFileURL(join(installed, "payload/plugin/synthetic/observed-pilot.cjs")).href
   );
   for (const op of ["selected", "reconcile"]) {
-    for (const cause of ["dispose", "notification"]) {
+    for (const cause of ["dispose", "notification", "root"]) {
       await checkManagedCancellation(
         {
           bind: bindPortableMarkdownPilot,
@@ -293,7 +294,7 @@ try {
   assert.deepEqual(readdirSync(defaultPlugins), []);
   assert.deepEqual(readFileSync(note), original);
   console.log(
-    "Installed main fail-closed; actual portable worker via source host double; search/CLI parity, update, navigation, unload, ownership, managed pre-dispatch cancellation (selected/reconcile x dispose/notification), content and mode-only tamper refusal/preservation, disabled default/custom config install/remove/reinstall with umask 0002 and original preservation PASS",
+    "Installed main fail-closed; actual portable worker via source host double; search/CLI parity, update, navigation, unload, ownership, managed pre-dispatch cancellation (selected/reconcile x dispose/notification/root), content and mode-only tamper refusal/preservation, disabled default/custom config install/remove/reinstall with umask 0002 and original preservation PASS",
   );
 } finally {
   if (plugin) {

@@ -278,7 +278,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     const attempt = { invalidated: false, done: settled.promise };
     opening = attempt;
     try {
-      const ready = await maintenance.flush(true);
+      const ready = await maintenance.flush(true, admitted);
       if (!admitted()) {
         if (!disposed) maintenance.hint("uncertain");
         return;
@@ -311,8 +311,9 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
         waitForIdle: Boolean(maintenance) || mixed,
         async search(query, current = () => true) {
           ensureAdmitted();
+          const permitted = () => admitted() && current();
           try {
-            if (maintenance && !(await maintenance.flush(false)))
+            if (maintenance && !(await maintenance.flush(false, permitted)))
               throw Error("RECONCILIATION_REQUIRED");
             ensureAdmitted();
             if (active?.closed || !current()) throw Error("REVOKED");
@@ -320,9 +321,11 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
             active?.close();
             throw error;
           }
-          const result = await session.search(query, current);
-          ensureAdmitted();
-          return result;
+          try {
+            return await session.search(query, permitted);
+          } finally {
+            ensureAdmitted();
+          }
         },
       };
       active = createObservedSearchModal(
