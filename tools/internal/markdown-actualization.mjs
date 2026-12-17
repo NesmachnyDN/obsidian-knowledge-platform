@@ -6,7 +6,11 @@ function invalidated(error, current) {
 
 // The caller supplies an already-owned asynchronous maintenance boundary.
 // Do not treat a Promise wrapper around synchronous I/O as thread offload.
-export function bindMarkdownActualization(operations, coordinates = MARKDOWN_COORDINATES) {
+export function bindMarkdownActualization(
+  operations,
+  coordinates = MARKDOWN_COORDINATES,
+  report = () => {},
+) {
   let full = true,
     busy = false,
     closed = false,
@@ -18,6 +22,23 @@ export function bindMarkdownActualization(operations, coordinates = MARKDOWN_COO
     pending.clear();
     full = true;
   }
+  function incomplete() {
+    report(closed ? "unavailable" : "stale");
+    return false;
+  }
+  function checked() {
+    report("checked");
+    return true;
+  }
+  function acceptSelected(result) {
+    if (result.status === "reconciliation-required") requireFull();
+    else if (result.status === "updated") pending.clear();
+    else throw Error("BAD_RESPONSE");
+  }
+  function reportFailure(at) {
+    report(closed ? "unavailable" : generation !== at ? "stale" : "failed");
+  }
+  report("pending");
   return {
     hint(event, path) {
       generation++;
@@ -30,6 +51,7 @@ export function bindMarkdownActualization(operations, coordinates = MARKDOWN_COO
       )
         requireFull();
       else if (!full) pending.add(path);
+      if (!closed) report("stale");
       return full;
     },
     async flush(allowFull, admitted) {
@@ -41,25 +63,25 @@ export function bindMarkdownActualization(operations, coordinates = MARKDOWN_COO
       const current = () =>
         !closed && generation === at && (admitted === undefined || admitted() === true);
       try {
+        if (full || pending.size) report("checking");
         if (operations.verifyAsync) await operations.verifyAsync();
         else await operations.verify();
-        if (!current()) return false;
+        if (!current()) return incomplete();
         if (!full && pending.size) {
           const result = await operations.selected([...pending], current);
-          if (!current()) return false;
-          if (result.status === "reconciliation-required") requireFull();
-          else if (result.status === "updated") pending.clear();
-          else throw Error("BAD_RESPONSE");
+          if (!current()) return incomplete();
+          acceptSelected(result);
         }
-        if (!full) return true;
-        if (!allowFull) return false;
+        if (!full) return checked();
+        if (!allowFull) return incomplete();
         await operations.reconcile(current);
-        if (!current()) return false;
+        if (!current()) return incomplete();
         full = false;
-        return true;
+        return checked();
       } catch (error) {
         requireFull();
-        if (invalidated(error, current)) return false;
+        if (invalidated(error, current)) return incomplete();
+        reportFailure(at);
         throw error;
       } finally {
         busy = false;
@@ -69,6 +91,7 @@ export function bindMarkdownActualization(operations, coordinates = MARKDOWN_COO
     close() {
       closed = true;
       requireFull();
+      report("unavailable");
       return (closing ??= idle.then(() => operations.close()));
     },
   };

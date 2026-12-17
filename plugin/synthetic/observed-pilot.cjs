@@ -158,8 +158,8 @@ function registerNamedMixedPilot(Modal, plugin, root, start, openBinary) {
 
 // A qualified caller must supply an admitted session factory and maintenance
 // executor. The mixed executor must explicitly bind the mixed authority.
-function registerManagedMarkdownPilot(Modal, plugin, root, start, operations) {
-  return registerManagedPilot(Modal, plugin, root, start, operations);
+function registerManagedMarkdownPilot(Modal, plugin, root, start, operations, status) {
+  return registerManagedPilot(Modal, plugin, root, start, operations, undefined, status);
 }
 
 function registerManagedNamedMixedPilot(Modal, plugin, root, start, operations, openBinary) {
@@ -167,7 +167,7 @@ function registerManagedNamedMixedPilot(Modal, plugin, root, start, operations, 
   return registerManagedPilot(Modal, plugin, root, start, operations, openBinary);
 }
 
-function registerManagedPilot(Modal, plugin, root, start, operations, openBinary) {
+function registerManagedPilot(Modal, plugin, root, start, operations, openBinary, status) {
   if (!validMarkdownPilotRoot(root)) throw Error("REVOKED");
   const vaultRoot = join(root, "sources");
   const mixed = Boolean(openBinary);
@@ -186,6 +186,7 @@ function registerManagedPilot(Modal, plugin, root, start, operations, openBinary
   const maintenance = bindMarkdownActualization(
     operations,
     mixed ? MIXED_COORDINATES : MARKDOWN_COORDINATES,
+    status?.state,
   );
   const { dispose, notify } = registerOwnedPilot(
     Modal,
@@ -194,6 +195,7 @@ function registerManagedPilot(Modal, plugin, root, start, operations, openBinary
     start,
     maintenance,
     openBinary,
+    status,
   );
   return { dispose, uncertain: () => notify("uncertain") };
 }
@@ -258,13 +260,19 @@ function validateOwnedSession(session, vaultRoot, mixed, maintenance) {
     throw Error("REVOKED");
 }
 
-function guardedPilotSession(session, { maintenance, mixed, admitted, ensureAdmitted, getActive }) {
+function guardedPilotSession(
+  session,
+  vaultRoot,
+  { maintenance, mixed, admitted, ensureAdmitted, getActive, status },
+) {
+  validateOwnedSession(session, vaultRoot, mixed, maintenance);
   return {
     ...session,
     waitForIdle: Boolean(maintenance) || mixed,
     async search(query, current = () => true) {
       ensureAdmitted();
       const permitted = () => admitted() && current();
+      const started = status ? performance.now() : 0;
       try {
         if (maintenance && !(await maintenance.flush(false, permitted)))
           throw Error("RECONCILIATION_REQUIRED");
@@ -274,11 +282,17 @@ function guardedPilotSession(session, { maintenance, mixed, admitted, ensureAdmi
         getActive()?.close();
         throw error;
       }
+      let result;
       try {
-        return await session.search(query, permitted);
+        result = await session.search(query, permitted);
+      } catch (error) {
+        if (status && permitted()) status.state("failed");
+        throw error;
       } finally {
         ensureAdmitted();
       }
+      if (status && permitted()) status.query(result, performance.now() - started);
+      return result;
     },
   };
 }
@@ -290,7 +304,26 @@ async function releaseClosedPilot(session, modal, release) {
   release(session);
 }
 
-function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBinary) {
+async function retireManagedRegistration(pending, maintenance, state) {
+  // Observe every receipt, including startup's quarantine decision,
+  // before closing maintenance. A rejection must not short-circuit it.
+  const outcomes = await Promise.allSettled(pending);
+  if (state().unretiredStartup || outcomes.some((outcome) => outcome.status === "rejected"))
+    throw Error("UNRETIRED");
+  await maintenance?.close();
+  if (state().quarantined) throw Error("UNRETIRED");
+}
+
+function trackPilotAdmission(check, status) {
+  if (!status) return check;
+  return () => {
+    const current = check();
+    if (!current) status.state("unavailable");
+    return current;
+  };
+}
+
+function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBinary, status) {
   const mixed = Boolean(openBinary);
   const { app } = plugin;
   let active,
@@ -301,8 +334,10 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     registered = false,
     quarantined = false,
     unretiredStartup = false;
-  const admitted = () =>
-    registered && !disposed && !quarantined && app.vault.adapter.getBasePath() === vaultRoot;
+  const admitted = trackPilotAdmission(
+    () => registered && !disposed && !quarantined && app.vault.adapter.getBasePath() === vaultRoot,
+    status,
+  );
   function quarantine() {
     quarantined = true;
     active?.close();
@@ -365,6 +400,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
       const ready = current() && (await maintenance.flush(true, current));
       if (current() && ready) await openManaged(current);
     } catch {
+      status?.state("failed");
       throw Error("PILOT_UNAVAILABLE");
     } finally {
       opening = undefined;
@@ -384,13 +420,13 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     }
   }
   function publish(session) {
-    validateOwnedSession(session, vaultRoot, mixed, maintenance);
-    const guarded = guardedPilotSession(session, {
+    const guarded = guardedPilotSession(session, vaultRoot, {
       maintenance,
       mixed,
       admitted,
       ensureAdmitted,
       getActive: () => active,
+      status,
     });
     active = createObservedSearchModal(
       Modal,
@@ -423,23 +459,18 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     const pending = [opening?.done, owned?.exited, active?.idle];
     active?.close();
     if (maintenance || mixed)
-      closing = (async () => {
-        // Observe every receipt, including startup's quarantine decision,
-        // before closing maintenance. A rejection must not short-circuit it.
-        const outcomes = await Promise.allSettled(pending);
-        if (unretiredStartup || outcomes.some((outcome) => outcome.status === "rejected"))
-          throw Error("UNRETIRED");
-        await maintenance?.close();
-        if (quarantined) throw Error("UNRETIRED");
-      })();
+      closing = retireManagedRegistration(pending, maintenance, () => ({
+        unretiredStartup,
+        quarantined,
+      }));
     return closing;
   }
-  registerPilotCallbacks(
-    plugin,
-    { mixed, managed: Boolean(maintenance), callback: maintenance ? prepare : open },
-    notify,
-    dispose,
-  );
+  const callbacks = {
+    mixed,
+    managed: Boolean(maintenance),
+    callback: maintenance ? prepare : open,
+  };
+  registerPilotCallbacks(plugin, callbacks, notify, dispose);
   registered = true;
   return { notify, dispose };
 }

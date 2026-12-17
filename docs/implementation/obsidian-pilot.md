@@ -877,3 +877,30 @@ validated before snapshotting its fields; noncanonical hidden, accessor or
 extra fields are refused rather than normalized. Host admission and UI
 currency are both checked before reader and maintenance dispatch. This does not qualify renderer
 startup or full host retirement.
+
+## Native index status and right sidebar
+
+The first desktop status slice implements the owner-directed
+[UX-STATUS-01](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/108)
+and [UX-STATUS-02](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/109)
+using the pinned public Obsidian declaration already cited above. One status
+item is registered only on the admitted synthetic desktop path. Click, Enter
+or Space reveals the same native right-dock ItemView; startup does not create
+or reveal a leaf. The status projection observes the existing managed
+actualization lifecycle and already validated verified-candidate replies.
+There is no new query, inventory scan, background timer, process, dependency
+or persistent store. Repeated identical state snapshots do not render again.
+
+The label distinguishes pending, checking, checked, changes pending, error
+and unavailable. Last verified query count, withheld candidates and processing
+duration (including existing maintenance/IPC, excluding UI rendering) are
+query-local aggregates, not corpus totals. Unknown source/outcome totals and
+index size remain unknown; corpus freshness and completeness remain unverified.
+The projection retains no paths, source text or query terms. Source events,
+authority revocation and disposal clear cached aggregates; a late invalidated
+reply is not reported. Optional UI failure must not block search or owner
+retirement. The native panel reuses the same in-memory snapshot and detaches
+only its own view type on unload. Actual compactness, native theme, collapsed
+sidebar, keyboard, coexistence and resource effects require separate
+authorized isolated Obsidian UI qualification. This slice does not change
+P1 close criteria or admit the mixed/native product route.

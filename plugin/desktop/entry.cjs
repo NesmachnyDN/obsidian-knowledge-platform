@@ -60,22 +60,24 @@ function locate(plugin, FileSystemAdapter) {
   return { root, directory: ownedDirectory(join(source, relative)) };
 }
 
-function loadPayload(directory) {
+function loadPayload(directory, ItemView) {
   const payload = ownedDirectory(join(directory, "payload"));
   const { bindPortableMarkdownPilot } = require(
     join(payload, "tools/internal/portable-markdown-pilot.mjs"),
   );
-  const { registerManagedMarkdownPilot } = require(
-    join(payload, "plugin/synthetic/observed-pilot.cjs"),
-  );
-  return { bind: bindPortableMarkdownPilot, register: registerManagedMarkdownPilot };
+  const { registerDesktopStatusPilot } = require(join(payload, "plugin/desktop/index-status.cjs"));
+  return {
+    bind: bindPortableMarkdownPilot,
+    register: (Modal, plugin, root, start, operations) =>
+      registerDesktopStatusPilot(ItemView, Modal, plugin, root, start, operations),
+  };
 }
 
 // The installed entry calls this factory without overrides. The explicit
 // development opt-in is not operational admission or a sandbox. Only tests
 // supply a different policy or loader.
 function createDesktopPlugin(
-  { Plugin, Modal, FileSystemAdapter, apiVersion },
+  { Plugin, Modal, FileSystemAdapter, ItemView, apiVersion },
   admitHost = () => developmentHostAllowed(apiVersion),
   load = loadPayload,
 ) {
@@ -102,7 +104,7 @@ function createDesktopPlugin(
     async #activate({ root, directory }) {
       let pilot, register;
       try {
-        const payload = load(directory);
+        const payload = load(directory, ItemView);
         if (this.#retired) {
           this.#owner.resolve();
           return;
