@@ -1,13 +1,23 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import fs, { readFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { EventEmitter, once } from "node:events";
 import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
-import { verifyNativeMounts } from "../tools/internal/native-host.mjs";
+import {
+  admitNativeHost,
+  requireNativeEnrollment,
+  verifyNativeMounts,
+} from "../tools/internal/native-host.mjs";
 import { nativeMixedFactory } from "../tools/internal/native-mixed-launcher.mjs";
 import { withNativeRetirement } from "../tools/internal/native-writer-retirement.mjs";
-import { nativeAuthority, extractNative } from "../tools/internal/native-converter.mjs";
+import {
+  createNativeAdapters,
+  nativeAuthority,
+  extractNative,
+} from "../tools/internal/native-converter.mjs";
 
 const scope = "/user.slice/synthetic.scope";
 const groupPath = scope + "/okp-native-writer";
@@ -231,4 +241,189 @@ test("sealed payload declares the fixed launcher, peer and both existing adapter
     assert.ok(readFileSync(new URL("../" + name, import.meta.url)).length > 0);
   }
   assert.ok([...members].every((name) => !name.startsWith("tests/")));
+});
+
+function mockHost(t) {
+  const limits = {
+    "memory.max": "2147483648",
+    "memory.swap.max": "0",
+    "memory.swap.current": "0",
+    "cpu.max": "200000 100000",
+    "pids.max": "128",
+    "cgroup.procs": String(process.pid),
+  };
+  const host = {
+    limits,
+    members: String(process.pid),
+    entries: [],
+    events: "populated 0",
+    controlType: 0x63677270,
+    tmp: { type: 0x01021994, blocks: 65536, bsize: 4096 },
+    authority: { isFile: () => true, size: 100 },
+    kills: [],
+  };
+  t.mock.method(fs, "readFileSync", (path) => {
+    if (path === "/proc/self/mountinfo") return mounts;
+    if (path === "/writer.procs") return host.members;
+    if (path === "/writer.events") return host.events;
+    if (path.startsWith("/native-scope/")) return limits[path.split("/").at(-1)];
+    if (path === "/usr/bin/bwrap") return Buffer.from("wrong runtime");
+    assert.fail("unexpected read " + path);
+  });
+  t.mock.method(fs, "statfsSync", (path) =>
+    path === "/tmp" ? host.tmp : { type: host.controlType },
+  );
+  t.mock.method(fs, "readdirSync", (path) => {
+    assert.equal(path, "/native-input");
+    return host.entries;
+  });
+  t.mock.method(fs, "lstatSync", (path) => {
+    assert.equal(path, "/native-authority.json");
+    return host.authority;
+  });
+  t.mock.method(fs, "writeFileSync", (path, value) => host.kills.push([path, value]));
+  syncBuiltinESMExports();
+  return host;
+}
+
+test("actual host admission checks limits, mounts, scratch, membership and events", (t) => {
+  const h = mockHost(t);
+  try {
+    const group = admitNativeHost();
+    assert(group.empty());
+    h.events = "populated 1";
+    assert(!group.empty());
+    group.kill();
+    assert.deepEqual(h.kills, [["/writer.kill", "1\n"]]);
+    h.events = "populated 0\npopulated 1";
+    assert.throws(group.empty, /NATIVE_HOST_NOT_ADMITTED/u);
+    requireNativeEnrollment();
+    h.members = "";
+    assert.throws(requireNativeEnrollment, /NATIVE_HOST_NOT_ADMITTED/u);
+    h.limits["cgroup.procs"] = "";
+    assert.throws(admitNativeHost, /NATIVE_HOST_NOT_ADMITTED/u);
+    h.members = String(process.pid);
+    for (const key of [
+      "memory.max",
+      "memory.swap.max",
+      "memory.swap.current",
+      "cpu.max",
+      "pids.max",
+    ]) {
+      const value = h.limits[key];
+      h.limits[key] = "invalid";
+      assert.throws(admitNativeHost, /NATIVE_HOST_NOT_ADMITTED/u, key);
+      h.limits[key] = value;
+    }
+    const invalid = [
+      ["controlType", 0],
+      ["tmp", { type: 0, blocks: 1, bsize: 1 }],
+      ["tmp", { type: 0x01021994, blocks: 0, bsize: 4096 }],
+      ["tmp", { type: 0x01021994, blocks: 65537, bsize: 4096 }],
+      ["entries", ["unexpected"]],
+      ["authority", { isFile: () => false, size: 1 }],
+      ["authority", { isFile: () => true, size: 0 }],
+      ["authority", { isFile: () => true, size: 1048577 }],
+    ];
+    for (const [key, value] of invalid) {
+      const previous = h[key];
+      h[key] = value;
+      assert.throws(admitNativeHost, /NATIVE_HOST_NOT_ADMITTED/u, key);
+      h[key] = previous;
+    }
+    h.events = "populated 1";
+    assert.throws(() => nativeMixedFactory("/tmp/okp-markdown-pilot-Test"), /NATIVE_WRITER_BUSY/u);
+    h.events = "populated 0";
+    const factory = nativeMixedFactory("/tmp/okp-markdown-pilot-Test");
+    assert.throws(() => factory("/usr/bin/node", "/tmp/okp-markdown-pilot-Test"), /INCOMPATIBLE/u);
+    assert.throws(createNativeAdapters, /NATIVE_RUNTIME_MISMATCH/u);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
+
+test("native receipt records every admitted attempt before dispatch and only verified completion", () => {
+  const events = [];
+  const receipt = (...entry) => events.push(entry);
+  const launch = () => {
+    assert.deepEqual(events.at(-1), ["attempt", "pdf", sha256]);
+    return {
+      status: 0,
+      signal: null,
+      stderr: Buffer.alloc(0),
+      stdout: Buffer.from(JSON.stringify({ revision: sha256 })),
+    };
+  };
+  extractNative("pdf", raw, authority, launch, receipt);
+  assert.deepEqual(events, [
+    ["attempt", "pdf", sha256],
+    ["complete", "pdf", sha256],
+  ]);
+  assert.throws(
+    () => extractNative("pdf", raw, authority, () => ({ status: 1 }), receipt),
+    /NATIVE_EXTRACTION_FAILED/u,
+  );
+  assert.deepEqual(events.at(-1), ["attempt", "pdf", sha256]);
+  const unknown = Buffer.from("denied");
+  assert.throws(
+    () => extractNative("docx", unknown, authority, () => assert.fail(), receipt),
+    /NATIVE_INPUT_NOT_ADMITTED/u,
+  );
+  assert.deepEqual(events.at(-1), [
+    "denied",
+    "docx",
+    createHash("sha256").update(unknown).digest("hex"),
+  ]);
+  assert.throws(
+    () =>
+      extractNative(
+        "pdf",
+        raw,
+        authority,
+        () => assert.fail(),
+        () => {
+          throw Error("receipt unavailable");
+        },
+      ),
+    /receipt unavailable/u,
+  );
+});
+
+test("fixed stderr receipts account for short-lived launches without polling", () => {
+  const script = `
+    import {spawnSync} from "node:child_process";
+    import {extractNative, nativeAuthority} from "./tools/internal/native-converter.mjs";
+    import {createHash} from "node:crypto";
+    const raw=Buffer.from("short-lived public surrogate");
+    const sha256=createHash("sha256").update(raw).digest("hex");
+    const authority=nativeAuthority(JSON.stringify({"public.pdf":{bytes:raw.length,sha256}}));
+    const launch=()=>spawnSync(process.execPath,["-e","process.stdout.write("+JSON.stringify(JSON.stringify({revision:sha256}))+")"],{env:{},timeout:5000});
+    for(let i=0;i<3;i++) extractNative("pdf",raw,authority,launch);
+    try { extractNative("pdf",Buffer.from("denied"),authority,()=>{throw Error("unexpected dispatch")}); }
+    catch(error) { if(error.message!=="NATIVE_INPUT_NOT_ADMITTED")throw error; }
+  `;
+  const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+    encoding: "utf8",
+    timeout: 10000,
+    env: {},
+  });
+  assert.ifError(run.error);
+  assert.equal(run.status, 0, run.stderr);
+  const receipts = run.stderr
+    .trim()
+    .split("\n")
+    .map((line) => {
+      assert(line.startsWith("OKP_NATIVE_RECEIPT "));
+      return JSON.parse(line.slice("OKP_NATIVE_RECEIPT ".length));
+    });
+  assert.deepEqual(
+    receipts.map((r) => r.event),
+    ["attempt", "complete", "attempt", "complete", "attempt", "complete", "denied"],
+  );
+  assert.equal(new Set(receipts.map((r) => r.pid)).size, 1);
+  assert.equal(new Set(receipts.slice(0, 6).map((r) => r.revision)).size, 1);
+  assert.notEqual(receipts[6].revision, receipts[0].revision);
+  for (let i = 1; i < receipts.length; i++)
+    assert(BigInt(receipts[i].ns) > BigInt(receipts[i - 1].ns));
 });

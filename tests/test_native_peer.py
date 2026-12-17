@@ -1,10 +1,17 @@
 """Test the product peer without invoking a native parser or changing limits."""
 
+import hashlib
+import io
 import json
+import os
+import resource
 import unittest
-from unittest.mock import patch
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from worker import native_peer
+from worker.native_runtime import native_inventory
 
 
 class NativePeerTest(unittest.TestCase):
@@ -40,3 +47,120 @@ class NativePeerTest(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "native-uid"),
         ):
             native_peer.sandbox()
+
+    def test_inventory_actual_maps_and_mismatch(self) -> None:
+        maps = (
+            "0-1 r-xp 0 00:00 0 /lib/liba.so\n"
+            "1-2 r-xp 0 00:00 0 /usr/bin/python3.12\n"
+            "2-3 rw-p 0 00:00 0 [heap]\n"
+            "3-4 r-xp 0 00:00 0 /unrelated/file\n"
+        )
+        manifest = "abc /lib/liba.so\ndef /usr/bin/python3.12\n"
+        with patch.object(Path, "read_text", side_effect=[maps, manifest]):
+            native_inventory()
+        for changed in (
+            maps + "4-5 r-xp 0 00:00 0 /lib/unqualified.so\n",
+            maps.replace("/lib/liba.so", "/unrelated/file"),
+        ):
+            with (
+                patch.object(Path, "read_text", side_effect=[changed, manifest]),
+                self.assertRaisesRegex(ValueError, "unqualified-native-closure"),
+            ):
+                native_inventory()
+
+    def test_sandbox_accepts_only_exact_mocked_coordinates(self) -> None:
+        readonly = SimpleNamespace(f_flag=os.ST_RDONLY)
+        scratch = SimpleNamespace(f_flag=0, f_blocks=1, f_frsize=4096)
+        with (
+            patch("worker.native_peer.os.getuid", return_value=65532),
+            patch("worker.native_peer.os.getgid", return_value=65532) as gid,
+            patch.object(Path, "cwd", return_value=Path("/src")) as cwd,
+            patch("worker.native_peer.socket.if_nameindex", return_value=[(1, "lo")]) as net,
+            patch(
+                "worker.native_peer.os.statvfs",
+                side_effect=lambda p: scratch if p in ("/tmp", "/scratch") else readonly,
+            ),
+            patch.object(Path, "iterdir", return_value=[]) as entries,
+            patch.object(Path, "exists", return_value=False) as exists,
+            patch.object(Path, "read_text", return_value="CapEff:\t0000000000000000") as status,
+        ):
+            native_peer.sandbox()
+            for mock, bad, good, error in (
+                (gid, 0, 65532, "native-uid"),
+                (cwd, Path("/"), Path("/src"), "native-isolation"),
+                (net, [(1, "lo"), (2, "eth0")], [(1, "lo")], "native-isolation"),
+                (entries, [Path("/input/unexpected")], [], "native-mount"),
+                (exists, True, False, "native-mount"),
+                (
+                    status,
+                    "CapEff:\t0000000000000001",
+                    "CapEff:\t0000000000000000",
+                    "native-capabilities",
+                ),
+            ):
+                mock.return_value = bad
+                with self.assertRaisesRegex(ValueError, error):
+                    native_peer.sandbox()
+                mock.return_value = good
+            readonly.f_flag = 0
+            with self.assertRaisesRegex(ValueError, "native-mount"):
+                native_peer.sandbox()
+            readonly.f_flag = os.ST_RDONLY
+            for flag, blocks in ((os.ST_RDONLY, 1), (0, 0), (0, 200000)):
+                scratch.f_flag, scratch.f_blocks = flag, blocks
+                with self.assertRaisesRegex(ValueError, "native-scratch"):
+                    native_peer.sandbox()
+            scratch.f_flag, scratch.f_blocks = 0, 1
+            entries.side_effect = [[], [Path("/tmp/unexpected")]]
+            with self.assertRaisesRegex(ValueError, "native-scratch"):
+                native_peer.sandbox()
+
+    def test_prepare_checks_digest_before_scratch_creation(self) -> None:
+        payload = b"qualified synthetic runtime"
+        digest = hashlib.sha256(payload).hexdigest()
+        with (
+            patch.object(Path, "read_text", return_value=f"{digest} /lib/liba.so\n"),
+            patch.object(Path, "open", side_effect=lambda *a, **k: io.BytesIO(payload)) as opened,
+            patch.object(Path, "mkdir") as mkdir,
+            patch("worker.native_peer.resource.setrlimit") as limits,
+        ):
+            for kind, cpu in (("pdf", 10), ("docx", 5)):
+                native_peer.prepare(kind)
+                limits.assert_any_call(resource.RLIMIT_CPU, (cpu, cpu))
+                limits.assert_any_call(resource.RLIMIT_FSIZE, (1048576, 1048576))
+            self.assertEqual(mkdir.call_count, 6)
+            mkdir.reset_mock()
+            opened.side_effect = lambda *a, **k: io.BytesIO(b"wrong")
+            with self.assertRaisesRegex(ValueError, "native-runtime-mismatch"):
+                native_peer.prepare("pdf")
+            mkdir.assert_not_called()
+
+    def test_main_never_dispatches_after_failed_sandbox_or_prepare(self) -> None:
+        with (
+            patch("worker.native_peer.sys.argv", ["peer", "pdf"]),
+            patch("worker.native_peer.sandbox") as sandbox,
+            patch("worker.native_peer.prepare") as prepare,
+            patch("worker.native_peer.convert", return_value=b"reply") as convert,
+            patch("worker.native_peer.sys.stdin", SimpleNamespace(buffer=io.BytesIO(b"raw"))),
+            patch("worker.native_peer.sys.stdout", SimpleNamespace(buffer=io.BytesIO())),
+        ):
+            sandbox.side_effect = ValueError("native-mount")
+            with self.assertRaisesRegex(ValueError, "native-mount"):
+                native_peer.main()
+            prepare.assert_not_called()
+            convert.assert_not_called()
+            sandbox.side_effect = None
+            prepare.side_effect = ValueError("native-runtime-mismatch")
+            with self.assertRaisesRegex(ValueError, "native-runtime-mismatch"):
+                native_peer.main()
+            convert.assert_not_called()
+            prepare.side_effect = None
+            native_peer.main()
+            convert.assert_called_once_with("pdf", b"raw")
+        with (
+            patch("worker.native_peer.sys.argv", ["peer", "bad"]),
+            patch("worker.native_peer.sandbox", new=Mock()) as sandbox,
+            self.assertRaisesRegex(ValueError, "native-kind"),
+        ):
+            native_peer.main()
+        sandbox.assert_not_called()

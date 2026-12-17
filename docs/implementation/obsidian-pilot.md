@@ -902,3 +902,25 @@ Markdown-only. Host admission, verified runtime mounts and a fresh exact
 native activation decision are required before execution. Unit tests use
 non-executing doubles; they do not prove active-parser cancellation,
 Obsidian UI, or representative resource and operational qualification.
+
+### Bounded native launch receipts and interrupted ownership
+
+The fixed synthetic native converter synchronously emits a bounded
+`OKP_NATIVE_RECEIPT` record on the inherited diagnostic stderr before
+each admitted spawn, on validated return, and on exact-byte denial.
+Records contain only kind, public fixture revision, writer PID and
+monotonic timestamp. A failed pre-spawn receipt prevents dispatch.
+Stdout remains the existing framed maintenance IPC; no new request field,
+store, service, polling or selectable sink is introduced. An unmatched
+attempt is not a successful conversion. These diagnostics are confined to
+the admitted public/synthetic route, not a production telemetry policy.
+
+A writer killed during binary extraction can leave a durable pending
+claim. Do not clear it by assuming successful process retirement.
+After actual exit and the owned subgroup fence, the bounded witness
+checks exact pending source/revision/profile, the abandoned claim and
+absence of evidence; it uses the previously accepted explicit
+exact-generation remove/stage recovery without invoking another parser.
+The fresh pending generation has no claim; unrelated committed evidence
+and the catalogue identity remain intact. This is not automatic recovery
+or permission to mutate a real Vault.

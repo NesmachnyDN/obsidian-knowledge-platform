@@ -24,7 +24,7 @@ export function nativeMixedFactory(root) {
       child = spawn("/usr/bin/bash", [ENTRY, root], {
         cwd: root,
         env: { LANG: "C.UTF-8" },
-        stdio: ["pipe", "pipe", "ignore"],
+        stdio: ["pipe", "pipe", "inherit"],
         shell: false,
       });
     } catch (error) {

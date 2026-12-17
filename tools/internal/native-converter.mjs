@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeSync } from "node:fs";
 
 const MAX_INPUT = 65536;
 const MAX_OUTPUT = 1048576;
@@ -107,24 +107,24 @@ export function nativeAuthority(text) {
   return allowed;
 }
 
-export function extractNative(kind, raw, allowed, launch = spawnSync) {
-  if (
-    !["pdf", "docx"].includes(kind) ||
-    !Buffer.isBuffer(raw) ||
-    raw.length < 1 ||
-    raw.length > MAX_INPUT
-  )
-    throw Error("NATIVE_INPUT_NOT_ADMITTED");
-  const revision = digest(raw);
-  if (allowed[kind].get(revision) !== raw.length) throw Error("NATIVE_INPUT_NOT_ADMITTED");
-  const result = launch(BWRAP, [...args, kind], {
-    input: raw,
-    env: {},
-    timeout: kind === "pdf" ? 20000 : 5000,
-    maxBuffer: MAX_OUTPUT,
-    killSignal: "SIGKILL",
-    stdio: ["pipe", "pipe", "pipe"],
-  });
+// This route is admitted only by a trusted synthetic host. A synchronous
+// bounded stderr record precedes each spawn; failure to record forbids launch.
+// No request selects the sink, and stdout remains the existing IPC channel.
+function nativeReceipt(event, kind, revision) {
+  const line =
+    "OKP_NATIVE_RECEIPT " +
+    JSON.stringify({
+      event,
+      kind,
+      revision,
+      pid: process.pid,
+      ns: process.hrtime.bigint().toString(),
+    }) +
+    "\n";
+  if (writeSync(2, line) !== Buffer.byteLength(line)) throw Error("NATIVE_RECEIPT_FAILED");
+}
+
+function checkedReply(result, revision) {
   if (
     result.error ||
     result.status !== 0 ||
@@ -138,11 +138,38 @@ export function extractNative(kind, raw, allowed, launch = spawnSync) {
   return reply;
 }
 
+export function extractNative(kind, raw, allowed, launch = spawnSync, receipt = nativeReceipt) {
+  if (
+    !["pdf", "docx"].includes(kind) ||
+    !Buffer.isBuffer(raw) ||
+    raw.length < 1 ||
+    raw.length > MAX_INPUT
+  )
+    throw Error("NATIVE_INPUT_NOT_ADMITTED");
+  const revision = digest(raw);
+  if (allowed[kind].get(revision) !== raw.length) {
+    receipt("denied", kind, revision);
+    throw Error("NATIVE_INPUT_NOT_ADMITTED");
+  }
+  receipt("attempt", kind, revision);
+  const result = launch(BWRAP, [...args, kind], {
+    input: raw,
+    env: {},
+    timeout: kind === "pdf" ? 20000 : 5000,
+    maxBuffer: MAX_OUTPUT,
+    killSignal: "SIGKILL",
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const reply = checkedReply(result, revision);
+  receipt("complete", kind, revision);
+  return reply;
+}
+
 export function createNativeAdapters() {
   if (digest(readFileSync(BWRAP)) !== BWRAP_SHA256) throw Error("NATIVE_RUNTIME_MISMATCH");
   const allowed = nativeAuthority(readFileSync("/native-authority.json", "utf8"));
   return {
-    pdfExtractor: (raw) => extractNative("pdf", raw, allowed),
-    docxExtractor: (raw) => extractNative("docx", raw, allowed),
+    pdfExtractor: (raw) => extractNative("pdf", raw, allowed, spawnSync, nativeReceipt),
+    docxExtractor: (raw) => extractNative("docx", raw, allowed, spawnSync, nativeReceipt),
   };
 }
