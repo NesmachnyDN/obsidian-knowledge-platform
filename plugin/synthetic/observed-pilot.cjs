@@ -283,6 +283,13 @@ function guardedPilotSession(session, { maintenance, mixed, admitted, ensureAdmi
   };
 }
 
+// A command issued just after an idle modal closes must not be lost between
+// physical child exit and logical release. Preserve both receipt barriers.
+async function releaseClosedPilot(session, modal, release) {
+  await Promise.all([session.exited, modal.idle]);
+  release(session);
+}
+
 function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBinary) {
   const mixed = Boolean(openBinary);
   const { app } = plugin;
@@ -342,7 +349,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     }
   }
   async function prepare() {
-    if (owned || opening || !admitted()) return;
+    if (opening || !admitted() || (owned && (!active?.closed || active.busy))) return;
     const settled = Promise.withResolvers();
     const attempt = { invalidated: false, done: settled.promise };
     opening = attempt;
@@ -354,7 +361,8 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
       return !attempt.invalidated;
     };
     try {
-      const ready = await maintenance.flush(true, current);
+      if (owned) await releaseClosedPilot(owned, active, release);
+      const ready = current() && (await maintenance.flush(true, current));
       if (current() && ready) await openManaged(current);
     } catch {
       throw Error("PILOT_UNAVAILABLE");
