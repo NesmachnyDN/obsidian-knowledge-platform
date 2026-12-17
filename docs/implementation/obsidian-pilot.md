@@ -776,8 +776,9 @@ for pending reader startup, late replacement and confirmed retirement
 before releasing the common root reservation; failed retirement retains
 the reservation. The installed-artifact supplemental witness uses the fixed
 synthetic test peer with the admitted Node, not a native parser or a viewer.
-The desktop activation path remains Markdown-only until those independent
-boundaries are admitted.
+The installed desktop defaults to Markdown-only. An explicitly requested
+native mixed development candidate is described below; actual mixed host
+activation still requires independent admission and qualification.
 
 The shared packaged `serveMaintenance` entry admits exactly one bounded frame
 only after EOF, using the existing root and runtime checks. The fixed Markdown
@@ -897,11 +898,48 @@ peer sees only immutable stdin bytes and the packaged adapter subtree in its
 own offline nonroot namespace. It retains the admitted size, deadline, CPU,
 scratch and reply bounds; the synthetic authority is not a product index.
 
-The package is still disabled by default and the desktop entry remains
-Markdown-only. Host admission, verified runtime mounts and a fresh exact
-native activation decision are required before execution. Unit tests use
-non-executing doubles; they do not prove active-parser cancellation,
-Obsidian UI, or representative resource and operational qualification.
+The package remains disabled by default. The desktop entry selects Markdown
+unless the isolated launcher explicitly supplies
+`OKP_SYNTHETIC_NATIVE_MIXED=1`. The existing development-host admission and
+fixed native factory both remain mandatory; failed mixed binding never falls
+back to Markdown. A fresh exact mixed-host activation decision and verified
+runtime mounts are required before execution. Source-level tests are not
+actual mixed UI, representative resource or operational qualification.
+
+### Native PDF page handoff (desktop candidate)
+
+The owner-directed reuse decision and bounded actual-host observations are
+recorded in issue #7 [7812172072](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7812172072)
+and [7812471859](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7812471859).
+The pinned Obsidian 1.15.1 host opened pages 2, 1 and 2 in new native tabs
+with the correct visible page, toolbar, marker and canvas. A same-leaf
+transition did not meet that oracle. Reuse the public
+`Workspace.openLinkText(link, "", true)` and the
+[documented PDF page link](https://obsidian.md/help/embeds), not a new viewer,
+renderer dependency or private PDF API. No third-party implementation is copied.
+
+The fixed mixed registration uses the same canonical maintenance, search and
+original verification. It verifies the current hit before dispatch, validates
+the existing PDF profile/locator, requires exact Vault file and metadata
+resolution, refuses ambiguous link delimiters, and hands the selected page to
+the native workspace. No line-to-selection-index mapping or highlight is
+invented. DOCX search keeps structural coordinates but this host explicitly
+reports unavailable DOCX navigation; no guessed page or external app.
+
+This is an explicit user handoff to a host-owned native tab, distinct from
+the existing verified binary-view lease; that lease contract is unchanged.
+The native API Promise is not a loaded-byte digest or proof of rendered page
+and has no public cancellation contract. Before dispatch revocation prevents
+opening; after dispatch stale/revoked results never receive OKP success.
+Recheck canonical authority after the Promise settles. The one-second
+handoff deadline quarantines on timeout; the existing modal-idle and owner
+receipt retain pending ownership until actual Promise settlement. Do not
+detach unrelated tabs or pretend to cancel a committed native operation.
+Full installed mixed-host qualification must independently establish actual
+page navigation, stale/late behavior and scope; source-level tests and the
+separate stock-viewer observation do not establish loaded-byte identity or
+late-tab retirement for arbitrary changing sources. No real-Vault or phase
+close claim.
 
 ### Bounded native launch receipts and interrupted ownership
 

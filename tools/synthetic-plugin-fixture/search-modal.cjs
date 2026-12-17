@@ -108,6 +108,12 @@ function closeModal(modal, plugin, dismissed) {
   void (plugin.waitForIdle ? stopped.then(() => modal.idle) : stopped).then(dismissed, () => {});
 }
 
+function navigationFailure(error) {
+  return error?.message === "DOCX_NAVIGATION_UNAVAILABLE"
+    ? "DOCX structural navigation is not available in this host."
+    : "Result unavailable. Search again.";
+}
+
 function createSearchModal(Modal, plugin, dismissed, observed = false) {
   return new (class extends Modal {
     onOpen() {
@@ -248,10 +254,10 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       try {
         await plugin.open(hit, current, this.navigation?.signal);
         if (current()) this.close();
-      } catch {
+      } catch (error) {
         if (current()) {
           this.clear();
-          this.status.textContent = "Result unavailable. Search again.";
+          this.status.textContent = navigationFailure(error);
         }
       } finally {
         this.navigation = undefined;

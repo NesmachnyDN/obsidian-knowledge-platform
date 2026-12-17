@@ -5,6 +5,8 @@ const {
   validMarkdownPilotRoot,
 } = require("../../tools/fixture-child-protocol.mjs");
 const { createObservedSearchModal } = require("./observed-search-modal.cjs");
+const { handoffNativePdf } = require("./native-pdf-navigation.cjs");
+const { PDF_PROFILE } = require("../../core/extraction-profile.mjs");
 
 const BINARY_OPEN_MS = 1000;
 
@@ -106,6 +108,11 @@ async function navigateOriginal(app, session, hit, current, recheck, binary) {
   };
   if (original.profile) {
     if (!binary) throw Error("MISMATCH");
+    if (binary.nativePdf) {
+      if (original.profile !== PDF_PROFILE) throw Error("DOCX_NAVIGATION_UNAVAILABLE");
+      await handoffNativePdf(app, original, current, verify, binary.signal, binary.quarantine);
+      return;
+    }
     await navigateBinary(
       original,
       hit,
@@ -153,7 +160,8 @@ function registerNamedMixedPilot(Modal, plugin, root, start, openBinary) {
   const vaultRoot = join(root, "sources");
   if (plugin.app.vault.adapter.getBasePath() !== vaultRoot || typeof openBinary !== "function")
     throw Error("REVOKED");
-  return registerOwnedPilot(Modal, plugin, vaultRoot, start, undefined, openBinary).dispose;
+  return registerOwnedPilot(Modal, plugin, vaultRoot, start, undefined, { open: openBinary })
+    .dispose;
 }
 
 // A qualified caller must supply an admitted session factory and maintenance
@@ -164,13 +172,18 @@ function registerManagedMarkdownPilot(Modal, plugin, root, start, operations) {
 
 function registerManagedNamedMixedPilot(Modal, plugin, root, start, operations, openBinary) {
   if (typeof openBinary !== "function") throw Error("REVOKED");
-  return registerManagedPilot(Modal, plugin, root, start, operations, openBinary);
+  return registerManagedPilot(Modal, plugin, root, start, operations, { open: openBinary });
 }
 
-function registerManagedPilot(Modal, plugin, root, start, operations, openBinary) {
+// Fixed desktop candidate: native PDF page handoff, no invented DOCX viewer.
+function registerManagedNativeMixedPilot(Modal, plugin, root, start, operations) {
+  return registerManagedPilot(Modal, plugin, root, start, operations, { nativePdf: true });
+}
+
+function registerManagedPilot(Modal, plugin, root, start, operations, binary) {
   if (!validMarkdownPilotRoot(root)) throw Error("REVOKED");
   const vaultRoot = join(root, "sources");
-  const mixed = Boolean(openBinary);
+  const mixed = Boolean(binary);
   if (
     plugin.app.vault.adapter.getBasePath() !== vaultRoot ||
     operations?.sourceRoot !== vaultRoot ||
@@ -193,12 +206,12 @@ function registerManagedPilot(Modal, plugin, root, start, operations, openBinary
     vaultRoot,
     start,
     maintenance,
-    openBinary,
+    binary,
   );
   return { dispose, uncertain: () => notify("uncertain") };
 }
 
-function ownedNavigation(app, session, admitted, openBinary, quarantine) {
+function ownedNavigation(app, session, admitted, binary, quarantine) {
   return (hit, current, recheck, signal) =>
     navigateOriginal(
       app,
@@ -206,7 +219,7 @@ function ownedNavigation(app, session, admitted, openBinary, quarantine) {
       hit,
       () => admitted() && current(),
       recheck,
-      openBinary && { open: openBinary, signal, quarantine },
+      binary && { ...binary, signal, quarantine },
     );
 }
 
@@ -290,8 +303,8 @@ async function releaseClosedPilot(session, modal, release) {
   release(session);
 }
 
-function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBinary) {
-  const mixed = Boolean(openBinary);
+function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary) {
+  const mixed = Boolean(binary);
   const { app } = plugin;
   let active,
     owned,
@@ -396,7 +409,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
       Modal,
       app,
       guarded,
-      ownedNavigation(app, session, admitted, openBinary, quarantine),
+      ownedNavigation(app, session, admitted, binary, quarantine),
       () => release(session),
     );
     active.open();
@@ -448,6 +461,7 @@ module.exports = {
   registerObservedPilot,
   registerManagedMarkdownPilot,
   registerManagedNamedMixedPilot,
+  registerManagedNativeMixedPilot,
   registerNamedMixedPilot,
   navigateOriginal,
 };

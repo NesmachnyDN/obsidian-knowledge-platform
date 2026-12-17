@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { registerManagedNamedMixedPilot } from "../plugin/synthetic/observed-pilot.cjs";
+import {
+  registerManagedNamedMixedPilot,
+  registerManagedNativeMixedPilot,
+} from "../plugin/synthetic/observed-pilot.cjs";
 import { startObservedNamedMixedFixture } from "../tools/fixture-current-client.mjs";
 import { supportedRuntime } from "../tools/fixture-child-protocol.mjs";
 import { hostHarness } from "./support/pilot-host-harness.mjs";
@@ -20,7 +23,7 @@ import {
   mixedCli,
 } from "./support/named-mixed-pilot.mjs";
 
-function harness(t, wrap = (ops) => ops) {
+function harness(t, wrap = (ops) => ops, native = false) {
   const f = setup(t);
   f.refresh();
   const h = hostHarness(f),
@@ -35,7 +38,9 @@ function harness(t, wrap = (ops) => ops) {
   };
   const openBinary = () => assert.fail("unexpected binary open");
   const register = (ops) =>
-    registerManagedNamedMixedPilot(h.CaptureModal, h.plugin, f.root, start, ops, openBinary);
+    native
+      ? registerManagedNativeMixedPilot(h.CaptureModal, h.plugin, f.root, start, ops)
+      : registerManagedNamedMixedPilot(h.CaptureModal, h.plugin, f.root, start, ops, openBinary);
   for (const bad of [
     { ...operations, mixed: false },
     { ...operations, scope: "restricted" },
@@ -149,4 +154,76 @@ test("managed mixed invalidates a selected operation on an intervening hint and 
   assert.deepEqual(m.h.modal.hits, []);
   await m.run();
   assert.equal(m.peers.length, 1);
+});
+
+function nativeApi(m, open) {
+  const { app } = m.h.plugin;
+  const file = { path: pdfPath, extension: "pdf" };
+  app.vault.getFileByPath = (path) => (path === pdfPath ? file : null);
+  app.metadataCache = { getFirstLinkpathDest: (path) => (path === pdfPath ? file : null) };
+  app.workspace.openLinkText = open;
+}
+
+test("managed native mixed search hands current PDF page to Obsidian, refuses invented DOCX navigation", async (t) => {
+  const m = harness(t, undefined, true);
+  const calls = [];
+  nativeApi(m, async (...args) => {
+    calls.push(args);
+  });
+  await m.run();
+  const hits = await m.search("REQ-17");
+  assert.equal(hits.length, 3);
+  await m.h.modal.select(hits.find((hit) => hit.sourcePath === docxPath));
+  assert.equal(m.h.modal.closed, false);
+  assert.match(m.h.modal.status.textContent, /DOCX structural navigation is not available/u);
+  assert.deepEqual(calls, []);
+  const fresh = await m.search("REQ-17");
+  await m.h.modal.select(fresh.find((hit) => hit.sourcePath === pdfPath));
+  assert.deepEqual(calls, [[pdfPath + "#page=1", "", true]]);
+  assert(m.h.modal.closed);
+  await m.peers[0].exited;
+  await turn();
+  await m.run();
+  const current = await m.search("REQ-17");
+  const old = current.find((hit) => hit.sourcePath === pdfPath);
+  writeFileSync(join(m.f.sources, pdfPath), editedPdf);
+  m.event("modify", pdfPath);
+  await m.h.modal.select(old);
+  assert.equal(calls.length, 1);
+});
+
+test("managed native handoff holds owner during unload until native Promise settles", async (t) => {
+  const entered = Promise.withResolvers(),
+    host = Promise.withResolvers();
+  let closed = false;
+  const m = harness(
+    t,
+    (ops) => ({
+      ...ops,
+      async close() {
+        closed = true;
+        await ops.close();
+      },
+    }),
+    true,
+  );
+  nativeApi(m, () => {
+    entered.resolve();
+    return host.promise;
+  });
+  await m.run();
+  const hits = await m.search("REQ-17");
+  const selecting = m.h.modal.select(hits.find((hit) => hit.sourcePath === pdfPath));
+  await entered.promise;
+  const disposing = m.registration.dispose();
+  await turn();
+  assert.equal(closed, false);
+  assert(m.h.modal.busy);
+  await m.run();
+  assert.equal(m.peers.length, 1);
+  host.resolve();
+  await selecting;
+  await disposing;
+  assert(closed);
+  assert.deepEqual(m.h.modal.hits, []);
 });

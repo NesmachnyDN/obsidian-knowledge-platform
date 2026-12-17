@@ -60,13 +60,23 @@ function locate(plugin, FileSystemAdapter) {
   return { root, directory: ownedDirectory(join(source, relative)) };
 }
 
-function loadPayload(directory) {
+function loadPayload(directory, env = process.env) {
   const payload = ownedDirectory(join(directory, "payload"));
+  const flag = env.OKP_SYNTHETIC_NATIVE_MIXED;
+  if (flag !== undefined && flag !== "1") throw Error("INVALID_SYNTHETIC_MODE");
+  const { registerManagedMarkdownPilot, registerManagedNativeMixedPilot } = require(
+    join(payload, "plugin/synthetic/observed-pilot.cjs"),
+  );
+  if (flag === "1") {
+    const { bindPortableNativeMixedPilot } = require(
+      join(payload, "tools/internal/native-mixed-launcher.mjs"),
+    );
+    // The existing fixed native factory independently requires the admitted
+    // host mounts and writer subgroup. No fallback on a failed native bind.
+    return { bind: bindPortableNativeMixedPilot, register: registerManagedNativeMixedPilot };
+  }
   const { bindPortableMarkdownPilot } = require(
     join(payload, "tools/internal/portable-markdown-pilot.mjs"),
-  );
-  const { registerManagedMarkdownPilot } = require(
-    join(payload, "plugin/synthetic/observed-pilot.cjs"),
   );
   return { bind: bindPortableMarkdownPilot, register: registerManagedMarkdownPilot };
 }
@@ -157,6 +167,7 @@ function createDesktopPlugin(
 
 module.exports = {
   createDesktopPlugin,
+  loadPayload,
   developmentHostAllowed,
   checkedConfigDir,
   ownedDirectory,

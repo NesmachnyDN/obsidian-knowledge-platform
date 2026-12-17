@@ -11,7 +11,8 @@ import {
   removeDisabledPlugin,
 } from "../tools/local-plugin.mjs";
 
-const { createDesktopPlugin, developmentHostAllowed, checkedConfigDir, PLUGIN_ID } = entry;
+const { createDesktopPlugin, loadPayload, developmentHostAllowed, checkedConfigDir, PLUGIN_ID } =
+  entry;
 class Plugin {}
 class Modal {}
 class FileSystemAdapter {
@@ -40,6 +41,37 @@ function pluginFixture(t, policy, load, configDir = ".custom-obsidian") {
   plugin.manifest = { id: PLUGIN_ID, dir };
   return { plugin, root, source, directory: join(source, dir) };
 }
+
+test("installed loader selects native mixed only on explicit synthetic host request", async (t) => {
+  const directory = temporary(t);
+  const payload = join(directory, "payload");
+  const tools = join(payload, "tools/internal");
+  const plugin = join(payload, "plugin/synthetic");
+  for (const path of [tools, plugin]) mkdirSync(path, { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(tools, "portable-markdown-pilot.mjs"),
+    'export const bindPortableMarkdownPilot = () => "markdown";',
+  );
+  writeFileSync(
+    join(tools, "native-mixed-launcher.mjs"),
+    'export async function bindPortableNativeMixedPilot(){ throw Error("NATIVE_HOST_NOT_ADMITTED"); }',
+  );
+  writeFileSync(
+    join(plugin, "observed-pilot.cjs"),
+    'exports.registerManagedMarkdownPilot = () => "markdown"; exports.registerManagedNativeMixedPilot = () => "mixed";',
+  );
+  const normal = loadPayload(directory, {});
+  assert.equal(normal.bind(), "markdown");
+  assert.equal(normal.register(), "markdown");
+  const mixed = loadPayload(directory, { OKP_SYNTHETIC_NATIVE_MIXED: "1" });
+  assert.equal(mixed.register(), "mixed");
+  await assert.rejects(mixed.bind(), /NATIVE_HOST_NOT_ADMITTED/u);
+  for (const flag of ["0", "", "true"])
+    assert.throws(
+      () => loadPayload(directory, { OKP_SYNTHETIC_NATIVE_MIXED: flag }),
+      /INVALID_SYNTHETIC_MODE/u,
+    );
+});
 
 test("shipping host policy refuses before reading Vault or loading payload", async () => {
   const C = createDesktopPlugin(api);
