@@ -26,6 +26,11 @@ import {
   verifyArtifact,
 } from "../tools/local-plugin.mjs";
 import { hostHarness } from "./support/pilot-host-harness.mjs";
+import {
+  checkPortableFactoryClose,
+  checkPortableReaderClose,
+  startMixedMaintenancePeer,
+} from "./support/mixed-maintenance-peer.mjs";
 
 const [artifact, digest] = process.argv.slice(2);
 assert.equal(process.argv.length, 4);
@@ -334,6 +339,131 @@ async function checkActivationHandoff({ create, h, installed, oracle }) {
   }
 }
 
+// The installed host owner is exercised with the existing fixed synthetic
+// mixed maintenance child; no native parser or desktop viewer is admitted.
+async function checkPortableMixedMaintenance({
+  load,
+  node,
+  f,
+  expected,
+  oracle,
+  evidenceReference,
+}) {
+  const { bindPortableNamedMixedPilot, bindPortableMarkdownPilot } = await load(
+    "portable-markdown-pilot.mjs",
+  );
+  let child,
+    starts = 0,
+    session;
+  const launch = (executable, root) => {
+    assert.equal(executable, node);
+    assert.equal(root, f.root);
+    assert.equal(child, undefined);
+    assert.deepEqual(liveWorkers(), []);
+    starts++;
+    child = startMixedMaintenancePeer(root, executable);
+    child.once("close", () => {
+      child = undefined;
+    });
+    return child;
+  };
+  const pilot = await bindPortableNamedMixedPilot(f.root, launch);
+  const ops = pilot.operations;
+  try {
+    assert.equal(ops.mixed, true);
+    await assert.rejects(bindPortableNamedMixedPilot(f.root, launch), /BUSY/u);
+    await assert.rejects(bindPortableMarkdownPilot(f.root), /BUSY/u);
+    const token = await ops.verifyAsync();
+    session = await pilot.start();
+    await session.ready;
+    assert.equal(session.mixed, true);
+    assert.equal(session.searchMode, "named-mixed");
+    const q = { term: "REQ-17", predicate: null, limit: 5 };
+    assert.deepEqual(await session.search(q), expected);
+    await assert.rejects(ops.reconcile(), /BUSY/u);
+    const pdf = expected.hits.find((h) => h.locator?.kind === "pdf-page");
+    const docx = expected.hits.find((h) => h.locator?.kind === "docx-structure");
+    const paths = [pdf.sourcePath, docx.sourcePath];
+    writeFileSync(join(f.sources, paths[0]), Buffer.from(f.editedPdf, "base64"));
+    writeFileSync(join(f.sources, paths[1]), Buffer.from(f.editedDocx, "base64"));
+    assert.deepEqual((await ops.selected(paths)).changes, { processed: 2, unchanged: 0 });
+    assert.equal(await ops.verifyAsync(), token);
+    assert.equal(session.mixed, true);
+    assert.equal(starts, 1);
+    await assert.rejects(session.original(pdf), /MISMATCH/u);
+    const changed = { ...q, term: "EDIT-42" };
+    const updated = await session.search(changed);
+    assert.equal(updated.hits.length, 2);
+    assert.deepEqual(updated, oracle("--search-mixed", changed));
+    for (const hit of updated.hits)
+      assert.deepEqual(
+        await session.original(hit),
+        oracle("--resolve-mixed", evidenceReference(hit)).target,
+      );
+    assert.deepEqual((await ops.selected(paths)).changes, { processed: 0, unchanged: 2 });
+    assert.equal(starts, 2);
+    await session.close();
+    session = undefined;
+    await assert.rejects(
+      ops.reconcile(() => false),
+      /REVOKED/u,
+    );
+    assert.equal(starts, 2);
+    writeFileSync(join(f.sources, "Reconcile-new.md"), "RECONCILE-MIXED-42\n", { mode: 0o600 });
+    await ops.reconcile();
+    assert.equal(starts, 3);
+    assert.notEqual(await ops.verifyAsync(), token);
+    session = await pilot.start();
+    await session.ready;
+    const added = { ...q, term: "RECONCILE-MIXED-42" };
+    const result = await session.search(added);
+    assert.equal(result.hits.length, 1);
+    assert.deepEqual(result, oracle("--search-mixed", added));
+    // Premature owner close must revoke the actual reader before permitting
+    // a different owner to reserve this root, even without modal disposal.
+    const checking = assert.rejects(ops.verifyAsync(), /REVOKED|CLOSED/u);
+    const closing = ops.close();
+    assert.equal(ops.close(), closing);
+    assert.throws(() => ops.verify(), /CLOSED/u);
+    await assert.rejects(ops.verifyAsync(), /CLOSED/u);
+    await checking;
+    await assert.rejects(bindPortableNamedMixedPilot(f.root, launch), /BUSY/u);
+    await assert.rejects(bindPortableMarkdownPilot(f.root), /BUSY/u);
+    await Promise.all([closing, session.exited]);
+    session = undefined;
+    assert.equal(child, undefined);
+    assert.deepEqual(liveWorkers(), []);
+  } finally {
+    try {
+      if (session) await session.close();
+    } finally {
+      await ops.close();
+    }
+  }
+  const next = await bindPortableNamedMixedPilot(f.root, launch);
+  await next.operations.close();
+  assert.equal(starts, 3);
+  await checkPortableFactoryClose(
+    f.root,
+    node,
+    bindPortableNamedMixedPilot,
+    bindPortableMarkdownPilot,
+    expected.hits.find((h) => h.locator?.kind === "pdf-page").sourcePath,
+  );
+  await checkPortableReaderClose(
+    f.root,
+    node,
+    bindPortableNamedMixedPilot,
+    bindPortableMarkdownPilot,
+    launch,
+  );
+  assert.deepEqual(liveWorkers(), []);
+  assert.equal(starts, 3);
+  console.log(
+    "Installed mixed owner: selected binary edits, canonical reuse, strict typed originals, serialized retirement, premature owner close, factory/predicate reentrant close without dispatch, search/original zero late frames, cancellation and reconcile token rotation PASS (opaque synthetic evidence)",
+  );
+}
+
 // A separate synthetic mixed catalogue is built by the pinned SQLite child.
 // The installed payload runs its actual fixed mixed reader from the SQLite-free
 // host. Opaque fixture evidence is not native extraction or a viewer proof.
@@ -434,6 +564,7 @@ async function checkPortableMixedReader(installed, markdownRoot) {
     console.log(
       "Installed mixed reader: strict CLI parity, typed originals, async token isolation, stale refusal and retirement PASS (opaque synthetic evidence)",
     );
+    await checkPortableMixedMaintenance({ load, node, f, expected, oracle, evidenceReference });
   } finally {
     if (session) await session.close();
     authority?.close();
