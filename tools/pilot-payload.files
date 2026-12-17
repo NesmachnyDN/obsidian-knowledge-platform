@@ -39,6 +39,7 @@ tools/internal/fixture-stdio-frames.mjs
 tools/internal/fixture-stdio-peer.mjs
 tools/internal/fixture-stdio-session.mjs
 tools/internal/legacy-observed-client.mjs
+tools/internal/maintenance-worker-entry.mjs
 tools/internal/markdown-actualization.mjs
 tools/internal/markdown-catalog.mjs
 tools/internal/markdown-editor-target.mjs

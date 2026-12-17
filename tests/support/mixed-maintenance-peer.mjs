@@ -2,42 +2,50 @@
 import assert from "node:assert/strict";
 import childProcess, { spawn } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 
-export function startMixedMaintenancePeer(root, executable = process.execPath) {
-  return startFixedMixedPeer(root, false, undefined, executable);
+export function startMixedMaintenancePeer(root, executable = process.execPath, payload) {
+  return startFixedMixedPeer(root, false, undefined, executable, payload);
 }
 
 export function startMixedResourceMaintenancePeer(root, receipts) {
   return startFixedMixedPeer(root, true, receipts);
 }
 
-function startFixedMixedPeer(root, resource, receipts, executable = process.execPath) {
-  // Fixed synthetic test peer; no native parser or arbitrary user input.
+// The synthetic caller fixes adapters in code. The actual shared entry owns
+// runtime/root admission and framing, including EOF and error handling.
+export function mixedMaintenancePeerArgs(root, resource = false, payload) {
+  const internal = (name) =>
+    JSON.stringify(
+      payload
+        ? pathToFileURL(join(payload, "tools/internal", name)).href
+        : "./tools/internal/" + name,
+    );
   const script = `
-    import assert from "node:assert/strict";
     import { writeSync } from "node:fs";
-    import { collect } from "./tools/fixture-search.mjs";
-    import { MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, supportedRuntime } from "./tools/fixture-child-protocol.mjs";
-    import { encodeFrame } from "./tools/internal/fixture-stdio-frames.mjs";
-    import { executeNamedMixedMaintenance } from "./tools/internal/markdown-maintenance-operation.mjs";
+    import { serveMaintenance } from ${internal("maintenance-worker-entry.mjs")};
+    import { executeNamedMixedMaintenance } from ${internal("markdown-maintenance-operation.mjs")};
     import { pdfResult, docxResult } from "./tests/support/named-mixed-pilot.mjs";
     import { pdfResource, docxResource } from "./tests/support/named-mixed-resource.mjs";
-    assert(supportedRuntime());
-    const frame = collect(0, MAX_REQUEST_BYTES + 4);
-    assert.equal(frame.readUInt32BE(), frame.length - 4);
-    const request = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(frame.subarray(4)));
     const counts = [0, 0];
     const count = (index, extract) => raw => { counts[index]++; return extract(raw); };
-    const reply = executeNamedMixedMaintenance(process.argv[1], request, {
-      pdfExtractor: ${resource ? "count(0, pdfResource)" : "pdfResult"},
-      docxExtractor: ${resource ? "count(1, docxResource)" : "docxResult"},
+    serveMaintenance(process.argv.length === 2 ? process.argv[1] : undefined, (root, request) => {
+      const reply = executeNamedMixedMaintenance(root, request, {
+        pdfExtractor: ${resource ? "count(0, pdfResource)" : "pdfResult"},
+        docxExtractor: ${resource ? "count(1, docxResource)" : "docxResult"},
+      });
+      ${resource ? "writeSync(3, JSON.stringify(counts));" : ""}
+      return reply;
     });
-    ${resource ? "writeSync(3, JSON.stringify(counts));" : ""}
-    process.stdout.end(encodeFrame(reply, MAX_RESPONSE_BYTES));
   `;
-  const child = spawn(executable, ["--input-type=module", "-e", script, root], {
+  return ["--input-type=module", "-e", script, root];
+}
+
+function startFixedMixedPeer(root, resource, receipts, executable = process.execPath, payload) {
+  const child = spawn(executable, mixedMaintenancePeerArgs(root, resource, payload), {
     env: {},
     stdio: resource ? ["pipe", "pipe", "ignore", "pipe"] : ["pipe", "pipe", "ignore"],
   });

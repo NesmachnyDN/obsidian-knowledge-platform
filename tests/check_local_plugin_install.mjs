@@ -16,7 +16,7 @@ import {
 import fsPromises from "node:fs/promises";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { networkInterfaces } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import entry from "../plugin/desktop/entry.cjs";
@@ -361,7 +361,7 @@ async function checkPortableMixedMaintenance({
     assert.equal(child, undefined);
     assert.deepEqual(liveWorkers(), []);
     starts++;
-    child = startMixedMaintenancePeer(root, executable);
+    child = startMixedMaintenancePeer(root, executable, dirname(dirname(executable)));
     child.once("close", () => {
       child = undefined;
     });

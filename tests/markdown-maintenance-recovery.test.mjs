@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -18,15 +20,19 @@ import { loadCatalog, saveCatalog } from "../tools/internal/markdown-catalog.mjs
 import { bindMarkdownMaintenance } from "../tools/internal/markdown-maintenance.mjs";
 import {
   bindMarkdownPilotAuthority,
+  bindNamedMixedPilotAuthority,
   searchVerifiedMarkdownCandidates,
 } from "../tools/markdown-pilot.mjs";
 import { fixture, identities, initial, metadata, q } from "./support/markdown-pilot.mjs";
+import { setup, pdfPath, editedPdf } from "./support/named-mixed-pilot.mjs";
+import { mixedMaintenancePeerArgs } from "./support/mixed-maintenance-peer.mjs";
+import { MIXED_COORDINATES } from "../core/source-coordinates.mjs";
 
 const worker = fileURLToPath(new URL("../tools/markdown-maintenance-worker.mjs", import.meta.url));
 const frame = (value) => encodeFrame(value, MAX_REQUEST_BYTES);
 
-function tokenOf(root) {
-  const authority = bindMarkdownPilotAuthority(root);
+function tokenOf(root, bind = bindMarkdownPilotAuthority) {
+  const authority = bind(root);
   try {
     return authority.token;
   } finally {
@@ -34,8 +40,8 @@ function tokenOf(root) {
   }
 }
 
-function denied(root, input, error) {
-  const child = spawnSync(process.execPath, [worker, root], {
+function denied(args, input, error) {
+  const child = spawnSync(process.execPath, args, {
     input,
     env: {},
     stdio: ["pipe", "pipe", "ignore"],
@@ -81,13 +87,107 @@ test(
       [f.sources, valid, "BAD_REQUEST"],
     ];
     for (const [root, input, error] of cases) {
-      denied(root, input, error);
+      denied([worker, root], input, error);
       assert.deepEqual(readFileSync(f.catalog), catalogue);
       assert.equal(tokenOf(f.root), token);
       assert.deepEqual(readFileSync(f.db), index);
       assert.deepEqual(metadata(f), rows);
       assert.deepEqual(readFileSync(path), source);
       assert.equal(searchVerifiedMarkdownCandidates(f.root, q("MUST-NOT-INDEX")).hits.length, 0);
+    }
+  },
+);
+
+test(
+  "mixed worker shares fixed frame admission and cannot select another executor",
+  { skip: !supportedRuntime() },
+  (t) => {
+    const f = setup(t);
+    f.refresh();
+    const stale = tokenOf(f.root, bindNamedMixedPilotAuthority);
+    saveCatalog(f.catalog, loadCatalog(f.catalog, MIXED_COORDINATES), MIXED_COORDINATES);
+    const token = tokenOf(f.root, bindNamedMixedPilotAuthority);
+    const path = join(f.sources, pdfPath);
+    writeFileSync(path, editedPdf);
+    const catalog = readFileSync(f.catalog),
+      index = readFileSync(f.db);
+    const request = { op: "selected", token, paths: [pdfPath] };
+    const valid = frame(request);
+    for (const [root, input, error] of [
+      [f.root, valid.subarray(0, -1), "BAD_REQUEST"],
+      [f.root, Buffer.concat([valid, valid]), "BAD_REQUEST"],
+      [f.root, Buffer.concat([valid, Buffer.from([0])]), "BAD_REQUEST"],
+      [f.root, frame({ ...request, mode: "markdown" }), "MAINTENANCE_FAILED"],
+      [f.root, frame({ ...request, paths: ["../bad.pdf"] }), "MAINTENANCE_FAILED"],
+      [f.root, frame({ ...request, token: stale }), "MAINTENANCE_FAILED"],
+      [f.sources, valid, "BAD_REQUEST"],
+    ]) {
+      denied(mixedMaintenancePeerArgs(root), input, error);
+      assert.deepEqual(readFileSync(f.catalog), catalog);
+      assert.deepEqual(readFileSync(f.db), index);
+      assert.deepEqual(readFileSync(path), editedPdf);
+    }
+    assert.deepEqual(f.search("EDIT-42").hits, []);
+  },
+);
+
+test(
+  "shared entry waits for EOF even after complete frame receipt",
+  { skip: !supportedRuntime(), timeout: 5000 },
+  async (t) => {
+    const f = setup(t);
+    f.refresh();
+    const token = tokenOf(f.root, bindNamedMixedPilotAuthority);
+    const path = join(f.sources, pdfPath);
+    writeFileSync(path, editedPdf);
+    const request = { op: "selected", token, paths: [pdfPath] };
+    const input = frame(request);
+    const args = mixedMaintenancePeerArgs(f.root);
+    // Test-only receipt of bytes by the entry's data listener, not a sleep.
+    args[2] += `
+    let received = 0;
+    process.stdin.on("data", chunk => {
+      received += chunk.length;
+      if (received === ${input.length}) writeSync(3, "FRAME-READ\\n");
+    });`;
+    const child = spawn(process.execPath, args, {
+      env: {},
+      stdio: ["pipe", "pipe", "ignore", "pipe"],
+      timeout: 5000,
+      killSignal: "SIGKILL",
+    });
+    const exited = once(child, "close");
+    const lines = createInterface({ input: child.stdio[3] })[Symbol.asyncIterator]();
+    const chunks = [];
+    child.stdout.on("data", (chunk) => chunks.push(chunk));
+    const index = readFileSync(f.db);
+    try {
+      child.stdin.write(input);
+      assert.equal((await lines.next()).value, "FRAME-READ");
+      assert.deepEqual(readFileSync(f.db), index);
+      assert.equal(chunks.length, 0);
+      assert.deepEqual(f.search("EDIT-42").hits, []);
+      child.stdin.end();
+      assert.deepEqual(await exited, [0, null]);
+      assert.deepEqual(
+        Buffer.concat(chunks),
+        encodeFrame(
+          {
+            token,
+            result: {
+              status: "updated",
+              corpusFreshness: "unverified",
+              completeWithinPlan: false,
+              changes: { processed: 1, unchanged: 0 },
+            },
+          },
+          MAX_RESPONSE_BYTES,
+        ),
+      );
+      assert.equal(f.search("EDIT-42").hits.length, 1);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await exited;
     }
   },
 );
