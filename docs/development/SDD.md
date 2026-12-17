@@ -46,7 +46,8 @@ historical receipts.
   exercising fixtures. A conventional hosted VM is the trust boundary;
   do not call it C3, hardened filesystem denial, or real-host acceptance.
   The optional workflow is not an engineering quality gate.
-- Synthetic Obsidian pilot: use a patched approved host and worker, a
+- Synthetic Obsidian pilot: use an explicitly admitted development host
+  and the approved worker, a
   separate disposable synthetic Vault/profile, bounded input, no real Vault
   mounts, no unapproved egress, visible search/navigation and explicit
   cleanup/rollback. Demonstrate actual UI and exact CLI/worker parity.
@@ -58,7 +59,7 @@ historical receipts.
 Keep applicable product budgets, existing mandatory quality gates, independent
 exact-HEAD review and normal merge/closure unchanged. A smoke failure holds
 the affected runtime or environment, not all implementation preparation.
-Do not retry the old vulnerable runtime or bypass its fixed binder. Select
+For isolated Obsidian development only, [owner direction](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7792744297) removes the security-patch availability prerequisite; operational admission remains separate ([#104](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/104)). Do not retry a rejected worker or bypass its fixed binder. Select
 a standard verified alternative or proceed with the next useful independent
 slice. For missing historical synthetic files, freeze new reproducible
 bytes and expected supported structure/locators/outcomes before executing;

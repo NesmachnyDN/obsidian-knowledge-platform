@@ -11,7 +11,7 @@ import {
   removeDisabledPlugin,
 } from "../tools/local-plugin.mjs";
 
-const { createDesktopPlugin, checkedConfigDir, PLUGIN_ID } = entry;
+const { createDesktopPlugin, developmentHostAllowed, checkedConfigDir, PLUGIN_ID } = entry;
 class Plugin {}
 class Modal {}
 class FileSystemAdapter {
@@ -53,6 +53,53 @@ test("shipping host policy refuses before reading Vault or loading payload", asy
   assert.equal(plugin.onunload(), undefined);
   await plugin.retirement;
   await assert.rejects(plugin.onload(), /REVOKED/u);
+});
+
+test("development opt-in requires exact renderer and loopback-only network", () => {
+  const runtime = {
+    env: { OKP_SYNTHETIC_HOST: "1" },
+    type: "renderer",
+    platform: "linux",
+    arch: "x64",
+    versions: { electron: "43.8.9", node: "24.22.1" },
+  };
+  const loopback = () => ({ lo: [] });
+  assert.equal(developmentHostAllowed("1.15.1", runtime, loopback), true);
+  for (const change of [
+    { env: {} },
+    { type: "browser" },
+    { platform: "win32" },
+    { arch: "arm64" },
+    { versions: { ...runtime.versions, node: "24.24.0" } },
+    { versions: { ...runtime.versions, electron: "43.10.0" } },
+  ])
+    assert.equal(developmentHostAllowed("1.15.1", { ...runtime, ...change }, loopback), false);
+  assert.equal(developmentHostAllowed("1.16.0", runtime, loopback), false);
+  assert.equal(
+    developmentHostAllowed("1.15.1", runtime, () => ({ lo: [], eth0: [] })),
+    false,
+  );
+  assert.equal(
+    developmentHostAllowed("1.15.1", runtime, () => ({})),
+    false,
+  );
+});
+
+test("even admitted development host refuses a non-pilot source root", async (t) => {
+  const root = temporary(t);
+  const C = createDesktopPlugin(
+    api,
+    () => true,
+    () => {
+      throw Error("must not load");
+    },
+  );
+  const plugin = new C();
+  plugin.app = {
+    vault: { adapter: new FileSystemAdapter(join(root, "sources")), configDir: ".obsidian" },
+  };
+  plugin.manifest = { id: PLUGIN_ID, dir: ".obsidian/plugins/" + PLUGIN_ID };
+  await assert.rejects(plugin.onload(), /INVALID_PILOT_ROOT/u);
 });
 
 test("custom hidden config and manifest path resolve exactly; unsafe coordinates refuse", async (t) => {

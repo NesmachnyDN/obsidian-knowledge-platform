@@ -116,6 +116,22 @@ on restoration. A close during post-worker rebind rejects late adoption and
 retains ownership until settlement. These synthetic controls do not
 establish actual renderer latency or Obsidian lifecycle qualification.
 
+### Isolated development host admission
+
+The [owner decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7792744297)
+permits development on Obsidian 1.15.1 (Linux x64, Electron 43.8.9,
+renderer Node 24.22.1) only in a disposable synthetic pilot. The launcher
+must provide private network/PID/IPC namespaces, cleared environment,
+scratch HOME/profile, private display, no real Vault mounts, and retain
+Electron sandboxing. Launch with the explicit process environment
+`OKP_SYNTHETIC_HOST=1`; the plugin requires the exact API/runtime and
+loopback-only interfaces, and the existing canonical synthetic root
+and worker admission. The environment flag does not establish isolation
+or grant real-data permission. Ordinary sessions remain denied. Actual
+operational host security qualification remains tracked in
+[#104](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/104).
+No changes to native runtime admission.
+
 ### Desktop activation and retirement handoff
 
 The desktop entry establishes the owner-settlement receipt before invoking
