@@ -97,9 +97,9 @@ function readerLifetime(first, launch, available) {
     check(current);
     if (!available() || !reader) throw Error("BUSY");
     const next = reader;
-    const result = await next[method](input, current);
-    check(current);
-    if (!available() || reader !== next) throw Error("REVOKED");
+    const permitted = () => currentWhile(current, () => !closed && available() && reader === next);
+    const result = await next[method](input, permitted);
+    if (!permitted()) throw Error("REVOKED");
     return result;
   }
   return {

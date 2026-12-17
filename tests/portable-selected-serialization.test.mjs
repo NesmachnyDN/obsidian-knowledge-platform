@@ -22,11 +22,15 @@ function harness(mixed = false) {
         ...(mixed ? { mixed: true } : {}),
         ready: Promise.resolve(),
         exited: exited.promise,
-        async search(query) {
+        async search(query, admitted) {
+          await Promise.resolve();
+          if (!admitted()) throw Error("REVOKED");
           calls.push(["search", id, query]);
           return id;
         },
-        async original(hit) {
+        async original(hit, admitted) {
+          await Promise.resolve();
+          if (!admitted()) throw Error("REVOKED");
           calls.push(["original", id, hit]);
           return id;
         },
@@ -358,3 +362,26 @@ test("owner close discards a successful verification completed during pending re
   old.exited.resolve();
   await Promise.all([closing, session.exited]);
 });
+
+for (const method of ["search", "original"]) {
+  test(`physical ${method} refuses reentrant composed closure before dispatch`, async () => {
+    const h = harness(true);
+    const session = await h.start();
+    const reader = h.readers[0];
+    reader.hold = true;
+    let checks = 0,
+      closing;
+    const pending = session[method]("synthetic", () => {
+      if (++checks === 2) closing = h.operations.close();
+      return true;
+    });
+    await assert.rejects(pending, /REVOKED/u);
+    assert.equal(checks, 2);
+    assert(closing);
+    assert(!h.calls.some(([op]) => op === method || op === "owner-close"));
+    await reader.revoked.promise;
+    reader.exited.resolve();
+    await Promise.all([closing, session.exited]);
+    assert.equal(h.calls.at(-1)[0], "owner-close");
+  });
+}

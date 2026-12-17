@@ -108,7 +108,10 @@ function guarded(t) {
     },
     "/synthetic",
     "public",
-    async () => ({ text: "original" }),
+    async () => {
+      calls.push("original");
+      return { text: "original" };
+    },
     true,
     true,
   );
@@ -296,3 +299,21 @@ test("async authority refuses substitutions during initial observation", async (
     await assert.rejects(binding, /fixture-inventory-changed|REVOKED|ENOENT/u);
   }
 });
+
+for (const method of ["search", "original"]) {
+  test(`physical ${method} checks generation again after a reentrant cancellation`, async (t) => {
+    const { session, calls, hit } = guarded(t);
+    if (method === "original") await session.search(q("first"));
+    calls.length = 0;
+    const input = method === "search" ? q("first") : hit;
+    await assert.rejects(
+      session[method](input, () => {
+        session.cancel();
+        return true;
+      }),
+      /REVOKED/u,
+    );
+    assert.deepEqual(calls, []);
+    await session.close();
+  });
+}

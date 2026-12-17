@@ -1,6 +1,7 @@
 // Test-only fixed child launch. Does not import SQLite in the parent.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import childProcess, { spawn } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 
@@ -127,5 +128,86 @@ export async function checkPortableFactoryClose(root, node, bindMixed, bindMarkd
     }
     const next = await bindMixed(root, launch);
     await next.operations.close();
+  }
+}
+
+// Capture actual installed reader frames, not just rejected promises.
+export async function checkPortableReaderClose(root, node, bindMixed, bindMarkdown, launch) {
+  const originalSpawn = childProcess.spawn;
+  const frames = [];
+  let children = 0;
+  childProcess.spawn = function (command, args, ...rest) {
+    const child = originalSpawn.call(this, command, args, ...rest);
+    if (
+      command === node &&
+      args[0].endsWith("/tools/markdown-read-worker.mjs") &&
+      args[1] === root
+    ) {
+      children++;
+      const write = child.stdin.write;
+      child.stdin.write = function (frame, ...options) {
+        assert(Buffer.isBuffer(frame));
+        assert.equal(frame.readUInt32BE(), frame.length - 4);
+        frames.push(JSON.parse(frame.subarray(4)).op);
+        return write.call(this, frame, ...options);
+      };
+    }
+    return child;
+  };
+  syncBuiltinESMExports();
+  try {
+    for (const [method, action] of ["search", "original"].flatMap((method) =>
+      ["owner", "cancel"].map((action) => [method, action]),
+    )) {
+      const pilot = await bindMixed(root, launch);
+      const ops = pilot.operations;
+      try {
+        const session = await pilot.start();
+        await session.ready;
+        const query = { term: "EDIT-42", predicate: null, limit: 5 };
+        const accepted = await session.search(query);
+        assert.equal(accepted.hits.length, 2);
+        // Positive control establishes that the instrumentation captures both
+        // operation types, independently of the refusal being tested.
+        await session.original(accepted.hits[0]);
+        assert.deepEqual(frames.slice(-2), ["search", "original"]);
+        const baseline = frames.length;
+        let checks = 0,
+          closing,
+          contention;
+        const admitted = () => {
+          if (++checks === 2) {
+            if (action === "owner") {
+              closing = ops.close();
+              contention = Promise.all([
+                assert.rejects(bindMixed(root, launch), /BUSY/u),
+                assert.rejects(bindMarkdown(root), /BUSY/u),
+              ]);
+            } else session.cancel();
+          }
+          return true;
+        };
+        const input = method === "search" ? query : accepted.hits[0];
+        await assert.rejects(session[method](input, admitted), /REVOKED|CLOSED/u);
+        assert.equal(checks, 2);
+        assert(!frames.slice(baseline).some((op) => op === "search" || op === "original"));
+        await contention;
+        if (action === "owner") {
+          assert(closing);
+          await Promise.all([closing, session.exited]);
+        } else {
+          assert.deepEqual(await session.search(query), accepted);
+          await session.close();
+        }
+      } finally {
+        await ops.close();
+      }
+    }
+    assert.equal(children, 4);
+    const next = await bindMixed(root, launch);
+    await next.operations.close();
+  } finally {
+    childProcess.spawn = originalSpawn;
+    syncBuiltinESMExports();
   }
 }
