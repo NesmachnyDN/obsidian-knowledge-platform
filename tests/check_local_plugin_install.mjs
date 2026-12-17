@@ -13,6 +13,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import fsPromises from "node:fs/promises";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
@@ -125,6 +126,133 @@ async function checkManagedCancellation({ bind, register, fixture, notePath, ora
       childProcess.spawn = originalSpawn;
       syncBuiltinESMExports();
     }
+  }
+}
+
+// Replace the catalogue with identical bytes but a different physical identity
+// after the maintenance verification, before the reader binds its authority.
+async function checkReaderContinuity(bind, fixture) {
+  const pilot = await bind(fixture.root),
+    identity = join(fixture.root, "identity.json");
+  const originalSpawn = childProcess.spawn;
+  let changed = false,
+    launches = 0,
+    session;
+  childProcess.spawn = function (command, args, ...rest) {
+    if (args?.some((arg) => String(arg).endsWith("markdown-read-worker.mjs"))) launches++;
+    return originalSpawn.call(this, command, args, ...rest);
+  };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(
+      pilot
+        .start(() => {
+          if (!changed) {
+            const bytes = readFileSync(identity);
+            renameSync(identity, identity + ".continuity");
+            changed = true;
+            writeFileSync(identity, bytes, { mode: 0o600 });
+          }
+          return true;
+        })
+        .then((reader) => {
+          session = reader;
+        }),
+      /REVOKED/u,
+    );
+    assert.equal(changed, true);
+    assert.equal(launches, 0);
+  } finally {
+    try {
+      if (session) {
+        session.revoke();
+        await session.exited;
+      }
+      await pilot.operations.close();
+      if (changed) {
+        rmSync(identity, { force: true });
+        renameSync(identity + ".continuity", identity);
+      }
+    } finally {
+      childProcess.spawn = originalSpawn;
+      syncBuiltinESMExports();
+    }
+  }
+}
+
+async function checkRebind({ bindMaintenance, ticket, fixture, oracle }) {
+  const owner = await bindMaintenance(fixture.root, ticket);
+  const identity = join(fixture.root, "identity.json");
+  const notes = ["Rebind-proof.md", "Rebind-cancel.md"].map((name) => join(fixture.sources, name));
+  const originalOpen = fsPromises.open,
+    originalSpawn = childProcess.spawn;
+  const entered = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  let childClosed = false,
+    pending,
+    closing;
+  try {
+    const before = await owner.verifyAsync();
+    writeFileSync(notes[0], "REBIND-PROOF-17\n");
+    assert.deepEqual(oracle("REBIND-PROOF-17"), []);
+    assert.equal(await owner.reconcile(), null);
+    const adopted = await owner.verifyAsync();
+    assert.notEqual(adopted, before);
+    assert.equal(oracle("REBIND-PROOF-17").length, 1);
+    writeFileSync(notes[1], "REBIND-CANCEL-17\n");
+    assert.deepEqual(oracle("REBIND-CANCEL-17"), []);
+    childProcess.spawn = function (command, args, ...rest) {
+      const child = originalSpawn.call(this, command, args, ...rest);
+      if (args?.some((arg) => String(arg).endsWith("markdown-maintenance-worker.mjs")))
+        child.once("close", () => {
+          childClosed = true;
+        });
+      return child;
+    };
+    fsPromises.open = async function (path, ...args) {
+      if (childClosed && path === identity) {
+        entered.resolve();
+        await release.promise;
+      }
+      return originalOpen.call(this, path, ...args);
+    };
+    syncBuiltinESMExports();
+    pending = owner.reconcile();
+    await Promise.race([
+      entered.promise,
+      pending.then(() => assert.fail("rebind completed before hold")),
+    ]);
+    assert.deepEqual(liveWorkers(), []);
+    assert.equal(oracle("REBIND-CANCEL-17").length, 1);
+    const rejected = assert.rejects(pending, /MAINTENANCE_FAILED/u);
+    await assert.rejects(owner.verifyAsync(), /BUSY/u);
+    closing = owner.close();
+    let retired = false;
+    void closing.then(() => {
+      retired = true;
+    });
+    await assert.rejects(bindMaintenance(fixture.root, ticket), /BUSY/u);
+    assert.equal(retired, false);
+    release.resolve();
+    await rejected;
+    await closing;
+    await assert.rejects(owner.verifyAsync(), /CLOSED/u);
+    assert.deepEqual(liveWorkers(), []);
+    const next = await bindMaintenance(fixture.root, ticket);
+    try {
+      assert.notEqual(await next.verifyAsync(), adopted);
+      assert.equal(oracle("REBIND-CANCEL-17").length, 1);
+    } finally {
+      await next.close();
+    }
+  } finally {
+    release.resolve();
+    await pending?.catch(() => {});
+    await (closing ?? owner.close());
+    fsPromises.open = originalOpen;
+    childProcess.spawn = originalSpawn;
+    syncBuiltinESMExports();
+    for (const note of notes) rmSync(note, { force: true });
   }
 }
 
@@ -254,6 +382,8 @@ try {
     renameSync(identity + ".saved", identity);
   }
   await (await bindPortableMarkdownMaintenance(fixture.root, ticket)).close();
+  await checkReaderContinuity(bindPortableMarkdownPilot, fixture);
+  await checkRebind({ bindMaintenance: bindPortableMarkdownMaintenance, ticket, fixture, oracle });
   const { registerManagedMarkdownPilot } = await import(
     pathToFileURL(join(installed, "payload/plugin/synthetic/observed-pilot.cjs")).href
   );
@@ -324,7 +454,7 @@ try {
   assert.deepEqual(readdirSync(defaultPlugins), []);
   assert.deepEqual(readFileSync(note), original);
   console.log(
-    "Installed main fail-closed; actual portable worker via source host double; search/CLI parity, update, navigation, unload, ownership, async bind reservation/failure recovery, managed pre-dispatch cancellation (selected/reconcile/start x dispose/notification/root), content and mode-only tamper refusal/preservation, disabled default/custom config install/remove/reinstall with umask 0002 and original preservation PASS",
+    "Installed main fail-closed; actual portable worker via source host double; search/CLI parity, update, navigation, unload, ownership, async bind reservation/failure recovery, reader exact-token continuity, real post-worker rebind cancellation and reacquisition, managed pre-dispatch cancellation (selected/reconcile/start x dispose/notification/root), content and mode-only tamper refusal/preservation, disabled default/custom config install/remove/reinstall with umask 0002 and original preservation PASS",
   );
 } finally {
   if (plugin) {

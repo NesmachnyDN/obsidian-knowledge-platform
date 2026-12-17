@@ -9,9 +9,9 @@ export async function bindPortableMarkdownPilot(root) {
   return {
     operations,
     async start(current = () => true) {
-      await operations.verifyAsync();
+      const expected = await operations.verifyAsync();
       if (current() !== true) throw Error("REVOKED");
-      return startPortableMarkdownFixture(root, ticket, "verified", current);
+      return startPortableMarkdownFixture(root, ticket, expected, "verified", current);
     },
   };
 }

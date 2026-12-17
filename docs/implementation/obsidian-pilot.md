@@ -104,10 +104,16 @@ the second exact fingerprint remains mandatory. The standalone worker still
 uses synchronous binding. No extra index, process or dependency is introduced.
 
 The maintenance slot is reserved before awaiting authority and released on
-failed binding. During managed startup, the existing opening receipt survives
-until a late reader has retired; invalidation, disposal and loss of host
+failed binding. The verified writer token is mandatory at reader binding; a
+replacement physical catalogue cannot be adopted during that handoff. During
+managed startup, the existing opening receipt survives until a late reader has
+retired; invalidation, disposal and loss of host
 admission prevent publication and pre-dispatch launch. Unconfirmed startup
-retirement quarantines the writer owner. These synthetic controls do not
+retirement quarantines the writer owner. All pending receipts settle before
+writer retirement is decided, including reentrant disposal. Observed loss of
+host admission latches startup invalidation and requires full reconciliation
+on restoration. A close during post-worker rebind rejects late adoption and
+retains ownership until settlement. These synthetic controls do not
 establish actual renderer latency or Obsidian lifecycle qualification.
 
 ## Standalone synthetic pilot payload preparation

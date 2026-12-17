@@ -85,6 +85,7 @@ function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = 
     try {
       await task;
       if (closed) throw Error("CLOSED");
+      return authority.token;
     } finally {
       checking = undefined;
     }
@@ -133,6 +134,7 @@ function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = 
           ? await bindNamedPilotAuthorityAsync(root, reply.token, mixed)
           : bindNamedPilotAuthority(root, reply.token, mixed);
         try {
+          if (closed) throw Error("CLOSED");
           authority.verifyCoordinates();
         } catch (error) {
           next.close();
@@ -157,7 +159,7 @@ function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = 
       ? {
           verifyAsync: async () => {
             if (active) throw Error("BUSY");
-            await verifyAsync();
+            return verifyAsync();
           },
         }
       : {}),

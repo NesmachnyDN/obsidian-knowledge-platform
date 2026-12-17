@@ -346,14 +346,16 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     const settled = Promise.withResolvers();
     const attempt = { invalidated: false, done: settled.promise };
     opening = attempt;
-    const current = () => admitted() && !attempt.invalidated;
+    const current = () => {
+      if (!admitted()) {
+        if (!attempt.invalidated && !disposed) maintenance.hint("uncertain");
+        attempt.invalidated = true;
+      }
+      return !attempt.invalidated;
+    };
     try {
       const ready = await maintenance.flush(true, current);
-      if (!admitted()) {
-        if (!disposed) maintenance.hint("uncertain");
-        return;
-      }
-      if (ready && current()) await openManaged(current);
+      if (current() && ready) await openManaged(current);
     } catch {
       throw Error("PILOT_UNAVAILABLE");
     } finally {
@@ -414,14 +416,13 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     active?.close();
     if (maintenance || mixed)
       closing = (async () => {
-        try {
-          // Keep the owner until both transport and navigation
-          // operation have retired; startup cannot admit after disposal.
-          await Promise.all(pending);
-          if (quarantined) throw Error("UNRETIRED");
-        } finally {
-          if (!unretiredStartup) await maintenance?.close();
-        }
+        // Observe every receipt, including startup's quarantine decision,
+        // before closing maintenance. A rejection must not short-circuit it.
+        const outcomes = await Promise.allSettled(pending);
+        if (unretiredStartup || outcomes.some((outcome) => outcome.status === "rejected"))
+          throw Error("UNRETIRED");
+        await maintenance?.close();
+        if (quarantined) throw Error("UNRETIRED");
       })();
     return closing;
   }

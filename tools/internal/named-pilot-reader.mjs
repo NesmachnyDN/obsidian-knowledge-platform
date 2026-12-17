@@ -8,6 +8,7 @@ import {
 } from "./markdown-observed-session.mjs";
 import { bindNamedPilotAuthority, bindNamedPilotAuthorityAsync } from "./named-pilot-authority.mjs";
 import { spawnOwnedReader } from "./owned-reader-launch.mjs";
+import { validToken } from "./markdown-maintenance-protocol.mjs";
 import { checkPortableWorker, spawnPortableReader } from "./portable-worker.mjs";
 
 const MARKDOWN_WORKER = fileURLToPath(new URL("../markdown-read-worker.mjs", import.meta.url));
@@ -40,15 +41,18 @@ export function startObservedNamedMixedFixture(root) {
 export async function startPortableMarkdownFixture(
   root,
   ticket,
+  expected,
   mode = "verified",
   current = () => true,
 ) {
   checkPortableWorker(ticket, root);
+  if (!validToken(expected)) throw Error("BAD_REQUEST");
   checkMode(mode);
   let binding;
   try {
-    binding = await bindNamedPilotAuthorityAsync(root);
-  } catch {
+    binding = await bindNamedPilotAuthorityAsync(root, expected);
+  } catch (error) {
+    if (error?.message === "REVOKED") throw error;
     throw Error("BAD_REQUEST");
   }
   try {
