@@ -63,29 +63,34 @@ export function digestFixtureFile(path, maxBytes, verify) {
 
 // Host-only alternative: descriptor reads yield to the event loop, with the
 // same bounded growth sentinel and identity checks as the synchronous path.
-export async function digestFixtureFileAsync(path, max, verify) {
+export async function digestFixtureFileAsync(path, max, verify, collectBytes = false) {
   const fd = await open(path, READ_FLAGS);
   try {
     const stat = await fd.stat({ bigint: true });
     if (!stat.isFile() || stat.size > max) throw Error("invalid-fixture-file");
     verify(stat);
     const digest = createHash("sha256");
-    const buffer = Buffer.allocUnsafe(Math.min(max + 1, CHUNK_BYTES));
+    const buffer = Buffer.allocUnsafe(collectBytes ? max + 1 : Math.min(max + 1, CHUNK_BYTES));
     let length = 0;
     for (;;) {
+      const offset = collectBytes ? length : 0;
       const { bytesRead } = await fd.read(
         buffer,
-        0,
-        Math.min(buffer.length, max + 1 - length),
+        offset,
+        Math.min(CHUNK_BYTES, max + 1 - length),
         null,
       );
       if (!bytesRead) break;
       length += bytesRead;
       if (length > max) throw Error("input-byte-limit");
-      digest.update(buffer.subarray(0, bytesRead));
+      digest.update(buffer.subarray(offset, offset + bytesRead));
     }
     verify(await fd.stat({ bigint: true }));
-    return { digest: digest.digest("hex"), length };
+    return {
+      digest: digest.digest("hex"),
+      length,
+      ...(collectBytes ? { bytes: buffer.subarray(0, length) } : {}),
+    };
   } finally {
     await fd.close();
   }

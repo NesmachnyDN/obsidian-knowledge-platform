@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -60,32 +61,45 @@ async function checkManagedCancellation({ bind, register, fixture, notePath, ora
   const pilot = await bind(fixture.root),
     h = hostHarness(fixture);
   const originalSpawn = childProcess.spawn;
+  const startup = op === "start";
   let registration,
     closing,
     interrupted = false,
     armed = false,
     lateLaunches = 0;
   childProcess.spawn = function (command, args, ...rest) {
-    if (interrupted && args?.some((arg) => String(arg).endsWith("markdown-maintenance-worker.mjs")))
+    if (
+      interrupted &&
+      args?.some((arg) =>
+        String(arg).endsWith(
+          startup ? "markdown-read-worker.mjs" : "markdown-maintenance-worker.mjs",
+        ),
+      )
+    )
       lateLaunches++;
     return originalSpawn.call(this, command, args, ...rest);
   };
   syncBuiltinESMExports();
   try {
-    const operations = {
-      ...pilot.operations,
-      [op](...args) {
-        const pending = pilot.operations[op](...args);
-        if (armed) {
-          interrupted = true;
-          if (cause === "dispose") closing = registration.dispose();
-          else if (cause === "root") h.root = "/unadmitted";
-          else h.handlers.get("modify")({ path: notePath });
-        }
-        return pending;
-      },
-    };
-    registration = register(h.CaptureModal, h.plugin, fixture.root, pilot.start, operations);
+    function interrupt(pending) {
+      if (armed) {
+        interrupted = true;
+        if (cause === "dispose") closing = registration.dispose();
+        else if (cause === "root") h.root = "/unadmitted";
+        else h.handlers.get("modify")({ path: notePath });
+      }
+      return pending;
+    }
+    const operations = startup
+      ? pilot.operations
+      : {
+          ...pilot.operations,
+          [op](...args) {
+            return interrupt(pilot.operations[op](...args));
+          },
+        };
+    const start = startup ? (...args) => interrupt(pilot.start(...args)) : pilot.start;
+    registration = register(h.CaptureModal, h.plugin, fixture.root, start, operations);
     const run = h.commands[0].callback;
     if (op === "selected") await run();
     const term = "NO-LATE-" + op.toUpperCase() + "-" + cause.toUpperCase();
@@ -100,7 +114,8 @@ async function checkManagedCancellation({ bind, register, fixture, notePath, ora
     await closing;
     assert.equal(interrupted, true);
     assert.equal(lateLaunches, 0);
-    assert.deepEqual(oracle(term), []);
+    if (!startup) assert.deepEqual(oracle(term), []);
+    else assert.equal(h.modal, undefined);
     assert.deepEqual(h.modal?.hits ?? [], []);
   } finally {
     try {
@@ -211,23 +226,38 @@ try {
   const rejected = assert.rejects(checking, /REVOKED|CLOSED/u);
   const overlap = assert.rejects(rebound.operations.selected([notePath]), /BUSY/u);
   const closing = rebound.operations.close();
-  assert.throws(() => bindPortableMarkdownMaintenance(fixture.root, ticket), /BUSY/u);
+  await assert.rejects(bindPortableMarkdownMaintenance(fixture.root, ticket), /BUSY/u);
   await overlap;
   await rejected;
   await closing;
-  const last = bindPortableMarkdownMaintenance(fixture.root, ticket);
+  const last = await bindPortableMarkdownMaintenance(fixture.root, ticket);
   const updating = last.selected([notePath]);
   const cancelled = assert.rejects(updating, /REVOKED|CLOSED/u);
   const retired = last.close();
-  assert.throws(() => bindPortableMarkdownMaintenance(fixture.root, ticket), /BUSY/u);
+  await assert.rejects(bindPortableMarkdownMaintenance(fixture.root, ticket), /BUSY/u);
   await cancelled;
   await retired;
   assert.deepEqual(liveWorkers(), []);
-  await bindPortableMarkdownMaintenance(fixture.root, ticket).close();
+  const binding = bindPortableMarkdownMaintenance(fixture.root, ticket);
+  await assert.rejects(bindPortableMarkdownMaintenance(fixture.root, ticket), /BUSY/u);
+  await (await binding).close();
+  const identity = join(fixture.root, "identity.json");
+  const originalIdentity = readFileSync(identity);
+  const failing = bindPortableMarkdownMaintenance(fixture.root, ticket);
+  const failed = assert.rejects(failing);
+  renameSync(identity, identity + ".saved");
+  writeFileSync(identity, originalIdentity);
+  try {
+    await failed;
+  } finally {
+    rmSync(identity);
+    renameSync(identity + ".saved", identity);
+  }
+  await (await bindPortableMarkdownMaintenance(fixture.root, ticket)).close();
   const { registerManagedMarkdownPilot } = await import(
     pathToFileURL(join(installed, "payload/plugin/synthetic/observed-pilot.cjs")).href
   );
-  for (const op of ["selected", "reconcile"]) {
+  for (const op of ["selected", "reconcile", "start"]) {
     for (const cause of ["dispose", "notification", "root"]) {
       await checkManagedCancellation(
         {
@@ -294,7 +324,7 @@ try {
   assert.deepEqual(readdirSync(defaultPlugins), []);
   assert.deepEqual(readFileSync(note), original);
   console.log(
-    "Installed main fail-closed; actual portable worker via source host double; search/CLI parity, update, navigation, unload, ownership, managed pre-dispatch cancellation (selected/reconcile x dispose/notification/root), content and mode-only tamper refusal/preservation, disabled default/custom config install/remove/reinstall with umask 0002 and original preservation PASS",
+    "Installed main fail-closed; actual portable worker via source host double; search/CLI parity, update, navigation, unload, ownership, async bind reservation/failure recovery, managed pre-dispatch cancellation (selected/reconcile/start x dispose/notification/root), content and mode-only tamper refusal/preservation, disabled default/custom config install/remove/reinstall with umask 0002 and original preservation PASS",
   );
 } finally {
   if (plugin) {

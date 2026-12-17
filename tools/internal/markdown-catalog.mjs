@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { setImmediate as yieldTurn } from "node:timers/promises";
 import { exact } from "../../core/evidence-shape.mjs";
 import { MAX_SOURCES, sourceDigest } from "../../core/source-primitives.mjs";
 import { MARKDOWN_COORDINATES } from "../../core/source-coordinates.mjs";
@@ -54,11 +55,12 @@ function catalogRead(path, read = readInventoryFile) {
   return read(path, device, max);
 }
 
+function catalogText(bytes) {
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}
+
 function decodeCatalog(bytes, coordinates) {
-  return validateMarkdownCatalog(
-    JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
-    coordinates,
-  );
+  return validateMarkdownCatalog(JSON.parse(catalogText(bytes)), coordinates);
 }
 
 export function loadCatalog(path, coordinates) {
@@ -72,6 +74,20 @@ function fingerprint({ bytes, stat }) {
 export function observeCatalog(path, coordinates) {
   const observed = catalogRead(path);
   return { sources: decodeCatalog(observed.bytes, coordinates), ...fingerprint(observed) };
+}
+
+// Initial portable host observation retains the bounded bytes for the same
+// strict validator; yield between CPU-heavy stages rather than adding a worker.
+export async function observeCatalogAsync(path, coordinates) {
+  const { bytes, ...observed } = await catalogRead(path, (file, device, max) =>
+    digestInventoryFileAsync(file, device, max, true),
+  );
+  await yieldTurn();
+  const text = catalogText(bytes);
+  await yieldTurn();
+  const parsed = JSON.parse(text);
+  await yieldTurn();
+  return { sources: validateMarkdownCatalog(parsed, coordinates), ...observed };
 }
 
 // A previously validated catalogue is unchanged only if its exact bytes and

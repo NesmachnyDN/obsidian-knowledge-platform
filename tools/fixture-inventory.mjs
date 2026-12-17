@@ -128,9 +128,13 @@ export function digestInventoryFile(path, device, maxBytes) {
   return checkedInventoryFile(path, device, maxBytes, digestFixtureFile);
 }
 
-export async function digestInventoryFileAsync(path, device, maxBytes) {
+export async function digestInventoryFileAsync(path, device, maxBytes, collectBytes = false) {
   const { stat, limit, verify } = inventoryFile(path, device, maxBytes);
-  return finishInventoryFile(path, stat, await digestFixtureFileAsync(path, limit, verify));
+  return finishInventoryFile(
+    path,
+    stat,
+    await digestFixtureFileAsync(path, limit, verify, collectBytes),
+  );
 }
 
 function observe(root, rootStat, admitted, mixed) {

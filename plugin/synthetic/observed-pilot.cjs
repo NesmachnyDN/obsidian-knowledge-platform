@@ -237,6 +237,52 @@ function registerPilotCallbacks(plugin, { mixed, managed, callback }, notify, di
   }
 }
 
+async function retireStartup(session, retire, quarantine) {
+  try {
+    await retire(session);
+  } catch (error) {
+    quarantine();
+    throw error;
+  }
+}
+
+function validateOwnedSession(session, vaultRoot, mixed, maintenance) {
+  if (
+    session.sourceRoot !== vaultRoot ||
+    session.scope !== "public" ||
+    (mixed
+      ? session.mixed !== true || session.searchMode !== "named-mixed"
+      : session.mixed === true || session.searchMode === "named-mixed") ||
+    (maintenance && !mixed && session.searchMode !== "verified")
+  )
+    throw Error("REVOKED");
+}
+
+function guardedPilotSession(session, { maintenance, mixed, admitted, ensureAdmitted, getActive }) {
+  return {
+    ...session,
+    waitForIdle: Boolean(maintenance) || mixed,
+    async search(query, current = () => true) {
+      ensureAdmitted();
+      const permitted = () => admitted() && current();
+      try {
+        if (maintenance && !(await maintenance.flush(false, permitted)))
+          throw Error("RECONCILIATION_REQUIRED");
+        ensureAdmitted();
+        if (getActive()?.closed || !current()) throw Error("REVOKED");
+      } catch (error) {
+        getActive()?.close();
+        throw error;
+      }
+      try {
+        return await session.search(query, permitted);
+      } finally {
+        ensureAdmitted();
+      }
+    },
+  };
+}
+
 function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBinary) {
   const mixed = Boolean(openBinary);
   const { app } = plugin;
@@ -246,7 +292,8 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     closing,
     disposed = false,
     registered = false,
-    quarantined = false;
+    quarantined = false,
+    unretiredStartup = false;
   const admitted = () =>
     registered && !disposed && !quarantined && app.vault.adapter.getBasePath() === vaultRoot;
   function quarantine() {
@@ -267,23 +314,46 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
   }
   function retire(session) {
     session.revoke();
-    void session.exited.then(
-      () => release(session),
-      () => {},
-    );
+    return session.exited.then(() => release(session));
+  }
+  function quarantineStartup() {
+    // Unconfirmed retirement must retain the writer slot.
+    quarantined = true;
+    unretiredStartup = true;
+  }
+  async function openManaged(current) {
+    let session;
+    try {
+      session = await start(current);
+    } catch (error) {
+      if (!current() && error?.message === "REVOKED") return;
+      throw error;
+    }
+    owned = session;
+    if (!current()) {
+      await retireStartup(session, retire, quarantineStartup);
+      return;
+    }
+    try {
+      publish(session);
+    } catch (error) {
+      await retireStartup(session, retire, quarantineStartup);
+      throw error;
+    }
   }
   async function prepare() {
     if (owned || opening || !admitted()) return;
     const settled = Promise.withResolvers();
     const attempt = { invalidated: false, done: settled.promise };
     opening = attempt;
+    const current = () => admitted() && !attempt.invalidated;
     try {
-      const ready = await maintenance.flush(true, admitted);
+      const ready = await maintenance.flush(true, current);
       if (!admitted()) {
         if (!disposed) maintenance.hint("uncertain");
         return;
       }
-      if (ready && !attempt.invalidated) open();
+      if (ready && current()) await openManaged(current);
     } catch {
       throw Error("PILOT_UNAVAILABLE");
     } finally {
@@ -297,49 +367,29 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     try {
       session = start();
       owned = session;
-      if (
-        session.sourceRoot !== vaultRoot ||
-        session.scope !== "public" ||
-        (mixed
-          ? session.mixed !== true || session.searchMode !== "named-mixed"
-          : session.mixed === true || session.searchMode === "named-mixed") ||
-        (maintenance && !mixed && session.searchMode !== "verified")
-      )
-        throw Error("REVOKED");
-      const guarded = {
-        ...session,
-        waitForIdle: Boolean(maintenance) || mixed,
-        async search(query, current = () => true) {
-          ensureAdmitted();
-          const permitted = () => admitted() && current();
-          try {
-            if (maintenance && !(await maintenance.flush(false, permitted)))
-              throw Error("RECONCILIATION_REQUIRED");
-            ensureAdmitted();
-            if (active?.closed || !current()) throw Error("REVOKED");
-          } catch (error) {
-            active?.close();
-            throw error;
-          }
-          try {
-            return await session.search(query, permitted);
-          } finally {
-            ensureAdmitted();
-          }
-        },
-      };
-      active = createObservedSearchModal(
-        Modal,
-        app,
-        guarded,
-        ownedNavigation(app, session, admitted, openBinary, quarantine),
-        () => release(session),
-      );
-      active.open();
+      publish(session);
     } catch {
-      if (session) retire(session);
+      if (session) void retire(session).catch(() => {});
       throw Error("PILOT_UNAVAILABLE");
     }
+  }
+  function publish(session) {
+    validateOwnedSession(session, vaultRoot, mixed, maintenance);
+    const guarded = guardedPilotSession(session, {
+      maintenance,
+      mixed,
+      admitted,
+      ensureAdmitted,
+      getActive: () => active,
+    });
+    active = createObservedSearchModal(
+      Modal,
+      app,
+      guarded,
+      ownedNavigation(app, session, admitted, openBinary, quarantine),
+      () => release(session),
+    );
+    active.open();
   }
   function notify(event, path) {
     if (!registered) return;
@@ -370,7 +420,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
           await Promise.all(pending);
           if (quarantined) throw Error("UNRETIRED");
         } finally {
-          await maintenance?.close();
+          if (!unretiredStartup) await maintenance?.close();
         }
       })();
     return closing;

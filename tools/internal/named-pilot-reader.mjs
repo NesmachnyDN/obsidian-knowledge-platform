@@ -6,7 +6,7 @@ import {
   bindMarkdownObservedChild,
   bindNamedMixedObservedChild,
 } from "./markdown-observed-session.mjs";
-import { bindNamedPilotAuthority } from "./named-pilot-authority.mjs";
+import { bindNamedPilotAuthority, bindNamedPilotAuthorityAsync } from "./named-pilot-authority.mjs";
 import { spawnOwnedReader } from "./owned-reader-launch.mjs";
 import { checkPortableWorker, spawnPortableReader } from "./portable-worker.mjs";
 
@@ -37,18 +37,37 @@ export function startObservedNamedMixedFixture(root) {
 }
 
 // Only the already-admitted fixed portable capability is accepted here.
-export function startPortableMarkdownFixture(root, ticket, mode = "verified") {
+export async function startPortableMarkdownFixture(
+  root,
+  ticket,
+  mode = "verified",
+  current = () => true,
+) {
   checkPortableWorker(ticket, root);
   checkMode(mode);
-  return startNamedReader(
+  let binding;
+  try {
+    binding = await bindNamedPilotAuthorityAsync(root);
+  } catch {
+    throw Error("BAD_REQUEST");
+  }
+  try {
+    await binding.verifyAsync();
+    if (current() !== true) throw Error("REVOKED");
+  } catch (error) {
+    binding.close();
+    throw error;
+  }
+  return launchNamedReader(
     root,
     mode,
     (root, mode, token) => spawnPortableReader(ticket, root, mode, token),
+    binding,
     true,
   );
 }
 
-function startNamedReader(root, mode, launch, asyncAuthority = false) {
+function startNamedReader(root, mode, launch) {
   const mixed = mode === "named-mixed";
   let binding;
   try {
@@ -56,13 +75,23 @@ function startNamedReader(root, mode, launch, asyncAuthority = false) {
   } catch {
     throw Error("BAD_REQUEST");
   }
-  let child;
   try {
     binding.verify();
+  } catch {
+    binding.close();
+    throw Error("CHILD_EXIT");
+  }
+  return launchNamedReader(root, mode, launch, binding);
+}
+
+function launchNamedReader(root, mode, launch, binding, asyncAuthority = false) {
+  let child;
+  try {
     child = launch(root, mode, binding.token);
-    const session = mixed
-      ? bindNamedMixedObservedChild(child, binding)
-      : bindMarkdownObservedChild(child, binding, undefined, mode, true, asyncAuthority);
+    const session =
+      mode === "named-mixed"
+        ? bindNamedMixedObservedChild(child, binding)
+        : bindMarkdownObservedChild(child, binding, undefined, mode, true, asyncAuthority);
     void session.exited.then(binding.close);
     return session;
   } catch {

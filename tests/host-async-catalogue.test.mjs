@@ -4,6 +4,7 @@ import {
   lstatSync,
   mkdtempSync,
   renameSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   truncateSync,
@@ -18,7 +19,11 @@ import {
   unchanged,
 } from "../tools/fixture-inventory.mjs";
 import { digestFixtureFileAsync } from "../tools/internal/fixture-file.mjs";
-import { bindNamedPilotAuthority } from "../tools/internal/named-pilot-authority.mjs";
+import {
+  bindNamedPilotAuthority,
+  bindNamedPilotAuthorityAsync,
+} from "../tools/internal/named-pilot-authority.mjs";
+import { observeCatalog, observeCatalogAsync } from "../tools/internal/markdown-catalog.mjs";
 import { bindObservedSession } from "../tools/internal/observed-session.mjs";
 import { fixture, q } from "./support/markdown-pilot.mjs";
 
@@ -244,5 +249,50 @@ test("portable query admission rejects malformed shapes before verification or c
   } finally {
     held.resolve();
     await session.close();
+  }
+});
+
+test("async initial catalogue observation and authority preserve exact bytes, token and validation", async (t) => {
+  const f = fixture(t);
+  const bytes = readFileSync(f.catalog);
+  for (const padded of [false, true]) {
+    const input = padded
+      ? Buffer.concat([bytes, Buffer.alloc(16 * 1024 * 1024 - bytes.length, 32)])
+      : bytes;
+    writeFileSync(f.catalog, input);
+    const sync = observeCatalog(f.catalog),
+      async = await observeCatalogAsync(f.catalog);
+    unchanged(sync.stat, async.stat);
+    assert.deepEqual(async.sources, sync.sources);
+    assert.equal(async.digest, sourceDigest(input));
+    const a = bindNamedPilotAuthority(f.root),
+      b = await bindNamedPilotAuthorityAsync(f.root, a.token);
+    assert.equal(b.token, a.token);
+    assert.deepEqual(b.sources, a.sources);
+    assert(Object.isFrozen(b.sources) && b.sources.every(Object.isFrozen));
+    await b.verifyAsync();
+    a.close();
+    b.close();
+  }
+  for (const malformed of [
+    Buffer.from([0xff]),
+    Buffer.from('{"version":1,"sources":[{}]}'),
+    Buffer.from("x"),
+  ]) {
+    writeFileSync(f.catalog, malformed);
+    assert.throws(() => observeCatalog(f.catalog));
+    await assert.rejects(observeCatalogAsync(f.catalog));
+  }
+});
+
+test("async authority refuses substitutions during initial observation", async (t) => {
+  for (const coordinate of ["catalog", "db"]) {
+    const f = fixture(t);
+    const path = f[coordinate],
+      bytes = readFileSync(path);
+    const binding = bindNamedPilotAuthorityAsync(f.root);
+    renameSync(path, path + ".old");
+    writeFileSync(path, bytes, { mode: 0o600 });
+    await assert.rejects(binding, /fixture-inventory-changed|REVOKED|ENOENT/u);
   }
 });
