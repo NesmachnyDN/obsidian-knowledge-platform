@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
-import { PassThrough } from "node:stream";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
@@ -20,6 +18,7 @@ import { encodeFrame, frameReader } from "../tools/internal/fixture-stdio-frames
 import { MAX_RESPONSE_BYTES, supportedRuntime } from "../tools/fixture-child-protocol.mjs";
 
 import { startMixedMaintenancePeer } from "./support/markdown-maintenance.mjs";
+import { controlledMaintenanceChild } from "./support/mixed-maintenance-peer.mjs";
 import { setup, pdfPath, docxPath } from "./support/named-mixed-pilot.mjs";
 
 const token = "a".repeat(64);
@@ -34,16 +33,7 @@ const reply = {
   },
 };
 function controlledChild(t) {
-  const child = Object.assign(new EventEmitter(), {
-    pid: 12345,
-    stdin: new PassThrough(),
-    stdout: new PassThrough(),
-    kills: [],
-  });
-  child.kill = (signal) => {
-    child.kills.push(signal);
-    return true;
-  };
+  const child = controlledMaintenanceChild();
   t.after(() => child.emit("close", 0, null));
   return child;
 }

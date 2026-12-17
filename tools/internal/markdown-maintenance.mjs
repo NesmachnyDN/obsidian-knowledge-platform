@@ -152,17 +152,29 @@ function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = 
         if (!current()) throw Error("REVOKED");
       }
       if (!sizeWithin(request, MAX_REQUEST_BYTES)) return reconciliationRequired();
-      return await execute(op, request, operation);
+      return await execute(op, request, operation, current);
     } finally {
       active = undefined;
       settled.resolve();
     }
   }
-  async function execute(op, request, operation) {
+  // A trusted factory may reenter the composed owner's close synchronously.
+  // Recheck currency after it returns, but always adopt and retire its child,
+  // even when a caller-supplied predicate throws.
+  function dispatchAllowed(current) {
+    try {
+      return !closed && (!asyncAuthority || current() === true) && !closed;
+    } catch {
+      return false;
+    }
+  }
+  async function execute(op, request, operation, current) {
     try {
       if (closed) throw Error("CLOSED");
       const child = start();
-      operation.child = ownMaintenanceChild(child, request, { cancelled: closed });
+      operation.child = ownMaintenanceChild(child, request, {
+        cancelled: !dispatchAllowed(current),
+      });
       if (closed) operation.child.cancel();
       const reply = await operation.child.done;
       if (closed) throw Error("CLOSED");

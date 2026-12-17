@@ -26,7 +26,10 @@ import {
   verifyArtifact,
 } from "../tools/local-plugin.mjs";
 import { hostHarness } from "./support/pilot-host-harness.mjs";
-import { startMixedMaintenancePeer } from "./support/mixed-maintenance-peer.mjs";
+import {
+  checkPortableFactoryClose,
+  startMixedMaintenancePeer,
+} from "./support/mixed-maintenance-peer.mjs";
 
 const [artifact, digest] = process.argv.slice(2);
 assert.equal(process.argv.length, 4);
@@ -439,8 +442,15 @@ async function checkPortableMixedMaintenance({
   const next = await bindPortableNamedMixedPilot(f.root, launch);
   await next.operations.close();
   assert.equal(starts, 3);
+  await checkPortableFactoryClose(
+    f.root,
+    node,
+    bindPortableNamedMixedPilot,
+    bindPortableMarkdownPilot,
+    expected.hits.find((h) => h.locator?.kind === "pdf-page").sourcePath,
+  );
   console.log(
-    "Installed mixed owner: selected binary edits, canonical reuse, strict typed originals, serialized retirement, premature owner close, cancellation and reconcile token rotation PASS (opaque synthetic evidence)",
+    "Installed mixed owner: selected binary edits, canonical reuse, strict typed originals, serialized retirement, premature owner close, factory reentrant close without dispatch, cancellation and reconcile token rotation PASS (opaque synthetic evidence)",
   );
 }
 

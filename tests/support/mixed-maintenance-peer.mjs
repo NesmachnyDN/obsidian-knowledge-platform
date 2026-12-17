@@ -1,5 +1,8 @@
 // Test-only fixed child launch. Does not import SQLite in the parent.
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 
 export function startMixedMaintenancePeer(root, executable = process.execPath) {
   return startFixedMixedPeer(root, false, undefined, executable);
@@ -63,4 +66,54 @@ export function collectResourceExtractionReceipt(child, receipts) {
     }
     receipts.push(counts);
   });
+}
+
+// A test-only controlled child with explicit retirement and no OS process.
+export function controlledMaintenanceChild() {
+  const child = Object.assign(new EventEmitter(), {
+    pid: 12345,
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    kills: [],
+  });
+  child.kill = (signal) => {
+    child.kills.push(signal);
+    return true;
+  };
+  return child;
+}
+
+// Exercise reentrant closure at the installed portable factory boundary.
+// A controlled child makes retirement and zero-byte dispatch deterministic.
+export async function checkPortableFactoryClose(root, node, bindMixed, bindMarkdown, path) {
+  for (const op of ["selected", "reconcile"]) {
+    const child = controlledMaintenanceChild();
+    const entered = Promise.withResolvers();
+    let closing, ops;
+    const launch = (executable, ownedRoot) => {
+      assert.equal(executable, node);
+      assert.equal(ownedRoot, root);
+      closing = ops.close();
+      entered.resolve();
+      return child;
+    };
+    ops = (await bindMixed(root, launch)).operations;
+    const rejected = assert.rejects(
+      op === "selected" ? ops.selected([path]) : ops.reconcile(),
+      /MAINTENANCE_FAILED/u,
+    );
+    try {
+      await entered.promise;
+      assert.equal(ops.close(), closing);
+      assert.deepEqual(child.kills, ["SIGKILL"]);
+      assert.equal(child.stdin.readableLength, 0, "no request after reentrant close");
+      await assert.rejects(bindMixed(root, launch), /BUSY/u);
+      await assert.rejects(bindMarkdown(root), /BUSY/u);
+    } finally {
+      child.emit("close", null, "SIGKILL");
+      await Promise.all([ops.close(), rejected]);
+    }
+    const next = await bindMixed(root, launch);
+    await next.operations.close();
+  }
 }
