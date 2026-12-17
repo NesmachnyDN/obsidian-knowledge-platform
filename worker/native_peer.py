@@ -12,6 +12,16 @@ from worker import docx_native, pdf_native
 from worker.native_runtime import native_inventory
 
 
+def source_mount() -> None:
+    stat = os.statvfs("/src")
+    if (
+        not stat.f_flag & os.ST_RDONLY
+        or not 0 < stat.f_blocks * stat.f_frsize <= 1024**2
+        or {p.name for p in Path("/src").iterdir()} != {"worker"}
+    ):
+        raise ValueError("native-source-mount")
+
+
 def sandbox() -> None:
     if os.getuid() != 65532 or os.getgid() != 65532:
         raise ValueError("native-uid")
@@ -19,6 +29,7 @@ def sandbox() -> None:
         raise ValueError("native-isolation")
     if not all(os.statvfs(p).f_flag & os.ST_RDONLY for p in ("/", "/src", "/src/worker", "/input")):
         raise ValueError("native-mount")
+    source_mount()
     if list(Path("/input").iterdir()) or any(
         Path(p).exists()
         for p in (
@@ -36,7 +47,7 @@ def sandbox() -> None:
         raise ValueError("native-mount")
     if "CapEff:\t0000000000000000" not in Path("/proc/self/status").read_text():
         raise ValueError("native-capabilities")
-    for path, limit in (("/tmp", 64 * 1024**2), ("/scratch", 704 * 1024**2)):
+    for path, limit in (("/tmp", 64 * 1024**2), ("/scratch", 703 * 1024**2)):
         stat = os.statvfs(path)
         if stat.f_flag & os.ST_RDONLY or not 0 < stat.f_blocks * stat.f_frsize <= limit:
             raise ValueError("native-scratch")

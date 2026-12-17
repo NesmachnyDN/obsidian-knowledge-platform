@@ -184,6 +184,32 @@ test("native converter uses fixed stdin-only isolation and rejects bad replies",
           args.includes("--unshare-pid"),
       );
       assert.ok(args.includes("worker.native_peer") && args.includes("/src/worker"));
+      const root = args.indexOf("/native-rootfs");
+      assert.deepEqual(args.slice(root - 1, root + 12), [
+        "--ro-bind",
+        "/native-rootfs",
+        "/",
+        "--size",
+        "1048576",
+        "--tmpfs",
+        "/src",
+        "--ro-bind",
+        args[root + 7],
+        "/src/worker",
+        "--remount-ro",
+        "/src",
+        "--ro-bind",
+      ]);
+      assert.match(args[root + 7], /\/worker$/u);
+      const scratch = args.indexOf("/scratch");
+      assert.deepEqual(args.slice(scratch - 3, scratch + 1), [
+        "--size",
+        "737148928",
+        "--tmpfs",
+        "/scratch",
+      ]);
+      assert.equal(1048576 + 737148928 + 67108864 + 268435456, 1024 ** 3);
+
       assert.ok(!args.includes("/writer.procs") && !args.includes("/native-authority.json"));
       assert.equal(options.input, raw);
       assert.equal(options.timeout, kind === "pdf" ? 20000 : 5000);

@@ -80,11 +80,13 @@ class NativePeerTest(unittest.TestCase):
                 "worker.native_peer.os.statvfs",
                 side_effect=lambda p: scratch if p in ("/tmp", "/scratch") else readonly,
             ),
+            patch("worker.native_peer.source_mount") as source,
             patch.object(Path, "iterdir", return_value=[]) as entries,
             patch.object(Path, "exists", return_value=False) as exists,
             patch.object(Path, "read_text", return_value="CapEff:\t0000000000000000") as status,
         ):
             native_peer.sandbox()
+            source.assert_called_once_with()
             for mock, bad, good, error in (
                 (gid, 0, 65532, "native-uid"),
                 (cwd, Path("/"), Path("/src"), "native-isolation"),
@@ -114,6 +116,23 @@ class NativePeerTest(unittest.TestCase):
             entries.side_effect = [[], [Path("/tmp/unexpected")]]
             with self.assertRaisesRegex(ValueError, "native-scratch"):
                 native_peer.sandbox()
+
+    def test_private_source_mount_is_bounded_readonly_and_worker_only(self) -> None:
+        source = SimpleNamespace(f_flag=os.ST_RDONLY, f_blocks=256, f_frsize=4096)
+        with (
+            patch("worker.native_peer.os.statvfs", return_value=source),
+            patch.object(Path, "iterdir", return_value=[Path("/src/worker")]) as entries,
+        ):
+            native_peer.source_mount()
+            for flag, blocks in ((0, 256), (os.ST_RDONLY, 0), (os.ST_RDONLY, 257)):
+                source.f_flag, source.f_blocks = flag, blocks
+                with self.assertRaisesRegex(ValueError, "native-source-mount"):
+                    native_peer.source_mount()
+            source.f_flag, source.f_blocks = os.ST_RDONLY, 256
+            for paths in ([], [Path("/src/worker"), Path("/src/runtime")]):
+                entries.return_value = paths
+                with self.assertRaisesRegex(ValueError, "native-source-mount"):
+                    native_peer.source_mount()
 
     def test_prepare_checks_digest_before_scratch_creation(self) -> None:
         payload = b"qualified synthetic runtime"

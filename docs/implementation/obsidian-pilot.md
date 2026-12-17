@@ -924,3 +924,17 @@ exact-generation remove/stage recovery without invoking another parser.
 The fresh pending generation has no claim; unrelated committed evidence
 and the catalogue identity remain intact. This is not automatic recovery
 or permission to mutate a real Vault.
+
+### Read-only native source mount topology
+
+The pinned native rootfs has an empty `/src`, not a precreated
+`/src/worker`. Mount a private bounded 1 MiB tmpfs at `/src`, bind only
+the installed worker directory at `/src/worker` read-only, then remount
+`/src` read-only. The peer verifies that its source mount is read-only,
+bounded and contains only the worker subtree. No rootfs or package bytes
+are changed and no wider payload is exposed. Reduce inner scratch from
+704 to 703 MiB: outer tmpfs 256 MiB + inner tmpfs 64 MiB + scratch
+703 MiB + source mount 1 MiB = 1 GiB. Resource, authority, namespace
+and ownership requirements remain unchanged. The non-parsing installed
+probe must establish actual import, sandbox, preparation and inventory
+success before another native activation is requested.
