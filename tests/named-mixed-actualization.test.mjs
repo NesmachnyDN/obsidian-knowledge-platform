@@ -245,3 +245,46 @@ test("mixed maintenance shares the fixed owner slot and offloads admitted synthe
   const next = bindNamedMixedMaintenance(f.root, start);
   await next.close();
 });
+
+test("pending denied DOCX requires selection of both paths; PDF-first failure leaves both staged", (t) => {
+  const f = setup(t);
+  f.refresh();
+  const ids = identity(f);
+  const bad = Buffer.from("unadmitted DOCX");
+  writeFileSync(join(f.sources, docxPath), bad);
+  const denied = {
+    ...f.adapters,
+    docxExtractor(raw) {
+      assert.deepEqual(raw, bad);
+      throw Error("denied");
+    },
+  };
+  assert.throws(() => refresh(f, [docxPath], denied), /denied/u);
+  writeFileSync(join(f.sources, docxPath), docx);
+  writeFileSync(join(f.sources, pdfPath), editedPdf);
+  assert.deepEqual(refresh(f, [pdfPath]), reconciliationRequired());
+  assert.deepEqual(f.calls(), [1, 1]);
+  const attempts = [];
+  const interrupted = {
+    pdfExtractor(raw) {
+      attempts.push("pdf");
+      assert.deepEqual(raw, editedPdf);
+      throw Error("interrupted");
+    },
+    docxExtractor() {
+      assert.fail("DOCX dispatched before PDF");
+    },
+  };
+  assert.throws(() => refresh(f, [pdfPath, docxPath], interrupted), /interrupted/u);
+  assert.deepEqual(attempts, ["pdf"]);
+  for (const [path, profile, raw] of [
+    [pdfPath, PDF_PROFILE, editedPdf],
+    [docxPath, DOCX_PROFILE, docx],
+  ]) {
+    const row = indexed(f).find(({ id }) => id === ids.get(path));
+    assert.equal(row.outcome, "pending");
+    assert.equal(row.revision, sourceDigest(raw));
+    assert.equal(row.profile, profile);
+  }
+  assert.equal(f.search("REQ-17").hits.length, 1);
+});

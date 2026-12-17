@@ -7,6 +7,7 @@ from typing import Any
 
 from worker.docx_native import extract
 from worker.docx_package import MAIN, package
+from worker.native_runtime import native_inventory as native_inventory
 
 AUTHORITY = Path(__file__).parent / "fixtures/p1b-docx/authority.json"
 
@@ -66,21 +67,6 @@ def resolve(raw: bytes, units: list[dict[str, Any]]) -> None:
         original = "".join(t.text or "" for t in node.iter() if t.tag.endswith("}t"))
         if original[loc["startChar"] : loc["endChar"]] != unit["excerpt"]:
             raise ValueError("original-text-range")
-
-
-def native_inventory() -> None:
-    paths = {
-        line.split()[-1]
-        for line in Path("/proc/self/maps").read_text().splitlines()
-        if line.split()[-1].startswith("/")
-        and (".so" in line.split()[-1] or "python3.12" in line.split()[-1])
-    }
-    expected = {
-        line.split(maxsplit=1)[1]
-        for line in Path("/opt/docx-native.sha256").read_text().splitlines()
-    }
-    if paths != expected:
-        raise ValueError("unqualified-native-closure")
 
 
 def main() -> None:
