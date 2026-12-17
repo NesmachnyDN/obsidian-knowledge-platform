@@ -114,6 +114,25 @@ function navigationFailure(error) {
     : "Result unavailable. Search again.";
 }
 
+// Render the reference as inert, selectable text, never as a dispatched
+// link or a verified selection. The existing clear/invalidation path owns it.
+function showPageReference(modal, outcome) {
+  const link = outcome.getLink();
+  modal.clear();
+  modal.status.textContent =
+    "PDF page reference only. Automatic navigation is unavailable; copy and open manually in Obsidian.";
+  const reference = modal.results.createEl("li").createEl("input", {
+    attr: { type: "text", readonly: "true", "aria-label": "Unverified PDF page link" },
+  });
+  reference.value = link;
+}
+
+function completeNavigation(modal, outcome) {
+  if (outcome?.kind === "native-pdf-reference") showPageReference(modal, outcome);
+  else if (outcome === undefined) modal.close();
+  else throw Error("MISMATCH");
+}
+
 function createSearchModal(Modal, plugin, dismissed, observed = false) {
   return new (class extends Modal {
     onOpen() {
@@ -252,8 +271,8 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       if (plugin.namedMixed) this.navigation = new AbortController();
       this.status.textContent = "Opening…";
       try {
-        await plugin.open(hit, current, this.navigation?.signal);
-        if (current()) this.close();
+        const outcome = await plugin.open(hit, current, this.navigation?.signal);
+        if (current()) completeNavigation(this, outcome);
       } catch (error) {
         if (current()) {
           this.clear();

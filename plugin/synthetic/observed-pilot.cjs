@@ -5,7 +5,7 @@ const {
   validMarkdownPilotRoot,
 } = require("../../tools/fixture-child-protocol.mjs");
 const { createObservedSearchModal } = require("./observed-search-modal.cjs");
-const { handoffNativePdf } = require("./native-pdf-navigation.cjs");
+const { nativePdfReference } = require("./native-pdf-reference.cjs");
 const { PDF_PROFILE } = require("../../core/extraction-profile.mjs");
 
 const BINARY_OPEN_MS = 1000;
@@ -108,10 +108,9 @@ async function navigateOriginal(app, session, hit, current, recheck, binary) {
   };
   if (original.profile) {
     if (!binary) throw Error("MISMATCH");
-    if (binary.nativePdf) {
+    if (binary.pdfReference) {
       if (original.profile !== PDF_PROFILE) throw Error("DOCX_NAVIGATION_UNAVAILABLE");
-      await handoffNativePdf(app, original, current, verify, binary.signal, binary.quarantine);
-      return;
+      return nativePdfReference(app, original, current, verify, binary.signal);
     }
     await navigateBinary(
       original,
@@ -175,9 +174,9 @@ function registerManagedNamedMixedPilot(Modal, plugin, root, start, operations, 
   return registerManagedPilot(Modal, plugin, root, start, operations, { open: openBinary });
 }
 
-// Fixed desktop candidate: native PDF page handoff, no invented DOCX viewer.
+// Fixed desktop candidate: PDF page reference only, no unqualified viewer dispatch.
 function registerManagedNativeMixedPilot(Modal, plugin, root, start, operations) {
-  return registerManagedPilot(Modal, plugin, root, start, operations, { nativePdf: true });
+  return registerManagedPilot(Modal, plugin, root, start, operations, { pdfReference: true });
 }
 
 function registerManagedPilot(Modal, plugin, root, start, operations, binary) {
@@ -312,8 +311,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
     closing,
     disposed = false,
     registered = false,
-    quarantined = false,
-    unretiredStartup = false;
+    quarantined = false;
   const admitted = () =>
     registered && !disposed && !quarantined && app.vault.adapter.getBasePath() === vaultRoot;
   function quarantine() {
@@ -339,7 +337,6 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
   function quarantineStartup() {
     // Unconfirmed retirement must retain the writer slot.
     quarantined = true;
-    unretiredStartup = true;
   }
   async function openManaged(current) {
     let session;
@@ -440,10 +437,9 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
         // Observe every receipt, including startup's quarantine decision,
         // before closing maintenance. A rejection must not short-circuit it.
         const outcomes = await Promise.allSettled(pending);
-        if (unretiredStartup || outcomes.some((outcome) => outcome.status === "rejected"))
+        if (quarantined || outcomes.some((outcome) => outcome.status === "rejected"))
           throw Error("UNRETIRED");
         await maintenance?.close();
-        if (quarantined) throw Error("UNRETIRED");
       })();
     return closing;
   }

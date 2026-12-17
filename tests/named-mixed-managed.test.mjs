@@ -23,7 +23,7 @@ import {
   mixedCli,
 } from "./support/named-mixed-pilot.mjs";
 
-function harness(t, wrap = (ops) => ops, native = false) {
+function harness(t, wrap = (ops) => ops, native = false, lease) {
   const f = setup(t);
   f.refresh();
   const h = hostHarness(f),
@@ -36,7 +36,7 @@ function harness(t, wrap = (ops) => ops, native = false) {
     peers.push(session);
     return session;
   };
-  const openBinary = () => assert.fail("unexpected binary open");
+  const openBinary = lease ?? (() => assert.fail("unexpected binary open"));
   const register = (ops) =>
     native
       ? registerManagedNativeMixedPilot(h.CaptureModal, h.plugin, f.root, start, ops)
@@ -48,7 +48,9 @@ function harness(t, wrap = (ops) => ops, native = false) {
   ])
     assert.throws(() => register(bad), /REVOKED/u);
   const registration = register(operations);
-  t.after(registration.dispose);
+  t.after(() =>
+    lease ? assert.rejects(registration.dispose(), /UNRETIRED/u) : registration.dispose(),
+  );
   const event = (name, path) => h.handlers.get(name)({ path });
   const search = async (term) => {
     h.modal.input.value = term;
@@ -156,74 +158,125 @@ test("managed mixed invalidates a selected operation on an intervening hint and 
   assert.equal(m.peers.length, 1);
 });
 
-function nativeApi(m, open) {
+function nativeApi(m) {
   const { app } = m.h.plugin;
   const file = { path: pdfPath, extension: "pdf" };
   app.vault.getFileByPath = (path) => (path === pdfPath ? file : null);
   app.metadataCache = { getFirstLinkpathDest: (path) => (path === pdfPath ? file : null) };
-  app.workspace.openLinkText = open;
+  let opened = 0;
+  app.workspace.openLinkText = () => {
+    opened++;
+    assert.fail("unqualified native viewer dispatch");
+  };
+  return () => opened;
 }
 
-test("managed native mixed search hands current PDF page to Obsidian, refuses invented DOCX navigation", async (t) => {
+test("managed native mixed search exposes PDF reference, not verified navigation, and refuses DOCX navigation", async (t) => {
   const m = harness(t, undefined, true);
-  const calls = [];
-  nativeApi(m, async (...args) => {
-    calls.push(args);
-  });
+  const nativeCalls = nativeApi(m);
   await m.run();
   const hits = await m.search("REQ-17");
   assert.equal(hits.length, 3);
   await m.h.modal.select(hits.find((hit) => hit.sourcePath === docxPath));
   assert.equal(m.h.modal.closed, false);
   assert.match(m.h.modal.status.textContent, /DOCX structural navigation is not available/u);
-  assert.deepEqual(calls, []);
   const fresh = await m.search("REQ-17");
   await m.h.modal.select(fresh.find((hit) => hit.sourcePath === pdfPath));
-  assert.deepEqual(calls, [[pdfPath + "#page=1", "", true]]);
-  assert(m.h.modal.closed);
-  await m.peers[0].exited;
-  await turn();
-  await m.run();
+  assert.equal(m.h.modal.closed, false);
+  assert.match(m.h.modal.status.textContent, /Automatic navigation is unavailable/u);
+  const reference = m.h.modal.results.children[0].children[0];
+  assert.equal(reference.tag, "input");
+  assert.equal(reference.attr.readonly, "true");
+  assert.equal(reference.value, "[[" + pdfPath + "#page=1]]");
+  assert.deepEqual(m.h.modal.hits, []);
+  assert.deepEqual(m.h.opened, []);
+  assert.deepEqual(m.h.selected, []);
+  m.event("modify", pdfPath);
+  assert.deepEqual(m.h.modal.results.children, []);
+  assert.match(m.h.modal.status.textContent, /changed/u);
   const current = await m.search("REQ-17");
   const old = current.find((hit) => hit.sourcePath === pdfPath);
   writeFileSync(join(m.f.sources, pdfPath), editedPdf);
   m.event("modify", pdfPath);
   await m.h.modal.select(old);
-  assert.equal(calls.length, 1);
+  assert.deepEqual(m.h.modal.results.children, []);
+  assert.deepEqual(m.h.opened, []);
+  const edited = await m.search("EDIT-42");
+  await m.h.modal.select(edited.find((hit) => hit.sourcePath === pdfPath));
+  assert.equal(m.h.modal.results.children[0].children[0].value, reference.value);
+  m.h.modal.input.handlers.input();
+  assert.deepEqual(m.h.modal.results.children, []);
+  await m.registration.dispose();
+  assert(m.h.modal.closed);
+  assert.equal(nativeCalls(), 0);
 });
 
-test("managed native handoff holds owner during unload until native Promise settles", async (t) => {
-  const entered = Promise.withResolvers(),
-    host = Promise.withResolvers();
-  let closed = false;
+test("native PDF reference refuses stale or revoked publication without starting a viewer", async (t) => {
+  for (const mode of ["source", "root", "dispose"]) {
+    const m = harness(t, undefined, true);
+    const nativeCalls = nativeApi(m);
+    await m.run();
+    const hits = await m.search("REQ-17");
+    const { app } = m.h.plugin;
+    const resolve = app.metadataCache.getFirstLinkpathDest;
+    let closing;
+    app.metadataCache.getFirstLinkpathDest = (...args) => {
+      if (mode === "source") m.event("modify", pdfPath);
+      if (mode === "root") m.h.root = "/unadmitted";
+      if (mode === "dispose") closing = m.registration.dispose();
+      return resolve(...args);
+    };
+    await m.h.modal.select(hits.find((hit) => hit.sourcePath === pdfPath));
+    await closing;
+    const modal = m.h.modal;
+    assert.deepEqual((modal.closed ? modal.contentEl : modal.results).children, []);
+    assert.equal(nativeCalls(), 0);
+    assert.deepEqual(m.h.opened, []);
+    assert.deepEqual(m.h.selected, []);
+    assert.doesNotMatch(m.h.modal.status.textContent, /PDF page reference only/u);
+    await m.registration.dispose();
+  }
+});
+
+test("managed unproved binary retirement retains maintenance reservation and refuses replacement", async (t) => {
+  const ready = Promise.withResolvers(),
+    entered = Promise.withResolvers();
+  let closes = 0,
+    retires = 0;
   const m = harness(
     t,
     (ops) => ({
       ...ops,
       async close() {
-        closed = true;
+        closes++;
         await ops.close();
       },
     }),
-    true,
+    false,
+    () => {
+      entered.resolve();
+      return {
+        ready: ready.promise,
+        retire() {
+          retires++;
+          return false;
+        },
+      };
+    },
   );
-  nativeApi(m, () => {
-    entered.resolve();
-    return host.promise;
-  });
   await m.run();
   const hits = await m.search("REQ-17");
   const selecting = m.h.modal.select(hits.find((hit) => hit.sourcePath === pdfPath));
+  // Wait for entry into the opener, not a wall-clock timeout.
   await entered.promise;
-  const disposing = m.registration.dispose();
-  await turn();
-  assert.equal(closed, false);
-  assert(m.h.modal.busy);
+  m.h.modal.close();
+  await selecting;
+  await m.peers[0].exited;
+  ready.resolve(undefined);
+  await assert.rejects(m.registration.dispose(), /UNRETIRED/u);
+  assert.equal(retires, 1);
+  assert.equal(closes, 0);
   await m.run();
   assert.equal(m.peers.length, 1);
-  host.resolve();
-  await selecting;
-  await disposing;
-  assert(closed);
-  assert.deepEqual(m.h.modal.hits, []);
+  if (supportedRuntime()) assert.throws(() => testNamedMixedMaintenance(m.f), /BUSY/u);
 });

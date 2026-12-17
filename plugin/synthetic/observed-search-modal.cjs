@@ -64,7 +64,7 @@ function createObservedSearchModal(Modal, app, session, navigate, dismissed) {
           throw Error("REVOKED");
       };
       await recheck();
-      await navigate(hit, current, recheck, signal);
+      return navigate(hit, current, recheck, signal);
     },
     async stopFixture() {
       session.revoke();
