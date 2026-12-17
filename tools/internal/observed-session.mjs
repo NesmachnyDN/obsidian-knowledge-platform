@@ -1,7 +1,80 @@
 import { isDeepStrictEqual } from "node:util";
+import { exact, validSearch, validRequest, VERSION } from "../fixture-child-protocol.mjs";
+
+// IPC query snapshots admit data fields only; do not normalize getters,
+// non-enumerable aliases, symbols or serialization hooks into valid requests.
+function dataFields(value, fields) {
+  return (
+    exact(value, fields) &&
+    Reflect.ownKeys(value).length === fields.length &&
+    fields.every((key) => Object.hasOwn(Object.getOwnPropertyDescriptor(value, key), "value"))
+  );
+}
+
+function snapshotSearch(query) {
+  if (
+    !dataFields(query, ["term", "predicate", "limit"]) ||
+    (query.predicate !== null && !dataFields(query.predicate, ["key", "type", "value"])) ||
+    !validSearch(query)
+  )
+    throw Error("BAD_REQUEST");
+  const { term, predicate, limit } = query;
+  const input = {
+    term,
+    predicate:
+      predicate === null
+        ? null
+        : { key: predicate.key, type: predicate.type, value: predicate.value },
+    limit,
+  };
+  if (!validRequest({ v: VERSION, id: Number.MAX_SAFE_INTEGER, op: "search", input }))
+    throw Error("BAD_REQUEST");
+  return input;
+}
 
 // A delivery and navigation guard for an already-owned framed session.
 // This does not admit a runtime or establish transport authenticity.
+// The asynchronous host guard owns at most one operation including verification.
+// Child exit is not complete host retirement until that operation settles.
+function operationSlot(enabled, retired) {
+  let pending;
+  return {
+    settled: () => pending?.promise,
+    reserve() {
+      if (!enabled) return () => {};
+      if (retired()) throw Error("REVOKED");
+      if (pending) throw Error("BUSY");
+      const settled = Promise.withResolvers();
+      pending = settled;
+      return () => {
+        pending = undefined;
+        settled.resolve();
+      };
+    },
+  };
+}
+
+function guardAuthority(binding, retired, failed) {
+  return {
+    verify() {
+      try {
+        binding.verify();
+      } catch {
+        failed();
+      }
+    },
+    async verifyAsync() {
+      try {
+        if (retired()) throw Error("REVOKED");
+        await binding.verifyAsync();
+        if (retired()) throw Error("REVOKED");
+      } catch {
+        failed();
+      }
+    },
+  };
+}
+
 export function bindObservedSession(
   session,
   binding,
@@ -9,11 +82,15 @@ export function bindObservedSession(
   scope,
   original,
   asyncOriginal = false,
+  asyncAuthority = false,
 ) {
   let retired = false;
   let latest = [];
   let generation = 0;
   let navigating = false;
+  const slot = operationSlot(asyncAuthority, () => retired);
+  if (asyncAuthority && (!asyncOriginal || typeof binding.verifyAsync !== "function"))
+    throw Error("INCOMPATIBLE");
   function clear() {
     latest = [];
     generation++;
@@ -22,42 +99,69 @@ export function bindObservedSession(
     retired = true;
     clear();
   }
-  void session.exited.then(retire);
-  function verify() {
-    try {
-      binding.verify();
-    } catch {
-      retire();
-      session.revoke();
+  const exited = asyncAuthority
+    ? session.exited.then(async () => {
+        retire();
+        await slot.settled();
+      })
+    : session.exited;
+  if (!asyncAuthority) void exited.then(retire);
+  function current(at, admitted = () => true) {
+    if (retired || (asyncOriginal && generation !== at) || (asyncAuthority && !admitted()))
       throw Error("REVOKED");
-    }
+  }
+  function failed() {
+    retire();
+    session.revoke();
+    throw Error("REVOKED");
+  }
+  const { verify, verifyAsync } = guardAuthority(binding, () => retired, failed);
+  function checkHit(hit) {
+    if (!latest.some((row) => isDeepStrictEqual(row, hit))) throw Error("MISMATCH");
   }
   function check(hit) {
     if (retired) throw Error("REVOKED");
     verify();
-    if (!latest.some((row) => isDeepStrictEqual(row, hit))) throw Error("MISMATCH");
+    checkHit(hit);
   }
   return {
     ...session,
+    exited,
     sourceRoot,
     scope,
     ...(original
       ? {
           original: asyncOriginal
-            ? async (hit) => {
-                const accepted = structuredClone(hit);
-                check(accepted);
-                if (navigating) throw Error("BUSY");
-                navigating = true;
-                const current = generation;
+            ? async (hit, admitted) => {
+                const release = slot.reserve();
                 try {
-                  const result = await original(accepted);
-                  check(accepted);
-                  if (current !== generation) throw Error("REVOKED");
+                  const accepted = structuredClone(hit);
+                  const at = generation;
+                  if (asyncAuthority) {
+                    await verifyAsync();
+                    current(at, admitted);
+                    checkHit(accepted);
+                  } else check(accepted);
+                  if (navigating) throw Error("BUSY");
+                  navigating = true;
+                  let result;
+                  try {
+                    result = await original(accepted);
+                    if (asyncAuthority) {
+                      await verifyAsync();
+                      current(at, admitted);
+                      checkHit(accepted);
+                    } else check(accepted);
+                    current(at);
+                  } finally {
+                    navigating = false;
+                    if (asyncAuthority) await verifyAsync();
+                    else verify();
+                  }
+                  if (asyncAuthority) current(at, admitted);
                   return result;
                 } finally {
-                  navigating = false;
-                  verify();
+                  release();
                 }
               }
             : (hit) => {
@@ -78,7 +182,7 @@ export function bindObservedSession(
       retire();
       if (asyncOriginal) {
         session.revoke();
-        return session.exited;
+        return exited;
       }
       return session.close();
     },
@@ -88,15 +192,26 @@ export function bindObservedSession(
       if (cancelled) retire();
       return cancelled;
     },
-    async search(query) {
+    async search(query, admitted) {
       if (retired) throw Error("REVOKED");
-      clear();
-      verify();
-      const current = generation;
-      const result = await session.search(query).finally(verify);
-      if (retired || (asyncOriginal && current !== generation)) throw Error("REVOKED");
-      if (original) latest = structuredClone(result.hits);
-      return result;
+      const release = slot.reserve();
+      try {
+        clear();
+        const at = generation;
+        // The asynchronous authority boundary must not permit mutation of the
+        // request or late dispatch after an intervening cancel/revoke.
+        const request = asyncAuthority ? snapshotSearch(query) : query;
+        if (asyncAuthority) {
+          await verifyAsync();
+          current(at, admitted);
+        } else verify();
+        const result = await session.search(request).finally(asyncAuthority ? verifyAsync : verify);
+        current(at, admitted);
+        if (original) latest = structuredClone(result.hits);
+        return result;
+      } finally {
+        release();
+      }
     },
   };
 }

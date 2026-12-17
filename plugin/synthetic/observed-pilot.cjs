@@ -93,7 +93,7 @@ async function navigateBinary(original, hit, current, verify, openBinary, signal
 async function navigateOriginal(app, session, hit, current, recheck, binary) {
   const check = async () => {
     if (!current()) throw Error("REVOKED");
-    const target = await session.original(hit);
+    const target = await session.original(hit, current);
     if (!current()) throw Error("REVOKED");
     return target;
   };
@@ -278,7 +278,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     const attempt = { invalidated: false, done: settled.promise };
     opening = attempt;
     try {
-      const ready = await maintenance.flush(true);
+      const ready = await maintenance.flush(true, admitted);
       if (!admitted()) {
         if (!disposed) maintenance.hint("uncertain");
         return;
@@ -309,20 +309,23 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
       const guarded = {
         ...session,
         waitForIdle: Boolean(maintenance) || mixed,
-        async search(query) {
+        async search(query, current = () => true) {
           ensureAdmitted();
+          const permitted = () => admitted() && current();
           try {
-            if (maintenance && !(await maintenance.flush(false)))
+            if (maintenance && !(await maintenance.flush(false, permitted)))
               throw Error("RECONCILIATION_REQUIRED");
             ensureAdmitted();
-            if (active?.closed) throw Error("REVOKED");
+            if (active?.closed || !current()) throw Error("REVOKED");
           } catch (error) {
             active?.close();
             throw error;
           }
-          const result = await session.search(query);
-          ensureAdmitted();
-          return result;
+          try {
+            return await session.search(query, permitted);
+          } finally {
+            ensureAdmitted();
+          }
         },
       };
       active = createObservedSearchModal(
@@ -356,6 +359,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
   function dispose() {
     if (closing) return closing;
     disposed = true;
+    maintenance?.hint("uncertain");
     const pending = [opening?.done, owned?.exited, active?.idle];
     active?.close();
     if (maintenance || mixed)

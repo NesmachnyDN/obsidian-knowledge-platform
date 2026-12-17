@@ -15,7 +15,11 @@ import { isDeepStrictEqual } from "node:util";
 import { exact } from "../../core/evidence-shape.mjs";
 import { MAX_SOURCES, sourceDigest } from "../../core/source-primitives.mjs";
 import { MARKDOWN_COORDINATES } from "../../core/source-coordinates.mjs";
-import { digestInventoryFile, readInventoryFile } from "../fixture-inventory.mjs";
+import {
+  digestInventoryFile,
+  digestInventoryFileAsync,
+  readInventoryFile,
+} from "../fixture-inventory.mjs";
 
 const MAX_CATALOG_BYTES = 16 * 1024 * 1024;
 
@@ -74,6 +78,10 @@ export function observeCatalog(path, coordinates) {
 // descriptor identity still match; a second decode cannot add evidence.
 export function catalogFingerprint(path) {
   return catalogRead(path, digestInventoryFile);
+}
+
+export function catalogFingerprintAsync(path) {
+  return catalogRead(path, digestInventoryFileAsync);
 }
 
 // A single owner commits the complete catalogue before derived reconciliation.

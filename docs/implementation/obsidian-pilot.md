@@ -731,3 +731,27 @@ overwritten. Never remove while an owner or child is active. The tool does not
 claim crash-atomic recursive removal or adversarial concurrent file protection.
 Real Vault installation, host activation, actual UI and full lifecycle/resource
 acceptance remain separate. Test doubles are not an admitted Obsidian runtime.
+
+## Recurring portable host authority (HOST-02a)
+
+The portable host's recurring catalogue verification uses bounded asynchronous
+descriptor reads (64 KiB chunks), with the same exact SHA-256, byte ceiling,
+growth sentinel, single-link regular-file admission and descriptor/path
+identity checks as the standalone synchronous route. An observed mismatch
+permanently revokes authority. The parent reserves an operation before the
+first await, checks authority before dispatch and after response, and rejects
+overlap and results invalidated by cancellation or close. Maintenance retains
+the existing writer ownership until in-flight checks and child retirement
+settle. Worker and standalone verification remain synchronous; initial binding,
+full reconciliation rebind and actual renderer qualification remain separate.
+This is cooperative host I/O, not offload of all hashing or metadata work.
+
+The managed host carries the existing UI/actualization current-operation
+predicate across the new pre-dispatch await. Notification and disposal
+invalidate the pending predicate synchronously. An invalidated maintenance
+request must not start a child; the existing owner remains held until the
+verification and any already-owned process settle. The bounded search shape is
+validated before snapshotting its fields; noncanonical hidden, accessor or
+extra fields are refused rather than normalized. Host admission and UI
+currency are both checked before reader and maintenance dispatch. This does not qualify renderer
+startup or full host retirement.

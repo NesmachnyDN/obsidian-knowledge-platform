@@ -32,46 +32,79 @@ export function bindNamedMixedMaintenance(root, start) {
 // Same owner map and process-retirement contract as the standalone path.
 export function bindPortableMarkdownMaintenance(root, ticket) {
   checkPortableWorker(ticket, root);
-  return bindMaintenance(root, MARKDOWN_COORDINATES, () =>
-    spawnOwnedWorker(checkPortableWorker(ticket, root), worker, root, [], {}),
+  return bindMaintenance(
+    root,
+    MARKDOWN_COORDINATES,
+    () => spawnOwnedWorker(checkPortableWorker(ticket, root), worker, root, [], {}),
+    true,
   );
 }
 
-function bindMaintenance(root, coordinates, start) {
+function bindMaintenance(root, coordinates, start, asyncAuthority = false) {
   if (owners.has(root)) throw Error("BUSY");
   const mixed = coordinates === MIXED_COORDINATES;
   const bind = (root, expected) => bindNamedPilotAuthority(root, expected, mixed);
   let authority = bind(root);
   owners.add(root);
   let active,
+    checking,
     closed = false,
     closing;
   function verify() {
     if (closed) throw Error("CLOSED");
     authority.verify();
   }
-  async function run(op, paths) {
-    if (active) throw Error("BUSY");
-    verify();
+  async function verifyAsync() {
+    if (closed) throw Error("CLOSED");
+    if (checking) throw Error("BUSY");
+    const task = authority.verifyAsync();
+    checking = task;
+    try {
+      await task;
+      if (closed) throw Error("CLOSED");
+    } finally {
+      checking = undefined;
+    }
+  }
+  async function run(op, paths, current = () => true) {
+    if (active || checking) throw Error("BUSY");
+    if (!asyncAuthority) verify();
+    else if (closed) throw Error("CLOSED");
     if (op === "selected" && !validPaths(paths, coordinates)) throw Error("BAD_REQUEST");
     const request = {
       op,
       token: authority.token,
       ...(op === "selected" ? { paths: [...paths] } : {}),
     };
-    if (!sizeWithin(request, MAX_REQUEST_BYTES)) return reconciliationRequired();
-    // Reserve before invoking the injected factory: it may reenter run or close.
+    // Reserve before the asynchronous verification or injected factory: either
+    // can interleave with a new request or close.
     const settled = Promise.withResolvers();
     const operation = { done: settled.promise, child: undefined };
     active = operation;
     try {
+      if (asyncAuthority) {
+        await verifyAsync();
+        if (!current()) throw Error("REVOKED");
+      }
+      if (!sizeWithin(request, MAX_REQUEST_BYTES)) return reconciliationRequired();
+      return await execute(op, request, operation);
+    } finally {
+      active = undefined;
+      settled.resolve();
+    }
+  }
+  async function execute(op, request, operation) {
+    try {
+      if (closed) throw Error("CLOSED");
       const child = start();
       operation.child = ownMaintenanceChild(child, request, { cancelled: closed });
       if (closed) operation.child.cancel();
       const reply = await operation.child.done;
       if (closed) throw Error("CLOSED");
-      if (op === "selected") authority.verify();
-      else {
+      if (op === "selected") {
+        if (asyncAuthority) await verifyAsync();
+        else authority.verify();
+      } else {
         authority.verifyCoordinates();
         const next = bind(root, reply.token);
         try {
@@ -88,9 +121,6 @@ function bindMaintenance(root, coordinates, start) {
       closed = true;
       authority.close();
       throw Error("MAINTENANCE_FAILED");
-    } finally {
-      active = undefined;
-      settled.resolve();
     }
   }
   return {
@@ -98,14 +128,25 @@ function bindMaintenance(root, coordinates, start) {
     sourceRoot: authority.sourceRoot,
     scope: authority.scope,
     verify,
-    selected: (paths) => run("selected", paths),
-    reconcile: () => run("reconcile"),
+    ...(asyncAuthority
+      ? {
+          verifyAsync: async () => {
+            if (active) throw Error("BUSY");
+            await verifyAsync();
+          },
+        }
+      : {}),
+    selected: (paths, current) => run("selected", paths, current),
+    reconcile: (current) => run("reconcile", undefined, current),
     close() {
       if (closing) return closing;
       closed = true;
       const operation = active;
+      const verification = checking;
+      if (asyncAuthority) authority.close();
       closing = (async () => {
         await operation?.done;
+        await verification?.catch(() => {});
         authority.close();
         owners.delete(root);
       })();

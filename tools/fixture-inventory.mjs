@@ -16,7 +16,11 @@ import { exact } from "../core/evidence-shape.mjs";
 import { sourceProfile } from "../core/extraction-profile.mjs";
 import { isFixtureId } from "../core/source-coordinates.mjs";
 import { MAX_CORPUS_BYTES, MAX_SOURCES, MAX_SOURCE_BYTES } from "../core/source-primitives.mjs";
-import { digestFixtureFile, readFixtureFile } from "./internal/fixture-file.mjs";
+import {
+  digestFixtureFile,
+  digestFixtureFileAsync,
+  readFixtureFile,
+} from "./internal/fixture-file.mjs";
 
 export function fixtureProfile(extension, mixed = false) {
   if (typeof mixed !== "boolean") throw Error("invalid-fixture-mode");
@@ -92,17 +96,25 @@ function entries(root, admitted) {
 
 // Shared bounded original-file read and descriptor identity check. The caller
 // binds the trusted directory and admitted filename before invoking this helper.
-function checkedInventoryFile(path, device, maxBytes, read) {
+function inventoryFile(path, device, maxBytes) {
   const stat = lstatSync(path, { bigint: true });
   if (!stat.isFile() || stat.nlink !== 1n || stat.dev !== device)
     throw Error("invalid-fixture-file");
   // The admitted size is also a read ceiling: avoid allocating the full
   // profile limit for every small note, and refuse growth before disclosure.
   const limit = Math.min(maxBytes, Number(stat.size));
-  const { length, ...result } = read(path, limit, (actual) => unchanged(stat, actual));
+  return { stat, limit, verify: (actual) => unchanged(stat, actual) };
+}
+
+function finishInventoryFile(path, stat, { length, ...result }) {
   unchanged(stat, lstatSync(path, { bigint: true }));
   if (BigInt(length) !== stat.size) throw Error("fixture-inventory-changed");
   return { ...result, stat };
+}
+
+function checkedInventoryFile(path, device, maxBytes, read) {
+  const { stat, limit, verify } = inventoryFile(path, device, maxBytes);
+  return finishInventoryFile(path, stat, read(path, limit, verify));
 }
 
 export function readInventoryFile(path, device, maxBytes) {
@@ -114,6 +126,11 @@ export function readInventoryFile(path, device, maxBytes) {
 
 export function digestInventoryFile(path, device, maxBytes) {
   return checkedInventoryFile(path, device, maxBytes, digestFixtureFile);
+}
+
+export async function digestInventoryFileAsync(path, device, maxBytes) {
+  const { stat, limit, verify } = inventoryFile(path, device, maxBytes);
+  return finishInventoryFile(path, stat, await digestFixtureFileAsync(path, limit, verify));
 }
 
 function observe(root, rootStat, admitted, mixed) {

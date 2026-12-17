@@ -6,7 +6,11 @@ import { sourceDigest } from "../../core/source-primitives.mjs";
 import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
 import { unchanged } from "../fixture-inventory.mjs";
 import { pilotPaths } from "./named-pilot-paths.mjs";
-import { observeCatalog, catalogFingerprint } from "./markdown-catalog.mjs";
+import {
+  observeCatalog,
+  catalogFingerprint,
+  catalogFingerprintAsync,
+} from "./markdown-catalog.mjs";
 
 export function bindNamedPilotAuthority(root, expected, mixed) {
   function coordinates() {
@@ -34,7 +38,8 @@ export function bindNamedPilotAuthority(root, expected, mixed) {
     ]),
   );
   if (expected !== undefined && token !== expected) throw Error("REVOKED");
-  let retired = false;
+  let retired = false,
+    checking = false;
   function retire() {
     retired = true;
   }
@@ -45,17 +50,36 @@ export function bindNamedPilotAuthority(root, expected, mixed) {
     verifyCoordinates();
     unchanged(initial.stat, lstatSync(catalog, { bigint: true }));
   }
+  function checkFingerprint(actual) {
+    unchanged(initial.stat, actual.stat);
+    if (initial.digest !== actual.digest) throw Error("REVOKED");
+    checkCoordinates();
+  }
+  function failed() {
+    retire();
+    throw Error("REVOKED");
+  }
   function verify() {
     if (retired) throw Error("REVOKED");
+    if (checking) throw Error("BUSY");
     try {
       checkCoordinates();
-      const actual = catalogFingerprint(catalog);
-      unchanged(initial.stat, actual.stat);
-      if (initial.digest !== actual.digest) throw Error("REVOKED");
-      checkCoordinates();
+      checkFingerprint(catalogFingerprint(catalog));
     } catch {
-      retire();
-      throw Error("REVOKED");
+      failed();
+    }
+  }
+  async function verifyAsync() {
+    if (retired) throw Error("REVOKED");
+    if (checking) throw Error("BUSY");
+    checking = true;
+    try {
+      checkCoordinates();
+      checkFingerprint(await catalogFingerprintAsync(catalog));
+    } catch {
+      failed();
+    } finally {
+      checking = false;
     }
   }
   verify();
@@ -66,6 +90,7 @@ export function bindNamedPilotAuthority(root, expected, mixed) {
     verifyCoordinates,
     sources: Object.freeze(initial.sources.map((row) => Object.freeze(row))),
     verify,
+    verifyAsync,
     close: retire,
   };
 }

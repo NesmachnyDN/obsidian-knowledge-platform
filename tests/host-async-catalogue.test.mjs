@@ -1,0 +1,248 @@
+import assert from "node:assert/strict";
+import {
+  linkSync,
+  lstatSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { sourceDigest } from "../core/source-primitives.mjs";
+import {
+  digestInventoryFile,
+  digestInventoryFileAsync,
+  unchanged,
+} from "../tools/fixture-inventory.mjs";
+import { digestFixtureFileAsync } from "../tools/internal/fixture-file.mjs";
+import { bindNamedPilotAuthority } from "../tools/internal/named-pilot-authority.mjs";
+import { bindObservedSession } from "../tools/internal/observed-session.mjs";
+import { fixture, q } from "./support/markdown-pilot.mjs";
+
+test("async inventory preserves exact bounded digest and physical file admission", async (t) => {
+  const root = mkdtempSync("/tmp/okp-async-inventory-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, "catalogue");
+  const device = lstatSync(root, { bigint: true }).dev;
+  for (const size of [0, 3000, 65535, 65536, 65537, 131089, 16 * 1024 * 1024]) {
+    const bytes = Buffer.alloc(size, 37);
+    writeFileSync(path, bytes);
+    const got = await digestInventoryFileAsync(path, device, size);
+    const sync = digestInventoryFile(path, device, size);
+    unchanged(got.stat, sync.stat);
+    assert.equal(got.digest, sync.digest);
+    assert.equal(got.digest, sourceDigest(bytes));
+  }
+  await assert.rejects(digestInventoryFileAsync(path, device, 16), /invalid-fixture-file/u);
+  await assert.rejects(
+    digestInventoryFileAsync(path, device + 1n, 16777216),
+    /invalid-fixture-file/u,
+  );
+  const alias = join(root, "alias");
+  linkSync(path, alias);
+  await assert.rejects(digestInventoryFileAsync(path, device, 16777216), /invalid-fixture-file/u);
+  rmSync(alias);
+  symlinkSync(path, alias);
+  await assert.rejects(digestInventoryFileAsync(alias, device, 16777216), /invalid-fixture-file/u);
+  for (const size of [0, 65536, 65537]) {
+    writeFileSync(path, Buffer.alloc(size));
+    await assert.rejects(
+      digestFixtureFileAsync(path, size, () => truncateSync(path, size + 1)),
+      /input-byte-limit/u,
+    );
+  }
+  writeFileSync(path, "original");
+  const reading = digestInventoryFileAsync(path, device, 8);
+  renameSync(path, path + ".old");
+  writeFileSync(path, "original");
+  await assert.rejects(reading, /fixture-inventory-changed/u);
+});
+
+test("async authority excludes overlapping checks and permanently rejects close or catalogue substitution", async (t) => {
+  for (const action of ["close", "replace"]) {
+    const f = fixture(t);
+    const authority = bindNamedPilotAuthority(f.root);
+    await authority.verifyAsync();
+    const checking = authority.verifyAsync();
+    await assert.rejects(authority.verifyAsync(), /BUSY/u);
+    assert.throws(authority.verify, /BUSY/u);
+    if (action === "close") authority.close();
+    else {
+      renameSync(f.catalog, f.catalog + ".old");
+      writeFileSync(f.catalog, "{}");
+    }
+    await assert.rejects(checking, /REVOKED/u);
+    await assert.rejects(authority.verifyAsync(), /REVOKED/u);
+    assert.throws(authority.verify, /REVOKED/u);
+  }
+});
+
+function guarded(t) {
+  const exit = Promise.withResolvers();
+  let hold;
+  const calls = [];
+  const hit = { id: "synthetic" };
+  const session = bindObservedSession(
+    {
+      exited: exit.promise,
+      async search(query) {
+        calls.push(query);
+        return { hits: [hit] };
+      },
+      revoke: () => exit.resolve(),
+      cancel: () => false,
+    },
+    {
+      verify: () => assert.fail("synchronous verification"),
+      verifyAsync: async () => {
+        await hold?.promise;
+      },
+    },
+    "/synthetic",
+    "public",
+    async () => ({ text: "original" }),
+    true,
+    true,
+  );
+  t.after(() => exit.resolve());
+  return { session, calls, hit, block: () => (hold = Promise.withResolvers()) };
+}
+
+test("host reader reserves before first await, snapshots queries and refuses overlap", async (t) => {
+  const { session, calls, hit, block } = guarded(t);
+  const held = block();
+  const input = q("first");
+  const pending = session.search(input);
+  input.term = "changed";
+  await assert.rejects(session.search(q("second")), /BUSY/u);
+  await assert.rejects(session.original(hit), /BUSY/u);
+  assert.equal(calls.length, 0);
+  held.resolve();
+  assert.deepEqual(await pending, { hits: [hit] });
+  assert.equal(calls[0].term, "first");
+  assert.deepEqual(await session.original(hit), { text: "original" });
+  await assert.rejects(session.original({ id: "forged" }), /MISMATCH/u);
+  await session.close();
+});
+
+test("revocation and cancellation during pre-dispatch verification prevent late requests", async (t) => {
+  for (const action of ["cancel", "revoke", "close"]) {
+    const { session, calls, block } = guarded(t);
+    const held = block();
+    const pending = session.search(q("first"));
+    const rejected = assert.rejects(pending, /REVOKED/u);
+    let settled = false;
+    const completion = session[action]();
+    if (action === "close") {
+      void completion.then(() => {
+        settled = true;
+      });
+      await Promise.resolve();
+      assert.equal(settled, false);
+    }
+    held.resolve();
+    await rejected;
+    await completion;
+    assert.equal(calls.length, 0);
+    await session.close();
+  }
+});
+
+test("late search and original delivery are denied when authority is lost after dispatch", async (t) => {
+  for (const kind of ["search", "original"]) {
+    const exit = Promise.withResolvers();
+    const response = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    const hit = { id: "synthetic" };
+    let valid = true;
+    const session = bindObservedSession(
+      {
+        exited: exit.promise,
+        async search() {
+          if (kind === "search") {
+            entered.resolve();
+            await response.promise;
+          }
+          return { hits: [hit] };
+        },
+        revoke: () => exit.resolve(),
+        cancel: () => false,
+      },
+      {
+        verify: () => assert.fail("synchronous verification"),
+        async verifyAsync() {
+          if (!valid) throw Error("REVOKED");
+        },
+      },
+      "/synthetic",
+      "public",
+      async () => {
+        entered.resolve();
+        return response.promise;
+      },
+      true,
+      true,
+    );
+    t.after(() => exit.resolve());
+    if (kind === "original") await session.search(q("first"));
+    const pending = kind === "search" ? session.search(q("first")) : session.original(hit);
+    const rejected = assert.rejects(pending, /REVOKED/u);
+    await entered.promise;
+    valid = false;
+    response.resolve({ text: "late" });
+    await rejected;
+    await session.exited;
+    await assert.rejects(session.search(q("again")), /REVOKED/u);
+  }
+});
+
+test("portable query admission rejects malformed shapes before verification or copying", async (t) => {
+  const { session, calls, block } = guarded(t);
+  const cyclic = {};
+  cyclic.self = cyclic;
+  const hiddenTerm = Object.defineProperty({ predicate: null, limit: 5, extra: cyclic }, "term", {
+    value: "first",
+  });
+  const hiddenValue = Object.defineProperty(
+    { key: "kind", type: "string", extra: cyclic },
+    "value",
+    { value: "adr" },
+  );
+  const accessor = Object.defineProperty(q("first"), "term", {
+    enumerable: true,
+    get: () => assert.fail("request getter executed"),
+  });
+  const hiddenHook = Object.defineProperty(q("first"), "toJSON", {
+    value: () => assert.fail("request serialization hook executed"),
+  });
+  const malformed = [
+    accessor,
+    hiddenHook,
+    { ...q("first"), [Symbol("extra")]: cyclic },
+    hiddenTerm,
+    q("first", hiddenValue),
+    Object.assign(Object.create({ inherited: true }), q("first")),
+    { ...q("first"), extra: cyclic },
+    q(
+      "first",
+      Object.assign(Object.create({ inherited: true }), {
+        key: "kind",
+        type: "string",
+        value: "adr",
+      }),
+    ),
+    q("first", { key: "kind", type: "list", value: cyclic }),
+    q("x".repeat(257)),
+  ];
+  const held = block();
+  try {
+    for (const query of malformed) await assert.rejects(session.search(query), /BAD_REQUEST/u);
+    assert.deepEqual(calls, []);
+  } finally {
+    held.resolve();
+    await session.close();
+  }
+});
