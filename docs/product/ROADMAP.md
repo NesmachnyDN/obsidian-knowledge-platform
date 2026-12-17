@@ -36,29 +36,6 @@ remaining representative corpus, extraction, UI, recovery, resource and IAC
 checks before phase close. Pause nonblocking KMM expansions until the basic
 OKP pilot is usable; preserve independent repositories and the P2 prerequisites.
 
-## Native Obsidian status and platform sidebar
-
-Owner-directed UX increment (2026-12-17), aligned with CAP/AC-01/02/08
-and the [P1 coverage and freshness contract](../contracts/p1-basic-search.md).
-Schedule alongside P1 usability work, after the required canonical state
-is available; preserve the immediate delivery sequence and existing phase
-exit criteria. No additional PHASE_CLOSE gate is introduced.
-
-| Phase | Increment                                                                                                                                                                                                                                                                 |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| P1    | [UX-STATUS-01 (#108)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/108): one compact native status-bar item for index state, available admitted-scope counts and exceptional conditions.                                                             |
-| P1    | [UX-STATUS-02 (#109)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/109): click reveals a single native right-sidebar view for statistics, freshness, diagnostics and existing authorized actions; no automatic reveal or separate statistics window. |
-| P2–P4 | Extend the same view as accepted capabilities provide extraction/knowledge/evidence, semantic coverage and scoped maturity/quality information. No speculative providers or future-phase implementation in P1.                                                            |
-
-Use the public Obsidian plugin/workspace APIs and native styles. Keep the
-persistent indicator compact as capabilities grow. Reuse one canonical
-state/read surface; display unknown, pending, partial, stale and failed
-states truthfully and expose only authorized aggregates. No additional
-Vault scan, permanent store/index, recurring database polling, mandatory
-service or KMM dependency for lexical search. Do not modify native status
-items or other plugins. Exact implementation and verification belong to the
-linked issues under SDD/CAD, including authorized synthetic-host UI evidence.
-
 ## Coordinated delivery with KMM
 
 Follow [the pinned KMM integration contract](../contracts/kmm-integration.md). P1 aligns source identity, revisions, original locators and evidence interfaces without a KMM runtime dependency. Before P2 semantic implementation, consume the actual minimal KMM P1/P2 package, qualify local structure/graph validation and supported Markdown mapping, and prove a bounded read-only compatibility/migration preview (IAC-03/04/05). KMM P4 qualification semantics precede OKP P4 evolution. Full migration apply/recovery remains P5. Do not defer integration to release or maintain a parallel normative schema.
