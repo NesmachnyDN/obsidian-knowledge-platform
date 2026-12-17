@@ -399,7 +399,14 @@ async function checkPortableMixedReader(installed, markdownRoot) {
     assert.deepEqual(await pending, expected);
     for (const hit of expected.hits) {
       const resolved = oracle("--resolve-mixed", evidenceReference(hit));
-      assert.deepEqual(await session.original(hit), resolved.original);
+      assert.deepEqual(resolved.hit, hit);
+      const target = await session.original(hit);
+      if (hit.profile) assert.deepEqual(target, resolved.target);
+      else {
+        const { path, from, to, text } = target;
+        assert.deepEqual({ path, from, to }, resolved.target);
+        assert.equal(text, saved.get(join(f.sources, path)).toString("utf8"));
+      }
     }
     const typed = {
       term: "REQ-17",
