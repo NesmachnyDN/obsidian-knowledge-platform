@@ -450,7 +450,7 @@ async function checkPortableMixedMaintenance({
     expected.hits.find((h) => h.locator?.kind === "pdf-page").sourcePath,
   );
   console.log(
-    "Installed mixed owner: selected binary edits, canonical reuse, strict typed originals, serialized retirement, premature owner close, factory reentrant close without dispatch, cancellation and reconcile token rotation PASS (opaque synthetic evidence)",
+    "Installed mixed owner: selected binary edits, canonical reuse, strict typed originals, serialized retirement, premature owner close, factory/predicate reentrant close without dispatch, cancellation and reconcile token rotation PASS (opaque synthetic evidence)",
   );
 }
 

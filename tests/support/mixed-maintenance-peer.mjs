@@ -86,20 +86,32 @@ export function controlledMaintenanceChild() {
 // Exercise reentrant closure at the installed portable factory boundary.
 // A controlled child makes retirement and zero-byte dispatch deterministic.
 export async function checkPortableFactoryClose(root, node, bindMixed, bindMarkdown, path) {
-  for (const op of ["selected", "reconcile"]) {
+  for (const [op, boundary] of ["selected", "reconcile"].flatMap((op) =>
+    ["factory", "predicate"].map((boundary) => [op, boundary]),
+  )) {
     const child = controlledMaintenanceChild();
     const entered = Promise.withResolvers();
-    let closing, ops;
+    let closing,
+      ops,
+      spawned = false;
+    const close = () => {
+      closing = ops.close();
+      entered.resolve();
+    };
     const launch = (executable, ownedRoot) => {
       assert.equal(executable, node);
       assert.equal(ownedRoot, root);
-      closing = ops.close();
-      entered.resolve();
+      spawned = true;
+      if (boundary === "factory") close();
       return child;
     };
     ops = (await bindMixed(root, launch)).operations;
+    const current = () => {
+      if (spawned && boundary === "predicate" && !closing) close();
+      return true;
+    };
     const rejected = assert.rejects(
-      op === "selected" ? ops.selected([path]) : ops.reconcile(),
+      op === "selected" ? ops.selected([path], current) : ops.reconcile(current),
       /MAINTENANCE_FAILED/u,
     );
     try {

@@ -8,6 +8,12 @@ import {
   preparePortableNamedMixedMaintenance,
 } from "./markdown-maintenance.mjs";
 
+// A caller-controlled currency callback may synchronously revoke its owner.
+// Check the local lifecycle on both sides of that callback.
+function currentWhile(current, available) {
+  return available() && current() === true && available();
+}
+
 // A logical modal session can outlive a physical reader. Retire that reader
 // before selected maintenance, and retain the same owned-exit guarantee when
 // a replacement is starting. Unchanged queries keep the warm reader.
@@ -45,7 +51,7 @@ function readerLifetime(first, launch, available) {
     return retiring;
   }
   function check(current) {
-    if (closed || current() !== true) throw Error("REVOKED");
+    if (!currentWhile(current, () => !closed)) throw Error("REVOKED");
   }
   async function pause(current) {
     check(current);
@@ -57,7 +63,7 @@ function readerLifetime(first, launch, available) {
     if (reader || starting || retiring) throw Error("BUSY");
     const task = Promise.resolve().then(async () => {
       check(current);
-      const next = await launch(() => !closed && current() === true);
+      const next = await launch(() => currentWhile(current, () => !closed));
       watch(next);
       try {
         check(current);
@@ -168,7 +174,7 @@ export function bindSerializedPortablePilot(operations, launch) {
         if (active || starting || writing) throw Error("BUSY");
         writing = true;
         try {
-          return await operations.reconcile(() => !closed && current() === true);
+          return await operations.reconcile(() => currentWhile(current, () => !closed));
         } finally {
           writing = false;
         }
@@ -178,7 +184,7 @@ export function bindSerializedPortablePilot(operations, launch) {
         if (starting || writing) throw Error("BUSY");
         writing = true;
         const owner = active;
-        const permitted = () => !closed && current() === true && (!owner || owner.current());
+        const permitted = () => currentWhile(current, () => !closed && (!owner || owner.current()));
         try {
           if (owner) await owner.pause(permitted);
           if (!permitted()) throw Error("REVOKED");
@@ -195,7 +201,7 @@ export function bindSerializedPortablePilot(operations, launch) {
       if (active || starting || writing) throw Error("BUSY");
       const settled = Promise.withResolvers();
       starting = settled.promise;
-      const permitted = () => !closed && current() === true;
+      const permitted = () => currentWhile(current, () => !closed);
       try {
         const first = await launch(permitted);
         const owner = readerLifetime(first, launch, () => !closed && !writing);
