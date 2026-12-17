@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bindSerializedPortablePilot } from "../tools/internal/portable-markdown-pilot.mjs";
 
-function harness() {
+function harness(mixed = false) {
   const calls = [],
     readers = [];
   let launchHook, selectedHook;
@@ -18,7 +18,8 @@ function harness() {
       session: {
         sourceRoot: "/synthetic/sources",
         scope: "public",
-        searchMode: "verified",
+        searchMode: mixed ? "named-mixed" : "verified",
+        ...(mixed ? { mixed: true } : {}),
         ready: Promise.resolve(),
         exited: exited.promise,
         async search(query) {
@@ -42,6 +43,10 @@ function harness() {
   }
   const pilot = bindSerializedPortablePilot(
     {
+      async reconcile(current) {
+        assert(current());
+        calls.push(["reconcile"]);
+      },
       async selected(paths, current) {
         assert(current());
         calls.push(["selected", paths]);
@@ -205,4 +210,20 @@ test("unexpected physical exit does not silently restart on a stale session", as
   const next = await h.start();
   assert.equal(await next.search("fresh"), 2);
   await next.close();
+});
+
+test("mixed logical session keeps its explicit mode across rotation and rejects reconcile with an owned reader", async () => {
+  const h = harness(true);
+  await h.operations.reconcile();
+  const session = await h.start();
+  assert.equal(session.mixed, true);
+  assert.equal(session.searchMode, "named-mixed");
+  await assert.rejects(h.operations.reconcile(), /BUSY/u);
+  await h.operations.selected(["Source.pdf"]);
+  assert.equal(session.mixed, true);
+  assert.equal(await session.search("new"), 2);
+  await assert.rejects(h.operations.reconcile(), /BUSY/u);
+  await session.close();
+  await h.operations.reconcile();
+  assert.equal(h.calls.filter(([op]) => op === "reconcile").length, 2);
 });

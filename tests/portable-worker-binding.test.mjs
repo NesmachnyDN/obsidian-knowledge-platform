@@ -18,7 +18,10 @@ import { test } from "node:test";
 import { admitExecutable } from "../tools/internal/portable-executable.mjs";
 import * as portableWorker from "../tools/internal/portable-worker.mjs";
 const { admitPortableWorker, checkPortableWorker } = portableWorker;
-import { bindPortableMarkdownPilot } from "../tools/internal/portable-markdown-pilot.mjs";
+import {
+  bindPortableMarkdownPilot,
+  bindPortableNamedMixedPilot,
+} from "../tools/internal/portable-markdown-pilot.mjs";
 import {
   startPortableMarkdownFixture,
   startPortableNamedMixedFixture,
@@ -113,6 +116,11 @@ test("admitted identity retires permanently after replacement", async (t) => {
 test("invalid roots and forged portable capabilities do not launch anything", async () => {
   await assert.rejects(admitPortableWorker("/tmp"), /BAD_REQUEST/u);
   await assert.rejects(bindPortableMarkdownPilot("/tmp"), /BAD_REQUEST/u);
+  await assert.rejects(
+    bindPortableNamedMixedPilot("/tmp", () => {}),
+    /BAD_REQUEST/u,
+  );
+  await assert.rejects(bindPortableNamedMixedPilot(root, null), /BAD_REQUEST/u);
   for (const ticket of [undefined, {}, Object.freeze({})]) {
     assert.throws(() => checkPortableWorker(ticket, root), /INCOMPATIBLE/u);
     await assert.rejects(startPortableMarkdownFixture(root, ticket), /INCOMPATIBLE/u);

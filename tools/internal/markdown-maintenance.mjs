@@ -48,18 +48,39 @@ export async function preparePortableMarkdownMaintenance(root) {
   return reservePortableOwner(root, () => admitPortableWorker(root));
 }
 
-async function reservePortableOwner(root, admit) {
+// Only a trusted, already-admitted factory may supply the mixed child.
+// The fixed packaged Node identity is checked before each factory invocation;
+// native containment and descendant retirement remain the factory's contract.
+export async function preparePortableNamedMixedMaintenance(root, start) {
+  if (!validMarkdownPilotRoot(root) || typeof start !== "function") throw Error("BAD_REQUEST");
+  return reservePortableOwner(root, () => admitPortableWorker(root), MIXED_COORDINATES, start);
+}
+
+function launchPortableMarkdown(executable, root) {
+  return spawnOwnedWorker(executable, worker, root, [], {});
+}
+
+async function reservePortableOwner(
+  root,
+  admit,
+  coordinates = MARKDOWN_COORDINATES,
+  start = launchPortableMarkdown,
+) {
   reserveOwner(root);
   let authority;
   try {
     const ticket = await admit();
     checkPortableWorker(ticket, root);
-    authority = await bindNamedPilotAuthorityAsync(root);
+    authority = await bindNamedPilotAuthorityAsync(
+      root,
+      undefined,
+      coordinates === MIXED_COORDINATES,
+    );
     checkPortableWorker(ticket, root);
     const operations = ownedMaintenance(
       root,
-      MARKDOWN_COORDINATES,
-      () => spawnOwnedWorker(checkPortableWorker(ticket, root), worker, root, [], {}),
+      coordinates,
+      () => start(checkPortableWorker(ticket, root), root),
       authority,
       true,
     );

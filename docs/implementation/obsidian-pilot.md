@@ -763,6 +763,19 @@ This adapts project Apache-2.0 code at
 canonical selected writes, failures, structural reconciliation, invalidation,
 owner contention and disposal. The pinned test peer uses opaque synthetic
 binary identities and deterministic typed evidence, not a native parser.
+The explicit `bindPortableNamedMixedPilot` composes that trusted mixed
+child factory with the portable packaged Node capability, asynchronously
+verified mixed authority and serialized physical reader/writer lifetime.
+The factory is invoked with the checked fixed executable and owned root,
+not from any renderer configuration or request frame. The logical session
+retains its mixed mode during selected refresh and reader rotation.
+Full reconciliation is refused while the portable reader is owned;
+only after its retirement may the shared maintenance owner rotate the
+catalogue token. The installed-artifact supplemental witness uses the fixed
+synthetic test peer with the admitted Node, not a native parser or a viewer.
+The desktop activation path remains Markdown-only until those independent
+boundaries are admitted.
+
 The development fallback is an asynchronous test adapter around synchronous
 canonical operations, not offload. No new dependency, database or normative
 KMM contract. Representative host, runtime-native extraction, lost-event,

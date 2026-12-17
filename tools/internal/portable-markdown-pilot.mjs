@@ -1,6 +1,12 @@
 // Host-side preparation only. A future admitted host owns registration/unload.
-import { startPortableMarkdownFixture } from "./named-pilot-reader.mjs";
-import { preparePortableMarkdownMaintenance } from "./markdown-maintenance.mjs";
+import {
+  startPortableMarkdownFixture,
+  startPortableNamedMixedFixture,
+} from "./named-pilot-reader.mjs";
+import {
+  preparePortableMarkdownMaintenance,
+  preparePortableNamedMixedMaintenance,
+} from "./markdown-maintenance.mjs";
 
 // A logical modal session can outlive a physical reader. Retire that reader
 // before selected maintenance, and retain the same owned-exit guarantee when
@@ -98,6 +104,7 @@ function readerLifetime(first, launch, available) {
       sourceRoot: first.sourceRoot,
       scope: first.scope,
       searchMode: first.searchMode,
+      ...(first.mixed === true ? { mixed: true } : {}),
       ready: first.ready,
       exited: done.promise,
       search: (query, current) => invoke("search", query, current),
@@ -121,6 +128,15 @@ export function bindSerializedPortablePilot(operations, launch) {
   return {
     operations: {
       ...operations,
+      async reconcile(current = () => true) {
+        if (active || starting || writing) throw Error("BUSY");
+        writing = true;
+        try {
+          return await operations.reconcile(current);
+        } finally {
+          writing = false;
+        }
+      },
       async selected(paths, current = () => true) {
         if (starting || writing) throw Error("BUSY");
         writing = true;
@@ -159,10 +175,23 @@ export function bindSerializedPortablePilot(operations, launch) {
 }
 
 export async function bindPortableMarkdownPilot(root) {
-  const { ticket, operations } = await preparePortableMarkdownMaintenance(root);
+  const prepared = await preparePortableMarkdownMaintenance(root);
+  return bindPortablePilot(root, prepared, false);
+}
+
+// Preparation only. The caller must own an admitted fixed mixed child and
+// later bind the actual viewer; no desktop activation or native admission.
+export async function bindPortableNamedMixedPilot(root, start) {
+  const prepared = await preparePortableNamedMixedMaintenance(root, start);
+  return bindPortablePilot(root, prepared, true);
+}
+
+function bindPortablePilot(root, { ticket, operations }, mixed) {
   return bindSerializedPortablePilot(operations, async (current) => {
     const expected = await operations.verifyAsync();
     if (current() !== true) throw Error("REVOKED");
-    return startPortableMarkdownFixture(root, ticket, expected, "verified", current);
+    return mixed
+      ? startPortableNamedMixedFixture(root, ticket, expected, current)
+      : startPortableMarkdownFixture(root, ticket, expected, "verified", current);
   });
 }
