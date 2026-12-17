@@ -129,6 +129,43 @@ test("managed structural change waits for both worker exit and navigation settle
   await peers[1].session.exited;
 });
 
+test("managed reopen after idle structural closure waits for retirement without losing the command", async (t) => {
+  const { f, h, peers, run, event, path } = managedHarness(t);
+  await run();
+  h.modal.input.value = "REQ-17";
+  await h.modal.search();
+  rmSync(join(f.sources, path));
+  event("delete", path);
+  assert(h.modal.closed);
+  const reopening = run();
+  assert.equal(peers.length, 1);
+  await run(); // coalesce while the original command awaits release
+  await reopening;
+  assert.equal(peers.length, 2);
+  h.modal.input.value = "REQ-17";
+  await h.modal.search();
+  assert.deepEqual(h.modal.hits, []);
+});
+
+test("managed reopen waiting for idle retirement is invalidated by a new structural event", async (t) => {
+  const { f, h, peers, run, event, path } = managedHarness(t);
+  await run();
+  await peers[0].session.ready;
+  rmSync(join(f.sources, path));
+  event("delete", path);
+  assert(h.modal.closed);
+  const reopening = run();
+  writeFileSync(join(f.sources, "Later.md"), "LATER-17\n");
+  event("create", "Later.md");
+  await reopening;
+  assert.equal(peers.length, 1);
+  await run();
+  assert.equal(peers.length, 2);
+  h.modal.input.value = "LATER-17";
+  await h.modal.search();
+  assert.equal(h.modal.hits.length, 1);
+});
+
 test("managed unknown, structural and overflow hints require full reconciliation; disposal and revocation refuse writes", async (t) => {
   const { f, h, peers, run, event, path, registration } = managedHarness(t);
   await run();
