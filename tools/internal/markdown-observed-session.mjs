@@ -55,7 +55,7 @@ export function bindMarkdownObservedChild(
   };
 }
 
-export function bindNamedMixedObservedChild(child, binding, options) {
+export function bindNamedMixedObservedChild(child, binding, options, asyncAuthority = false) {
   const session = bindFramedFixtureChild(child, binding.scope, {
     ...options,
     markdownOriginal: namedMixedOriginalProtocol,
@@ -70,6 +70,7 @@ export function bindNamedMixedObservedChild(child, binding, options) {
       binding.scope,
       asyncOriginal(session, evidenceReference, mixedOriginalTarget),
       true,
+      asyncAuthority,
     ),
     mixed: true,
     searchMode: "named-mixed",

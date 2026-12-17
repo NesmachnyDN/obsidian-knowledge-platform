@@ -30,8 +30,17 @@ export function checkPortableWorker(ticket, root) {
 }
 
 export function spawnPortableReader(ticket, root, mode, token) {
-  const executable = checkPortableWorker(ticket, root);
   checkedMarkdownSearchMode(mode);
+  return spawnFixedReader(ticket, root, mode, token);
+}
+
+// Mixed read authority is explicit; it does not admit a native extractor.
+export function spawnPortableNamedMixedReader(ticket, root, token) {
+  return spawnFixedReader(ticket, root, "named-mixed", token);
+}
+
+function spawnFixedReader(ticket, root, mode, token) {
+  const executable = checkPortableWorker(ticket, root);
   if (!validToken(token)) throw Error("BAD_REQUEST");
   return spawnOwnedWorker(executable, READER, root, [mode, token]);
 }

@@ -334,6 +334,113 @@ async function checkActivationHandoff({ create, h, installed, oracle }) {
   }
 }
 
+// A separate synthetic mixed catalogue is built by the pinned SQLite child.
+// The installed payload runs its actual fixed mixed reader from the SQLite-free
+// host. Opaque fixture evidence is not native extraction or a viewer proof.
+async function checkPortableMixedReader(installed, markdownRoot) {
+  const payload = join(installed, "payload");
+  const node = join(payload, "runtime/node");
+  const cli = join(payload, "tools/markdown-pilot.mjs");
+  const load = (name) => import(pathToFileURL(join(payload, "tools/internal", name)).href);
+  const { admitPortableWorker } = await load("portable-worker.mjs");
+  const { bindNamedPilotAuthorityAsync } = await load("named-pilot-authority.mjs");
+  const { startPortableNamedMixedFixture, startPortableMarkdownFixture } =
+    await load("named-pilot-reader.mjs");
+  const { evidenceReference } = await import(
+    pathToFileURL(join(payload, "core/original-reference.mjs")).href
+  );
+  const markdown = await bindNamedPilotAuthorityAsync(markdownRoot);
+  const mixed = await bindNamedPilotAuthorityAsync(markdownRoot, undefined, true);
+  try {
+    assert.notEqual(markdown.token, mixed.token);
+    const ticket = await admitPortableWorker(markdownRoot);
+    await assert.rejects(
+      startPortableNamedMixedFixture(markdownRoot, ticket, markdown.token),
+      /REVOKED/u,
+    );
+    await assert.rejects(
+      startPortableMarkdownFixture(markdownRoot, ticket, mixed.token),
+      /REVOKED/u,
+    );
+  } finally {
+    mixed.close();
+    markdown.close();
+  }
+  const f = execute(node, "/repo/tests/support/prepare-portable-mixed.mjs", []);
+  let authority, session;
+  try {
+    authority = await bindNamedPilotAuthorityAsync(f.root, undefined, true);
+    const ticket = await admitPortableWorker(f.root);
+    const query = { term: "REQ-17", predicate: null, limit: 5 };
+    const oracle = (action, input) => execute(node, cli, [action, f.root], JSON.stringify(input));
+    const expected = oracle("--search-mixed", query);
+    assert.equal(expected.hits.length, 3);
+    const saved = new Map(
+      [f.db, f.catalog, ...expected.hits.map((hit) => join(f.sources, hit.sourcePath))].map(
+        (path) => [path, readFileSync(path)],
+      ),
+    );
+    await assert.rejects(
+      startPortableMarkdownFixture(f.root, ticket, authority.token),
+      /BAD_REQUEST/u,
+    );
+    await assert.rejects(
+      startPortableNamedMixedFixture(f.root, ticket, authority.token, () => false),
+      /REVOKED/u,
+    );
+    assert.deepEqual(liveWorkers(), []);
+    session = await startPortableNamedMixedFixture(f.root, ticket, authority.token);
+    await session.ready;
+    assert.equal(session.mixed, true);
+    assert.equal(session.searchMode, "named-mixed");
+    await assert.rejects(session.original(expected.hits[0]), /MISMATCH/u);
+    const pending = session.search(query);
+    query.term = "absent";
+    assert.deepEqual(await pending, expected);
+    for (const hit of expected.hits) {
+      const resolved = oracle("--resolve-mixed", evidenceReference(hit));
+      assert.deepEqual(resolved.hit, hit);
+      const target = await session.original(hit);
+      if (hit.profile) assert.deepEqual(target, resolved.target);
+      else {
+        const { path, from, to, text } = target;
+        assert.deepEqual({ path, from, to }, resolved.target);
+        assert.equal(text, saved.get(join(f.sources, path)).toString("utf8"));
+      }
+    }
+    const typed = {
+      term: "REQ-17",
+      predicate: { key: "kind", type: "string", value: "adr" },
+      limit: 5,
+    };
+    assert.deepEqual(await session.search(typed), oracle("--search-mixed", typed));
+    const pdf = expected.hits.find((hit) => hit.locator?.kind === "pdf-page");
+    assert(pdf);
+    await assert.rejects(session.original(pdf), /MISMATCH/u);
+    assert.deepEqual(await session.search({ ...query, term: "REQ-17" }), expected);
+    const path = join(f.sources, pdf.sourcePath);
+    writeFileSync(path, "opaque changed binary revision");
+    try {
+      await assert.rejects(session.original(pdf), /BAD_REQUEST/u);
+      const refreshed = await session.search({ ...query, term: "REQ-17" });
+      assert.equal(refreshed.hits.length, 2);
+      assert(!refreshed.hits.some((hit) => hit.sourceId === pdf.sourceId));
+    } finally {
+      writeFileSync(path, saved.get(path));
+    }
+    await session.close();
+    for (const [path, bytes] of saved) assert.deepEqual(readFileSync(path), bytes);
+    assert.deepEqual(liveWorkers(), []);
+    console.log(
+      "Installed mixed reader: strict CLI parity, typed originals, async token isolation, stale refusal and retirement PASS (opaque synthetic evidence)",
+    );
+  } finally {
+    if (session) await session.close();
+    authority?.close();
+    rmSync(f.root, { recursive: true });
+  }
+}
+
 const fixture = execute(worker, cli, ["--prepare"]);
 const config = ".local-okp-test",
   profile = join(fixture.sources, config);
@@ -462,6 +569,7 @@ try {
   }
   await (await bindPortableMarkdownMaintenance(fixture.root, ticket)).close();
   await checkReaderContinuity(bindPortableMarkdownPilot, fixture);
+  await checkPortableMixedReader(installed, fixture.root);
   await checkRebind({ bindMaintenance: bindPortableMarkdownMaintenance, ticket, fixture, oracle });
   const { registerManagedMarkdownPilot } = await import(
     pathToFileURL(join(installed, "payload/plugin/synthetic/observed-pilot.cjs")).href

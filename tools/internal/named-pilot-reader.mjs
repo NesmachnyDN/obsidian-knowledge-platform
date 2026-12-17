@@ -9,7 +9,11 @@ import {
 import { bindNamedPilotAuthority, bindNamedPilotAuthorityAsync } from "./named-pilot-authority.mjs";
 import { spawnOwnedReader } from "./owned-reader-launch.mjs";
 import { validToken } from "./markdown-maintenance-protocol.mjs";
-import { checkPortableWorker, spawnPortableReader } from "./portable-worker.mjs";
+import {
+  checkPortableWorker,
+  spawnPortableReader,
+  spawnPortableNamedMixedReader,
+} from "./portable-worker.mjs";
 
 const MARKDOWN_WORKER = fileURLToPath(new URL("../markdown-read-worker.mjs", import.meta.url));
 
@@ -45,12 +49,21 @@ export async function startPortableMarkdownFixture(
   mode = "verified",
   current = () => true,
 ) {
+  checkMode(mode);
+  return startPortableNamedReader(root, ticket, expected, mode, current);
+}
+
+export async function startPortableNamedMixedFixture(root, ticket, expected, current = () => true) {
+  return startPortableNamedReader(root, ticket, expected, "named-mixed", current);
+}
+
+async function startPortableNamedReader(root, ticket, expected, mode, current) {
   checkPortableWorker(ticket, root);
   if (!validToken(expected)) throw Error("BAD_REQUEST");
-  checkMode(mode);
+  const mixed = mode === "named-mixed";
   let binding;
   try {
-    binding = await bindNamedPilotAuthorityAsync(root, expected);
+    binding = await bindNamedPilotAuthorityAsync(root, expected, mixed);
   } catch (error) {
     if (error?.message === "REVOKED") throw error;
     throw Error("BAD_REQUEST");
@@ -65,7 +78,10 @@ export async function startPortableMarkdownFixture(
   return launchNamedReader(
     root,
     mode,
-    (root, mode, token) => spawnPortableReader(ticket, root, mode, token),
+    (root, mode, token) =>
+      mixed
+        ? spawnPortableNamedMixedReader(ticket, root, token)
+        : spawnPortableReader(ticket, root, mode, token),
     binding,
     true,
   );
@@ -94,7 +110,7 @@ function launchNamedReader(root, mode, launch, binding, asyncAuthority = false) 
     child = launch(root, mode, binding.token);
     const session =
       mode === "named-mixed"
-        ? bindNamedMixedObservedChild(child, binding)
+        ? bindNamedMixedObservedChild(child, binding, undefined, asyncAuthority)
         : bindMarkdownObservedChild(child, binding, undefined, mode, true, asyncAuthority);
     void session.exited.then(binding.close);
     return session;

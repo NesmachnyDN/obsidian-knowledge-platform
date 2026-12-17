@@ -249,6 +249,21 @@ canonical mixed search and complete result-size guard; no verified-candidate
 fallback, extraction, writes or host activation is admitted. Catalogue replacement
 revokes the reader. Legacy Markdown modes are unchanged.
 
+### Portable strict mixed reader
+
+The explicit `startPortableNamedMixedFixture(root, ticket, expected, current)`
+entry reuses the already-admitted packaged Node/SQLite executable, fixed
+read-worker script, named-mixed authority token and strict reply/original
+validators. Its catalogue observation and per-operation host verification use
+the same asynchronous authority/retirement guard as the portable Markdown
+reader. The Markdown entry still accepts only its own search modes. The
+mixed reader requires the exact mixed token, current admission and latest
+accepted hit before delivering the typed target; it neither extracts nor
+writes evidence. The supplemental installed-artifact witness exercises it
+with SQLite disabled in the host and the existing opaque mixed test fixture.
+This is not native parser admission, actual viewer qualification or a change
+to the installed desktop activation path.
+
 ### Owned mixed original navigation
 
 The same explicit mixed child resolves only the latest accepted hit, using the
