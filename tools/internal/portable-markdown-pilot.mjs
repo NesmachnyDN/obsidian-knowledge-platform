@@ -122,26 +122,45 @@ function readerLifetime(first, launch, available) {
 // Only the admitted portable host uses this coordination boundary. No new
 // worker command, storage authority, or writer slot is introduced.
 export function bindSerializedPortablePilot(operations, launch) {
-  let active,
-    starting = false,
-    writing = false;
+  let active, starting, closing;
+  let writing = false,
+    closed = false;
+
+  function close() {
+    if (closing) return closing;
+    closed = true;
+    const pending = starting;
+    // The underlying owner releases the root reservation. Do not call it
+    // until even a late startup has settled and the logical reader has
+    // acknowledged retirement. A rejected exit retains the reservation.
+    closing = (async () => {
+      await pending;
+      await active?.session.close();
+      await operations.close();
+    })();
+    return closing;
+  }
+
   return {
     operations: {
       ...operations,
+      close,
       async reconcile(current = () => true) {
+        if (closed) throw Error("CLOSED");
         if (active || starting || writing) throw Error("BUSY");
         writing = true;
         try {
-          return await operations.reconcile(current);
+          return await operations.reconcile(() => !closed && current() === true);
         } finally {
           writing = false;
         }
       },
       async selected(paths, current = () => true) {
+        if (closed) throw Error("CLOSED");
         if (starting || writing) throw Error("BUSY");
         writing = true;
         const owner = active;
-        const permitted = () => current() === true && (!owner || owner.current());
+        const permitted = () => !closed && current() === true && (!owner || owner.current());
         try {
           if (owner) await owner.pause(permitted);
           if (!permitted()) throw Error("REVOKED");
@@ -154,11 +173,14 @@ export function bindSerializedPortablePilot(operations, launch) {
       },
     },
     async start(current = () => true) {
+      if (closed) throw Error("CLOSED");
       if (active || starting || writing) throw Error("BUSY");
-      starting = true;
+      const settled = Promise.withResolvers();
+      starting = settled.promise;
+      const permitted = () => !closed && current() === true;
       try {
-        const first = await launch(current);
-        const owner = readerLifetime(first, launch, () => !writing);
+        const first = await launch(permitted);
+        const owner = readerLifetime(first, launch, () => !closed && !writing);
         active = owner;
         void owner.session.exited.then(
           () => {
@@ -166,9 +188,16 @@ export function bindSerializedPortablePilot(operations, launch) {
           },
           () => {},
         );
-        return owner.session;
+        try {
+          if (!permitted()) throw Error("REVOKED");
+          return owner.session;
+        } catch (error) {
+          await owner.session.close();
+          throw error;
+        }
       } finally {
-        starting = false;
+        starting = undefined;
+        settled.resolve();
       }
     },
   };

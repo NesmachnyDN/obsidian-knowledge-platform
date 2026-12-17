@@ -415,7 +415,13 @@ async function checkPortableMixedMaintenance({
     const result = await session.search(added);
     assert.equal(result.hits.length, 1);
     assert.deepEqual(result, oracle("--search-mixed", added));
-    await session.close();
+    // Premature owner close must revoke the actual reader before permitting
+    // a different owner to reserve this root, even without modal disposal.
+    const closing = ops.close();
+    assert.equal(ops.close(), closing);
+    await assert.rejects(bindPortableNamedMixedPilot(f.root, launch), /BUSY/u);
+    await assert.rejects(bindPortableMarkdownPilot(f.root), /BUSY/u);
+    await Promise.all([closing, session.exited]);
     session = undefined;
     assert.equal(child, undefined);
     assert.deepEqual(liveWorkers(), []);
@@ -430,7 +436,7 @@ async function checkPortableMixedMaintenance({
   await next.operations.close();
   assert.equal(starts, 3);
   console.log(
-    "Installed mixed owner: selected binary edits, canonical reuse, strict typed originals, serialized retirement, cancellation and reconcile token rotation PASS (opaque synthetic evidence)",
+    "Installed mixed owner: selected binary edits, canonical reuse, strict typed originals, serialized retirement, premature owner close, cancellation and reconcile token rotation PASS (opaque synthetic evidence)",
   );
 }
 

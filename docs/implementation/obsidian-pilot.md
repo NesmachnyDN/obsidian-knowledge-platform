@@ -771,7 +771,10 @@ not from any renderer configuration or request frame. The logical session
 retains its mixed mode during selected refresh and reader rotation.
 Full reconciliation is refused while the portable reader is owned;
 only after its retirement may the shared maintenance owner rotate the
-catalogue token. The installed-artifact supplemental witness uses the fixed
+catalogue token. Closing the composed owner revokes new work and waits
+for pending reader startup, late replacement and confirmed retirement
+before releasing the common root reservation; failed retirement retains
+the reservation. The installed-artifact supplemental witness uses the fixed
 synthetic test peer with the admitted Node, not a native parser or a viewer.
 The desktop activation path remains Markdown-only until those independent
 boundaries are admitted.

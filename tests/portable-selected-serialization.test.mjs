@@ -5,7 +5,7 @@ import { bindSerializedPortablePilot } from "../tools/internal/portable-markdown
 function harness(mixed = false) {
   const calls = [],
     readers = [];
-  let launchHook, selectedHook;
+  let launchHook, selectedHook, newReaderHook;
   function makeReader() {
     const id = readers.length + 1;
     const exited = Promise.withResolvers(),
@@ -39,10 +39,14 @@ function harness(mixed = false) {
       },
     };
     readers.push(reader);
+    newReaderHook?.(reader);
     return reader.session;
   }
   const pilot = bindSerializedPortablePilot(
     {
+      async close() {
+        calls.push(["owner-close"]);
+      },
       async reconcile(current) {
         assert(current());
         calls.push(["reconcile"]);
@@ -70,6 +74,9 @@ function harness(mixed = false) {
     },
     onSelected: (hook) => {
       selectedHook = hook;
+    },
+    onReader: (hook) => {
+      newReaderHook = hook;
     },
   };
 }
@@ -226,4 +233,87 @@ test("mixed logical session keeps its explicit mode across rotation and rejects 
   await session.close();
   await h.operations.reconcile();
   assert.equal(h.calls.filter(([op]) => op === "reconcile").length, 2);
+});
+
+test("closing the owner holds its reservation until the live reader has retired", async () => {
+  const h = harness(true),
+    session = await h.start();
+  const old = h.readers[0];
+  old.hold = true;
+  const closing = h.operations.close();
+  assert.equal(h.operations.close(), closing);
+  await old.revoked.promise;
+  assert(!h.calls.some(([op]) => op === "owner-close"));
+  await assert.rejects(h.start(), /CLOSED/u);
+  await assert.rejects(h.operations.reconcile(), /CLOSED/u);
+  await assert.rejects(h.operations.selected(["Source.pdf"]), /CLOSED/u);
+  old.exited.resolve();
+  await Promise.all([closing, session.exited]);
+  assert.deepEqual(h.calls.at(-1), ["owner-close"]);
+});
+
+function holdNextReader(h) {
+  const entered = Promise.withResolvers(),
+    release = Promise.withResolvers(),
+    returned = Promise.withResolvers();
+  h.onLaunch(async () => {
+    entered.resolve();
+    await release.promise;
+  });
+  h.onReader((reader) => {
+    reader.hold = true;
+    returned.resolve(reader);
+  });
+  return { entered, release, returned };
+}
+
+test("owner close during pending startup retires a late child before releasing the slot", async () => {
+  const h = harness(true);
+  const { entered, release, returned } = holdNextReader(h);
+  const starting = h.start();
+  const rejected = assert.rejects(starting, /REVOKED/u);
+  await entered.promise;
+  const closing = h.operations.close();
+  assert(!h.calls.some(([op]) => op === "owner-close"));
+  release.resolve();
+  const late = await returned.promise;
+  await late.revoked.promise;
+  assert(!h.calls.some(([op]) => op === "owner-close"));
+  await assert.rejects(h.start(), /CLOSED/u);
+  late.exited.resolve();
+  await Promise.all([closing, rejected]);
+  assert.deepEqual(h.calls.at(-1), ["owner-close"]);
+});
+
+test("owner close refuses to release the slot on failed physical retirement", async () => {
+  const h = harness(true),
+    session = await h.start();
+  const old = h.readers[0];
+  old.hold = true;
+  const closing = h.operations.close();
+  const rejected = assert.rejects(closing, /unretired/u);
+  const exited = assert.rejects(session.exited, /unretired/u);
+  await old.revoked.promise;
+  old.exited.reject(Error("unretired"));
+  await Promise.all([rejected, exited]);
+  assert.equal(h.operations.close(), closing);
+  assert(!h.calls.some(([op]) => op === "owner-close"));
+  await assert.rejects(h.start(), /CLOSED/u);
+});
+
+test("owner close during reader replacement waits for the replacement's late retirement", async () => {
+  const h = harness(true),
+    session = await h.start();
+  const { entered, release, returned } = holdNextReader(h);
+  const updating = h.operations.selected(["Source.pdf"]);
+  const rejected = assert.rejects(updating, /REVOKED/u);
+  await entered.promise;
+  const closing = h.operations.close();
+  release.resolve();
+  const late = await returned.promise;
+  await late.revoked.promise;
+  assert(!h.calls.some(([op]) => op === "owner-close"));
+  late.exited.resolve();
+  await Promise.all([rejected, closing, session.exited]);
+  assert.deepEqual(h.calls.at(-1), ["owner-close"]);
 });
