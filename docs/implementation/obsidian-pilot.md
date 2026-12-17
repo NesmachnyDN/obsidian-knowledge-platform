@@ -116,6 +116,18 @@ on restoration. A close during post-worker rebind rejects late adoption and
 retains ownership until settlement. These synthetic controls do not
 establish actual renderer latency or Obsidian lifecycle qualification.
 
+### Typed Properties controls
+
+The existing search form accepts one exact typed property predicate.
+Select text, number, boolean (literal `true` or `false`), date
+(`YYYY-MM-DD`), null (literal `null`), or list membership with an explicit
+text, number, boolean or null member type. Text remains literal; selecting
+a list member type does not parse a list or coerce strings. A quoted date
+or list date-like value remains text under the existing extraction profile.
+The same bounded query validator, canonical index and transport are used.
+An incomplete or invalid filter refuses submission; changing any field
+revokes old results.
+
 ### Isolated development host admission
 
 The [owner decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7792744297)
