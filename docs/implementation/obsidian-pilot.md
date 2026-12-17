@@ -90,7 +90,13 @@ The returned `operations` and asynchronous verified reader `start` are
 compatible with the existing managed adapter. They share its existing
 maintenance owner slot and process-exit settlement. No unmanaged portable
 maintenance launcher is exposed. The owner must close
-operations and retire readers before replacement. The portable binding
+operations and retire readers before replacement. In the portable managed
+Markdown route, an ordinary warm query reuses its reader; selected
+maintenance first waits for physical reader exit, then uses the existing
+writer slot and starts a fresh admitted reader in the same logical search
+session only after successful current maintenance. Invalidated or failed
+retirement never admits a late replacement or writer. This ordering is not
+a new database, worker command, or resource-acceptance claim. The portable binding
 does not register an Obsidian plugin, enable a native extractor, or prove
 actual host unload, installation, UI responsiveness or P1 acceptance.
 

@@ -2,14 +2,167 @@
 import { startPortableMarkdownFixture } from "./named-pilot-reader.mjs";
 import { preparePortableMarkdownMaintenance } from "./markdown-maintenance.mjs";
 
-export async function bindPortableMarkdownPilot(root) {
-  const { ticket, operations } = await preparePortableMarkdownMaintenance(root);
+// A logical modal session can outlive a physical reader. Retire that reader
+// before selected maintenance, and retain the same owned-exit guarantee when
+// a replacement is starting. Unchanged queries keep the warm reader.
+function readerLifetime(first, launch, available) {
+  let reader, retiring, starting;
+  let closed = false;
+  const done = Promise.withResolvers();
+  void done.promise.catch(() => {});
+  function fail(error) {
+    closed = true;
+    done.reject(error);
+  }
+  function watch(next) {
+    reader = next;
+    void next.exited.then(() => {
+      if (reader !== next || closed) return;
+      reader = undefined;
+      closed = true;
+      done.resolve();
+    }, fail);
+  }
+  watch(first);
+  function retire() {
+    if (retiring) return retiring;
+    if (!reader) return Promise.resolve();
+    const previous = reader;
+    reader = undefined;
+    retiring = Promise.resolve().then(() => {
+      previous.revoke();
+      return previous.exited;
+    });
+    void retiring.then(() => {
+      retiring = undefined;
+    }, fail);
+    return retiring;
+  }
+  function check(current) {
+    if (closed || current() !== true) throw Error("REVOKED");
+  }
+  async function pause(current) {
+    check(current);
+    await retire();
+    check(current);
+  }
+  async function resume(current) {
+    check(current);
+    if (reader || starting || retiring) throw Error("BUSY");
+    const task = Promise.resolve().then(async () => {
+      check(current);
+      const next = await launch(() => !closed && current() === true);
+      watch(next);
+      try {
+        check(current);
+        await next.ready;
+        check(current);
+        if (reader !== next) throw Error("REVOKED");
+      } catch (error) {
+        await retire();
+        throw error;
+      }
+    });
+    starting = task;
+    try {
+      await task;
+    } finally {
+      starting = undefined;
+    }
+  }
+  function revoke() {
+    if (closed) return;
+    closed = true;
+    const previous = retire();
+    const startup = starting;
+    void (async () => {
+      await previous;
+      await startup?.catch(() => {});
+      await retire();
+    })().then(done.resolve, fail);
+  }
+  async function invoke(method, input, current = () => true) {
+    check(current);
+    if (!available() || !reader) throw Error("BUSY");
+    const next = reader;
+    const result = await next[method](input, current);
+    check(current);
+    if (!available() || reader !== next) throw Error("REVOKED");
+    return result;
+  }
   return {
-    operations,
-    async start(current = () => true) {
-      const expected = await operations.verifyAsync();
-      if (current() !== true) throw Error("REVOKED");
-      return startPortableMarkdownFixture(root, ticket, expected, "verified", current);
+    current: () => !closed,
+    pause,
+    resume,
+    session: {
+      sourceRoot: first.sourceRoot,
+      scope: first.scope,
+      searchMode: first.searchMode,
+      ready: first.ready,
+      exited: done.promise,
+      search: (query, current) => invoke("search", query, current),
+      original: (hit, current) => invoke("original", hit, current),
+      cancel: () => reader?.cancel() ?? false,
+      revoke,
+      close() {
+        revoke();
+        return done.promise;
+      },
     },
   };
+}
+
+// Only the admitted portable host uses this coordination boundary. No new
+// worker command, storage authority, or writer slot is introduced.
+export function bindSerializedPortablePilot(operations, launch) {
+  let active,
+    starting = false,
+    writing = false;
+  return {
+    operations: {
+      ...operations,
+      async selected(paths, current = () => true) {
+        if (starting || writing) throw Error("BUSY");
+        writing = true;
+        const owner = active;
+        const permitted = () => current() === true && (!owner || owner.current());
+        try {
+          if (owner) await owner.pause(permitted);
+          if (!permitted()) throw Error("REVOKED");
+          const result = await operations.selected(paths, permitted);
+          if (owner && result.status === "updated") await owner.resume(permitted);
+          return result;
+        } finally {
+          writing = false;
+        }
+      },
+    },
+    async start(current = () => true) {
+      if (active || starting || writing) throw Error("BUSY");
+      starting = true;
+      try {
+        const first = await launch(current);
+        const owner = readerLifetime(first, launch, () => !writing);
+        active = owner;
+        void owner.session.exited.then(
+          () => {
+            if (active === owner) active = undefined;
+          },
+          () => {},
+        );
+        return owner.session;
+      } finally {
+        starting = false;
+      }
+    },
+  };
+}
+
+export async function bindPortableMarkdownPilot(root) {
+  const { ticket, operations } = await preparePortableMarkdownMaintenance(root);
+  return bindSerializedPortablePilot(operations, async (current) => {
+    const expected = await operations.verifyAsync();
+    if (current() !== true) throw Error("REVOKED");
+    return startPortableMarkdownFixture(root, ticket, expected, "verified", current);
+  });
 }

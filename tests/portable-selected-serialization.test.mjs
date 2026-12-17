@@ -1,0 +1,208 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { bindSerializedPortablePilot } from "../tools/internal/portable-markdown-pilot.mjs";
+
+function harness() {
+  const calls = [],
+    readers = [];
+  let launchHook, selectedHook;
+  function makeReader() {
+    const id = readers.length + 1;
+    const exited = Promise.withResolvers(),
+      revoked = Promise.withResolvers();
+    const reader = {
+      id,
+      exited,
+      revoked,
+      hold: false,
+      session: {
+        sourceRoot: "/synthetic/sources",
+        scope: "public",
+        searchMode: "verified",
+        ready: Promise.resolve(),
+        exited: exited.promise,
+        async search(query) {
+          calls.push(["search", id, query]);
+          return id;
+        },
+        async original(hit) {
+          calls.push(["original", id, hit]);
+          return id;
+        },
+        revoke() {
+          calls.push(["revoke", id]);
+          revoked.resolve();
+          if (!reader.hold) exited.resolve();
+        },
+        cancel: () => false,
+      },
+    };
+    readers.push(reader);
+    return reader.session;
+  }
+  const pilot = bindSerializedPortablePilot(
+    {
+      async selected(paths, current) {
+        assert(current());
+        calls.push(["selected", paths]);
+        if (selectedHook) await selectedHook();
+        return { status: "updated" };
+      },
+    },
+    async (current) => {
+      assert(current());
+      calls.push(["launch"]);
+      if (launchHook) await launchHook();
+      return makeReader();
+    },
+  );
+  return {
+    ...pilot,
+    readers,
+    calls,
+    onLaunch: (hook) => {
+      launchHook = hook;
+    },
+    onSelected: (hook) => {
+      selectedHook = hook;
+    },
+  };
+}
+
+test("selected refresh waits for physical reader exit and writer settlement; warm queries reuse the new reader", async () => {
+  const h = harness();
+  const session = await h.start();
+  assert.equal(await session.search("one"), 1);
+  assert.equal(await session.search("two"), 1);
+  assert.equal(h.readers.length, 1);
+  const old = h.readers[0];
+  old.hold = true;
+  const entered = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  h.onSelected(async () => {
+    entered.resolve();
+    await release.promise;
+  });
+  const selected = h.operations.selected(["Note.md"]);
+  await old.revoked.promise;
+  assert.equal(
+    h.calls.some(([op]) => op === "selected"),
+    false,
+  );
+  await assert.rejects(session.search("blocked"), /BUSY/u);
+  await assert.rejects(h.start(), /BUSY/u);
+  old.exited.resolve();
+  await entered.promise;
+  assert.equal(h.readers.length, 1);
+  release.resolve();
+  assert.deepEqual(await selected, { status: "updated" });
+  assert.equal(h.readers.length, 2);
+  assert.equal(await session.search("new"), 2);
+  assert.equal(await session.original("hit"), 2);
+  assert.equal(await session.search("warm"), 2);
+  assert.equal(h.readers.length, 2);
+  await session.close();
+  assert.equal(
+    await h.start().then(async (next) => {
+      const id = await next.search("reopen");
+      await next.close();
+      return id;
+    }),
+    3,
+  );
+});
+
+test("invalidation while awaiting reader retirement prevents selected writer and replacement launch", async () => {
+  const h = harness(),
+    session = await h.start();
+  const old = h.readers[0];
+  old.hold = true;
+  let current = true;
+  const updating = h.operations.selected(["Note.md"], () => current);
+  const rejected = assert.rejects(updating, /REVOKED/u);
+  await old.revoked.promise;
+  current = false;
+  old.exited.resolve();
+  await rejected;
+  assert.equal(
+    h.calls.some(([op]) => op === "selected"),
+    false,
+  );
+  assert.equal(h.readers.length, 1);
+  await session.close();
+});
+
+test("closing during a selected write prevents replacement", async () => {
+  const h = harness(),
+    session = await h.start();
+  const entered = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  h.onSelected(async () => {
+    entered.resolve();
+    await release.promise;
+  });
+  const updating = h.operations.selected(["Note.md"]);
+  const rejected = assert.rejects(updating, /REVOKED/u);
+  await entered.promise;
+  await session.close();
+  await assert.rejects(h.start(), /BUSY/u);
+  release.resolve();
+  await rejected;
+  assert.equal(h.readers.length, 1);
+});
+
+test("late replacement after logical revoke must retire before logical exit", async () => {
+  const h = harness(),
+    session = await h.start();
+  const entered = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  h.onLaunch(async () => {
+    entered.resolve();
+    await release.promise;
+  });
+  const updating = h.operations.selected(["Note.md"]);
+  const rejected = assert.rejects(updating, /REVOKED/u);
+  await entered.promise;
+  let closed = false;
+  const closing = session.close().then(() => {
+    closed = true;
+  });
+  assert.equal(closed, false);
+  await assert.rejects(h.start(), /BUSY/u);
+  release.resolve();
+  await rejected;
+  await closing;
+  assert.equal(h.readers.length, 2);
+  assert(h.calls.some(([op, id]) => op === "revoke" && id === 2));
+});
+
+test("unproved reader retirement prevents the writer and retains ownership", async () => {
+  const h = harness(),
+    session = await h.start();
+  const old = h.readers[0];
+  old.hold = true;
+  const updating = h.operations.selected(["Note.md"]);
+  const rejected = assert.rejects(updating, /unretired/u);
+  const unretired = assert.rejects(session.exited, /unretired/u);
+  await old.revoked.promise;
+  old.exited.reject(Error("unretired"));
+  await rejected;
+  await unretired;
+  assert.equal(
+    h.calls.some(([op]) => op === "selected"),
+    false,
+  );
+  await assert.rejects(h.start(), /BUSY/u);
+});
+
+test("unexpected physical exit does not silently restart on a stale session", async () => {
+  const h = harness(),
+    session = await h.start();
+  h.readers[0].exited.resolve();
+  await session.exited;
+  await assert.rejects(session.search("stale"), /REVOKED/u);
+  assert.equal(h.readers.length, 1);
+  const next = await h.start();
+  assert.equal(await next.search("fresh"), 2);
+  await next.close();
+});
