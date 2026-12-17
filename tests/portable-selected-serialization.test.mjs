@@ -5,7 +5,7 @@ import { bindSerializedPortablePilot } from "../tools/internal/portable-markdown
 function harness(mixed = false) {
   const calls = [],
     readers = [];
-  let launchHook, selectedHook, newReaderHook;
+  let launchHook, selectedHook, newReaderHook, verifyHook;
   function makeReader() {
     const id = readers.length + 1;
     const exited = Promise.withResolvers(),
@@ -44,6 +44,14 @@ function harness(mixed = false) {
   }
   const pilot = bindSerializedPortablePilot(
     {
+      verify() {
+        calls.push(["verify"]);
+      },
+      async verifyAsync() {
+        calls.push(["verifyAsync"]);
+        await verifyHook?.();
+        return "token";
+      },
       async close() {
         calls.push(["owner-close"]);
       },
@@ -77,6 +85,9 @@ function harness(mixed = false) {
     },
     onReader: (hook) => {
       newReaderHook = hook;
+    },
+    onVerify: (hook) => {
+      verifyHook = hook;
     },
   };
 }
@@ -247,6 +258,9 @@ test("closing the owner holds its reservation until the live reader has retired"
   await assert.rejects(h.start(), /CLOSED/u);
   await assert.rejects(h.operations.reconcile(), /CLOSED/u);
   await assert.rejects(h.operations.selected(["Source.pdf"]), /CLOSED/u);
+  assert.throws(() => h.operations.verify(), /CLOSED/u);
+  await assert.rejects(h.operations.verifyAsync(), /CLOSED/u);
+  assert(!h.calls.some(([op]) => op === "verify" || op === "verifyAsync"));
   old.exited.resolve();
   await Promise.all([closing, session.exited]);
   assert.deepEqual(h.calls.at(-1), ["owner-close"]);
@@ -299,6 +313,9 @@ test("owner close refuses to release the slot on failed physical retirement", as
   assert.equal(h.operations.close(), closing);
   assert(!h.calls.some(([op]) => op === "owner-close"));
   await assert.rejects(h.start(), /CLOSED/u);
+  assert.throws(() => h.operations.verify(), /CLOSED/u);
+  await assert.rejects(h.operations.verifyAsync(), /CLOSED/u);
+  assert(!h.calls.some(([op]) => op === "verify" || op === "verifyAsync"));
 });
 
 test("owner close during reader replacement waits for the replacement's late retirement", async () => {
@@ -316,4 +333,28 @@ test("owner close during reader replacement waits for the replacement's late ret
   late.exited.resolve();
   await Promise.all([rejected, closing, session.exited]);
   assert.deepEqual(h.calls.at(-1), ["owner-close"]);
+});
+
+test("owner close discards a successful verification completed during pending retirement", async () => {
+  const h = harness(true),
+    session = await h.start();
+  const old = h.readers[0];
+  h.operations.verify();
+  assert.equal(await h.operations.verifyAsync(), "token");
+  old.hold = true;
+  const entered = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  h.onVerify(async () => {
+    entered.resolve();
+    await release.promise;
+  });
+  const rejected = assert.rejects(h.operations.verifyAsync(), /CLOSED/u);
+  await entered.promise;
+  const closing = h.operations.close();
+  await old.revoked.promise;
+  release.resolve();
+  await rejected;
+  assert(!h.calls.some(([op]) => op === "owner-close"));
+  old.exited.resolve();
+  await Promise.all([closing, session.exited]);
 });

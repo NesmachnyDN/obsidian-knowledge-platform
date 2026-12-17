@@ -126,6 +126,10 @@ export function bindSerializedPortablePilot(operations, launch) {
   let writing = false,
     closed = false;
 
+  function assertOpen() {
+    if (closed) throw Error("CLOSED");
+  }
+
   function close() {
     if (closing) return closing;
     closed = true;
@@ -144,9 +148,23 @@ export function bindSerializedPortablePilot(operations, launch) {
   return {
     operations: {
       ...operations,
+      verify() {
+        assertOpen();
+        return operations.verify();
+      },
+      ...(operations.verifyAsync
+        ? {
+            async verifyAsync() {
+              assertOpen();
+              const token = await operations.verifyAsync();
+              assertOpen();
+              return token;
+            },
+          }
+        : {}),
       close,
       async reconcile(current = () => true) {
-        if (closed) throw Error("CLOSED");
+        assertOpen();
         if (active || starting || writing) throw Error("BUSY");
         writing = true;
         try {
@@ -156,7 +174,7 @@ export function bindSerializedPortablePilot(operations, launch) {
         }
       },
       async selected(paths, current = () => true) {
-        if (closed) throw Error("CLOSED");
+        assertOpen();
         if (starting || writing) throw Error("BUSY");
         writing = true;
         const owner = active;
@@ -173,7 +191,7 @@ export function bindSerializedPortablePilot(operations, launch) {
       },
     },
     async start(current = () => true) {
-      if (closed) throw Error("CLOSED");
+      assertOpen();
       if (active || starting || writing) throw Error("BUSY");
       const settled = Promise.withResolvers();
       starting = settled.promise;

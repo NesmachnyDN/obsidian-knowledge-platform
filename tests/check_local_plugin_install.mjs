@@ -417,8 +417,12 @@ async function checkPortableMixedMaintenance({
     assert.deepEqual(result, oracle("--search-mixed", added));
     // Premature owner close must revoke the actual reader before permitting
     // a different owner to reserve this root, even without modal disposal.
+    const checking = assert.rejects(ops.verifyAsync(), /REVOKED|CLOSED/u);
     const closing = ops.close();
     assert.equal(ops.close(), closing);
+    assert.throws(() => ops.verify(), /CLOSED/u);
+    await assert.rejects(ops.verifyAsync(), /CLOSED/u);
+    await checking;
     await assert.rejects(bindPortableNamedMixedPilot(f.root, launch), /BUSY/u);
     await assert.rejects(bindPortableMarkdownPilot(f.root), /BUSY/u);
     await Promise.all([closing, session.exited]);
