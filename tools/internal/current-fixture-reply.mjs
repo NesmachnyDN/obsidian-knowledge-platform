@@ -59,6 +59,7 @@ function validSummary(s, planned, basis) {
       basis === FIXTURE_COORDINATES.basis
         ? 0
         : Math.min(s.freshness.unverified, s.outcomes.pending),
+      basis !== FIXTURE_COORDINATES.basis,
     ) &&
     s.completeWithinPlan === completeWithinPlan(planned, s.unplanned, s.outcomes, s.freshness)
   );

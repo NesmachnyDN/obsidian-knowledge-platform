@@ -13,6 +13,7 @@ import {
   persistentNamedMixedView,
 } from "../core/fixture-lifecycle.mjs";
 import { MAX_SOURCES, sourceDigest } from "../core/lexical.mjs";
+import { MAX_NAMED_ENTRIES } from "../core/source-primitives.mjs";
 import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../core/source-coordinates.mjs";
 import {
   markdownObservedReply,
@@ -305,10 +306,14 @@ test("named capacity separates absent catalogue identities from physical entries
       assert.equal(current.summary.excluded, 1);
       assert.equal(current.sources[0].reason, "revision-unverified");
       assert.deepEqual(view.current(plan(missing, 1), query).hits, []);
+      assert.equal(view.current(plan(sources, 1)).summary.excluded, 1);
+      const atLimit = MAX_NAMED_ENTRIES - MAX_SOURCES;
+      assert.equal(view.current(plan(sources, atLimit)).summary.excluded, atLimit);
+      assert.equal(view.current(plan(missing, atLimit + 1)).summary.excluded, atLimit + 1);
       for (const invalid of [
-        plan(sources, 1),
-        plan(missing, 2),
-        plan(missing, MAX_SOURCES + 1),
+        plan(sources, atLimit + 1),
+        plan(missing, atLimit + 2),
+        plan(missing, MAX_NAMED_ENTRIES + 1),
         plan([...missing, { ...sources[0], id: resourceId(MAX_SOURCES), pathKey: "overflow.md" }]),
       ])
         assert.throws(() => view.current(invalid), /invalid-current-plan/u);
@@ -353,11 +358,13 @@ test("named reply at capacity requires a feasible absent-identity count", () => 
         5,
       );
     assert(check(summary));
+    const atLimit = { ...summary, excluded: MAX_NAMED_ENTRIES - MAX_SOURCES + 1 };
+    assert(check(atLimit));
     for (const bad of [
-      { ...summary, excluded: 2 },
-      { ...summary, excluded: MAX_SOURCES + 1 },
-      { ...summary, freshness: { current: MAX_SOURCES - 1, stale: 1, unverified: 0 } },
-      { ...summary, outcomes: { ...summary.outcomes, pending: 0, complete: MAX_SOURCES } },
+      { ...atLimit, excluded: atLimit.excluded + 1 },
+      { ...summary, excluded: MAX_NAMED_ENTRIES + 1 },
+      { ...atLimit, freshness: { current: MAX_SOURCES - 1, stale: 1, unverified: 0 } },
+      { ...atLimit, outcomes: { ...summary.outcomes, pending: 0, complete: MAX_SOURCES } },
       { ...summary, planned: MAX_SOURCES + 1 },
     ])
       assert(!check(bad));

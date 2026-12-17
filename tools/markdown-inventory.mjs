@@ -3,7 +3,12 @@
 import { lstatSync, opendirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../core/source-coordinates.mjs";
-import { MAX_CORPUS_BYTES, MAX_SOURCES, MAX_SOURCE_BYTES } from "../core/source-primitives.mjs";
+import {
+  MAX_CORPUS_BYTES,
+  MAX_NAMED_ENTRIES,
+  MAX_SOURCES,
+  MAX_SOURCE_BYTES,
+} from "../core/source-primitives.mjs";
 import { digestInventoryFile, readInventoryFile, unchanged } from "./fixture-inventory.mjs";
 
 function directoryStat(path, device) {
@@ -22,7 +27,7 @@ function observeDirectory(root, relative, depth, state) {
     for (;;) {
       const entry = dir.readSync();
       if (!entry) break;
-      if (++state.count > MAX_SOURCES) throw Error("source-count-limit");
+      if (++state.count > MAX_NAMED_ENTRIES) throw Error("entry-count-limit");
       const key = relative ? relative + "/" + entry.name : entry.name;
       if (entry.name.startsWith(".")) {
         state.excluded++;
@@ -33,6 +38,7 @@ function observeDirectory(root, relative, depth, state) {
         observeDirectory(root, key, depth + 1, state);
       } else if (state.coordinates.profile(key) !== null) {
         if (!entry.isFile() || !state.coordinates.path(key)) throw Error("invalid-markdown-entry");
+        if (state.files.size >= MAX_SOURCES) throw Error("source-count-limit");
         const { digest, stat } = digestInventoryFile(
           state.prefix + key,
           state.device,

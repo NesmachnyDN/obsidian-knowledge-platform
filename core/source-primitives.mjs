@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 
 export const MAX_SOURCE_BYTES = 64 * 1024;
 export const MAX_SOURCES = 10_000;
+// Named trees also contain directories and non-indexable entries.
+export const MAX_NAMED_ENTRIES = 2 * MAX_SOURCES;
 export const MAX_CORPUS_BYTES = 32 * 1024 * 1024;
 
 export function sourceDigest(raw) {

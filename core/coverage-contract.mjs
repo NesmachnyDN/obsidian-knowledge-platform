@@ -1,5 +1,5 @@
 // Shared coverage vocabulary and bounds; no index access.
-import { MAX_SOURCES } from "./source-primitives.mjs";
+import { MAX_NAMED_ENTRIES, MAX_SOURCES } from "./source-primitives.mjs";
 
 export const CURRENT_OUTCOMES = Object.freeze([
   "pending",
@@ -13,18 +13,19 @@ export const CURRENT_FRESHNESS = Object.freeze(["current", "stale", "unverified"
 
 // A named catalogue can retain absent identities until the owner reconciles
 // it. Those identities count toward catalogue capacity, not physical files.
-export function currentCountsWithinBounds(planned, excluded, absent = 0) {
+export function currentCountsWithinBounds(planned, excluded, absent = 0, named = false) {
+  const entryLimit = named ? MAX_NAMED_ENTRIES : MAX_SOURCES;
   return (
     Number.isSafeInteger(planned) &&
     planned >= 0 &&
     planned <= MAX_SOURCES &&
     Number.isSafeInteger(excluded) &&
     excluded >= 0 &&
-    excluded <= MAX_SOURCES &&
+    excluded <= entryLimit &&
     Number.isSafeInteger(absent) &&
     absent >= 0 &&
     absent <= planned &&
-    planned - absent + excluded <= MAX_SOURCES
+    planned - absent + excluded <= entryLimit
   );
 }
 
