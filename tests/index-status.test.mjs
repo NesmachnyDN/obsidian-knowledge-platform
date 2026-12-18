@@ -50,7 +50,8 @@ function harness(t, standalone = true) {
     admitted = true,
     reveal = 0,
     created = 0,
-    beforeState = async () => {};
+    beforeState = async () => {},
+    beforeReveal = async () => {};
   const items = [],
     leaves = [];
   const unrelated = {
@@ -105,6 +106,7 @@ function harness(t, standalone = true) {
         async revealLeaf(leaf) {
           assert.equal(leaf.type, VIEW_TYPE);
           reveal++;
+          await beforeReveal();
         },
       },
     },
@@ -131,6 +133,9 @@ function harness(t, standalone = true) {
     set beforeState(fn) {
       beforeState = fn;
     },
+    set beforeReveal(fn) {
+      beforeReveal = fn;
+    },
     get panel() {
       return leaves.find((leaf) => leaf.type === VIEW_TYPE)?.view;
     },
@@ -148,6 +153,31 @@ const reply = (hits = 2, withheld = 1) => ({
   withheld,
 });
 const text = (view) => view.contentEl.children.map((row) => row.text).join(" ");
+
+function surfaces(h) {
+  return [h.item.textContent, h.item.title, h.item.attributes.get("aria-label"), text(h.panel)];
+}
+
+function unavailableSurfaces() {
+  const details = [
+    "Unavailable",
+    "Corpus freshness and completeness: unverified",
+    "Source totals and index size: unknown",
+    "Last verified query: unavailable",
+  ];
+  const tooltip = details.join(". ") + ". Open OKP index details.";
+  return ["OKP: unavailable", tooltip, tooltip, details.join(" ")];
+}
+
+function foreignStatusLeaf(h) {
+  const leaf = {
+    getViewState: () => ({ type: VIEW_TYPE }),
+    detach: () => assert.fail("unowned same-type view detached"),
+  };
+  leaf.view = new ItemView(leaf);
+  h.leaves.push(leaf);
+  return leaf;
+}
 
 test("compact status reflects existing lifecycle without implying corpus completeness", (t) => {
   const { status, item, items } = harness(t);
@@ -225,13 +255,117 @@ test("explicit click and keyboard reveal one right leaf, share snapshot and reti
   await turn();
   assert.match(text(h.panel), /Unavailable/u);
   assert.doesNotMatch(text(h.panel), /2 returned/u);
+  const owned = h.panel.leaf;
+  const foreign = foreignStatusLeaf(h);
   h.status.dispose();
   assert.equal(h.item.removed, true);
   assert.equal(h.item.listeners.size, 0);
-  assert.equal(h.leaves.length, 1);
+  assert.equal(owned.detached, true);
+  assert.equal(h.leaves.length, 2);
   assert.equal(h.leaves[0].getViewState().type, "other-plugin");
+  assert.equal(h.leaves[1], foreign);
   h.status.query(reply(), 5);
   assert.doesNotMatch(h.item.title, /2 returned/u);
+});
+
+test("scope revocation during sidebar creation clears every surface and cached query", async (t) => {
+  const h = harness(t);
+  const ready = Promise.withResolvers();
+  h.beforeState = () => ready.promise;
+  h.status.query(reply(), 37);
+  h.item.listeners.get("click")();
+  assert.equal(h.created, 1);
+  assert.equal(h.item.textContent, "OKP: 2 hits");
+  h.admitted = false;
+  ready.resolve();
+  await turn();
+  const afterOpen = surfaces(h);
+  h.status.state("unavailable");
+  assert.deepEqual([afterOpen, surfaces(h)], [unavailableSurfaces(), unavailableSurfaces()]);
+
+  h.status.state("checked");
+  h.status.query(reply(3, 0), 91);
+  assert.deepEqual(surfaces(h), unavailableSurfaces());
+  h.admitted = true;
+  h.item.listeners.get("click")();
+  await turn();
+  assert.deepEqual(surfaces(h), unavailableSurfaces());
+  h.status.state("checked");
+  assert.equal(h.item.textContent, "OKP: search");
+  for (const surface of surfaces(h).slice(1))
+    assert.match(surface, /Last verified query: unavailable/u);
+  h.status.query(reply(1, 0), 8);
+  assert.equal(h.item.textContent, "OKP: 1 hits");
+  for (const surface of surfaces(h).slice(1))
+    assert.match(surface, /1 returned, 0 withheld, 8 ms/u);
+  assert.equal(h.created, 1);
+});
+
+test("scope revocation while revealing an opened sidebar clears every surface", async (t) => {
+  const h = harness(t);
+  const ready = Promise.withResolvers();
+  h.beforeReveal = () => ready.promise;
+  h.status.query(reply(), 23);
+  h.item.listeners.get("click")();
+  await turn();
+  assert.equal(h.revealed, 1);
+  for (const surface of surfaces(h).slice(1))
+    assert.match(surface, /2 returned, 1 withheld, 23 ms/u);
+  h.admitted = false;
+  ready.resolve();
+  await turn();
+  assert.deepEqual(surfaces(h), unavailableSurfaces());
+});
+
+test("closing a sidebar rechecks admission and retains the query only while authorized", async (t) => {
+  const h = harness(t);
+  h.status.query(reply(), 19);
+  h.item.listeners.get("click")();
+  await turn();
+  h.panel.leaf.detach();
+  assert.equal(h.item.textContent, "OKP: 2 hits");
+  h.item.listeners.get("click")();
+  await turn();
+  h.admitted = false;
+  const panel = h.panel;
+  panel.leaf.detach();
+  assert.equal(text(panel), "");
+  assert.deepEqual(
+    [h.item.textContent, h.item.title, h.item.attributes.get("aria-label")],
+    unavailableSurfaces().slice(0, 3),
+  );
+});
+
+test("view registration collision retires the status item and preserves preexisting leaves", (t) => {
+  const h = harness(t, false);
+  const foreign = foreignStatusLeaf(h);
+  const original = [...h.leaves];
+  const collision = Error("view type already registered");
+  h.plugin.registerView = () => {
+    throw collision;
+  };
+  assert.throws(() => registerIndexStatus(h.plugin, ItemView, () => true), collision);
+  assert.deepEqual(h.leaves, original);
+  assert.equal(h.leaves[1], foreign);
+  assert.equal(h.item.removed, true);
+  assert.equal(h.item.listeners.size, 0);
+});
+
+test("disposing a pending reveal preserves a leaf whose view was replaced", async (t) => {
+  const h = harness(t);
+  const ready = Promise.withResolvers();
+  h.beforeReveal = () => ready.promise;
+  h.item.listeners.get("click")();
+  await turn();
+  const leaf = h.panel.leaf;
+  await leaf.view.onClose();
+  leaf.view = new ItemView(leaf);
+  h.status.dispose();
+  ready.resolve();
+  await turn();
+  assert.equal(leaf.detached, false);
+  assert.ok(h.leaves.includes(leaf));
+  assert.equal(h.item.listeners.size, 0);
 });
 
 test("late leaf creation after unload is detached without reveal or leaked query aggregates", async (t) => {

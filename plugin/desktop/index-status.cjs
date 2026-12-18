@@ -62,16 +62,11 @@ function description(snapshot) {
 function registerIndexStatus(plugin, ItemView, admitted) {
   const workspace = plugin.app.workspace;
   const views = new Set();
-  let snapshot = { state: "pending", query: null };
-  let item,
+  let snapshot,
+    item,
     pendingLeaf,
     opening = false,
     disposed = false;
-
-  function currentSnapshot() {
-    if (disposed || !admitted()) snapshot = { state: "unavailable", query: null };
-    return snapshot;
-  }
 
   class IndexStatusView extends ItemView {
     getViewType() {
@@ -86,11 +81,12 @@ function registerIndexStatus(plugin, ItemView, admitted) {
         return;
       }
       views.add(this);
-      this.render(currentSnapshot());
+      update(snapshot, this);
     }
     async onClose() {
       views.delete(this);
       this.contentEl.empty();
+      update(snapshot);
     }
     render(value) {
       this.contentEl.empty();
@@ -98,8 +94,13 @@ function registerIndexStatus(plugin, ItemView, admitted) {
     }
   }
 
-  function render() {
-    const value = currentSnapshot();
+  function render(value = snapshot ?? { state: "pending", query: null }, openedView) {
+    if (!admitted()) value = { state: "unavailable", query: null };
+    if (isDeepStrictEqual(snapshot, value)) {
+      openedView?.render(value);
+      return;
+    }
+    snapshot = value;
     item.textContent = "OKP: " + (value.query ? value.query.hits + " hits" : COMPACT[value.state]);
     const tooltip = description(value).join(". ") + ". Open OKP index details.";
     item.title = tooltip;
@@ -109,7 +110,9 @@ function registerIndexStatus(plugin, ItemView, admitted) {
 
   function detachPending() {
     if (!pendingLeaf) return;
-    if (["empty", VIEW_TYPE].includes(pendingLeaf.getViewState().type)) pendingLeaf.detach();
+    const type = pendingLeaf.getViewState().type;
+    if (type === "empty" || (type === VIEW_TYPE && pendingLeaf.view instanceof IndexStatusView))
+      pendingLeaf.detach();
   }
 
   function dispose() {
@@ -127,16 +130,14 @@ function registerIndexStatus(plugin, ItemView, admitted) {
     for (const view of views) view.render(snapshot);
     views.clear();
     detachPending();
-    for (const leaf of workspace.getLeavesOfType(VIEW_TYPE)) leaf.detach();
+    for (const leaf of workspace.getLeavesOfType(VIEW_TYPE))
+      if (leaf.view instanceof IndexStatusView) leaf.detach();
   }
 
-  function update(next) {
+  function update(next, openedView) {
     if (disposed) return;
     try {
-      if (!admitted()) next = { state: "unavailable", query: null };
-      if (isDeepStrictEqual(snapshot, next)) return;
-      snapshot = next;
-      render();
+      render(next, openedView);
     } catch {
       // The optional projection must not compromise existing search ownership.
       try {
@@ -148,21 +149,23 @@ function registerIndexStatus(plugin, ItemView, admitted) {
   }
 
   async function show() {
+    update(snapshot);
     if (disposed || opening) return;
     opening = true;
     try {
-      render();
       let leaf = workspace.getLeavesOfType(VIEW_TYPE)[0];
       if (!leaf) {
         leaf = workspace.getRightLeaf(false);
         if (!leaf) return;
         pendingLeaf = leaf;
         await leaf.setViewState({ type: VIEW_TYPE, active: false });
+        update(snapshot);
       }
       if (!disposed && leaf.getViewState().type === VIEW_TYPE) await workspace.revealLeaf(leaf);
     } catch {
       detachPending();
     } finally {
+      update(snapshot);
       if (disposed) detachPending();
       pendingLeaf = undefined;
       opening = false;
