@@ -10,6 +10,9 @@ export function bindFramedFixtureChild(child, scope, options) {
     MAX_REQUEST_BYTES,
   );
   child.on("error", () => channel.emit("error"));
+  channel.on("disconnect", (eof) => {
+    if (eof) channel.emit("error");
+  });
   child.once("close", () => {
     channel.disconnect();
     channel.emit("close");
@@ -17,13 +20,6 @@ export function bindFramedFixtureChild(child, scope, options) {
   channel.kill = (signal) => child.kill(signal);
   const session = bindOwnedFixtureChild(channel, scope, options);
   let revoked = false;
-  function retireBeforeReady() {
-    child.kill("SIGTERM");
-    const force = setTimeout(() => {
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    }, 250);
-    void session.exited.then(() => clearTimeout(force));
-  }
   return {
     ...session,
     async search(query) {
@@ -39,10 +35,7 @@ export function bindFramedFixtureChild(child, scope, options) {
     revoke() {
       if (revoked) return;
       revoked = true;
-      // Preserve the session's owned process/grace handling for active searches.
-      if (!session.cancel()) {
-        void session.close().catch(retireBeforeReady);
-      }
+      session.revoke();
     },
   };
 }

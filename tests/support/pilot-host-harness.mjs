@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { setImmediate as turn } from "node:timers/promises";
+import statusApi from "../../plugin/desktop/index-status.cjs";
 import { Modal } from "./modal-test-double.mjs";
 
 export function hostHarness(f) {
@@ -74,4 +76,307 @@ export function hostHarness(f) {
     },
     leaf,
   };
+}
+
+class Element {
+  children = [];
+  listeners = new Map();
+  attributes = new Map();
+  renders = 0;
+  set textContent(value) {
+    this.text = value;
+    this.renders++;
+  }
+  get textContent() {
+    return this.text;
+  }
+  setAttribute(name, value) {
+    this.attributes.set(name, value);
+  }
+  addEventListener(name, fn) {
+    this.listeners.set(name, fn);
+  }
+  removeEventListener(name, fn) {
+    assert.equal(this.listeners.get(name), fn);
+    this.listeners.delete(name);
+  }
+  createEl(tag, { text }) {
+    this.children.push({ tag, text });
+  }
+  empty() {
+    this.children = [];
+  }
+  remove() {
+    this.removed = true;
+  }
+}
+
+export class ItemView {
+  contentEl = new Element();
+  constructor(leaf) {
+    this.leaf = leaf;
+  }
+}
+
+export function statusHost(viewType) {
+  let factory,
+    admitted = true,
+    created = 0,
+    deferViews = false,
+    beforeState = async () => {},
+    afterState = async () => {},
+    beforeReveal = async () => {};
+  const items = [],
+    leaves = [],
+    reveals = [],
+    revealedLeaves = [];
+  const unrelated = {
+    getViewState: () => ({ type: "other-plugin" }),
+    detach: () => assert.fail("unrelated view detached"),
+  };
+  leaves.push(unrelated);
+  function newLeaf() {
+    const leaf = {
+      type: "empty",
+      detached: false,
+      isDeferred: false,
+      getViewState() {
+        return { type: this.type };
+      },
+      async setViewState(state) {
+        await beforeState();
+        this.type = state.type;
+        if (!leaves.includes(this)) leaves.push(this);
+        this.isDeferred = true;
+        this.view = new ItemView(this);
+        if (!deferViews) await this.loadIfDeferred();
+        await afterState(this);
+      },
+      async loadIfDeferred() {
+        if (!this.isDeferred) return;
+        this.isDeferred = false;
+        this.view = factory(this);
+        await this.view.onOpen();
+      },
+      detach() {
+        this.detached = true;
+        const at = leaves.indexOf(this);
+        if (at >= 0) leaves.splice(at, 1);
+        void this.view?.onClose?.();
+      },
+    };
+    leaves.push(leaf);
+    created++;
+    return leaf;
+  }
+  const plugin = {
+    addStatusBarItem() {
+      const item = new Element();
+      items.push(item);
+      return item;
+    },
+    registerView(type, create) {
+      assert.equal(type, viewType);
+      factory = create;
+    },
+    app: {
+      workspace: {
+        getLeavesOfType(type) {
+          return leaves.filter((leaf) => leaf.getViewState().type === type);
+        },
+        getRightLeaf(split) {
+          assert.equal(split, false);
+          return newLeaf();
+        },
+        async revealLeaf(leaf) {
+          revealedLeaves.push(leaf);
+          reveals.push(leaf.view);
+          assert.equal(leaf.getViewState().type, viewType);
+          await leaf.loadIfDeferred?.();
+          await beforeReveal();
+        },
+      },
+    },
+  };
+  return {
+    get admitted() {
+      return admitted;
+    },
+    plugin,
+    get item() {
+      return items.at(-1);
+    },
+    items,
+    leaves,
+    get created() {
+      return created;
+    },
+    get revealed() {
+      return reveals.length;
+    },
+    reveals,
+    revealedLeaves,
+    set admitted(value) {
+      admitted = value;
+    },
+    set beforeState(fn) {
+      beforeState = fn;
+    },
+    set afterState(fn) {
+      afterState = fn;
+    },
+    set deferViews(value) {
+      deferViews = value;
+    },
+    set beforeReveal(fn) {
+      beforeReveal = fn;
+    },
+    get panel() {
+      return leaves.find((leaf) => leaf.type === viewType)?.view;
+    },
+  };
+}
+
+const { registerDesktopStatusPilot, VIEW_TYPE } = statusApi;
+
+export function desktopFixture(support = true) {
+  const h = statusHost(VIEW_TYPE);
+  const root = "/tmp/okp-markdown-pilot-StatusTest";
+  let sourceRoot = root + "/sources";
+  const events = new Map(),
+    commands = [],
+    calls = [];
+  Object.assign(h.plugin, {
+    addCommand: (command) => commands.push(command),
+    registerEvent: (ref) => assert(events.has(ref)),
+  });
+  h.plugin.app.vault = {
+    adapter: { getBasePath: () => sourceRoot },
+    on(name, callback) {
+      events.set(name, callback);
+      return name;
+    },
+  };
+  if (!support)
+    h.plugin.addStatusBarItem = () => {
+      throw Error("status unavailable");
+    };
+  const ops = {
+    scope: "public",
+    sourceRoot,
+    verify() {
+      calls.push("verify");
+    },
+    selected() {
+      assert.fail("not needed");
+    },
+    reconcile() {
+      calls.push("reconcile");
+      throw Error("synthetic maintenance failure");
+    },
+    close() {
+      calls.push("close");
+    },
+  };
+  function register() {
+    return registerDesktopStatusPilot(
+      ItemView,
+      class {},
+      h.plugin,
+      root,
+      () => assert.fail("not needed"),
+      ops,
+    );
+  }
+  return {
+    h,
+    events,
+    commands,
+    calls,
+    register,
+    revoke: () => {
+      sourceRoot = "/tmp/not-admitted";
+    },
+  };
+}
+
+export function maintenance(sourceRoot) {
+  return {
+    scope: "public",
+    sourceRoot,
+    async verify() {},
+    async selected() {
+      assert.fail("unexpected selected maintenance");
+    },
+    async reconcile() {},
+    async close() {},
+  };
+}
+
+export function connectDesktop(t, root, pilot) {
+  const sources = root + "/sources";
+  const h = statusHost(VIEW_TYPE);
+  const host = hostHarness({ sources });
+  Object.assign(h.plugin, {
+    addCommand: host.plugin.addCommand,
+    registerEvent: host.plugin.registerEvent,
+  });
+  h.plugin.app.vault = host.plugin.app.vault;
+  h.plugin.app.workspace.getLeaf = host.plugin.app.workspace.getLeaf;
+  const registration = registerDesktopStatusPilot(
+    ItemView,
+    host.CaptureModal,
+    h.plugin,
+    root,
+    pilot.start,
+    pilot.operations,
+  );
+  t.after(registration.dispose);
+  return {
+    h,
+    host,
+    async open(term = "single") {
+      await host.commands[0].callback();
+      host.modal.input.value = term;
+      await host.modal.search();
+      assert.equal(host.modal.hits.length, 1);
+      h.item.listeners.get("click")();
+      await turn();
+      assert.equal(h.item.textContent, "OKP: 1 hits");
+    },
+  };
+}
+
+export const panelText = (view) => view.contentEl.children.map((row) => row.text).join(" ");
+
+export function surfaces(h) {
+  return [
+    h.item.textContent,
+    h.item.title,
+    h.item.attributes.get("aria-label"),
+    panelText(h.panel),
+  ];
+}
+
+export function unavailableSurfaces() {
+  const details = [
+    "Unavailable",
+    "Corpus freshness and completeness: unverified",
+    "Source totals and index size: unknown",
+    "Last verified query: unavailable",
+  ];
+  const tooltip = details.join(". ") + ". Open OKP index details.";
+  return ["OKP: unavailable", tooltip, tooltip, details.join(" ")];
+}
+
+export async function reopenAfterFailure(h, host) {
+  const previous = host.modal;
+  await host.commands[0].callback();
+  assert.notEqual(host.modal, previous);
+  assert.equal(h.item.textContent, "OKP: search");
+  for (const surface of surfaces(h).slice(1))
+    assert.match(surface, /Last verified query: unavailable/u);
+  host.modal.input.value = "absent";
+  await host.modal.search();
+  assert.equal(h.item.textContent, "OKP: 0 hits");
 }

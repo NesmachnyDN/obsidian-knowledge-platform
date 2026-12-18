@@ -54,7 +54,18 @@ function operationSlot(enabled, retired) {
   };
 }
 
-function guardAuthority(binding, retired, failed) {
+function guardAuthority(binding, retired, revoke) {
+  // Keep the refusal through the final original check, even if dismissal
+  // races it. Never propagate the verifier's own error or private details.
+  let refusal;
+  function failed() {
+    refusal = Error("REVOKED", { cause: "AUTHORITY" });
+    revoke();
+    throw refusal;
+  }
+  function checkActive() {
+    if (retired()) throw refusal ?? Error("REVOKED");
+  }
   return {
     verify() {
       try {
@@ -64,13 +75,13 @@ function guardAuthority(binding, retired, failed) {
       }
     },
     async verifyAsync() {
+      checkActive();
       try {
-        if (retired()) throw Error("REVOKED");
         await binding.verifyAsync();
-        if (retired()) throw Error("REVOKED");
       } catch {
         failed();
       }
+      checkActive();
     },
   };
 }
@@ -107,15 +118,14 @@ export function bindObservedSession(
     : session.exited;
   if (!asyncAuthority) void exited.then(retire);
   function current(at, admitted = () => true) {
-    const valid = () => !retired && (!asyncOriginal || generation === at);
+    const valid = () => !retired && !session.failed?.() && (!asyncOriginal || generation === at);
     if (!valid() || (asyncAuthority && (!admitted() || !valid()))) throw Error("REVOKED");
   }
-  function failed() {
+  function revoke() {
     retire();
     session.revoke();
-    throw Error("REVOKED");
   }
-  const { verify, verifyAsync } = guardAuthority(binding, () => retired, failed);
+  const { verify, verifyAsync } = guardAuthority(binding, () => retired, revoke);
   function checkHit(hit) {
     if (!latest.some((row) => isDeepStrictEqual(row, hit))) throw Error("MISMATCH");
   }
@@ -174,10 +184,7 @@ export function bindObservedSession(
               },
         }
       : {}),
-    revoke() {
-      retire();
-      session.revoke();
-    },
+    revoke,
     close() {
       retire();
       if (asyncOriginal) {

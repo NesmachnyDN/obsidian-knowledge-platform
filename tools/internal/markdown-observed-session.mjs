@@ -17,7 +17,10 @@ function asyncOriginal(session, reference, target) {
     try {
       return target(await session.original(reference(hit)), hit);
     } catch (error) {
-      if (error.message !== "BAD_REQUEST") session.revoke();
+      if (error.message !== "BAD_REQUEST") {
+        session.rejectOriginal();
+        session.revoke();
+      }
       throw error;
     }
   };

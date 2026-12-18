@@ -1,12 +1,12 @@
 import { MARKDOWN_COORDINATES, MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
 
-function invalidated(error, current) {
-  return !current() && error?.message === "REVOKED";
-}
-
 // The caller supplies an already-owned asynchronous maintenance boundary.
 // Do not treat a Promise wrapper around synchronous I/O as thread offload.
-export function bindMarkdownActualization(operations, coordinates = MARKDOWN_COORDINATES) {
+export function bindMarkdownActualization(
+  operations,
+  coordinates = MARKDOWN_COORDINATES,
+  report = () => {},
+) {
   let full = true,
     busy = false,
     closed = false,
@@ -18,6 +18,34 @@ export function bindMarkdownActualization(operations, coordinates = MARKDOWN_COO
     pending.clear();
     full = true;
   }
+  function incomplete() {
+    // Losing the caller during a verification-only flush creates no work.
+    // Preserve the last observation (including an admission failure).
+    if (closed) report("unavailable");
+    else if (full || pending.size) report("stale");
+    return false;
+  }
+  function checked() {
+    report("checked");
+    return true;
+  }
+  function acceptSelected(result) {
+    if (result.status === "reconciliation-required") requireFull();
+    else if (result.status === "updated") pending.clear();
+    else throw Error("BAD_RESPONSE");
+  }
+  function failed(error, at, current, verified) {
+    requireFull();
+    const revoked = error?.message === "REVOKED";
+    const cancelled = !current() && revoked;
+    // Verification has no caller predicate. A refusal there is authority
+    // loss even when the caller also cancelled during the check.
+    if (closed || (revoked && (!verified || !cancelled))) report("unavailable");
+    else report(cancelled || generation !== at ? "stale" : "failed");
+    if (cancelled) return false;
+    throw error;
+  }
+  report("pending");
   return {
     hint(event, path) {
       generation++;
@@ -30,6 +58,7 @@ export function bindMarkdownActualization(operations, coordinates = MARKDOWN_COO
       )
         requireFull();
       else if (!full) pending.add(path);
+      if (!closed) report("stale");
       return full;
     },
     async flush(allowFull, admitted) {
@@ -38,29 +67,28 @@ export function bindMarkdownActualization(operations, coordinates = MARKDOWN_COO
       const settled = Promise.withResolvers();
       idle = settled.promise;
       const at = generation;
+      let verified = false;
       const current = () =>
         !closed && generation === at && (admitted === undefined || admitted() === true);
       try {
+        if (full || pending.size) report("checking");
         if (operations.verifyAsync) await operations.verifyAsync();
         else await operations.verify();
-        if (!current()) return false;
+        verified = true;
+        if (!current()) return incomplete();
         if (!full && pending.size) {
           const result = await operations.selected([...pending], current);
-          if (!current()) return false;
-          if (result.status === "reconciliation-required") requireFull();
-          else if (result.status === "updated") pending.clear();
-          else throw Error("BAD_RESPONSE");
+          if (!current()) return incomplete();
+          acceptSelected(result);
         }
-        if (!full) return true;
-        if (!allowFull) return false;
+        if (!full) return checked();
+        if (!allowFull) return incomplete();
         await operations.reconcile(current);
-        if (!current()) return false;
+        if (!current()) return incomplete();
         full = false;
-        return true;
+        return checked();
       } catch (error) {
-        requireFull();
-        if (invalidated(error, current)) return false;
-        throw error;
+        return failed(error, at, current, verified);
       } finally {
         busy = false;
         settled.resolve();
@@ -69,6 +97,7 @@ export function bindMarkdownActualization(operations, coordinates = MARKDOWN_COO
     close() {
       closed = true;
       requireFull();
+      report("unavailable");
       return (closing ??= idle.then(() => operations.close()));
     },
   };
