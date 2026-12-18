@@ -467,9 +467,9 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
     clearReceipt();
   }
   function dispose() {
-    if (closing) return closing;
     disposed = true;
     clearReceipt();
+    if (closing) return closing;
     maintenance?.hint("uncertain");
     const pending = [opening?.done, owned?.exited, active?.idle];
     active?.close();

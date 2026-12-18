@@ -24,8 +24,12 @@ export function hostHarness(f) {
   class Notice {
     constructor(text, duration) {
       Notice.beforeShow?.();
-      Object.assign(this, { text, duration, hidden: false });
+      Object.assign(this, { messageEl: { textContent: text }, duration, hidden: false });
       notices.push(this);
+      Notice.afterShow?.(this);
+    }
+    get text() {
+      return this.messageEl.textContent;
     }
     hide() {
       this.hidden = true;

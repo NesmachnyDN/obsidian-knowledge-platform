@@ -25,33 +25,78 @@ function coverageText(summary) {
 // One dismissible, plain-text receipt, owned by the registration. It can
 // outlive the search modal but is cleared on observed invalidation or unload.
 function createDocxNotice(Notice) {
-  let notice;
-  function clear() {
-    const previous = notice;
-    notice = undefined;
+  let notice, messageEl;
+  let generation = 0,
+    showing = false,
+    clearing = false,
+    constructionFailed = false;
+  function retire(hide = true) {
+    if (!notice || clearing) return;
+    clearing = true;
     try {
-      previous?.hide();
+      // Neutralize the public message element before calling into the host.
+      // Keep ownership if hide throws so subsequent cleanup can retry.
+      try {
+        if (messageEl) messageEl.textContent = "";
+      } finally {
+        if (hide) {
+          notice.hide();
+          notice = messageEl = undefined;
+        }
+      }
     } catch {
       console.error("OKP DOCX receipt cleanup failed");
+    } finally {
+      clearing = false;
     }
+  }
+  function clear() {
+    generation++;
+    // A reentrant invalidation clears any text immediately. The publisher
+    // still owns retirement until its synchronous host call has returned.
+    retire(!showing);
   }
   return {
     clear,
     show(text, current) {
-      if (!current()) throw Error("REVOKED");
-      clear();
-      if (!current()) throw Error("REVOKED");
+      if (showing || clearing) return false;
+      showing = true;
+      const at = generation;
+      const check = () => {
+        if (!current() || generation !== at) throw Error("REVOKED");
+      };
+      let created = false,
+        published = false;
       try {
-        notice = new Notice(text, 0);
-      } catch {
-        if (!current()) throw Error("REVOKED");
-        return false;
+        check();
+        retire();
+        check();
+        if (notice || constructionFailed) return false;
+        try {
+          // A throwing or reentrant constructor must never receive evidence.
+          notice = new Notice("", 0);
+          created = true;
+          messageEl = notice.messageEl;
+        } catch {
+          // Construction may have left a blank host notice without a handle.
+          if (!created) constructionFailed = true;
+          check();
+          return false;
+        }
+        check();
+        try {
+          messageEl.textContent = text;
+        } catch {
+          check();
+          return false;
+        }
+        check();
+        published = true;
+        return true;
+      } finally {
+        if (!published && (created || generation !== at)) retire();
+        showing = false;
       }
-      if (!current()) {
-        clear();
-        throw Error("REVOKED");
-      }
-      return true;
     },
   };
 }
