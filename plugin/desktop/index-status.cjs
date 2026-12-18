@@ -110,9 +110,12 @@ function registerIndexStatus(plugin, ItemView, admitted) {
 
   function detachPending() {
     if (!pendingLeaf) return;
-    const type = pendingLeaf.getViewState().type;
-    if (type === "empty" || (type === VIEW_TYPE && pendingLeaf.view instanceof IndexStatusView))
-      pendingLeaf.detach();
+    const { leaf, created } = pendingLeaf;
+    if (ownsView(leaf) || (created && leaf.getViewState().type === "empty")) leaf.detach();
+  }
+
+  function ownsView(leaf) {
+    return leaf.getViewState().type === VIEW_TYPE && leaf.view instanceof IndexStatusView;
   }
 
   function dispose() {
@@ -130,8 +133,7 @@ function registerIndexStatus(plugin, ItemView, admitted) {
     for (const view of views) view.render(snapshot);
     views.clear();
     detachPending();
-    for (const leaf of workspace.getLeavesOfType(VIEW_TYPE))
-      if (leaf.view instanceof IndexStatusView) leaf.detach();
+    for (const leaf of workspace.getLeavesOfType(VIEW_TYPE)) if (ownsView(leaf)) leaf.detach();
   }
 
   function update(next, openedView) {
@@ -153,15 +155,22 @@ function registerIndexStatus(plugin, ItemView, admitted) {
     if (disposed || opening) return;
     opening = true;
     try {
-      let leaf = workspace.getLeavesOfType(VIEW_TYPE)[0];
+      const candidates = workspace.getLeavesOfType(VIEW_TYPE);
+      let leaf = candidates.find(ownsView) ?? candidates.find((candidate) => candidate.isDeferred);
       if (!leaf) {
         leaf = workspace.getRightLeaf(false);
         if (!leaf) return;
-        pendingLeaf = leaf;
+        pendingLeaf = { leaf, created: true };
         await leaf.setViewState({ type: VIEW_TYPE, active: false });
-        update(snapshot);
       }
-      if (!disposed && leaf.getViewState().type === VIEW_TYPE) await workspace.revealLeaf(leaf);
+      // The public SDK may initially provide a DeferredView. Its type alone
+      // cannot establish ownership, even for a newly allocated leaf.
+      if (leaf.getViewState().type === VIEW_TYPE && leaf.isDeferred) {
+        pendingLeaf ??= { leaf, created: false };
+        await leaf.loadIfDeferred();
+      }
+      update(snapshot);
+      if (!disposed && ownsView(leaf)) await workspace.revealLeaf(leaf);
     } catch {
       detachPending();
     } finally {
@@ -210,12 +219,14 @@ function registerIndexStatus(plugin, ItemView, admitted) {
 // Compose optional UI with the already-owned search registration. UI failure
 // must never skip existing worker retirement or prevent Markdown search.
 function registerDesktopStatusPilot(ItemView, Modal, plugin, root, start, operations) {
-  let status;
+  let status, registration;
   try {
     status = registerIndexStatus(
       plugin,
       ItemView,
-      () => plugin.app.vault.adapter.getBasePath() === join(root, "sources"),
+      () =>
+        registration?.checkAdmission() ??
+        plugin.app.vault.adapter.getBasePath() === join(root, "sources"),
     );
   } catch {
     console.error("OKP index status unavailable");
@@ -228,14 +239,7 @@ function registerDesktopStatusPilot(ItemView, Modal, plugin, root, start, operat
     }
   }
   try {
-    const registration = registerManagedMarkdownPilot(
-      Modal,
-      plugin,
-      root,
-      start,
-      operations,
-      status,
-    );
+    registration = registerManagedMarkdownPilot(Modal, plugin, root, start, operations, status);
     return {
       dispose() {
         retireStatus();

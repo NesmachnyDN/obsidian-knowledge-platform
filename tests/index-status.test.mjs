@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
 import statusApi from "../plugin/desktop/index-status.cjs";
+import { bindObservedSession } from "../tools/internal/observed-session.mjs";
+import { bindSerializedPortablePilot } from "../tools/internal/portable-markdown-pilot.mjs";
+import { hostHarness } from "./support/pilot-host-harness.mjs";
 
 const { registerIndexStatus, registerDesktopStatusPilot, VIEW_TYPE } = statusApi;
 
@@ -48,12 +51,15 @@ class ItemView {
 function harness(t, standalone = true) {
   let factory,
     admitted = true,
-    reveal = 0,
     created = 0,
+    deferViews = false,
     beforeState = async () => {},
+    afterState = async () => {},
     beforeReveal = async () => {};
   const items = [],
-    leaves = [];
+    leaves = [],
+    reveals = [],
+    revealedLeaves = [];
   const unrelated = {
     getViewState: () => ({ type: "other-plugin" }),
     detach: () => assert.fail("unrelated view detached"),
@@ -63,21 +69,30 @@ function harness(t, standalone = true) {
     const leaf = {
       type: "empty",
       detached: false,
+      isDeferred: false,
       getViewState() {
         return { type: this.type };
       },
       async setViewState(state) {
         await beforeState();
         this.type = state.type;
-        this.view = factory(this);
         if (!leaves.includes(this)) leaves.push(this);
+        this.isDeferred = true;
+        this.view = new ItemView(this);
+        if (!deferViews) await this.loadIfDeferred();
+        await afterState(this);
+      },
+      async loadIfDeferred() {
+        if (!this.isDeferred) return;
+        this.isDeferred = false;
+        this.view = factory(this);
         await this.view.onOpen();
       },
       detach() {
         this.detached = true;
         const at = leaves.indexOf(this);
         if (at >= 0) leaves.splice(at, 1);
-        void this.view?.onClose();
+        void this.view?.onClose?.();
       },
     };
     leaves.push(leaf);
@@ -104,8 +119,10 @@ function harness(t, standalone = true) {
           return newLeaf();
         },
         async revealLeaf(leaf) {
-          assert.equal(leaf.type, VIEW_TYPE);
-          reveal++;
+          revealedLeaves.push(leaf);
+          reveals.push(leaf.view);
+          assert.equal(leaf.getViewState().type, VIEW_TYPE);
+          await leaf.loadIfDeferred?.();
           await beforeReveal();
         },
       },
@@ -125,13 +142,21 @@ function harness(t, standalone = true) {
       return created;
     },
     get revealed() {
-      return reveal;
+      return reveals.length;
     },
+    reveals,
+    revealedLeaves,
     set admitted(value) {
       admitted = value;
     },
     set beforeState(fn) {
       beforeState = fn;
+    },
+    set afterState(fn) {
+      afterState = fn;
+    },
+    set deferViews(value) {
+      deferViews = value;
     },
     set beforeReveal(fn) {
       beforeReveal = fn;
@@ -368,6 +393,126 @@ test("disposing a pending reveal preserves a leaf whose view was replaced", asyn
   assert.equal(h.item.listeners.size, 0);
 });
 
+test("click skips an existing foreign view and Enter reuses the owned singleton", async (t) => {
+  const h = harness(t);
+  const foreign = foreignStatusLeaf(h);
+  h.item.listeners.get("click")();
+  await turn();
+  h.item.listeners.get("keydown")({ key: "Enter", preventDefault() {} });
+  await turn();
+  const owned = h.panel;
+  assert.ok(owned);
+  assert.equal(h.created, 1);
+  assert.deepEqual(h.reveals, [owned, owned]);
+  h.status.dispose();
+  assert.ok(h.leaves.includes(foreign));
+  assert.equal(owned.leaf.detached, true);
+});
+
+test("replacement during setViewState settlement is neither revealed nor detached", async (t) => {
+  const h = harness(t);
+  const replaced = Promise.withResolvers(),
+    settle = Promise.withResolvers();
+  h.afterState = async (leaf) => {
+    await leaf.view.onClose();
+    leaf.view = new ItemView(leaf);
+    replaced.resolve(leaf);
+    await settle.promise;
+  };
+  h.item.listeners.get("click")();
+  const leaf = await replaced.promise;
+  settle.resolve();
+  await turn();
+  h.status.dispose();
+  assert.deepEqual(h.reveals, []);
+  assert.equal(leaf.detached, false);
+  assert.ok(h.leaves.includes(leaf));
+});
+
+test("Enter after a same-type replacement never reveals or detaches the foreign view", async (t) => {
+  const h = harness(t);
+  h.item.listeners.get("click")();
+  await turn();
+  const owned = h.panel;
+  const leaf = owned.leaf;
+  await owned.onClose();
+  const foreign = new ItemView(leaf);
+  leaf.view = foreign;
+  h.item.listeners.get("keydown")({ key: "Enter", preventDefault() {} });
+  await turn();
+  assert.equal(h.reveals.length, 2);
+  assert.notEqual(h.reveals[1], foreign);
+  assert.equal(h.created, 2);
+  h.status.dispose();
+  assert.equal(leaf.detached, false);
+  assert.ok(h.leaves.includes(leaf));
+});
+
+test("deferred SDK views are loaded before reveal and reuse their owned instance", async (t) => {
+  const h = harness(t);
+  h.deferViews = true;
+  h.item.listeners.get("click")();
+  await turn();
+  const owned = h.panel;
+  assert.deepEqual(h.reveals, [owned]);
+  assert.equal(owned.leaf.isDeferred, false);
+  h.item.listeners.get("click")();
+  await turn();
+  assert.equal(h.created, 1);
+  assert.deepEqual(h.reveals, [owned, owned]);
+});
+
+for (const foreign of [false, true]) {
+  test("existing deferred leaf is checked after load: foreign=" + foreign, async (t) => {
+    const h = harness(t);
+    h.deferViews = true;
+    const leaf = h.plugin.app.workspace.getRightLeaf(false);
+    await leaf.setViewState({ type: VIEW_TYPE, active: false });
+    if (foreign)
+      leaf.loadIfDeferred = async () => {
+        leaf.isDeferred = false;
+        leaf.view = new ItemView(leaf);
+      };
+    h.item.listeners.get("click")();
+    await turn();
+    if (foreign) assert.ok(!h.revealedLeaves.includes(leaf));
+    else {
+      assert.equal(h.created, 1);
+      assert.deepEqual(h.reveals, [leaf.view]);
+    }
+    h.status.dispose();
+    assert.equal(leaf.detached, !foreign);
+  });
+}
+
+for (const foreign of [false, true]) {
+  test(
+    "late deferred load after disposal preserves only the foreign leaf: " + foreign,
+    async (t) => {
+      const h = harness(t);
+      h.deferViews = true;
+      const leaf = h.plugin.app.workspace.getRightLeaf(false);
+      await leaf.setViewState({ type: VIEW_TYPE, active: false });
+      const load = leaf.loadIfDeferred.bind(leaf);
+      const ready = Promise.withResolvers();
+      leaf.loadIfDeferred = async () => {
+        await ready.promise;
+        if (foreign) {
+          leaf.isDeferred = false;
+          leaf.view = new ItemView(leaf);
+        } else await load();
+      };
+      h.item.listeners.get("click")();
+      await turn();
+      h.status.dispose();
+      ready.resolve();
+      await turn();
+      assert.deepEqual(h.reveals, []);
+      assert.equal(leaf.detached, !foreign);
+    },
+  );
+}
+
 test("late leaf creation after unload is detached without reveal or leaked query aggregates", async (t) => {
   const h = harness(t);
   const ready = Promise.withResolvers();
@@ -498,3 +643,152 @@ test("optional status initialization failure never prevents managed search regis
   await registration.dispose();
   assert.deepEqual(f.calls, ["verify", "reconcile", "close"]);
 });
+
+function managedStatusFixture(t) {
+  const h = harness(t, false);
+  const root = "/tmp/okp-markdown-pilot-StatusManaged";
+  const sources = root + "/sources";
+  const host = hostHarness({ sources });
+  Object.assign(h.plugin, {
+    addCommand: host.plugin.addCommand,
+    registerEvent: host.plugin.registerEvent,
+  });
+  h.plugin.app.vault = host.plugin.app.vault;
+  const exited = Promise.withResolvers();
+  let hold;
+  const pilot = bindSerializedPortablePilot(
+    {
+      sourceRoot: sources,
+      scope: "public",
+      async verify() {},
+      async selected() {
+        assert.fail("unexpected selected maintenance");
+      },
+      async reconcile() {},
+      async close() {},
+    },
+    () => ({
+      ...bindObservedSession(
+        {
+          ready: Promise.resolve(),
+          exited: exited.promise,
+          async search(query) {
+            const result = reply(query.term === "single" ? 1 : 2, 0);
+            if (hold) {
+              const blocked = hold;
+              hold = undefined;
+              blocked.entered.resolve();
+              await blocked.release.promise;
+            }
+            return result;
+          },
+          revoke: () => exited.resolve(),
+        },
+        { async verifyAsync() {} },
+        sources,
+        "public",
+        undefined,
+        true,
+        true,
+      ),
+      searchMode: "verified",
+    }),
+  );
+  const registration = registerDesktopStatusPilot(
+    ItemView,
+    host.CaptureModal,
+    h.plugin,
+    root,
+    pilot.start,
+    pilot.operations,
+  );
+  t.after(registration.dispose);
+  return {
+    h,
+    host,
+    exited: exited.promise,
+    async open() {
+      await host.commands[0].callback();
+      host.modal.input.value = "single";
+      await host.modal.search();
+      assert.equal(host.modal.hits.length, 1);
+      h.item.listeners.get("click")();
+      await turn();
+      assert.equal(h.item.textContent, "OKP: 1 hits");
+    },
+    block() {
+      hold = { entered: Promise.withResolvers(), release: Promise.withResolvers() };
+      return hold;
+    },
+    revoke: () => {
+      host.root = "/unadmitted";
+    },
+    readmit: () => {
+      host.root = sources;
+    },
+  };
+}
+
+for (const event of ["reveal", "closure"]) {
+  test("pending query cannot cross observed sidebar " + event + " revocation", async (t) => {
+    const f = managedStatusFixture(t);
+    const { h, host } = f;
+    await f.open();
+    const held = f.block();
+    host.modal.input.value = "double";
+    const pending = host.modal.search();
+    const reveal = Promise.withResolvers();
+    try {
+      await held.entered.promise;
+      if (event === "reveal") {
+        h.beforeReveal = () => reveal.promise;
+        h.item.listeners.get("click")();
+        await turn();
+        assert.equal(h.revealed, 2);
+        f.revoke();
+        reveal.resolve();
+        await turn();
+        assert.deepEqual(surfaces(h), unavailableSurfaces());
+      } else {
+        f.revoke();
+        const panel = h.panel;
+        panel.leaf.detach();
+        assert.equal(text(panel), "");
+        assert.equal(h.item.textContent, "OKP: unavailable");
+      }
+      f.readmit();
+      h.item.listeners.get("click")();
+      await turn();
+      assert.deepEqual(surfaces(h), unavailableSurfaces());
+
+      held.release.resolve();
+      await pending;
+      assert.deepEqual(
+        { surfaces: surfaces(h), hits: host.modal.hits, coverage: host.modal.coverage.textContent },
+        { surfaces: unavailableSurfaces(), hits: [], coverage: "" },
+      );
+      await host.modal.search();
+      assert.equal(host.modal.hits.length, 2);
+      assert.equal(h.item.textContent, "OKP: 2 hits");
+      for (const surface of surfaces(h).slice(1)) assert.match(surface, /2 returned, 0 withheld/u);
+    } finally {
+      reveal.resolve();
+      held.release.resolve();
+      await pending;
+    }
+  });
+}
+
+for (const scope of ["revoked", "readmitted", "authorized"]) {
+  test("modal dismissal preserves aggregates only with current admission: " + scope, async (t) => {
+    const f = managedStatusFixture(t);
+    await f.open();
+    const before = surfaces(f.h);
+    if (scope !== "authorized") f.revoke();
+    f.host.modal.close();
+    if (scope === "readmitted") f.readmit();
+    await f.exited;
+    await turn();
+    assert.deepEqual(surfaces(f.h), scope === "authorized" ? before : unavailableSurfaces());
+  });
+}

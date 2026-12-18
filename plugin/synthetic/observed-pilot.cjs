@@ -188,7 +188,7 @@ function registerManagedPilot(Modal, plugin, root, start, operations, openBinary
     mixed ? MIXED_COORDINATES : MARKDOWN_COORDINATES,
     status?.state,
   );
-  const { dispose, notify } = registerOwnedPilot(
+  const { dispose, notify, checkAdmission } = registerOwnedPilot(
     Modal,
     plugin,
     vaultRoot,
@@ -197,7 +197,8 @@ function registerManagedPilot(Modal, plugin, root, start, operations, openBinary
     openBinary,
     status,
   );
-  return { dispose, uncertain: () => notify("uncertain") };
+  // The projection checks admission without reporting back to itself.
+  return { dispose, checkAdmission, uncertain: () => notify("uncertain") };
 }
 
 function ownedNavigation(app, session, admitted, openBinary, quarantine) {
@@ -269,6 +270,13 @@ function guardedPilotSession(
   return {
     ...session,
     waitForIdle: Boolean(maintenance) || mixed,
+    revoke() {
+      try {
+        if (status) admitted();
+      } finally {
+        session.revoke();
+      }
+    },
     async search(query, current = () => true) {
       ensureAdmitted();
       const permitted = () => admitted() && current();
@@ -314,23 +322,14 @@ async function retireManagedRegistration(pending, maintenance, state) {
   if (state().quarantined) throw Error("UNRETIRED");
 }
 
-function trackPilotAdmission(check, status) {
-  if (!status) return check;
-  return () => {
-    const current = check();
-    if (!current) status.state("unavailable");
-    return current;
-  };
-}
-
-function openOwnedModal(modal, session, status) {
+function openOwnedModal(modal, session, status, admitted) {
   modal.open();
   if (!status) return;
   // A normal modal dismissal keeps the last query. An unexpected reader
   // retirement or missing exit receipt invalidates the displayed aggregates.
   void session.exited.then(
     () => {
-      if (!modal.closed) status.state("unavailable");
+      if (admitted() && !modal.closed) status.state("unavailable");
     },
     () => status.state("unavailable"),
   );
@@ -347,10 +346,18 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     registered = false,
     quarantined = false,
     unretiredStartup = false;
-  const admitted = trackPilotAdmission(
-    () => registered && !disposed && !quarantined && app.vault.adapter.getBasePath() === vaultRoot,
-    status,
-  );
+  function invalidateOpening() {
+    opening.invalidated = true;
+    if (!disposed) maintenance.hint("uncertain");
+  }
+  function admitted(report = true) {
+    if (registered && !disposed && !quarantined && app.vault.adapter.getBasePath() === vaultRoot)
+      return true;
+    if (status) active?.invalidate();
+    if (opening && !opening.invalidated) invalidateOpening();
+    if (report) status?.state("unavailable");
+    return false;
+  }
   function quarantine() {
     quarantined = true;
     active?.close();
@@ -401,13 +408,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     const settled = Promise.withResolvers();
     const attempt = { invalidated: false, done: settled.promise };
     opening = attempt;
-    const current = () => {
-      if (!admitted()) {
-        if (!attempt.invalidated && !disposed) maintenance.hint("uncertain");
-        attempt.invalidated = true;
-      }
-      return !attempt.invalidated;
-    };
+    const current = () => admitted() && !attempt.invalidated;
     try {
       if (owned) await releaseClosedPilot(owned, active, release);
       const ready = current() && (await maintenance.flush(true, current));
@@ -448,15 +449,11 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
       ownedNavigation(app, session, admitted, openBinary, quarantine),
       () => release(session),
     );
-    openOwnedModal(active, session, status);
+    openOwnedModal(active, session, status, admitted);
   }
   function notify(event, path) {
     if (!registered) return;
-    if (opening) {
-      opening.invalidated = true;
-      if (!disposed) maintenance.hint("uncertain");
-      return;
-    }
+    if (opening) return invalidateOpening();
     if (!admitted()) {
       if (!disposed) maintenance?.hint("uncertain");
       active?.close();
@@ -485,7 +482,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
   };
   registerPilotCallbacks(plugin, callbacks, notify, dispose);
   registered = true;
-  return { notify, dispose };
+  return { notify, dispose, checkAdmission: () => admitted(false) };
 }
 
 module.exports = {
