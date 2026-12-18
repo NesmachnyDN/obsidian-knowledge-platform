@@ -5,7 +5,7 @@ const {
   validMarkdownPilotRoot,
 } = require("../../tools/fixture-child-protocol.mjs");
 const { createObservedSearchModal } = require("./observed-search-modal.cjs");
-const { nativePdfReference } = require("./native-pdf-reference.cjs");
+const { nativePdfHandoff } = require("./native-pdf-handoff.cjs");
 const { PDF_PROFILE } = require("../../core/extraction-profile.mjs");
 
 const BINARY_OPEN_MS = 1000;
@@ -108,9 +108,9 @@ async function navigateOriginal(app, session, hit, current, recheck, binary) {
   };
   if (original.profile) {
     if (!binary) throw Error("MISMATCH");
-    if (binary.pdfReference) {
+    if (binary.pdfHandoff) {
       if (original.profile !== PDF_PROFILE) throw Error("DOCX_NAVIGATION_UNAVAILABLE");
-      return nativePdfReference(app, original, current, verify, binary.signal);
+      return nativePdfHandoff(app, original, current, verify, binary.signal);
     }
     await navigateBinary(
       original,
@@ -174,9 +174,9 @@ function registerManagedNamedMixedPilot(Modal, plugin, root, start, operations, 
   return registerManagedPilot(Modal, plugin, root, start, operations, { open: openBinary });
 }
 
-// Fixed desktop candidate: PDF page reference only, no unqualified viewer dispatch.
+// Fixed desktop candidate: explicit host-owned PDF handoff, not verified selection.
 function registerManagedNativeMixedPilot(Modal, plugin, root, start, operations) {
-  return registerManagedPilot(Modal, plugin, root, start, operations, { pdfReference: true });
+  return registerManagedPilot(Modal, plugin, root, start, operations, { pdfHandoff: true });
 }
 
 function registerManagedPilot(Modal, plugin, root, start, operations, binary) {

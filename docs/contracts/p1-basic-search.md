@@ -22,6 +22,32 @@ P1a does not satisfy all CAP-01/02. P1 closure requires P1b. Select the smallest
 - Offline and authorization: real network-denied Obsidian and CLI, no unapproved egress, no KMM/AI dependency, no runtime model download. Test absent, invalid and incompatible synthetic profile configuration without changes to lexical golden results. Actual KMM package conformance/migration preview is an explicit prerequisite before P2 semantic implementation under the [pinned integration contract](kmm-integration.md), contingent on owner-approved deferral at P0. P1 must meet shared IAC-01/02 identity, revision, original-locator, evidence reuse and lexical-isolation cases without a KMM runtime. Use the canonical shared oracle, not a copied normative schema. Scope checks precede source admission/read, retrieval disclosure and publication and are independent of semantic profile; recheck current authority before returning hit/locator. Single-owner local scope threat model, not multi-tenant confidentiality: SQL scope predicates alone prove no out-of-scope returned hits in tested queries, not protection of filesystem or global BM25 document-frequency/timing statistics. Exclude prohibited sources from admitted corpus, do not expose unauthorized paths/content or raw global statistics. If stronger isolation needed, review policy/architecture first; no second index by default.
 - Background execution: use bounded local-only IPC with validated message size/schema/IDs, owner/vault binding, scope and deadlines, one coordinated writer, progress and cancellation, no shell interpolation or arbitrary file access. Test child start/stop/crash, no orphan writer, not-ready during rebuild, no stale results, fallback denied on unsupported runtime. No long synchronous rebuild/integrity-check on renderer; if child unavailable, only admit a measured cooperative route that passes every UI gate. P0 exact query IPC smoke is not product IPC acceptance.
 
+## Native PDF handoff
+
+The [owner-approved responsibility decision, issue #7 (2026-12-18)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7826222219)
+supersedes only loaded-byte identity and post-dispatch viewer retirement
+requirements for ordinary, explicitly user-initiated native PDF opening.
+OKP validates the canonical current hit, authorized source revision, profile,
+locator and exact file/page resolution before one native workspace request
+per action. Recheck observed authority, cancellation and generation at the
+synchronous dispatch boundary; observed A → B → A invalidates the old action.
+The last canonical original read is asynchronous: an external change not yet
+observed after that read cannot be inferred from path equality. No atomic
+filesystem snapshot or synchronous full-document renderer read is promised.
+
+Once dispatched, the host owns opening, rendering and its ordinary user tab.
+Distinguish requested, accepted by the workspace Promise, failed and revoked
+before dispatch. Bound OKP-side waiting, observe late errors, never replay a
+stale request or claim that cancellation after dispatch cancels the host.
+Promise settlement is not evidence of displayed page, loaded-byte digest or
+exact visual selection. Actual supported-host file/page navigation, tab
+ownership/footprint and independent oracle verification remain mandatory.
+Strict verified Markdown navigation and binary leases retain their existing
+contracts; no change to maintenance, native/child retirement, resource,
+security, scope, KMM or Quality Gates. DOCX structural navigation remains a
+separate obligation. This decision does not authorize actual host activation,
+real Vault use, merge or phase close.
+
 ## Coverage, outcome and freshness semantics
 
 | Outcome     | Meaning / permissible claim                                                                                                                         | Negative or positive oracle                                                                           |

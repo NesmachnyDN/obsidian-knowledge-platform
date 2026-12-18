@@ -158,20 +158,20 @@ test("managed mixed invalidates a selected operation on an intervening hint and 
   assert.equal(m.peers.length, 1);
 });
 
-function nativeApi(m) {
+function nativeApi(m, open = async () => {}) {
   const { app } = m.h.plugin;
   const file = { path: pdfPath, extension: "pdf" };
   app.vault.getFileByPath = (path) => (path === pdfPath ? file : null);
   app.metadataCache = { getFirstLinkpathDest: (path) => (path === pdfPath ? file : null) };
-  let opened = 0;
-  app.workspace.openLinkText = () => {
-    opened++;
-    assert.fail("unqualified native viewer dispatch");
+  const calls = [];
+  app.workspace.openLinkText = (...args) => {
+    calls.push(args);
+    return open();
   };
-  return () => opened;
+  return calls;
 }
 
-test("managed native mixed search exposes PDF reference, not verified navigation, and refuses DOCX navigation", async (t) => {
+test("managed native mixed search dispatches PDF once, preserves DOCX limitation and invalidates observed ABA", async (t) => {
   const m = harness(t, undefined, true);
   const nativeCalls = nativeApi(m);
   await m.run();
@@ -181,37 +181,38 @@ test("managed native mixed search exposes PDF reference, not verified navigation
   assert.equal(m.h.modal.closed, false);
   assert.match(m.h.modal.status.textContent, /DOCX structural navigation is not available/u);
   const fresh = await m.search("REQ-17");
-  await m.h.modal.select(fresh.find((hit) => hit.sourcePath === pdfPath));
-  assert.equal(m.h.modal.closed, false);
-  assert.match(m.h.modal.status.textContent, /Automatic navigation is unavailable/u);
-  const reference = m.h.modal.results.children[0].children[0];
-  assert.equal(reference.tag, "input");
-  assert.equal(reference.attr.readonly, "true");
-  assert.equal(reference.value, "[[" + pdfPath + "#page=1]]");
+  const old = fresh.find((hit) => hit.sourcePath === pdfPath);
+  const button = m.h.modal.results.children[fresh.indexOf(old)].children[0];
+  for (const bytes of [editedPdf, pdf]) {
+    writeFileSync(join(m.f.sources, pdfPath), bytes);
+    m.event("modify", pdfPath);
+  }
+  await button.handlers.click();
+  assert.deepEqual(nativeCalls, []);
   assert.deepEqual(m.h.modal.hits, []);
+  const current = await m.search("REQ-17");
+  await m.h.modal.select(current.find((hit) => hit.sourcePath === pdfPath));
+  assert.equal(m.h.modal.closed, true);
+  assert.deepEqual(nativeCalls, [[pdfPath + "#page=1", "", true]]);
   assert.deepEqual(m.h.opened, []);
   assert.deepEqual(m.h.selected, []);
-  m.event("modify", pdfPath);
-  assert.deepEqual(m.h.modal.results.children, []);
-  assert.match(m.h.modal.status.textContent, /changed/u);
-  const current = await m.search("REQ-17");
-  const old = current.find((hit) => hit.sourcePath === pdfPath);
+  await m.peers[0].exited;
+  await turn();
+  await m.run();
+  const beforeEdit = await m.search("REQ-17");
+  const stale = beforeEdit.find((hit) => hit.sourcePath === pdfPath);
   writeFileSync(join(m.f.sources, pdfPath), editedPdf);
+  // No event yet: canonical recheck must reject a changed revision.
+  await m.h.modal.select(stale);
+  assert.equal(nativeCalls.length, 1);
   m.event("modify", pdfPath);
-  await m.h.modal.select(old);
-  assert.deepEqual(m.h.modal.results.children, []);
-  assert.deepEqual(m.h.opened, []);
   const edited = await m.search("EDIT-42");
   await m.h.modal.select(edited.find((hit) => hit.sourcePath === pdfPath));
-  assert.equal(m.h.modal.results.children[0].children[0].value, reference.value);
-  m.h.modal.input.handlers.input();
-  assert.deepEqual(m.h.modal.results.children, []);
-  await m.registration.dispose();
+  assert.equal(nativeCalls.length, 2);
   assert(m.h.modal.closed);
-  assert.equal(nativeCalls(), 0);
 });
 
-test("native PDF reference refuses stale or revoked publication without starting a viewer", async (t) => {
+test("native PDF handoff refuses invalidation at the dispatch boundary", async (t) => {
   for (const mode of ["source", "root", "dispose"]) {
     const m = harness(t, undefined, true);
     const nativeCalls = nativeApi(m);
@@ -230,12 +231,54 @@ test("native PDF reference refuses stale or revoked publication without starting
     await closing;
     const modal = m.h.modal;
     assert.deepEqual((modal.closed ? modal.contentEl : modal.results).children, []);
-    assert.equal(nativeCalls(), 0);
+    assert.deepEqual(nativeCalls, []);
     assert.deepEqual(m.h.opened, []);
     assert.deepEqual(m.h.selected, []);
-    assert.doesNotMatch(m.h.modal.status.textContent, /PDF page reference only/u);
     await m.registration.dispose();
   }
+});
+
+test("managed native handoff never repeats busy click or waits for host-owned tab on unload", async (t) => {
+  const entered = Promise.withResolvers(),
+    late = Promise.withResolvers();
+  const m = harness(t, undefined, true);
+  const nativeCalls = nativeApi(m, () => {
+    entered.resolve();
+    return late.promise;
+  });
+  await m.run();
+  const hits = await m.search("REQ-17");
+  const hit = hits.find((row) => row.sourcePath === pdfPath);
+  const opening = m.h.modal.select(hit);
+  await entered.promise;
+  await m.h.modal.select(hit);
+  assert.equal(nativeCalls.length, 1);
+  await m.registration.dispose();
+  await opening;
+  assert(m.h.modal.closed);
+  late.resolve();
+  await turn();
+  assert.equal(nativeCalls.length, 1);
+  assert.deepEqual(m.h.opened, []);
+  assert.deepEqual(m.h.selected, []);
+});
+
+test("managed native request failure clears stale actions without a verified-display claim", async (t) => {
+  const m = harness(t, undefined, true);
+  const nativeCalls = nativeApi(m, () => {
+    throw Error("host unavailable");
+  });
+  await m.run();
+  const hits = await m.search("REQ-17");
+  const hit = hits.find((row) => row.sourcePath === pdfPath);
+  const click = m.h.modal.results.children[hits.indexOf(hit)].children[0].handlers.click;
+  await click();
+  assert.equal(m.h.modal.closed, false);
+  assert.match(m.h.modal.status.textContent, /PDF opening request failed/u);
+  assert.deepEqual(m.h.modal.hits, []);
+  await click();
+  assert.equal(nativeCalls.length, 1);
+  assert.deepEqual(m.h.selected, []);
 });
 
 test("managed unproved binary retirement retains maintenance reservation and refuses replacement", async (t) => {

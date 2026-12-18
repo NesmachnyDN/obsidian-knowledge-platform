@@ -114,22 +114,16 @@ function navigationFailure(error) {
     : "Result unavailable. Search again.";
 }
 
-// Render the reference as inert, selectable text, never as a dispatched
-// link or a verified selection. The existing clear/invalidation path owns it.
-function showPageReference(modal, outcome) {
-  const link = outcome.getLink();
-  modal.clear();
-  modal.status.textContent =
-    "PDF page reference only. Automatic navigation is unavailable; copy and open manually in Obsidian.";
-  const reference = modal.results.createEl("li").createEl("input", {
-    attr: { type: "text", readonly: "true", "aria-label": "Unverified PDF page link" },
-  });
-  reference.value = link;
-}
-
 function completeNavigation(modal, outcome) {
-  if (outcome?.kind === "native-pdf-reference") showPageReference(modal, outcome);
-  else if (outcome === undefined) modal.close();
+  if (outcome?.kind === "native-pdf-handoff") {
+    if (outcome.status === "failed") {
+      modal.clear();
+      modal.status.textContent = "PDF opening request failed. Search again.";
+    } else if (outcome.status === "requested" || outcome.status === "accepted") {
+      // The native tab is host-owned. A settled request is not display proof.
+      modal.close();
+    } else throw Error("MISMATCH");
+  } else if (outcome === undefined) modal.close();
   else throw Error("MISMATCH");
 }
 

@@ -906,7 +906,7 @@ back to Markdown. A fresh exact mixed-host activation decision and verified
 runtime mounts are required before execution. Source-level tests are not
 actual mixed UI, representative resource or operational qualification.
 
-### Native PDF page reference (desktop candidate; automatic navigation held)
+### Native PDF handoff (desktop candidate)
 
 The owner-directed reuse decision and actual-host observations are recorded
 in issue #7 [7812172072](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7812172072)
@@ -916,34 +916,49 @@ with the correct visible page, toolbar, marker and canvas. A same-leaf
 transition did not meet that oracle. The public `Workspace.openLinkText`
 Promise neither attests loaded revision/page nor guarantees cancellation.
 
-Following independent [REQUEST_CHANGES](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/117#issuecomment-7824927959)
-and the [bounded remediation decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/117#issuecomment-7824998167),
-the fixed mixed registration retains search, maintenance and canonical
-original verification but does not invoke the native viewer. It returns a
-distinct PDF page reference outcome, not verified navigation. After current
-hit/original revalidation, the reference resolves only at UI publication:
-validate the existing profile and locator, exact Vault file and metadata
-resolution, reject ambiguous delimiters and recheck current/abort. Show the
-[documented Obsidian page wikilink](https://obsidian.md/help/embeds) as inert
-selectable text, explicitly unavailable automatic navigation, without
-closing the modal. Source/access/input invalidation and close clear it;
-manual use of the reference is not proof of a later loaded revision or page.
-No link dispatch, clipboard write, native viewer Promise, new renderer,
-dependency, extra extraction or storage. DOCX keeps structural search
-coordinates; no invented pagination or automatic DOCX viewer.
+The historical [reference-only candidate review](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/117#issuecomment-7825719819)
+and [disabled staging evidence](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/117#issuecomment-7826227753)
+remain valid only in their original scopes. The
+[owner-approved handoff decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7826222219)
+replaces the prospective manual-reference route, not those results.
+
+After canonical current-hit requery and original revision/profile/locator
+verification, the native mixed adapter resolves the exact Vault file and
+Metadata Cache identity with empty source context, rejects ambiguous delimiters
+and synchronously checks current authority and abort before
+`Workspace.openLinkText(path + "#page=" + page, "", true)`. The
+[documented page fragment](https://obsidian.md/help/embeds) is passed as one
+user-initiated new-tab request, never a renderer lease. No extra Promise
+continuation between final synchronous checks and dispatch. The final
+canonical original read is asynchronous; unobserved external edits after it
+are not detected merely by path/metadata identity (N-04). Delivered source,
+scope and input invalidation, including observed ABA, rejects the old action.
+No synchronous full-document read or claim of atomic current bytes at dispatch.
+
+OKP waits at most one second for the host request (cooperative event-loop
+deadline), or stops waiting on abort. A resolved Promise is an accepted
+request, not verified display; deadline or post-dispatch abort yields only
+requested status. A failed request is distinct; rejected Promises remain
+observed after timeout or unload, with a generic diagnostic and no replay.
+A successful/requested handoff closes the search modal so the native tab
+can be used; errors while current are disclosed without claiming display.
+The ordinary user tab is host-owned. OKP neither detaches it nor claims to
+cancel an already dispatched action. Actual correct page/file and host
+ownership must be verified independently in the isolated installed witness,
+including repeated requests and tab counts. No private viewer API, clipboard
+step, new renderer, dependency, extraction or storage. DOCX keeps structural
+search coordinates; no invented pagination or automatic DOCX viewer.
 
 The verified binary lease and Markdown selection contracts are unchanged.
 If any lease/startup retirement is unproved, disposal rejects before
 closing maintenance or releasing its existing root reservation; no
 same-process replacement on the quarantined root. Confirm isolated host
 retirement and recover by the existing admitted startup procedure, not
-plugin reload or a presumed successful Promise. Automatic PDF navigation
-remains held until verified public host identity/page/retirement or a
-separately approved narrower handoff contract. This bounded source
-candidate neither satisfies actual PDF UI navigation nor completes P1.
-Actual installed mixed search and host qualification require separate
-admission and independent evidence. No real Vault, no host activation
-permission, no phase close.
+plugin reload or a presumed successful Promise. New source, activation and
+result reviews are required for the handoff candidate; the previous
+reference-only approval is not inherited. No real Vault, host activation
+permission, representative resource qualification or phase close follows
+from this source change.
 
 ### Bounded native launch receipts and interrupted ownership
 

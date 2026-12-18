@@ -21,7 +21,7 @@ core/storage/schema/0005-index.sql
 core/storage/shared-fixture-binding.mjs
 package-lock.json
 package.json
-plugin/synthetic/native-pdf-reference.cjs
+plugin/synthetic/native-pdf-handoff.cjs
 plugin/synthetic/observed-pilot.cjs
 plugin/synthetic/observed-search-modal.cjs
 tools/fixture-child-protocol.mjs
