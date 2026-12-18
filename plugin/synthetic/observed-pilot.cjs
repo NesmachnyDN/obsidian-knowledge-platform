@@ -323,6 +323,19 @@ function trackPilotAdmission(check, status) {
   };
 }
 
+function openOwnedModal(modal, session, status) {
+  modal.open();
+  if (!status) return;
+  // A normal modal dismissal keeps the last query. An unexpected reader
+  // retirement or missing exit receipt invalidates the displayed aggregates.
+  void session.exited.then(
+    () => {
+      if (!modal.closed) status.state("unavailable");
+    },
+    () => status.state("unavailable"),
+  );
+}
+
 function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBinary, status) {
   const mixed = Boolean(openBinary);
   const { app } = plugin;
@@ -435,7 +448,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
       ownedNavigation(app, session, admitted, openBinary, quarantine),
       () => release(session),
     );
-    active.open();
+    openOwnedModal(active, session, status);
   }
   function notify(event, path) {
     if (!registered) return;

@@ -878,6 +878,67 @@ extra fields are refused rather than normalized. Host admission and UI
 currency are both checked before reader and maintenance dispatch. This does not qualify renderer
 startup or full host retirement.
 
+## Packaged native mixed launch boundary
+
+The accepted installed native witness (issue #7, comment
+[7803796358](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7803796358))
+demonstrated four admitted conversions and retirement in the existing mixed
+maintenance path. The packaged synthetic launcher promotes that fixed boundary,
+not the disposable witness or its four fixture identities.
+
+`bindPortableNativeMixedPilot` composes the existing mixed owner and reader
+with the fixed packaged writer. An independently admitted outer Linux host
+must supply a verified read-only native rootfs, empty input, public byte
+authority, read-only parent scope and the three private writer cgroup control
+mounts. No request chooses a converter, executable or path. The entry enrolls
+before IPC, and actual child close is acknowledged only after the dedicated
+subgroup is empty; a missing retirement fence retains ownership. The native
+peer sees only immutable stdin bytes and the packaged adapter subtree in its
+own offline nonroot namespace. It retains the admitted size, deadline, CPU,
+scratch and reply bounds; the synthetic authority is not a product index.
+
+The package is still disabled by default and the desktop entry remains
+Markdown-only. Host admission, verified runtime mounts and a fresh exact
+native activation decision are required before execution. Unit tests use
+non-executing doubles; they do not prove active-parser cancellation,
+Obsidian UI, or representative resource and operational qualification.
+
+### Bounded native launch receipts and interrupted ownership
+
+The fixed synthetic native converter synchronously emits a bounded
+`OKP_NATIVE_RECEIPT` record on the inherited diagnostic stderr before
+each admitted spawn, on validated return, and on exact-byte denial.
+Records contain only kind, public fixture revision, writer PID and
+monotonic timestamp. A failed pre-spawn receipt prevents dispatch.
+Stdout remains the existing framed maintenance IPC; no new request field,
+store, service, polling or selectable sink is introduced. An unmatched
+attempt is not a successful conversion. These diagnostics are confined to
+the admitted public/synthetic route, not a production telemetry policy.
+
+A writer killed during binary extraction can leave a durable pending
+claim. Do not clear it by assuming successful process retirement.
+After actual exit and the owned subgroup fence, the bounded witness
+checks exact pending source/revision/profile, the abandoned claim and
+absence of evidence; it uses the previously accepted explicit
+exact-generation remove/stage recovery without invoking another parser.
+The fresh pending generation has no claim; unrelated committed evidence
+and the catalogue identity remain intact. This is not automatic recovery
+or permission to mutate a real Vault.
+
+### Read-only native source mount topology
+
+The pinned native rootfs has an empty `/src`, not a precreated
+`/src/worker`. Mount a private bounded 1 MiB tmpfs at `/src`, bind only
+the installed worker directory at `/src/worker` read-only, then remount
+`/src` read-only. The peer verifies that its source mount is read-only,
+bounded and contains only the worker subtree. No rootfs or package bytes
+are changed and no wider payload is exposed. Reduce inner scratch from
+704 to 703 MiB: outer tmpfs 256 MiB + inner tmpfs 64 MiB + scratch
+703 MiB + source mount 1 MiB = 1 GiB. Resource, authority, namespace
+and ownership requirements remain unchanged. The non-parsing installed
+probe must establish actual import, sandbox, preparation and inventory
+success before another native activation is requested.
+
 ## Native index status and right sidebar
 
 The first desktop status slice implements the owner-directed
@@ -897,7 +958,8 @@ duration (including existing maintenance/IPC, excluding UI rendering) are
 query-local aggregates, not corpus totals. Unknown source/outcome totals and
 index size remain unknown; corpus freshness and completeness remain unverified.
 The projection retains no paths, source text or query terms. Source events,
-authority revocation and disposal clear cached aggregates; a late invalidated
+authority revocation, unexpected reader retirement and disposal clear cached
+aggregates; a normal modal dismissal keeps the last query. A late invalidated
 reply is not reported. Optional UI failure must not block search or owner
 retirement. The native panel reuses the same in-memory snapshot and detaches
 only its own view type on unload. Actual compactness, native theme, collapsed

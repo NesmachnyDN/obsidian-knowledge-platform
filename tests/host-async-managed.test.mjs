@@ -118,7 +118,7 @@ for (const kind of ["search", "original"]) {
   }
 }
 
-function pendingReader(t, rejectAfterHold = false) {
+function pendingReader(t, rejectAfterHold = false, status) {
   const f = fixture(t),
     h = hostHarness(f);
   const entered = Promise.withResolvers(),
@@ -171,6 +171,7 @@ function pendingReader(t, rejectAfterHold = false) {
       return session;
     },
     ops,
+    status,
   );
   return {
     h,
@@ -234,6 +235,25 @@ test("unproved late reader retirement quarantines the existing writer owner", as
   await unretired;
   assert.equal(h.modal, undefined);
   assert.deepEqual(counts(), [1, 1, 0]);
+  await h.commands[0].callback();
+  assert.deepEqual(counts(), [1, 1, 0]);
+});
+
+test("an unconfirmed active reader exit clears status and retains writer ownership", async (t) => {
+  const states = [];
+  const { h, registration, entered, release, exit, counts } = pendingReader(t, false, {
+    state: (state) => states.push(state),
+  });
+  const starting = h.commands[0].callback();
+  await entered.promise;
+  release.resolve();
+  await starting;
+  assert.equal(states.at(-1), "checked");
+  const failure = assert.rejects(exit.promise, /unretired/u);
+  exit.reject(Error("unretired"));
+  await failure;
+  assert.equal(states.at(-1), "unavailable");
+  await assert.rejects(registration.dispose(), /UNRETIRED/u);
   await h.commands[0].callback();
   assert.deepEqual(counts(), [1, 1, 0]);
 });

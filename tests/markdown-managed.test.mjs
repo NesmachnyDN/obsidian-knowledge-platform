@@ -379,3 +379,28 @@ test("status receives only current verified query aggregates and existing actual
   await registration.dispose();
   assert.equal(states.at(-1), "unavailable");
 });
+
+test("status clears a verified query on unexpected reader retirement while the modal is open", async (t) => {
+  let latest;
+  const status = {
+    state: (state) => (latest = state),
+    query: (reply) => (latest = reply.hits.length),
+  };
+  const { h, peers, run, registration } = managedHarness(t, (ops) => ops, status);
+  await run();
+  h.modal.input.value = "REQ-17";
+  await h.modal.search();
+  assert.equal(latest, 1);
+  h.modal.close();
+  await peers[0].session.exited;
+  assert.equal(latest, 1); // ordinary modal dismissal preserves the last query
+  await run();
+  h.modal.input.value = "REQ-17";
+  await h.modal.search();
+  assert.equal(latest, 1);
+  peers[1].session.revoke();
+  await peers[1].session.exited;
+  assert.equal(h.modal.closed, false);
+  assert.equal(latest, "unavailable");
+  await registration.dispose();
+});
