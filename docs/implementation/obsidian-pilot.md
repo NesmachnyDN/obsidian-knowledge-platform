@@ -946,8 +946,7 @@ The ordinary user tab is host-owned. OKP neither detaches it nor claims to
 cancel an already dispatched action. Actual correct page/file and host
 ownership must be verified independently in the isolated installed witness,
 including repeated requests and tab counts. No private viewer API, clipboard
-step, new renderer, dependency, extraction or storage. DOCX keeps structural
-search coordinates; no invented pagination or automatic DOCX viewer.
+step, new renderer, dependency, extraction or storage.
 
 The verified binary lease and Markdown selection contracts are unchanged.
 If any lease/startup retirement is unproved, disposal rejects before
@@ -959,6 +958,45 @@ result reviews are required for the handoff candidate; the previous
 reference-only approval is not inherited. No real Vault, host activation
 permission, representative resource qualification or phase close follows
 from this source change.
+
+### Native DOCX handoff (desktop candidate)
+
+The [owner decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/117#issuecomment-7855226776)
+and [final selection and dispatch](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/117#issuecomment-7855240482)
+define the revised [P1 DOCX contract](../contracts/p1-basic-search.md#native-docx-handoff).
+The installed entry's fixed mixed registration uses the same canonical
+requery and original resolver as PDF. The shared native handoff validates
+the DOCX profile, structural locator, exact Vault path and Metadata Cache
+resolution before the final synchronous current-authority and abort check.
+It calls `Workspace.openLinkText(path, "", true)` once. The request has no
+page, paragraph or cell fragment. Waiting and late rejection handling share
+the PDF deadline and host-owned tab semantics.
+
+On request acceptance or timeout while current, the search modal closes
+after presenting the exact part, structural path, cell range if present and
+excerpt from the selected canonical hit in a dismissible plain-text Obsidian
+Notice. The message distinguishes accepted from requested and labels viewer
+display unverified. Only one receipt is retained; observed source/access
+changes, another search command or unload clear it. If Notice construction
+fails, the modal retains the reference and request status with stale actions
+cleared. A rejected or thrown workspace request produces an explicit failure.
+There is no public viewer-registration preflight in this route; compatible
+viewer availability and actual in-Obsidian display must be witnessed.
+
+Office Lite Viewer 0.3.6 (MIT, source
+`d1d8448286f4230e1c4aa776ca3c3461d73b5539`) is the optional selected
+qualification candidate following static source review. Plain-text viewing
+is sufficient for the P1 handoff oracle; arbitrary paragraph/cell visual
+positioning is deferred to P2, and XLSX is viewer compatibility only.
+No viewer is bundled, required as a dependency, installed or activated.
+The [prior exact-source checkpoint](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7836451775)
+remains historical. A changed candidate needs fresh independent review and
+CI. HOLD_ACTIVATION and HOLD_MERGE remain until the established mixed
+host/native admission gap and installed witness requirements are resolved.
+The witness must include a compatible viewer, exact original in-app display,
+visible canonical paragraph and cell evidence, missing-viewer behavior,
+repeated requests, tab ownership, invalidation and retirement, strict mixed
+search and CLI parity, alongside the existing resource and recovery gates.
 
 ### Bounded native launch receipts and interrupted ownership
 

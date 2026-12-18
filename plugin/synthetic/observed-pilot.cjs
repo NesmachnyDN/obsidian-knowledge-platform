@@ -4,8 +4,8 @@ const {
   checkedFixtureRoot,
   validMarkdownPilotRoot,
 } = require("../../tools/fixture-child-protocol.mjs");
-const { createObservedSearchModal } = require("./observed-search-modal.cjs");
-const { nativePdfHandoff } = require("./native-pdf-handoff.cjs");
+const observedModal = require("./observed-search-modal.cjs");
+const { nativePdfHandoff, nativeDocxHandoff } = require("./native-file-handoff.cjs");
 const { PDF_PROFILE } = require("../../core/extraction-profile.mjs");
 
 const BINARY_OPEN_MS = 1000;
@@ -108,9 +108,9 @@ async function navigateOriginal(app, session, hit, current, recheck, binary) {
   };
   if (original.profile) {
     if (!binary) throw Error("MISMATCH");
-    if (binary.pdfHandoff) {
-      if (original.profile !== PDF_PROFILE) throw Error("DOCX_NAVIGATION_UNAVAILABLE");
-      return nativePdfHandoff(app, original, current, verify, binary.signal);
+    if (binary.nativeHandoff) {
+      const handoff = original.profile === PDF_PROFILE ? nativePdfHandoff : nativeDocxHandoff;
+      return handoff(app, original, current, verify, binary.signal);
     }
     await navigateBinary(
       original,
@@ -141,8 +141,7 @@ async function navigateOriginal(app, session, hit, current, recheck, binary) {
   editor.setSelection(original.from, original.to);
 }
 
-// Integration adapter, NOT a host admission/activation entrypoint.
-// The future qualified harness must supply the admitted owned session factory.
+// Integration adapter requiring an admitted owned session factory.
 function registerObservedPilot(Modal, plugin, vaultRoot, start) {
   const { app } = plugin;
   if (
@@ -163,8 +162,7 @@ function registerNamedMixedPilot(Modal, plugin, root, start, openBinary) {
     .dispose;
 }
 
-// A qualified caller must supply an admitted session factory and maintenance
-// executor. The mixed executor must explicitly bind the mixed authority.
+// A qualified caller supplies admitted session and maintenance factories.
 function registerManagedMarkdownPilot(Modal, plugin, root, start, operations, status) {
   return registerManagedPilot(Modal, plugin, root, start, operations, undefined, status);
 }
@@ -174,9 +172,10 @@ function registerManagedNamedMixedPilot(Modal, plugin, root, start, operations, 
   return registerManagedPilot(Modal, plugin, root, start, operations, { open: openBinary });
 }
 
-// Fixed desktop candidate: explicit host-owned PDF handoff, not verified selection.
-function registerManagedNativeMixedPilot(Modal, plugin, root, start, operations, status) {
-  return registerManagedPilot(Modal, plugin, root, start, operations, { pdfHandoff: true }, status);
+// Fixed desktop candidate: host-owned file opening.
+function registerManagedNativeMixedPilot(Modal, plugin, root, start, operations, status, Notice) {
+  const binary = { nativeHandoff: true, notice: observedModal.createDocxNotice(Notice) };
+  return registerManagedPilot(Modal, plugin, root, start, operations, binary, status);
 }
 
 function registerManagedPilot(Modal, plugin, root, start, operations, binary, status) {
@@ -211,18 +210,6 @@ function registerManagedPilot(Modal, plugin, root, start, operations, binary, st
   );
   // The projection checks admission without reporting back to itself.
   return { dispose, checkAdmission, uncertain: () => notify("uncertain") };
-}
-
-function ownedNavigation(app, session, admitted, binary, quarantine) {
-  return (hit, current, recheck, signal) =>
-    navigateOriginal(
-      app,
-      session,
-      hit,
-      () => admitted() && current() && !session.failed?.(),
-      recheck,
-      binary && { ...binary, signal, quarantine },
-    );
 }
 
 // Registration may fail after the host retains a callback. Revoke admission
@@ -350,6 +337,7 @@ async function retireManagedRegistration(pending, maintenance, isQuarantined) {
 function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary, status) {
   const mixed = Boolean(binary);
   const { app } = plugin;
+  const clearReceipt = binary?.notice?.clear ?? (() => {});
   let active,
     owned,
     opening,
@@ -366,6 +354,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
       return true;
     // Observed access loss fences navigation even without the optional status UI.
     active?.invalidate();
+    clearReceipt();
     if (opening && !opening.invalidated) invalidateOpening();
     if (report) status?.state("unavailable");
     return false;
@@ -425,6 +414,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
     opening = attempt;
     const current = () => admitted() && !attempt.invalidated;
     try {
+      clearReceipt();
       if (owned) await releaseClosedPilot(owned, active, release);
       const ready = current() && (await maintenance.flush(true, current));
       if (current() && ready) await openManaged(current);
@@ -452,12 +442,15 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
     const getActive = () => active;
     const guards = { maintenance, mixed, admitted, ensureAdmitted, getActive, status };
     const guarded = guardedPilotSession(session, vaultRoot, guards);
-    active = createObservedSearchModal(
+    active = observedModal.createOwnedSearchModal(
       Modal,
       app,
       guarded,
-      ownedNavigation(app, guarded, admitted, binary, quarantine),
+      navigateOriginal.bind(null, app, guarded),
       () => release(session),
+      admitted,
+      binary,
+      quarantine,
     );
     active.open();
   }
@@ -471,10 +464,12 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
     }
     active?.invalidate();
     if (maintenance?.hint(event, path)) active?.close();
+    clearReceipt();
   }
   function dispose() {
     if (closing) return closing;
     disposed = true;
+    clearReceipt();
     maintenance?.hint("uncertain");
     const pending = [opening?.done, owned?.exited, active?.idle];
     active?.close();

@@ -58,14 +58,15 @@ test("installed loader selects native mixed only on explicit synthetic host requ
   );
   writeFileSync(
     join(plugin, "index-status.cjs"),
-    "exports.registerDesktopStatusPilot = (view, ...args) => [view, args.at(-1)];",
+    "exports.registerDesktopStatusPilot = (view, ...args) => [view, ...args.slice(-2)];",
   );
   class ItemView {}
   const normal = loadPayload(directory, ItemView, {});
   assert.equal(normal.bind(), "markdown");
-  assert.deepEqual(normal.register(), [ItemView, false]);
-  const mixed = loadPayload(directory, ItemView, { OKP_SYNTHETIC_NATIVE_MIXED: "1" });
-  assert.deepEqual(mixed.register(), [ItemView, true]);
+  assert.deepEqual(normal.register(), [ItemView, false, undefined]);
+  class Notice {}
+  const mixed = loadPayload(directory, ItemView, { OKP_SYNTHETIC_NATIVE_MIXED: "1" }, Notice);
+  assert.deepEqual(mixed.register(), [ItemView, true, Notice]);
   await assert.rejects(mixed.bind(), /NATIVE_HOST_NOT_ADMITTED/u);
   for (const flag of ["0", "", "true"])
     assert.throws(

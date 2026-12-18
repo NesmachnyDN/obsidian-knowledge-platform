@@ -16,6 +16,7 @@ import {
   setup,
   pdfPath,
   docxPath,
+  docx,
   pdf,
   editedPdf,
   editedDocx,
@@ -39,7 +40,15 @@ function harness(t, wrap = (ops) => ops, native = false, lease) {
   const openBinary = lease ?? (() => assert.fail("unexpected binary open"));
   const register = (ops) =>
     native
-      ? registerManagedNativeMixedPilot(h.CaptureModal, h.plugin, f.root, start, ops)
+      ? registerManagedNativeMixedPilot(
+          h.CaptureModal,
+          h.plugin,
+          f.root,
+          start,
+          ops,
+          undefined,
+          h.Notice,
+        )
       : registerManagedNamedMixedPilot(h.CaptureModal, h.plugin, f.root, start, ops, openBinary);
   for (const bad of [
     { ...operations, mixed: false },
@@ -160,9 +169,12 @@ test("managed mixed invalidates a selected operation on an intervening hint and 
 
 function nativeApi(m, open = async () => {}) {
   const { app } = m.h.plugin;
-  const file = { path: pdfPath, extension: "pdf" };
-  app.vault.getFileByPath = (path) => (path === pdfPath ? file : null);
-  app.metadataCache = { getFirstLinkpathDest: (path) => (path === pdfPath ? file : null) };
+  const files = new Map([
+    [pdfPath, { path: pdfPath, extension: "pdf" }],
+    [docxPath, { path: docxPath, extension: "docx" }],
+  ]);
+  app.vault.getFileByPath = (path) => files.get(path);
+  app.metadataCache = { getFirstLinkpathDest: (path) => files.get(path) };
   const calls = [];
   app.workspace.openLinkText = (...args) => {
     calls.push(args);
@@ -171,18 +183,14 @@ function nativeApi(m, open = async () => {}) {
   return calls;
 }
 
-test("managed native mixed search dispatches PDF once, preserves DOCX limitation and invalidates observed ABA", async (t) => {
+test("managed native mixed search dispatches PDF once and invalidates observed ABA", async (t) => {
   const m = harness(t, undefined, true);
   const nativeCalls = nativeApi(m);
   await m.run();
   const hits = await m.search("REQ-17");
   assert.equal(hits.length, 3);
-  await m.h.modal.select(hits.find((hit) => hit.sourcePath === docxPath));
-  assert.equal(m.h.modal.closed, false);
-  assert.match(m.h.modal.status.textContent, /DOCX structural navigation is not available/u);
-  const fresh = await m.search("REQ-17");
-  const old = fresh.find((hit) => hit.sourcePath === pdfPath);
-  const button = m.h.modal.results.children[fresh.indexOf(old)].children[0];
+  const old = hits.find((hit) => hit.sourcePath === pdfPath);
+  const button = m.h.modal.results.children[hits.indexOf(old)].children[0];
   for (const bytes of [editedPdf, pdf]) {
     writeFileSync(join(m.f.sources, pdfPath), bytes);
     m.event("modify", pdfPath);
@@ -212,8 +220,10 @@ test("managed native mixed search dispatches PDF once, preserves DOCX limitation
   assert(m.h.modal.closed);
 });
 
-test("native PDF handoff refuses invalidation at the dispatch boundary", async (t) => {
-  for (const mode of ["source", "root", "dispose"]) {
+test("native PDF and DOCX handoffs refuse invalidation at the dispatch boundary", async (t) => {
+  for (const [mode, path] of ["source", "root", "dispose"].flatMap((mode) =>
+    [pdfPath, docxPath].map((path) => [mode, path]),
+  )) {
     const m = harness(t, undefined, true);
     const nativeCalls = nativeApi(m);
     await m.run();
@@ -222,64 +232,112 @@ test("native PDF handoff refuses invalidation at the dispatch boundary", async (
     const resolve = app.metadataCache.getFirstLinkpathDest;
     let closing;
     app.metadataCache.getFirstLinkpathDest = (...args) => {
-      if (mode === "source") m.event("modify", pdfPath);
+      if (mode === "source") m.event("modify", path);
       if (mode === "root") m.h.root = "/unadmitted";
       if (mode === "dispose") closing = m.registration.dispose();
       return resolve(...args);
     };
-    await m.h.modal.select(hits.find((hit) => hit.sourcePath === pdfPath));
+    await m.h.modal.select(hits.find((hit) => hit.sourcePath === path));
     await closing;
     const modal = m.h.modal;
     assert.deepEqual((modal.closed ? modal.contentEl : modal.results).children, []);
     assert.deepEqual(nativeCalls, []);
     assert.deepEqual(m.h.opened, []);
     assert.deepEqual(m.h.selected, []);
+    assert.deepEqual(m.h.notices, []);
     await m.registration.dispose();
   }
 });
 
-test("managed native handoff never repeats busy click or waits for host-owned tab on unload", async (t) => {
-  const entered = Promise.withResolvers(),
-    late = Promise.withResolvers();
+test("managed DOCX handoff refuses stale source bytes and an observed ABA", async (t) => {
   const m = harness(t, undefined, true);
-  const nativeCalls = nativeApi(m, () => {
-    entered.resolve();
-    return late.promise;
-  });
+  const nativeCalls = nativeApi(m);
   await m.run();
   const hits = await m.search("REQ-17");
-  const hit = hits.find((row) => row.sourcePath === pdfPath);
-  const opening = m.h.modal.select(hit);
-  await entered.promise;
-  await m.h.modal.select(hit);
-  assert.equal(nativeCalls.length, 1);
+  const hit = hits.find((row) => row.sourcePath === docxPath);
+  const click = m.h.modal.results.children[hits.indexOf(hit)].children[0].handlers.click;
+  writeFileSync(join(m.f.sources, docxPath), editedDocx);
+  await click();
+  assert.deepEqual(nativeCalls, []);
+  assert.deepEqual(m.h.notices, []);
+  writeFileSync(join(m.f.sources, docxPath), docx);
+  m.event("modify", docxPath);
+  const before = await m.search("REQ-17");
+  const previous = before.find((row) => row.sourcePath === docxPath);
+  const oldClick = m.h.modal.results.children[before.indexOf(previous)].children[0].handlers.click;
+  for (const bytes of [editedDocx, docx]) {
+    writeFileSync(join(m.f.sources, docxPath), bytes);
+    m.event("modify", docxPath);
+  }
+  await oldClick();
+  assert.deepEqual(nativeCalls, []);
+  const fresh = await m.search("REQ-17");
+  await m.h.modal.select(fresh.find((row) => row.sourcePath === docxPath));
+  assert.deepEqual(nativeCalls, [[docxPath, "", true]]);
+  assert.equal(m.h.modal.closed, true);
+  assert.equal(m.h.notices.length, 1);
   await m.registration.dispose();
-  await opening;
-  assert(m.h.modal.closed);
-  late.resolve();
-  await turn();
-  assert.equal(nativeCalls.length, 1);
-  assert.deepEqual(m.h.opened, []);
-  assert.deepEqual(m.h.selected, []);
+  assert(m.h.notices[0].hidden);
 });
 
-test("managed native request failure clears stale actions without a verified-display claim", async (t) => {
-  const m = harness(t, undefined, true);
-  const nativeCalls = nativeApi(m, () => {
-    throw Error("host unavailable");
-  });
-  await m.run();
-  const hits = await m.search("REQ-17");
-  const hit = hits.find((row) => row.sourcePath === pdfPath);
-  const click = m.h.modal.results.children[hits.indexOf(hit)].children[0].handlers.click;
-  await click();
-  assert.equal(m.h.modal.closed, false);
-  assert.match(m.h.modal.status.textContent, /PDF opening request failed/u);
-  assert.deepEqual(m.h.modal.hits, []);
-  await click();
-  assert.equal(nativeCalls.length, 1);
-  assert.deepEqual(m.h.selected, []);
-});
+for (const path of [pdfPath, docxPath]) {
+  test(
+    "managed native handoff never repeats busy click or waits for host-owned tab on unload: " +
+      path,
+    async (t) => {
+      const entered = Promise.withResolvers(),
+        late = Promise.withResolvers();
+      const m = harness(t, undefined, true);
+      const nativeCalls = nativeApi(m, () => {
+        entered.resolve();
+        return late.promise;
+      });
+      await m.run();
+      const hits = await m.search("REQ-17");
+      const hit = hits.find((row) => row.sourcePath === path);
+      const opening = m.h.modal.select(hit);
+      await entered.promise;
+      await m.h.modal.select(hit);
+      assert.equal(nativeCalls.length, 1);
+      await m.registration.dispose();
+      await opening;
+      assert(m.h.modal.closed);
+      late.resolve();
+      await turn();
+      assert.equal(nativeCalls.length, 1);
+      assert.deepEqual(m.h.opened, []);
+      assert.deepEqual(m.h.selected, []);
+      assert.deepEqual(m.h.notices, []);
+    },
+  );
+
+  test(
+    "managed native request failure clears stale actions without a verified-display claim: " + path,
+    async (t) => {
+      const m = harness(t, undefined, true);
+      const nativeCalls = nativeApi(m, () => {
+        throw Error("viewer unavailable");
+      });
+      await m.run();
+      const hits = await m.search("REQ-17");
+      const hit = hits.find((row) => row.sourcePath === path);
+      const click = m.h.modal.results.children[hits.indexOf(hit)].children[0].handlers.click;
+      await click();
+      assert.equal(m.h.modal.closed, false);
+      assert.match(
+        m.h.modal.status.textContent,
+        path === pdfPath
+          ? /PDF opening request failed/u
+          : /DOCX opening request failed.*compatible viewer/u,
+      );
+      assert.deepEqual(m.h.modal.hits, []);
+      await click();
+      assert.equal(nativeCalls.length, 1);
+      assert.deepEqual(m.h.selected, []);
+      assert.deepEqual(m.h.notices, []);
+    },
+  );
+}
 
 test("managed unproved binary retirement retains maintenance reservation and refuses replacement", async (t) => {
   const ready = Promise.withResolvers(),

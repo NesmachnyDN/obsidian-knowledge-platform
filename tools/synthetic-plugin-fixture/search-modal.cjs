@@ -108,13 +108,33 @@ function closeModal(modal, plugin, dismissed) {
   void (plugin.waitForIdle ? stopped.then(() => modal.idle) : stopped).then(dismissed, () => {});
 }
 
-function navigationFailure(error) {
-  return error?.message === "DOCX_NAVIGATION_UNAVAILABLE"
-    ? "DOCX structural navigation is not available in this host."
-    : "Result unavailable. Search again.";
+function completeDocxHandoff(modal, outcome, hit, present, current) {
+  if (hit.profile !== DOCX_PROFILE) throw Error("MISMATCH");
+  if (outcome.status === "failed") {
+    modal.clear();
+    modal.status.textContent =
+      "DOCX opening request failed. Check that a compatible viewer is available. Search again.";
+    return;
+  }
+  if (outcome.status !== "requested" && outcome.status !== "accepted") throw Error("MISMATCH");
+  const status =
+    outcome.status === "accepted" ? "DOCX opening request accepted." : "DOCX opening requested.";
+  const text =
+    status +
+    " Compatible viewer required; display unverified.\n" +
+    mixedLocation(hit, true) +
+    "\n" +
+    hit.excerpt;
+  const presented = present(text, current);
+  if (!current()) return;
+  if (presented) modal.close();
+  else {
+    modal.clear();
+    modal.status.textContent = text;
+  }
 }
 
-function completeNavigation(modal, outcome, observed) {
+function completeNavigation(modal, outcome, observed, hit, presentDocx, current) {
   if (!observed) {
     modal.close();
     return;
@@ -127,6 +147,8 @@ function completeNavigation(modal, outcome, observed) {
       // The native tab is host-owned. A settled request is not display proof.
       modal.close();
     } else throw Error("MISMATCH");
+  } else if (outcome?.kind === "native-docx-handoff") {
+    completeDocxHandoff(modal, outcome, hit, presentDocx, current);
   } else if (outcome === undefined) modal.close();
   else throw Error("MISMATCH");
 }
@@ -270,11 +292,12 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       this.status.textContent = "Opening…";
       try {
         const outcome = await plugin.open(hit, current, this.navigation?.signal);
-        if (current()) completeNavigation(this, outcome, observed);
-      } catch (error) {
+        if (current())
+          completeNavigation(this, outcome, observed, hit, plugin.presentDocx, current);
+      } catch {
         if (current()) {
           this.clear();
-          this.status.textContent = navigationFailure(error);
+          this.status.textContent = "Result unavailable. Search again.";
         }
       } finally {
         this.navigation = undefined;

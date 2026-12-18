@@ -22,7 +22,7 @@ core/storage/shared-fixture-binding.mjs
 package-lock.json
 package.json
 plugin/desktop/index-status.cjs
-plugin/synthetic/native-pdf-handoff.cjs
+plugin/synthetic/native-file-handoff.cjs
 plugin/synthetic/observed-pilot.cjs
 plugin/synthetic/observed-search-modal.cjs
 tools/fixture-child-protocol.mjs

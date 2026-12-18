@@ -229,6 +229,7 @@ function registerDesktopStatusPilot(
   start,
   operations,
   mixed = false,
+  Notice,
 ) {
   let status, registration;
   try {
@@ -252,7 +253,7 @@ function registerDesktopStatusPilot(
   try {
     const register =
       mixed === true ? registerManagedNativeMixedPilot : registerManagedMarkdownPilot;
-    registration = register(Modal, plugin, root, start, operations, status);
+    registration = register(Modal, plugin, root, start, operations, status, Notice);
     return {
       dispose() {
         retireStatus();

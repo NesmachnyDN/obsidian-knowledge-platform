@@ -9,7 +9,8 @@ export function hostHarness(f) {
   const handlers = new Map(),
     commands = [],
     opened = [],
-    selected = [];
+    selected = [],
+    notices = [];
   let modal,
     root = f.sources,
     editorText,
@@ -18,6 +19,16 @@ export function hostHarness(f) {
     open() {
       modal = this;
       super.open();
+    }
+  }
+  class Notice {
+    constructor(text, duration) {
+      Notice.beforeShow?.();
+      Object.assign(this, { text, duration, hidden: false });
+      notices.push(this);
+    }
+    hide() {
+      this.hidden = true;
     }
   }
   const editor = {
@@ -57,6 +68,8 @@ export function hostHarness(f) {
   };
   return {
     CaptureModal,
+    Notice,
+    notices,
     plugin,
     handlers,
     commands,
@@ -335,6 +348,7 @@ export function connectDesktop(t, root, pilot, mixed = false, statusAvailable = 
     pilot.start,
     pilot.operations,
     mixed,
+    host.Notice,
   );
   t.after(registration.dispose);
   return {

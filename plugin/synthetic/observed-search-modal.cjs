@@ -22,16 +22,70 @@ function coverageText(summary) {
   ].join(" ");
 }
 
+// One dismissible, plain-text receipt, owned by the registration. It can
+// outlive the search modal but is cleared on observed invalidation or unload.
+function createDocxNotice(Notice) {
+  let notice;
+  function clear() {
+    const previous = notice;
+    notice = undefined;
+    try {
+      previous?.hide();
+    } catch {
+      console.error("OKP DOCX receipt cleanup failed");
+    }
+  }
+  return {
+    clear,
+    show(text, current) {
+      if (!current()) throw Error("REVOKED");
+      clear();
+      if (!current()) throw Error("REVOKED");
+      try {
+        notice = new Notice(text, 0);
+      } catch {
+        if (!current()) throw Error("REVOKED");
+        return false;
+      }
+      if (!current()) {
+        clear();
+        throw Error("REVOKED");
+      }
+      return true;
+    },
+  };
+}
+
+// Both dispatch and receipt publication are fenced by the same modal and
+// owner authority. The navigation implementation is supplied by the owner.
+function createOwnedSearchModal(
+  Modal,
+  app,
+  session,
+  navigateOriginal,
+  dismissed,
+  admitted,
+  binary,
+  quarantine,
+) {
+  const permitted = (current) => () => admitted() && current() && !session.failed?.();
+  const navigate = (hit, current, recheck, signal) =>
+    navigateOriginal(hit, permitted(current), recheck, binary && { ...binary, signal, quarantine });
+  const present = (text, current) => binary.notice.show(text, permitted(current));
+  return createObservedSearchModal(Modal, app, session, navigate, dismissed, present);
+}
+
 // Headless-ready adapter only: the trusted caller supplies the existing
 // validated observed session and an original-verifying navigation callback.
 // No Obsidian host/runtime or watcher is admitted by this module.
-function createObservedSearchModal(Modal, app, session, navigate, dismissed) {
+function createObservedSearchModal(Modal, app, session, navigate, dismissed, presentDocx) {
   const plugin = {
     app,
     mixed: session.mixed === true,
     namedMixed: session.searchMode === "named-mixed",
     verified: session.searchMode === "verified",
     waitForIdle: session.waitForIdle === true,
+    presentDocx,
     coverageText(response) {
       if (this.verified) {
         if (
@@ -74,4 +128,4 @@ function createObservedSearchModal(Modal, app, session, navigate, dismissed) {
   return createSearchModal(Modal, plugin, dismissed, true);
 }
 
-module.exports = { createObservedSearchModal };
+module.exports = { createObservedSearchModal, createDocxNotice, createOwnedSearchModal };

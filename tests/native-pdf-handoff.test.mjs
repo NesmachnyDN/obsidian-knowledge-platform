@@ -1,12 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
-import navigation from "../plugin/synthetic/native-pdf-handoff.cjs";
+import navigation from "../plugin/synthetic/native-file-handoff.cjs";
 import { PDF_PROFILE, DOCX_PROFILE } from "../core/extraction-profile.mjs";
 import { MIXED_COORDINATES } from "../core/source-coordinates.mjs";
 import { bindObservedSession } from "../tools/internal/observed-session.mjs";
 import { bindSerializedPortablePilot } from "../tools/internal/portable-markdown-pilot.mjs";
-import { pdf, pdfLocator, pdfPath, pdfResult } from "./support/named-mixed-pilot.mjs";
+import {
+  pdf,
+  pdfLocator,
+  pdfPath,
+  pdfResult,
+  docx,
+  docxLocator,
+  docxPath,
+  docxResult,
+} from "./support/named-mixed-pilot.mjs";
 import {
   connectDesktop,
   maintenance,
@@ -14,32 +23,45 @@ import {
   unavailableSurfaces,
 } from "./support/pilot-host-harness.mjs";
 
-const { nativePdfHandoff } = navigation;
+const { nativePdfHandoff, nativeDocxHandoff } = navigation;
 const original = { path: pdfPath, profile: PDF_PROFILE, locator: { ...pdfLocator, page: 2 } };
+const docxOriginal = { path: docxPath, profile: DOCX_PROFILE, locator: docxLocator };
 
-function mixedDesktop(t) {
+function mixedDesktop(t, office = false, cell = false) {
   const root = "/tmp/okp-markdown-pilot-PdfStatus";
   const sources = root + "/sources";
-  const native = harness();
+  const native = harness(office ? docxOriginal : original);
   const exit = Promise.withResolvers();
   const terminal = Promise.withResolvers();
   const reads = [];
-  const { revision, profile, units } = pdfResult(pdf);
+  const { revision, profile, units } = office ? docxResult(docx) : pdfResult(pdf);
+  const path = office ? docxPath : pdfPath;
   const hit = {
     ...units[0],
     revision,
     profile,
-    sourcePath: pdfPath,
+    sourcePath: path,
     sourceId: "00000000-0000-4000-8000-000000000001",
   };
+  if (cell) {
+    hit.locator = { ...hit.locator, path: [0, 3, 0, 2, 1], cellRange: [0, 1, 2, 4] };
+    hit.id = "word/document.xml:0.3.0.2.1";
+  }
   const summary = {
     basis: MIXED_COORDINATES.basis,
     planned: 1,
     excluded: 0,
     unplanned: 0,
-    outcomes: { pending: 0, complete: 0, partial: 1, empty: 0, failed: 0, unsupported: 0 },
+    outcomes: {
+      pending: 0,
+      complete: Number(office),
+      partial: Number(!office),
+      empty: 0,
+      failed: 0,
+      unsupported: 0,
+    },
     freshness: { current: 1, stale: 0, unverified: 0 },
-    completeWithinPlan: false,
+    completeWithinPlan: office,
   };
   let failed = false;
   const binding = { async verifyAsync() {} };
@@ -60,7 +82,7 @@ function mixedDesktop(t) {
     "public",
     async () => {
       reads.push("original");
-      return { path: pdfPath, profile, locator: hit.locator };
+      return { path, profile, locator: hit.locator };
     },
     true,
     true,
@@ -169,9 +191,10 @@ for (const cause of ["sidebar ABA", "reader failure"]) {
   });
 }
 
-function harness() {
+function harness(target = original) {
   const calls = [];
-  const file = { path: original.path, extension: "pdf" };
+  const file = { path: target.path, extension: target.profile === PDF_PROFILE ? "pdf" : "docx" };
+  const handoff = target.profile === PDF_PROFILE ? nativePdfHandoff : nativeDocxHandoff;
   const controller = new AbortController();
   const app = {
     vault: {
@@ -207,10 +230,10 @@ function harness() {
     setVerify(fn) {
       verify = fn;
     },
-    run(target = original) {
-      return nativePdfHandoff(
+    run(candidate = target) {
+      return handoff(
         app,
-        target,
+        candidate,
         () => admitted,
         () => verify(),
         controller.signal,
@@ -228,6 +251,138 @@ test("PDF handoff verifies authority and resolves exact page before one native r
     ["resolve", pdfPath, ""],
     ["open", pdfPath + "#page=2", "", true],
   ]);
+});
+
+test("DOCX handoff opens exact canonical file without a visual fragment", async () => {
+  const target = { ...docxOriginal, path: "Folder/" + docxPath };
+  const h = harness(target);
+  const cell = { ...docxLocator, path: [0, 3, 0, 2, 1], cellRange: [0, 1, 2, 4] };
+  assert.deepEqual(await h.run({ ...target, locator: cell }), {
+    kind: "native-docx-handoff",
+    status: "accepted",
+  });
+  assert.deepEqual(h.calls, [
+    ["verify"],
+    ["file", target.path],
+    ["resolve", target.path, ""],
+    ["open", target.path, "", true],
+  ]);
+  h.app.metadataCache.getFirstLinkpathDest = () => ({ path: docxPath, extension: "docx" });
+  await assert.rejects(h.run(), /MISMATCH/u);
+  assert.equal(h.calls.filter(([kind]) => kind === "open").length, 1);
+});
+
+test("DOCX handoff refuses invalid path, profile, locator and lost authority", async () => {
+  const h = harness(docxOriginal);
+  for (const candidate of [
+    ...["../A.docx", "a#b.docx", "a%23b.docx", "a[b].docx", "a.xlsx", "a.pdf"].map((path) => ({
+      ...docxOriginal,
+      path,
+    })),
+    { ...docxOriginal, profile: PDF_PROFILE },
+    { ...docxOriginal, locator: { ...docxLocator, path: [9] } },
+    { ...docxOriginal, locator: pdfLocator },
+  ])
+    await assert.rejects(h.run(candidate));
+  assert(h.calls.every(([kind]) => kind === "verify"));
+  h.setVerify(async () => {
+    throw Error("STALE");
+  });
+  await assert.rejects(h.run(), /STALE/u);
+  h.setVerify(async () => {});
+  h.app.vault.getFileByPath = () => null;
+  await assert.rejects(h.run(), /MISMATCH/u);
+  h.app.vault.getFileByPath = () => h.file;
+  h.app.metadataCache.getFirstLinkpathDest = () => {
+    h.controller.abort();
+    return h.file;
+  };
+  await assert.rejects(h.run(), { name: "AbortError" });
+  assert(h.calls.every(([kind]) => kind !== "open"));
+});
+
+test("mixed desktop DOCX retains exact passage in a dismissible receipt after modal closes", async (t) => {
+  const { host, h, open, native, reads, dispose } = mixedDesktop(t, true);
+  await open("REQ-17");
+  const hit = host.modal.hits[0];
+  await host.modal.select(hit);
+  assert(host.modal.closed);
+  assert.deepEqual(native.calls, [
+    ["file", docxPath],
+    ["resolve", docxPath, ""],
+    ["open", docxPath, "", true],
+  ]);
+  assert.deepEqual(reads, ["search", "search", "original", "search", "original"]);
+  const [notice] = host.notices;
+  assert.equal(notice.duration, 0);
+  assert.equal(notice.hidden, false);
+  assert.equal(
+    notice.text,
+    "DOCX opening request accepted. Compatible viewer required; display unverified.\n" +
+      docxPath +
+      ": word/document.xml [0.3]\n" +
+      hit.excerpt,
+  );
+  assert.doesNotMatch(surfaces(h).join(" "), /REQ-17|\.docx/u);
+  host.handlers.get("modify")({ path: docxPath });
+  assert(notice.hidden);
+  await dispose();
+});
+
+test("DOCX cell handoff reports pending request and exact structural range, observes late rejection", async (t) => {
+  const { host, h, open, native, dispose } = mixedDesktop(t, true, true);
+  const entered = Promise.withResolvers(),
+    late = Promise.withResolvers();
+  h.plugin.app.workspace.openLinkText = (...args) => {
+    native.calls.push(["open", ...args]);
+    entered.resolve();
+    return late.promise;
+  };
+  const logger = t.mock.method(console, "error", () => {});
+  await open("REQ-17");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const hit = host.modal.hits[0];
+  const pending = host.modal.select(hit);
+  await entered.promise;
+  t.mock.timers.tick(1001);
+  await pending;
+  const [notice] = host.notices;
+  assert(host.modal.closed);
+  assert.match(notice.text, /^DOCX opening requested\./u);
+  assert(notice.text.includes("word/document.xml [0.3.0.2.1] cell [0,1,2,4)"));
+  assert(notice.text.endsWith(hit.excerpt));
+  late.reject(Error("missing viewer"));
+  await turn();
+  assert.equal(logger.mock.callCount(), 1);
+  assert.equal(native.calls.filter(([kind]) => kind === "open").length, 1);
+  await dispose();
+  assert(notice.hidden);
+});
+
+test("DOCX receipt fallback preserves the accepted request and clears stale actions", async (t) => {
+  const { host, open, native } = mixedDesktop(t, true);
+  host.Notice.beforeShow = () => {
+    throw Error("notice unavailable");
+  };
+  await open("REQ-17");
+  const hit = host.modal.hits[0];
+  await host.modal.select(hit);
+  assert.equal(host.modal.closed, false);
+  assert.deepEqual(host.modal.hits, []);
+  assert.match(host.modal.status.textContent, /^DOCX opening request accepted\./u);
+  assert(host.modal.status.textContent.endsWith(hit.excerpt));
+  assert.equal(native.calls.filter(([kind]) => kind === "open").length, 1);
+});
+
+test("DOCX receipt immediately retires if source invalidates during presentation", async (t) => {
+  const { host, open, native } = mixedDesktop(t, true);
+  host.Notice.beforeShow = () => host.handlers.get("modify")({ path: docxPath });
+  await open("REQ-17");
+  await host.modal.select(host.modal.hits[0]);
+  assert(host.notices[0].hidden);
+  assert.deepEqual(host.modal.hits, []);
+  assert.match(host.modal.status.textContent, /Sources or access changed/u);
+  assert.equal(native.calls.filter(([kind]) => kind === "open").length, 1);
 });
 
 test("PDF handoff rejects ambiguous coordinates, wrong profile and invalid locator", async () => {
@@ -328,11 +483,13 @@ test("PDF handoff distinguishes dispatch error from native acceptance", async (t
   assert.equal(logger.mock.callCount(), 1);
 });
 
-test("PDF handoff bounds waiting and observes late settlement without replay", async (t) => {
+test("PDF and DOCX handoffs bound waiting and observe late settlement without replay", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const logger = t.mock.method(console, "error", () => {});
-  for (const mode of ["timeout", "abort"]) {
-    const h = harness();
+  for (const [mode, target] of ["timeout", "abort"].flatMap((mode) =>
+    [original, docxOriginal].map((target) => [mode, target]),
+  )) {
+    const h = harness(target);
     const entered = Promise.withResolvers(),
       late = Promise.withResolvers();
     let count = 0;
@@ -352,5 +509,5 @@ test("PDF handoff bounds waiting and observes late settlement without replay", a
     await Promise.resolve();
     assert.equal(count, 1);
   }
-  assert.equal(logger.mock.callCount(), 1);
+  assert.equal(logger.mock.callCount(), 2);
 });

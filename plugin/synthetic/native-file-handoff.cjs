@@ -1,26 +1,28 @@
-const { PDF_PROFILE } = require("../../core/extraction-profile.mjs");
+const { PDF_PROFILE, DOCX_PROFILE } = require("../../core/extraction-profile.mjs");
+const { docxLocator } = require("../../core/docx-evidence.mjs");
 const { MIXED_COORDINATES } = require("../../core/source-coordinates.mjs");
 const { pdfLocator } = require("../../core/evidence-locator.mjs");
 
-function nativePdfLink(app, original) {
+function nativeLink(app, original, expectedProfile, format) {
   const { path, profile, locator } = original;
   if (
-    profile !== PDF_PROFILE ||
+    profile !== expectedProfile ||
     !MIXED_COORDINATES.path(path) ||
-    MIXED_COORDINATES.profile(path) !== PDF_PROFILE ||
+    MIXED_COORDINATES.profile(path) !== expectedProfile ||
     /[#%|[\]?]/u.test(path)
   )
-    throw Error("AMBIGUOUS_PDF_LINK");
-  const { page } = pdfLocator(locator);
+    throw Error("AMBIGUOUS_" + format.toUpperCase() + "_LINK");
+  const fragment = format === "pdf" ? "#page=" + pdfLocator(locator).page : "";
+  if (format === "docx") docxLocator(locator);
   const file = app.vault.getFileByPath(path);
   if (
     !file ||
     file.path !== path ||
-    file.extension !== "pdf" ||
+    file.extension !== format ||
     app.metadataCache.getFirstLinkpathDest(path, "") !== file
   )
     throw Error("MISMATCH");
-  return path + "#page=" + page;
+  return path + fragment;
 }
 
 function ensureCurrent(current, signal) {
@@ -32,7 +34,7 @@ const HANDOFF_WAIT_MS = 1000;
 
 // The request is host-owned once dispatched. Stop waiting on abort or deadline,
 // but observe every rejection, including after the modal or plugin is gone.
-async function observeHandoff(request, signal, deadline) {
+async function observeHandoff(request, signal, deadline, format) {
   const stopped = Promise.withResolvers();
   const stop = () => stopped.resolve("requested");
   const timer = setTimeout(stop, Math.max(0, deadline - performance.now()));
@@ -43,7 +45,7 @@ async function observeHandoff(request, signal, deadline) {
       Promise.resolve(request).then(
         () => "accepted",
         () => {
-          console.error("OKP native PDF request failed");
+          console.error("OKP native " + format.toUpperCase() + " request failed");
           return "failed";
         },
       ),
@@ -58,11 +60,12 @@ async function observeHandoff(request, signal, deadline) {
 
 // The last canonical read is asynchronous. Synchronously check observed
 // authority and exact metadata resolution at the irreversible dispatch boundary.
-async function nativePdfHandoff(app, original, current, verify, signal) {
+async function nativeFileHandoff(app, original, current, verify, signal, profile, format) {
   ensureCurrent(current, signal);
   await verify();
   ensureCurrent(current, signal);
-  const link = nativePdfLink(app, original);
+  const link = nativeLink(app, original, profile, format);
+  const kind = "native-" + format + "-handoff";
   const workspace = app.workspace;
   const open = workspace.openLinkText;
   const deadline = performance.now() + HANDOFF_WAIT_MS;
@@ -71,10 +74,18 @@ async function nativePdfHandoff(app, original, current, verify, signal) {
   try {
     request = open.call(workspace, link, "", true);
   } catch {
-    return { kind: "native-pdf-handoff", status: "failed" };
+    return { kind, status: "failed" };
   }
-  const status = await observeHandoff(request, signal, deadline);
-  return { kind: "native-pdf-handoff", status };
+  const status = await observeHandoff(request, signal, deadline, format);
+  return { kind, status };
 }
 
-module.exports = { nativePdfHandoff };
+function nativePdfHandoff(app, original, current, verify, signal) {
+  return nativeFileHandoff(app, original, current, verify, signal, PDF_PROFILE, "pdf");
+}
+
+function nativeDocxHandoff(app, original, current, verify, signal) {
+  return nativeFileHandoff(app, original, current, verify, signal, DOCX_PROFILE, "docx");
+}
+
+module.exports = { nativePdfHandoff, nativeDocxHandoff };
