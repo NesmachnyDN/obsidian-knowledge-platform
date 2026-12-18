@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { Transform } from "node:stream";
 import {
@@ -13,10 +14,14 @@ import {
   bindNamedMixedObservedChild,
 } from "../../tools/internal/markdown-observed-session.mjs";
 import { bindMarkdownReadChannel } from "../../tools/internal/markdown-read-channel.mjs";
+import { bindSerializedPortablePilot } from "../../tools/internal/portable-markdown-pilot.mjs";
 import {
   bindMarkdownPilotAuthority,
   bindNamedMixedPilotAuthority,
+  refreshChangedMarkdown,
 } from "../../tools/markdown-pilot.mjs";
+import { fixture } from "./markdown-pilot.mjs";
+import { connectDesktop, maintenance } from "./pilot-host-harness.mjs";
 
 function assertSingleFrame(chunk) {
   if (chunk.length < 4 || chunk.readUInt32BE() !== chunk.length - 4)
@@ -86,6 +91,20 @@ export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = fals
     session,
     binding,
     requests,
+    holdVerification(at) {
+      const verify = binding.verifyAsync;
+      const entered = Promise.withResolvers(),
+        release = Promise.withResolvers();
+      let checks = 0;
+      binding.verifyAsync = async () => {
+        if (++checks === at) {
+          entered.resolve();
+          await release.promise;
+        }
+        await verify();
+      };
+      return { entered: entered.promise, release: release.resolve };
+    },
     holdReply(op) {
       held = { op, ...Promise.withResolvers() };
       return held.promise;
@@ -104,5 +123,30 @@ export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = fals
     onReply(fn) {
       beforeReply = fn;
     },
+  };
+}
+
+export async function framedDesktop(t) {
+  const f = fixture(t);
+  let peer;
+  const operations = maintenance(f.sources);
+  operations.verifyAsync = async () => {};
+  operations.selected = (paths, current) => {
+    assert(current());
+    return refreshChangedMarkdown(f.root, { paths });
+  };
+  const pilot = bindSerializedPortablePilot(operations, () => {
+    peer = markdownFramedPeer(t, f, "verified", "verified", true);
+    return peer.session;
+  });
+  const desktop = connectDesktop(t, f.root, pilot);
+  await desktop.open("REQ-17");
+  return {
+    ...desktop,
+    get peer() {
+      return peer;
+    },
+    operations,
+    f,
   };
 }

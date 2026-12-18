@@ -94,6 +94,28 @@ test("async mixed authority preserves exact targets and refuses cancelled or obs
   unchanged();
 });
 
+test("mixed reader refuses a verified reply after terminal failure while exit is held", async (t) => {
+  const f = setup(t);
+  f.refresh();
+  const peer = markdownFramedPeer(t, f, "named-mixed", "named-mixed", true);
+  await peer.session.ready;
+  const verifier = peer.holdVerification(2);
+  const { killed, exit } = peer.holdExit();
+  const search = peer.session.search(query);
+  try {
+    await verifier.entered;
+    peer.interrupt();
+    assert.equal(await killed, "SIGTERM");
+    assert(peer.session.failed());
+    verifier.release();
+    await assert.rejects(search, /REVOKED/u);
+  } finally {
+    verifier.release();
+    exit();
+    await peer.session.exited;
+  }
+});
+
 test("typed compact requests and replies require exact fields, profile and accepted locator", (t) => {
   const f = setup(t);
   f.refresh();

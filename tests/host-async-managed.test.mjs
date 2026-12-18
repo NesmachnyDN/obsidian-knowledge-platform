@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setImmediate as turn } from "node:timers/promises";
 import { bindObservedSession } from "../tools/internal/observed-session.mjs";
 import { registerManagedMarkdownPilot } from "../plugin/synthetic/observed-pilot.cjs";
 import { searchVerifiedMarkdownCandidates } from "../tools/markdown-pilot.mjs";
-import { hostHarness } from "./support/pilot-host-harness.mjs";
+import { framedDesktop } from "./support/markdown-framed-peer.mjs";
+import {
+  hostHarness,
+  reopenAfterFailure,
+  surfaces,
+  unavailableSurfaces,
+} from "./support/pilot-host-harness.mjs";
 import { fixture, initial, q } from "./support/markdown-pilot.mjs";
 
 function managedReader(t) {
@@ -313,4 +320,134 @@ for (const rejectAfterHold of [true, false]) {
       }
     },
   );
+}
+
+for (const replacement of [false, true]) {
+  test(
+    "idle interruption before dismissal clears status with exit held, replacement=" + replacement,
+    async (t) => {
+      const desktop = await framedDesktop(t);
+      const { host, h, peer: first } = desktop;
+      if (replacement) {
+        host.handlers.get("modify")({ path: initial });
+        await host.modal.search();
+        assert.notEqual(desktop.peer, first);
+        assert.deepEqual(first.requests, ["search", "close"]);
+        assert.equal(first.session.failed(), false);
+        assert.equal(h.item.textContent, "OKP: 1 hits");
+      }
+      const { peer } = desktop;
+      const { killed, exit } = peer.holdExit();
+      let reopening;
+      try {
+        peer.interrupt();
+        host.modal.close();
+        assert.equal(await killed, "SIGTERM");
+        await turn();
+        assert(peer.session.failed());
+        assert.deepEqual(surfaces(h), unavailableSurfaces());
+        reopening = reopenAfterFailure(h, host);
+        await turn();
+        assert.equal(desktop.peer, peer);
+      } finally {
+        exit();
+      }
+      await reopening;
+    },
+  );
+}
+
+test("failure during selected retirement clears status before permitting a replacement", async (t) => {
+  const desktop = await framedDesktop(t);
+  const { host, h, peer } = desktop;
+  const { killed, exit } = peer.holdExit();
+  const closing = peer.holdReply("close");
+  host.handlers.get("modify")({ path: initial });
+  const pending = host.modal.search();
+  try {
+    await closing;
+    peer.interrupt();
+    assert.equal(await killed, "SIGTERM");
+    await turn();
+    assert.deepEqual(surfaces(h), unavailableSurfaces());
+    assert.equal(desktop.peer, peer);
+  } finally {
+    exit();
+    await pending;
+  }
+  assert.notEqual(desktop.peer, peer);
+  assert.equal(h.item.textContent, "OKP: 1 hits");
+  assert.deepEqual(desktop.peer.requests, ["search"]);
+  desktop.peer.interrupt();
+  await turn();
+  assert.deepEqual(surfaces(h), unavailableSurfaces());
+});
+
+test("a reply cannot publish after reader interruption during the final search check", async (t) => {
+  const { host, h, peer } = await framedDesktop(t);
+  const { killed, exit } = peer.holdExit();
+  const verifier = peer.holdVerification(2);
+  host.modal.input.value = "absent";
+  const pending = host.modal.search();
+  try {
+    await verifier.entered;
+    assert.deepEqual(peer.requests, ["search", "search"]);
+    peer.interrupt();
+    assert.equal(await killed, "SIGTERM");
+    assert(peer.session.failed());
+    verifier.release();
+    await pending;
+    assert.deepEqual(surfaces(h), unavailableSurfaces());
+    assert.equal(host.modal.coverage.textContent, "");
+    assert.equal(host.modal.status.textContent, "Search unavailable.");
+    host.modal.close();
+  } finally {
+    verifier.release();
+    exit();
+    await pending;
+  }
+  await reopenAfterFailure(h, host);
+});
+
+for (const action of ["dismiss before ready", "dismiss after ready", "startup error"]) {
+  test("reopened framed reader with no queries: " + action, async (t) => {
+    const desktop = await framedDesktop(t);
+    const { host, h, peer: first } = desktop;
+    const before = surfaces(h);
+    host.modal.close();
+    await first.session.exited;
+    await host.commands[0].callback();
+    const { peer } = desktop;
+    assert.notEqual(peer, first);
+    assert.deepEqual(surfaces(h), before);
+    const { killed, disconnected, exit } = peer.holdExit();
+    const outcomes = [];
+    peer.session.onTerminal((failed) => outcomes.push(failed));
+    const failed = action === "startup error";
+    const ready = action === "dismiss after ready";
+    const expected = failed ? unavailableSurfaces() : before;
+    try {
+      if (ready) await peer.session.ready;
+      if (failed) peer.interrupt();
+      host.modal.close();
+      if (ready) await disconnected;
+      else {
+        assert.equal(await killed, "SIGTERM");
+        await assert.rejects(peer.session.ready, failed ? /CHILD_EXIT/u : /CANCELLED/u);
+      }
+      await turn();
+      assert.deepEqual(peer.requests, ready ? ["close"] : []);
+      assert.deepEqual(outcomes, [failed]);
+      assert.equal(peer.session.failed(), failed);
+      assert.deepEqual(surfaces(h), expected);
+    } finally {
+      exit();
+    }
+    await peer.session.exited;
+    await turn();
+    assert.deepEqual(outcomes, [failed]);
+    assert.equal(peer.session.failed(), failed);
+    assert.deepEqual(surfaces(h), expected);
+    if (failed) await reopenAfterFailure(h, host);
+  });
 }

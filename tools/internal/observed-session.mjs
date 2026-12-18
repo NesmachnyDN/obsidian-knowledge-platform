@@ -118,7 +118,7 @@ export function bindObservedSession(
     : session.exited;
   if (!asyncAuthority) void exited.then(retire);
   function current(at, admitted = () => true) {
-    const valid = () => !retired && (!asyncOriginal || generation === at);
+    const valid = () => !retired && !session.failed?.() && (!asyncOriginal || generation === at);
     if (!valid() || (asyncAuthority && (!admitted() || !valid()))) throw Error("REVOKED");
   }
   function revoke() {

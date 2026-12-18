@@ -17,21 +17,48 @@ function failure(code) {
   return new Error(code);
 }
 
+function readinessError(message, expectedRuntime) {
+  if (
+    exact(message, ["v", "id", "ok", "error"]) &&
+    message.v === VERSION &&
+    message.id === 0 &&
+    message.ok === false &&
+    ["INCOMPATIBLE", "BAD_REQUEST"].includes(message.error)
+  )
+    return message.error;
+  if (
+    !exact(message, ["v", "id", "ok", "ready", "node", "sqlite"]) ||
+    message.id !== 0 ||
+    message.ok !== true ||
+    message.ready !== true
+  )
+    return "BAD_RESPONSE";
+  if (
+    message.v !== VERSION ||
+    message.node !== expectedRuntime.node ||
+    message.sqlite !== expectedRuntime.sqlite
+  )
+    return "INCOMPATIBLE";
+}
+
 // The first terminal outcome wins, even if cancellation rejects a pending
 // original or a bad proof is followed by a successful close handshake.
-function retirementOutcome(request) {
+function retirementOutcome() {
   let failed;
+  const terminal = Promise.withResolvers();
+  function record(unexpected) {
+    if (failed !== undefined) return;
+    failed = unexpected;
+    terminal.resolve(unexpected);
+  }
   return {
     failed: () => failed === true,
-    record(unexpected) {
-      failed ??= unexpected;
+    onTerminal(notify) {
+      // Delivery is one-shot even for late subscribers. An optional observer
+      // cannot interfere with the transport's retirement or reject its exit.
+      void terminal.promise.then(notify).catch(() => {});
     },
-    original: {
-      original: (input) => request("original", input),
-      rejectOriginal() {
-        failed ??= true;
-      },
-    },
+    record,
   };
 }
 
@@ -50,7 +77,7 @@ export function bindOwnedFixtureChild(
   } = {},
 ) {
   let phase = "starting";
-  const outcome = retirementOutcome(request);
+  const outcome = retirementOutcome();
   let id = 0;
   let inflight;
   let forcedTimer;
@@ -85,27 +112,8 @@ export function bindOwnedFixtureChild(
 
   function acceptReadiness(message) {
     if (performance.now() >= readyDeadline) return retire("TIMEOUT");
-    if (
-      exact(message, ["v", "id", "ok", "error"]) &&
-      message.v === VERSION &&
-      message.id === 0 &&
-      message.ok === false &&
-      ["INCOMPATIBLE", "BAD_REQUEST"].includes(message.error)
-    )
-      return retire(message.error);
-    if (
-      !exact(message, ["v", "id", "ok", "ready", "node", "sqlite"]) ||
-      message.id !== 0 ||
-      message.ok !== true ||
-      message.ready !== true
-    )
-      return retire("BAD_RESPONSE");
-    if (
-      message.v !== VERSION ||
-      message.node !== expectedRuntime.node ||
-      message.sqlite !== expectedRuntime.sqlite
-    )
-      return retire("INCOMPATIBLE");
+    const error = readinessError(message, expectedRuntime);
+    if (error) return retire(error);
     clearTimeout(readyTimer);
     phase = "ready";
     output.resolve();
@@ -135,6 +143,7 @@ export function bindOwnedFixtureChild(
     clearTimeout(request.timer);
     if (!message.ok) request.reject(failure(message.error));
     else if (request.op === "close") {
+      outcome.record(false);
       phase = "closed";
       // The worker disconnects after the ack. Retire only that owned child if it fails to exit.
       forcedTimer = setTimeout(stopChild, graceMs);
@@ -183,9 +192,20 @@ export function bindOwnedFixtureChild(
     ready: output.promise,
     exited: exit.promise,
     failed: outcome.failed,
+    onTerminal: outcome.onTerminal,
     search: (input) => request("search", input),
-    ...(markdownOriginal ? outcome.original : {}),
+    ...(markdownOriginal
+      ? {
+          original: (input) => request("original", input),
+          rejectOriginal: () => outcome.record(true),
+        }
+      : {}),
     close: () => request("close"),
+    revoke() {
+      if (phase === "closed" || inflight?.op === "close") return;
+      if (phase === "starting" || inflight) retire("CANCELLED", false);
+      else void request("close").catch(() => retire("CHILD_EXIT"));
+    },
     cancel() {
       if (!inflight || inflight.op === "close") return false;
       retire("CANCELLED", false);

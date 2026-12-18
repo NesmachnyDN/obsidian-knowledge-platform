@@ -6,11 +6,15 @@ import { setImmediate as turn } from "node:timers/promises";
 import statusApi from "../plugin/desktop/index-status.cjs";
 import { bindObservedSession } from "../tools/internal/observed-session.mjs";
 import { bindSerializedPortablePilot } from "../tools/internal/portable-markdown-pilot.mjs";
-import { fixture, initial } from "./support/markdown-pilot.mjs";
-import { markdownFramedPeer } from "./support/markdown-framed-peer.mjs";
+import { framedDesktop } from "./support/markdown-framed-peer.mjs";
+import { initial } from "./support/markdown-pilot.mjs";
 import {
   connectDesktop,
   desktopFixture,
+  panelText as text,
+  reopenAfterFailure,
+  surfaces,
+  unavailableSurfaces,
   ItemView,
   maintenance,
   statusHost,
@@ -35,22 +39,6 @@ const reply = (hits = 2, withheld = 1) => ({
   })),
   withheld,
 });
-const text = (view) => view.contentEl.children.map((row) => row.text).join(" ");
-
-function surfaces(h) {
-  return [h.item.textContent, h.item.title, h.item.attributes.get("aria-label"), text(h.panel)];
-}
-
-function unavailableSurfaces() {
-  const details = [
-    "Unavailable",
-    "Corpus freshness and completeness: unverified",
-    "Source totals and index size: unknown",
-    "Last verified query: unavailable",
-  ];
-  const tooltip = details.join(". ") + ". Open OKP index details.";
-  return ["OKP: unavailable", tooltip, tooltip, details.join(" ")];
-}
 
 function foreignStatusLeaf(h) {
   const leaf = {
@@ -554,72 +542,70 @@ for (const scope of ["revoked", "readmitted", "authorized"]) {
   });
 }
 
-async function framedDesktop(t) {
-  const f = fixture(t);
-  let peer;
-  const operations = maintenance(f.sources);
-  operations.verifyAsync = async () => {};
-  const pilot = bindSerializedPortablePilot(operations, () => {
-    peer = markdownFramedPeer(t, f, "verified", "verified", true);
-    return peer.session;
+async function terminalOriginal(t, failure, order, hold) {
+  const { h, host, peer } = await framedDesktop(t);
+  const { disconnected, killed, exit } = peer.holdExit();
+  const outcomes = [];
+  peer.session.onTerminal((failed) => outcomes.push(failed));
+  const invalid = failure === "wrong revision";
+  // Two checks around the search recheck, one before original, then its finally.
+  const verifier = hold && peer.holdVerification(4);
+  const held = invalid ? undefined : peer.holdReply("original");
+  if (invalid)
+    peer.mapReply((reply) =>
+      reply.raw ? { ...reply, raw: Buffer.from("other revision").toString("base64") } : reply,
+    );
+  const pending = host.modal.results.children[0].children[0].handlers.click();
+  let retired = false;
+  void peer.session.exited.then(() => {
+    retired = true;
   });
-  const desktop = connectDesktop(t, f.root, pilot);
-  await desktop.open("REQ-17");
-  return { ...desktop, peer, operations, f };
-}
-
-async function reopenAfterFailure(h, host) {
-  const previous = host.modal;
-  await host.commands[0].callback();
-  assert.notEqual(host.modal, previous);
-  assert.equal(h.item.textContent, "OKP: search");
-  for (const surface of surfaces(h).slice(1))
-    assert.match(surface, /Last verified query: unavailable/u);
-  host.modal.input.value = "absent";
-  await host.modal.search();
-  assert.equal(h.item.textContent, "OKP: 0 hits");
+  try {
+    await held;
+    if (failure === "interruption") peer.interrupt();
+    if (hold) await verifier.entered;
+    else await pending;
+    if (invalid) await disconnected;
+    else assert.equal(await killed, "SIGTERM");
+    assert.equal(peer.session.failed(), true);
+    assert.deepEqual(outcomes, [true]);
+    assert.deepEqual(peer.requests, [
+      "search",
+      "search",
+      "original",
+      ...(invalid ? ["close"] : []),
+    ]);
+    assert.equal(host.modal.busy, hold);
+    if (!hold) assert.equal(host.modal.status.textContent, "Result unavailable. Search again.");
+    assert.deepEqual(surfaces(h), unavailableSurfaces());
+    if (order === "dismiss first") host.modal.close();
+    else exit();
+    await turn();
+    assert.equal(retired, !hold && order === "exit first");
+    assert.deepEqual(surfaces(h), unavailableSurfaces());
+    host.modal.close();
+    exit();
+    await turn();
+    assert.equal(retired, !hold);
+  } finally {
+    exit();
+    if (hold) verifier.release();
+    await pending;
+  }
+  await peer.session.exited;
+  await turn();
+  assert.deepEqual(outcomes, [true]);
+  assert.deepEqual(host.opened, []);
+  assert.deepEqual(host.selected, []);
+  assert.deepEqual(surfaces(h), unavailableSurfaces());
+  await reopenAfterFailure(h, host);
 }
 
 for (const failure of ["timeout", "wrong revision", "interruption"]) {
   for (const order of ["dismiss first", "exit first"]) {
-    test(`terminal framed original: ${failure}, ${order}`, async (t) => {
-      const { h, host, peer } = await framedDesktop(t);
-      const { disconnected, killed, exit } = peer.holdExit();
-      const invalid = failure === "wrong revision";
-      let beforeExit;
-      try {
-        const held = invalid ? undefined : peer.holdReply("original");
-        if (invalid)
-          peer.mapReply((reply) =>
-            reply.raw ? { ...reply, raw: Buffer.from("other revision").toString("base64") } : reply,
-          );
-        const pending = host.modal.results.children[0].children[0].handlers.click();
-        await held;
-        if (failure === "interruption") peer.interrupt();
-        await pending;
-        if (invalid) await disconnected;
-        else assert.equal(await killed, "SIGTERM");
-        assert.deepEqual(peer.requests, [
-          "search",
-          "search",
-          "original",
-          ...(invalid ? ["close"] : []),
-        ]);
-        assert.deepEqual(host.opened, []);
-        assert.deepEqual(host.selected, []);
-        assert.equal(host.modal.status.textContent, "Result unavailable. Search again.");
-        if (order === "dismiss first") host.modal.close();
-        beforeExit = surfaces(h);
-      } finally {
-        exit();
-      }
-      await peer.session.exited;
-      await turn();
-      if (order === "exit first") host.modal.close();
-      assert.deepEqual(surfaces(h), unavailableSurfaces());
-      assert.deepEqual(beforeExit, unavailableSurfaces());
-      await reopenAfterFailure(h, host);
-    });
+    for (const hold of [false, true])
+      test(`terminal framed original: ${failure}, ${order}, held verifier=${hold}`, (t) =>
+        terminalOriginal(t, failure, order, hold));
   }
 }
 

@@ -261,19 +261,20 @@ function validateOwnedSession(session, vaultRoot, mixed, maintenance) {
     throw Error("REVOKED");
 }
 
-function guardedPilotSession(
-  session,
-  vaultRoot,
-  { maintenance, mixed, admitted, ensureAdmitted, getActive, status },
-) {
+function guardedPilotSession(session, vaultRoot, context) {
+  const { maintenance, mixed, admitted, ensureAdmitted, getActive, status } = context;
   validateOwnedSession(session, vaultRoot, mixed, maintenance);
+  let stopping = false;
   const unavailable = () => status.state("unavailable");
-  if (status)
+  if (status) {
+    session.onTerminal?.((failed) => {
+      if (failed) unavailable();
+    });
+    // A logical session can also end outside its owner's stop request.
     void session.exited.then(() => {
-      if (admitted() && (session.failed?.() || !getActive()?.closed)) unavailable();
+      if (admitted() && !stopping && !session.failed?.()) unavailable();
     }, unavailable);
-  // Reader failure and verifier refusal survive dismissal. A cancelled operation alone
-  // says nothing about either authority or source freshness.
+  }
   const read = status ? observe : (method, input, current) => session[method](input, current);
   async function observe(method, input, current) {
     try {
@@ -292,6 +293,7 @@ function guardedPilotSession(
     original: (hit, current) => read("original", hit, current),
     waitForIdle: Boolean(maintenance) || mixed,
     revoke() {
+      stopping = true;
       try {
         if (status) admitted();
       } finally {
@@ -317,7 +319,8 @@ function guardedPilotSession(
       } finally {
         ensureAdmitted();
       }
-      if (status && permitted()) status.query(result, performance.now() - started);
+      if (status && permitted() && !session.failed?.())
+        status.query(result, performance.now() - started);
       return result;
     },
   };
@@ -439,14 +442,9 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     }
   }
   function publish(session) {
-    const guarded = guardedPilotSession(session, vaultRoot, {
-      maintenance,
-      mixed,
-      admitted,
-      ensureAdmitted,
-      getActive: () => active,
-      status,
-    });
+    const getActive = () => active;
+    const guards = { maintenance, mixed, admitted, ensureAdmitted, getActive, status };
+    const guarded = guardedPilotSession(session, vaultRoot, guards);
     active = createObservedSearchModal(
       Modal,
       app,

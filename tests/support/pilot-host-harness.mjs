@@ -346,3 +346,37 @@ export function connectDesktop(t, root, pilot) {
     },
   };
 }
+
+export const panelText = (view) => view.contentEl.children.map((row) => row.text).join(" ");
+
+export function surfaces(h) {
+  return [
+    h.item.textContent,
+    h.item.title,
+    h.item.attributes.get("aria-label"),
+    panelText(h.panel),
+  ];
+}
+
+export function unavailableSurfaces() {
+  const details = [
+    "Unavailable",
+    "Corpus freshness and completeness: unverified",
+    "Source totals and index size: unknown",
+    "Last verified query: unavailable",
+  ];
+  const tooltip = details.join(". ") + ". Open OKP index details.";
+  return ["OKP: unavailable", tooltip, tooltip, details.join(" ")];
+}
+
+export async function reopenAfterFailure(h, host) {
+  const previous = host.modal;
+  await host.commands[0].callback();
+  assert.notEqual(host.modal, previous);
+  assert.equal(h.item.textContent, "OKP: search");
+  for (const surface of surfaces(h).slice(1))
+    assert.match(surface, /Last verified query: unavailable/u);
+  host.modal.input.value = "absent";
+  await host.modal.search();
+  assert.equal(h.item.textContent, "OKP: 0 hits");
+}
