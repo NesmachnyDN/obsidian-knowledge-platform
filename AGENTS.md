@@ -4,10 +4,14 @@
   architecture, reuse, applicable ADRs/contracts, and the current issue/PR before
   editing. Read [CAD](docs/development/CAD.md), [SDD](docs/development/SDD.md) and
   [quality standards](docs/development/CODE_QUALITY_STANDARDS.md).
-- Follow CAD v4.0: the main OKP ChatGPT session is the sole implementation author
-  through RDC; other models are independent read-only reviewers only. Record the
-  bounded architecture/acceptance decision before implementation. GitHub is the
-  execution history. Preserve separate KMM ownership.
+- Follow [CAD v4.1](docs/development/CAD.md). The main OKP ChatGPT session is
+  the T2 EM, lead architect and sole dispatcher/orchestrator. Codex is the
+  default engineering executor for implementation, tests, remediation and
+  focused technical investigation. Record the bounded architecture/acceptance
+  decision and task-specific dispatch before implementation, including verified
+  model/effort, included capacity, scope and isolation. Keep independent review
+  in a distinct non-authoring read-only session. GitHub is the execution
+  history. Preserve separate KMM ownership.
 - Product Value First, Reuse First, Build Last. Trace each change to accepted
   scope; record reuse provenance/license, limitations and tests. Do not treat
   proposals as approved architecture. Prioritize usable Markdown/Properties
