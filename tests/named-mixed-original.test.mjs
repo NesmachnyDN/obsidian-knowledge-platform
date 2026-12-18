@@ -94,6 +94,41 @@ test("async mixed authority preserves exact targets and refuses cancelled or obs
   unchanged();
 });
 
+for (const cause of ["error", "EOF"]) {
+  for (const kind of ["search", "Markdown original", "PDF original"]) {
+    test(`mixed reader refuses ${kind} after ${cause} while exit is held`, async (t) => {
+      const f = setup(t);
+      f.refresh();
+      const unchanged = readOnlyWitness(f);
+      const peer = markdownFramedPeer(t, f, "named-mixed", "named-mixed", true);
+      await peer.session.ready;
+      const original = kind !== "search";
+      const hits = original ? (await peer.session.search(query)).hits : [];
+      const hit = hits.find((row) =>
+        kind === "PDF original" ? row.profile === PDF_PROFILE : !row.profile,
+      );
+      if (original) assert.ok(hit);
+      const verifier = peer.holdVerification(2);
+      const { killed, exit } = peer.holdExit();
+      const pending = original ? peer.session.original(hit) : peer.session.search(query);
+      try {
+        await verifier.entered;
+        if (cause === "EOF") await peer.endReplies();
+        else peer.interrupt();
+        verifier.release();
+        await assert.rejects(pending, /REVOKED/u);
+        assert(peer.session.failed());
+        assert.equal(await killed, "SIGTERM");
+      } finally {
+        verifier.release();
+        exit();
+        await peer.session.exited;
+      }
+      unchanged();
+    });
+  }
+}
+
 test("typed compact requests and replies require exact fields, profile and accepted locator", (t) => {
   const f = setup(t);
   f.refresh();
@@ -177,6 +212,7 @@ test("mixed original delivery rejects forged targets and retires the channel", a
     });
     await assert.rejects(session.original(hit), /BAD_RESPONSE|REVOKED/u);
     await session.exited;
+    assert.equal(session.failed(), true);
     await assert.rejects(session.original(hit), /REVOKED/u);
   }
 });
@@ -200,6 +236,7 @@ test("mixed original delivery is invalidated on authority replacement, cancel an
     await assert.rejects(session.original(hit), /REVOKED|CANCELLED|CHILD_EXIT/u);
     await closing;
     await session.exited;
+    if (action !== "authority") assert.equal(session.failed(), false);
     await assert.rejects(session.original(hit), /REVOKED/u);
   }
 });

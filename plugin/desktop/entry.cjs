@@ -60,32 +60,31 @@ function locate(plugin, FileSystemAdapter) {
   return { root, directory: ownedDirectory(join(source, relative)) };
 }
 
-function loadPayload(directory, env = process.env) {
+function loadPayload(directory, ItemView, env = process.env) {
   const payload = ownedDirectory(join(directory, "payload"));
   const flag = env.OKP_SYNTHETIC_NATIVE_MIXED;
   if (flag !== undefined && flag !== "1") throw Error("INVALID_SYNTHETIC_MODE");
-  const { registerManagedMarkdownPilot, registerManagedNativeMixedPilot } = require(
-    join(payload, "plugin/synthetic/observed-pilot.cjs"),
-  );
-  if (flag === "1") {
-    const { bindPortableNativeMixedPilot } = require(
-      join(payload, "tools/internal/native-mixed-launcher.mjs"),
-    );
-    // The existing fixed native factory independently requires the admitted
-    // host mounts and writer subgroup. No fallback on a failed native bind.
-    return { bind: bindPortableNativeMixedPilot, register: registerManagedNativeMixedPilot };
-  }
-  const { bindPortableMarkdownPilot } = require(
-    join(payload, "tools/internal/portable-markdown-pilot.mjs"),
-  );
-  return { bind: bindPortableMarkdownPilot, register: registerManagedMarkdownPilot };
+  // The fixed mixed factory independently checks mounts and writer ownership.
+  // Never fall back to Markdown if the explicitly selected bind fails.
+  const mixed = flag === "1";
+  const bind = mixed
+    ? require(join(payload, "tools/internal/native-mixed-launcher.mjs"))
+        .bindPortableNativeMixedPilot
+    : require(join(payload, "tools/internal/portable-markdown-pilot.mjs"))
+        .bindPortableMarkdownPilot;
+  const { registerDesktopStatusPilot } = require(join(payload, "plugin/desktop/index-status.cjs"));
+  return {
+    bind,
+    register: (Modal, plugin, root, start, operations) =>
+      registerDesktopStatusPilot(ItemView, Modal, plugin, root, start, operations, mixed),
+  };
 }
 
 // The installed entry calls this factory without overrides. The explicit
 // development opt-in is not operational admission or a sandbox. Only tests
 // supply a different policy or loader.
 function createDesktopPlugin(
-  { Plugin, Modal, FileSystemAdapter, apiVersion },
+  { Plugin, Modal, FileSystemAdapter, ItemView, apiVersion },
   admitHost = () => developmentHostAllowed(apiVersion),
   load = loadPayload,
 ) {
@@ -112,7 +111,7 @@ function createDesktopPlugin(
     async #activate({ root, directory }) {
       let pilot, register;
       try {
-        const payload = load(directory);
+        const payload = load(directory, ItemView);
         if (this.#retired) {
           this.#owner.resolve();
           return;

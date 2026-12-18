@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setImmediate as turn } from "node:timers/promises";
 import { bindObservedSession } from "../tools/internal/observed-session.mjs";
 import { registerManagedMarkdownPilot } from "../plugin/synthetic/observed-pilot.cjs";
 import { searchVerifiedMarkdownCandidates } from "../tools/markdown-pilot.mjs";
-import { hostHarness } from "./support/pilot-host-harness.mjs";
+import { framedDesktop } from "./support/markdown-framed-peer.mjs";
+import {
+  hostHarness,
+  reopenAfterFailure,
+  surfaces,
+  unavailableSurfaces,
+} from "./support/pilot-host-harness.mjs";
 import { fixture, initial, q } from "./support/markdown-pilot.mjs";
 
 function managedReader(t) {
@@ -118,7 +125,7 @@ for (const kind of ["search", "original"]) {
   }
 }
 
-function pendingReader(t, rejectAfterHold = false) {
+function pendingReader(t, rejectAfterHold = false, status) {
   const f = fixture(t),
     h = hostHarness(f);
   const entered = Promise.withResolvers(),
@@ -171,6 +178,7 @@ function pendingReader(t, rejectAfterHold = false) {
       return session;
     },
     ops,
+    status,
   );
   return {
     h,
@@ -238,6 +246,25 @@ test("unproved late reader retirement quarantines the existing writer owner", as
   assert.deepEqual(counts(), [1, 1, 0]);
 });
 
+test("an unconfirmed active reader exit clears status and retains writer ownership", async (t) => {
+  const states = [];
+  const { h, registration, entered, release, exit, counts } = pendingReader(t, false, {
+    state: (state) => states.push(state),
+  });
+  const starting = h.commands[0].callback();
+  await entered.promise;
+  release.resolve();
+  await starting;
+  assert.equal(states.at(-1), "checked");
+  const failure = assert.rejects(exit.promise, /unretired/u);
+  exit.reject(Error("unretired"));
+  await failure;
+  assert.equal(states.at(-1), "unavailable");
+  await assert.rejects(registration.dispose(), /UNRETIRED/u);
+  await h.commands[0].callback();
+  assert.deepEqual(counts(), [1, 1, 0]);
+});
+
 test("reentrant dispose during rejected late-reader retirement retains writer ownership", async (t) => {
   const { h, registration, entered, release, exit, onRevoke, counts } = pendingReader(t);
   const starting = h.commands[0].callback();
@@ -293,4 +320,175 @@ for (const rejectAfterHold of [true, false]) {
       }
     },
   );
+}
+
+for (const [cause, replacement] of [
+  ["error", false],
+  ["error", true],
+  ["EOF", false],
+  ["EOF", true],
+]) {
+  test(`idle ${cause} before dismissal clears status with exit held, replacement=${replacement}`, async (t) => {
+    const desktop = await framedDesktop(t);
+    const { host, h, peer: first } = desktop;
+    if (replacement) {
+      host.handlers.get("modify")({ path: initial });
+      await host.modal.search();
+      assert.notEqual(desktop.peer, first);
+      assert.deepEqual(first.requests, ["search", "close"]);
+      assert.equal(first.session.failed(), false);
+      assert.equal(h.item.textContent, "OKP: 1 hits");
+    }
+    const { peer } = desktop;
+    const { killed, exit } = peer.holdExit();
+    let reopening;
+    try {
+      if (cause === "EOF") await peer.endReplies();
+      else peer.interrupt();
+      await turn();
+      assert.deepEqual(surfaces(h), unavailableSurfaces());
+      assert(peer.session.failed());
+      host.modal.close();
+      await turn();
+      assert.deepEqual(surfaces(h), unavailableSurfaces());
+      assert.equal(await killed, "SIGTERM");
+      reopening = reopenAfterFailure(h, host);
+      await turn();
+      assert.equal(desktop.peer, peer);
+    } finally {
+      exit();
+    }
+    await reopening;
+  });
+}
+
+test("failure during selected retirement clears status before permitting a replacement", async (t) => {
+  const desktop = await framedDesktop(t);
+  const { host, h, peer } = desktop;
+  const { killed, exit } = peer.holdExit();
+  const closing = peer.holdReply("close");
+  host.handlers.get("modify")({ path: initial });
+  const pending = host.modal.search();
+  try {
+    await closing;
+    peer.interrupt();
+    assert.equal(await killed, "SIGTERM");
+    await turn();
+    assert.deepEqual(surfaces(h), unavailableSurfaces());
+    assert.equal(desktop.peer, peer);
+  } finally {
+    exit();
+    await pending;
+  }
+  assert.notEqual(desktop.peer, peer);
+  assert.equal(h.item.textContent, "OKP: 1 hits");
+  assert.deepEqual(desktop.peer.requests, ["search"]);
+  desktop.peer.interrupt();
+  await turn();
+  assert.deepEqual(surfaces(h), unavailableSurfaces());
+});
+
+for (const [cause, op] of [
+  ["error", "search"],
+  ["EOF", "search"],
+  ["error", "original"],
+  ["EOF", "original"],
+]) {
+  test(`a reply cannot publish after ${cause} during the final ${op} check`, async (t) => {
+    const { host, h, peer } = await framedDesktop(t);
+    const { killed, exit } = peer.holdExit();
+    const original = op === "original";
+    // Navigation checks the hit and original twice, including the final verifier.
+    const verifier = peer.holdVerification(original ? 10 : 2);
+    if (!original) host.modal.input.value = "absent";
+    const pending = original
+      ? host.modal.results.children[0].children[0].handlers.click()
+      : host.modal.search();
+    try {
+      await verifier.entered;
+      assert.deepEqual(
+        peer.requests,
+        original ? ["search", "search", "original", "search", "original"] : ["search", "search"],
+      );
+      if (cause === "EOF") await peer.endReplies();
+      else peer.interrupt();
+      await turn();
+      assert.deepEqual(surfaces(h), unavailableSurfaces());
+      assert(peer.session.failed());
+      verifier.release();
+      await pending;
+      assert.deepEqual(host.selected, []);
+      assert.deepEqual(surfaces(h), unavailableSurfaces());
+      assert.equal(
+        host.modal.status.textContent,
+        original ? "Result unavailable. Search again." : "Search unavailable.",
+      );
+      if (!original) assert.equal(host.modal.coverage.textContent, "");
+      assert(peer.session.failed());
+      assert.equal(await killed, "SIGTERM");
+      host.modal.close();
+    } finally {
+      verifier.release();
+      exit();
+      await pending;
+    }
+    await reopenAfterFailure(h, host);
+  });
+}
+
+for (const action of [
+  "dismiss before ready",
+  "dismiss after ready",
+  "startup error",
+  "startup EOF",
+]) {
+  test("reopened framed reader with no queries: " + action, async (t) => {
+    const desktop = await framedDesktop(t);
+    const { host, h, peer: first } = desktop;
+    const before = surfaces(h);
+    host.modal.close();
+    await first.session.exited;
+    await host.commands[0].callback();
+    const { peer } = desktop;
+    assert.notEqual(peer, first);
+    assert.deepEqual(surfaces(h), before);
+    const { killed, disconnected, exit } = peer.holdExit();
+    const outcomes = [];
+    peer.session.onTerminal((failed) => outcomes.push(failed));
+    let exited = false;
+    void peer.session.exited.then(() => {
+      exited = true;
+    });
+    const failed = action.startsWith("startup");
+    const ready = action === "dismiss after ready";
+    const expected = failed ? unavailableSurfaces() : before;
+    try {
+      if (ready) await peer.session.ready;
+      if (action === "startup EOF") {
+        await peer.holdReply(undefined); // Drop readiness, then end exactly between frames.
+        await peer.endReplies();
+      } else if (failed) peer.interrupt();
+      host.modal.close();
+      if (ready) await disconnected;
+      else {
+        assert.equal(await killed, "SIGTERM");
+        await assert.rejects(peer.session.ready, failed ? /CHILD_EXIT/u : /CANCELLED/u);
+      }
+      if (!failed) await peer.endReplies();
+      await turn();
+      assert.deepEqual(peer.requests, ready ? ["close"] : []);
+      assert.deepEqual(outcomes, [failed]);
+      assert.equal(peer.session.failed(), failed);
+      assert.equal(exited, false);
+      assert.deepEqual(surfaces(h), expected);
+    } finally {
+      exit();
+    }
+    await peer.session.exited;
+    await turn();
+    assert.deepEqual(outcomes, [failed]);
+    assert.equal(peer.session.failed(), failed);
+    assert.deepEqual(surfaces(h), expected);
+    if (failed) await reopenAfterFailure(h, host);
+  });
 }

@@ -46,7 +46,7 @@ test("installed loader selects native mixed only on explicit synthetic host requ
   const directory = temporary(t);
   const payload = join(directory, "payload");
   const tools = join(payload, "tools/internal");
-  const plugin = join(payload, "plugin/synthetic");
+  const plugin = join(payload, "plugin/desktop");
   for (const path of [tools, plugin]) mkdirSync(path, { recursive: true, mode: 0o700 });
   writeFileSync(
     join(tools, "portable-markdown-pilot.mjs"),
@@ -57,18 +57,19 @@ test("installed loader selects native mixed only on explicit synthetic host requ
     'export async function bindPortableNativeMixedPilot(){ throw Error("NATIVE_HOST_NOT_ADMITTED"); }',
   );
   writeFileSync(
-    join(plugin, "observed-pilot.cjs"),
-    'exports.registerManagedMarkdownPilot = () => "markdown"; exports.registerManagedNativeMixedPilot = () => "mixed";',
+    join(plugin, "index-status.cjs"),
+    "exports.registerDesktopStatusPilot = (view, ...args) => [view, args.at(-1)];",
   );
-  const normal = loadPayload(directory, {});
+  class ItemView {}
+  const normal = loadPayload(directory, ItemView, {});
   assert.equal(normal.bind(), "markdown");
-  assert.equal(normal.register(), "markdown");
-  const mixed = loadPayload(directory, { OKP_SYNTHETIC_NATIVE_MIXED: "1" });
-  assert.equal(mixed.register(), "mixed");
+  assert.deepEqual(normal.register(), [ItemView, false]);
+  const mixed = loadPayload(directory, ItemView, { OKP_SYNTHETIC_NATIVE_MIXED: "1" });
+  assert.deepEqual(mixed.register(), [ItemView, true]);
   await assert.rejects(mixed.bind(), /NATIVE_HOST_NOT_ADMITTED/u);
   for (const flag of ["0", "", "true"])
     assert.throws(
-      () => loadPayload(directory, { OKP_SYNTHETIC_NATIVE_MIXED: flag }),
+      () => loadPayload(directory, ItemView, { OKP_SYNTHETIC_NATIVE_MIXED: flag }),
       /INVALID_SYNTHETIC_MODE/u,
     );
 });

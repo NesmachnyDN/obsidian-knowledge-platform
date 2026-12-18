@@ -13,7 +13,7 @@ import { testMarkdownMaintenance } from "./support/markdown-maintenance.mjs";
 import { markdownFramedPeer } from "./support/markdown-framed-peer.mjs";
 import { hostHarness } from "./support/pilot-host-harness.mjs";
 
-function managedHarness(t, wrap = (ops) => ops) {
+function managedHarness(t, wrap = (ops) => ops, status) {
   const f = prepareMarkdownPilot();
   t.after(() => rmSync(f.root, { recursive: true, force: true }));
   const h = hostHarness(f);
@@ -29,6 +29,7 @@ function managedHarness(t, wrap = (ops) => ops) {
       return peer.session;
     },
     operations,
+    status,
   );
   t.after(registration.dispose);
   const run = h.commands[0].callback;
@@ -344,4 +345,62 @@ test("managed disposal drains startup before releasing maintenance ownership", a
     await starting;
     await registration.dispose();
   }
+});
+
+test("status receives only current verified query aggregates and existing actualization events", async (t) => {
+  const states = [],
+    queries = [];
+  const status = {
+    state: (state) => states.push(state),
+    query: (reply, ms) => queries.push({ count: reply.hits.length, withheld: reply.withheld, ms }),
+  };
+  const { f, h, peers, run, event, path, registration } = managedHarness(t, (ops) => ops, status);
+  assert.deepEqual(states, ["pending"]);
+  await run();
+  assert.equal(states.at(-1), "checked");
+  h.modal.input.value = "REQ-17";
+  await h.modal.search();
+  assert.equal(queries.length, 1);
+  assert.equal(queries[0].count, 1);
+  assert.equal(queries[0].withheld, 0);
+  assert.ok(queries[0].ms >= 0);
+  peers[0].onReply(() => {
+    peers[0].onReply(() => {});
+    writeFileSync(join(f.sources, path), "EDIT-17\n");
+    event("modify", path);
+  });
+  await h.modal.search();
+  assert.equal(queries.length, 1);
+  assert.equal(states.at(-1), "stale");
+  h.modal.input.value = "EDIT-17";
+  await h.modal.search();
+  assert.equal(queries.length, 2);
+  assert.equal(queries[1].count, 1);
+  await registration.dispose();
+  assert.equal(states.at(-1), "unavailable");
+});
+
+test("status clears a verified query on unexpected reader retirement while the modal is open", async (t) => {
+  let latest;
+  const status = {
+    state: (state) => (latest = state),
+    query: (reply) => (latest = reply.hits.length),
+  };
+  const { h, peers, run, registration } = managedHarness(t, (ops) => ops, status);
+  await run();
+  h.modal.input.value = "REQ-17";
+  await h.modal.search();
+  assert.equal(latest, 1);
+  h.modal.close();
+  await peers[0].session.exited;
+  assert.equal(latest, 1); // ordinary modal dismissal preserves the last query
+  await run();
+  h.modal.input.value = "REQ-17";
+  await h.modal.search();
+  assert.equal(latest, 1);
+  peers[1].session.revoke();
+  await peers[1].session.exited;
+  assert.equal(h.modal.closed, false);
+  assert.equal(latest, "unavailable");
+  await registration.dispose();
 });

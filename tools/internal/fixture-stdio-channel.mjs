@@ -18,13 +18,13 @@ export function fixturePipe(input, output, readLimit, writeLimit, allowBackpress
     },
     fault,
   );
-  function disconnect() {
+  function disconnect(eof = false) {
     if (!active) return;
     active = false;
     framing.fail();
     input.destroy();
     output.end();
-    events.emit("disconnect");
+    events.emit("disconnect", eof);
   }
   function send(message, flushed) {
     if (!active || writing) {
@@ -50,7 +50,8 @@ export function fixturePipe(input, output, readLimit, writeLimit, allowBackpress
   input.on("error", fault);
   input.on("end", () => {
     framing.end();
-    disconnect();
+    // A truncated frame already disconnected through fault() and emits null.
+    disconnect(true);
   });
   output.on("error", fault);
   return Object.assign(events, { send, disconnect });
