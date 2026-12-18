@@ -1,170 +1,24 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
 import statusApi from "../plugin/desktop/index-status.cjs";
 import { bindObservedSession } from "../tools/internal/observed-session.mjs";
 import { bindSerializedPortablePilot } from "../tools/internal/portable-markdown-pilot.mjs";
-import { hostHarness } from "./support/pilot-host-harness.mjs";
+import { fixture, initial } from "./support/markdown-pilot.mjs";
+import { markdownFramedPeer } from "./support/markdown-framed-peer.mjs";
+import { hostHarness, ItemView, statusHost } from "./support/pilot-host-harness.mjs";
 
 const { registerIndexStatus, registerDesktopStatusPilot, VIEW_TYPE } = statusApi;
 
-class Element {
-  children = [];
-  listeners = new Map();
-  attributes = new Map();
-  renders = 0;
-  set textContent(value) {
-    this.text = value;
-    this.renders++;
-  }
-  get textContent() {
-    return this.text;
-  }
-  setAttribute(name, value) {
-    this.attributes.set(name, value);
-  }
-  addEventListener(name, fn) {
-    this.listeners.set(name, fn);
-  }
-  removeEventListener(name, fn) {
-    assert.equal(this.listeners.get(name), fn);
-    this.listeners.delete(name);
-  }
-  createEl(tag, { text }) {
-    this.children.push({ tag, text });
-  }
-  empty() {
-    this.children = [];
-  }
-  remove() {
-    this.removed = true;
-  }
-}
-
-class ItemView {
-  contentEl = new Element();
-  constructor(leaf) {
-    this.leaf = leaf;
-  }
-}
-
 function harness(t, standalone = true) {
-  let factory,
-    admitted = true,
-    created = 0,
-    deferViews = false,
-    beforeState = async () => {},
-    afterState = async () => {},
-    beforeReveal = async () => {};
-  const items = [],
-    leaves = [],
-    reveals = [],
-    revealedLeaves = [];
-  const unrelated = {
-    getViewState: () => ({ type: "other-plugin" }),
-    detach: () => assert.fail("unrelated view detached"),
-  };
-  leaves.push(unrelated);
-  function newLeaf() {
-    const leaf = {
-      type: "empty",
-      detached: false,
-      isDeferred: false,
-      getViewState() {
-        return { type: this.type };
-      },
-      async setViewState(state) {
-        await beforeState();
-        this.type = state.type;
-        if (!leaves.includes(this)) leaves.push(this);
-        this.isDeferred = true;
-        this.view = new ItemView(this);
-        if (!deferViews) await this.loadIfDeferred();
-        await afterState(this);
-      },
-      async loadIfDeferred() {
-        if (!this.isDeferred) return;
-        this.isDeferred = false;
-        this.view = factory(this);
-        await this.view.onOpen();
-      },
-      detach() {
-        this.detached = true;
-        const at = leaves.indexOf(this);
-        if (at >= 0) leaves.splice(at, 1);
-        void this.view?.onClose?.();
-      },
-    };
-    leaves.push(leaf);
-    created++;
-    return leaf;
+  const h = statusHost(VIEW_TYPE);
+  if (standalone) {
+    h.status = registerIndexStatus(h.plugin, ItemView, () => h.admitted);
+    t.after(h.status.dispose);
   }
-  const plugin = {
-    addStatusBarItem() {
-      const item = new Element();
-      items.push(item);
-      return item;
-    },
-    registerView(type, create) {
-      assert.equal(type, VIEW_TYPE);
-      factory = create;
-    },
-    app: {
-      workspace: {
-        getLeavesOfType(type) {
-          return leaves.filter((leaf) => leaf.getViewState().type === type);
-        },
-        getRightLeaf(split) {
-          assert.equal(split, false);
-          return newLeaf();
-        },
-        async revealLeaf(leaf) {
-          revealedLeaves.push(leaf);
-          reveals.push(leaf.view);
-          assert.equal(leaf.getViewState().type, VIEW_TYPE);
-          await leaf.loadIfDeferred?.();
-          await beforeReveal();
-        },
-      },
-    },
-  };
-  const status = standalone ? registerIndexStatus(plugin, ItemView, () => admitted) : undefined;
-  t.after(() => status?.dispose());
-  return {
-    status,
-    plugin,
-    get item() {
-      return items.at(-1);
-    },
-    items,
-    leaves,
-    get created() {
-      return created;
-    },
-    get revealed() {
-      return reveals.length;
-    },
-    reveals,
-    revealedLeaves,
-    set admitted(value) {
-      admitted = value;
-    },
-    set beforeState(fn) {
-      beforeState = fn;
-    },
-    set afterState(fn) {
-      afterState = fn;
-    },
-    set deferViews(value) {
-      deferViews = value;
-    },
-    set beforeReveal(fn) {
-      beforeReveal = fn;
-    },
-    get panel() {
-      return leaves.find((leaf) => leaf.type === VIEW_TYPE)?.view;
-    },
-  };
+  return h;
 }
 
 const reply = (hits = 2, withheld = 1) => ({
@@ -644,56 +498,29 @@ test("optional status initialization failure never prevents managed search regis
   assert.deepEqual(f.calls, ["verify", "reconcile", "close"]);
 });
 
-function managedStatusFixture(t) {
-  const h = harness(t, false);
-  const root = "/tmp/okp-markdown-pilot-StatusManaged";
+function maintenance(sourceRoot) {
+  return {
+    scope: "public",
+    sourceRoot,
+    async verify() {},
+    async selected() {
+      assert.fail("unexpected selected maintenance");
+    },
+    async reconcile() {},
+    async close() {},
+  };
+}
+
+function connectDesktop(t, root, pilot) {
   const sources = root + "/sources";
+  const h = harness(t, false);
   const host = hostHarness({ sources });
   Object.assign(h.plugin, {
     addCommand: host.plugin.addCommand,
     registerEvent: host.plugin.registerEvent,
   });
   h.plugin.app.vault = host.plugin.app.vault;
-  const exited = Promise.withResolvers();
-  let hold;
-  const pilot = bindSerializedPortablePilot(
-    {
-      sourceRoot: sources,
-      scope: "public",
-      async verify() {},
-      async selected() {
-        assert.fail("unexpected selected maintenance");
-      },
-      async reconcile() {},
-      async close() {},
-    },
-    () => ({
-      ...bindObservedSession(
-        {
-          ready: Promise.resolve(),
-          exited: exited.promise,
-          async search(query) {
-            const result = reply(query.term === "single" ? 1 : 2, 0);
-            if (hold) {
-              const blocked = hold;
-              hold = undefined;
-              blocked.entered.resolve();
-              await blocked.release.promise;
-            }
-            return result;
-          },
-          revoke: () => exited.resolve(),
-        },
-        { async verifyAsync() {} },
-        sources,
-        "public",
-        undefined,
-        true,
-        true,
-      ),
-      searchMode: "verified",
-    }),
-  );
+  h.plugin.app.workspace.getLeaf = host.plugin.app.workspace.getLeaf;
   const registration = registerDesktopStatusPilot(
     ItemView,
     host.CaptureModal,
@@ -706,16 +533,54 @@ function managedStatusFixture(t) {
   return {
     h,
     host,
-    exited: exited.promise,
-    async open() {
+    async open(term = "single") {
       await host.commands[0].callback();
-      host.modal.input.value = "single";
+      host.modal.input.value = term;
       await host.modal.search();
       assert.equal(host.modal.hits.length, 1);
       h.item.listeners.get("click")();
       await turn();
       assert.equal(h.item.textContent, "OKP: 1 hits");
     },
+  };
+}
+
+function managedStatusFixture(t) {
+  const root = "/tmp/okp-markdown-pilot-StatusManaged";
+  const sources = root + "/sources";
+  const exited = Promise.withResolvers();
+  let hold;
+  const pilot = bindSerializedPortablePilot(maintenance(sources), () => ({
+    ...bindObservedSession(
+      {
+        ready: Promise.resolve(),
+        exited: exited.promise,
+        async search(query) {
+          const result = reply(query.term === "single" ? 1 : 2, 0);
+          if (hold) {
+            const blocked = hold;
+            hold = undefined;
+            blocked.entered.resolve();
+            await blocked.release.promise;
+          }
+          return result;
+        },
+        revoke: () => exited.resolve(),
+      },
+      { async verifyAsync() {} },
+      sources,
+      "public",
+      undefined,
+      true,
+      true,
+    ),
+    searchMode: "verified",
+  }));
+  const desktop = connectDesktop(t, root, pilot);
+  const { host } = desktop;
+  return {
+    ...desktop,
+    exited: exited.promise,
     block() {
       hold = { entered: Promise.withResolvers(), release: Promise.withResolvers() };
       return hold;
@@ -790,5 +655,129 @@ for (const scope of ["revoked", "readmitted", "authorized"]) {
     await f.exited;
     await turn();
     assert.deepEqual(surfaces(f.h), scope === "authorized" ? before : unavailableSurfaces());
+  });
+}
+
+async function framedDesktop(t) {
+  const f = fixture(t);
+  let peer;
+  const operations = maintenance(f.sources);
+  operations.verifyAsync = async () => {};
+  const pilot = bindSerializedPortablePilot(operations, () => {
+    peer = markdownFramedPeer(t, f, "verified", "verified", true);
+    return peer.session;
+  });
+  const desktop = connectDesktop(t, f.root, pilot);
+  await desktop.open("REQ-17");
+  return { ...desktop, peer, operations, f };
+}
+
+for (const order of ["dismiss first", "exit first", "after original", "authorized"]) {
+  test("framed result navigation and reader retirement: " + order, async (t) => {
+    const { h, host, peer } = await framedDesktop(t);
+    const { disconnected, exit } = peer.holdExit();
+    const verify = peer.binding.verifyAsync;
+    const rejectAt = order === "after original" ? 4 : 3;
+    let checks = 0;
+    peer.binding.verifyAsync = async () => {
+      // The exact-hit search recheck verifies before and after the frame.
+      if (++checks === rejectAt && order !== "authorized") throw Error("REVOKED");
+      await verify();
+    };
+    try {
+      await host.modal.results.children[0].children[0].handlers.click();
+      await disconnected;
+      if (order === "authorized") {
+        assert.equal(host.selected.length, 1);
+        assert.equal(host.modal.closed, true);
+      } else {
+        assert.equal(checks, rejectAt);
+        assert.deepEqual(host.opened, []);
+        assert.deepEqual(host.selected, []);
+        assert.equal(host.modal.status.textContent, "Result unavailable. Search again.");
+        assert.deepEqual(surfaces(h), unavailableSurfaces());
+        if (order !== "exit first") host.modal.close();
+      }
+    } finally {
+      exit();
+    }
+    await peer.session.exited;
+    await turn();
+    if (order === "exit first") host.modal.close();
+    h.item.listeners.get("click")();
+    await turn();
+    if (order === "authorized") {
+      assert.deepEqual(peer.requests, [
+        "search",
+        "search",
+        "original",
+        "search",
+        "original",
+        "close",
+      ]);
+      assert.equal(h.item.textContent, "OKP: 1 hits");
+      return;
+    }
+    const originals = order === "after original" ? ["original"] : [];
+    assert.deepEqual(peer.requests, ["search", "search", ...originals, "close"]);
+    assert.deepEqual(surfaces(h), unavailableSurfaces());
+    await host.commands[0].callback();
+    for (const surface of surfaces(h).slice(1))
+      assert.match(surface, /Last verified query: unavailable/u);
+    host.modal.input.value = "absent";
+    await host.modal.search();
+    assert.equal(h.item.textContent, "OKP: 0 hits");
+  });
+}
+
+for (const [phase, action] of [
+  ["maintenance", "dismiss"],
+  ["maintenance", "modify"],
+  ["maintenance", "revoke"],
+  ["maintenance", "reject"],
+  ["maintenance", "complete"],
+  ["reader", "dismiss"],
+  ["reader", "reject"],
+  ["reader", "modify"],
+]) {
+  test("framed second search during " + phase + " verification: " + action, async (t) => {
+    const { h, host, peer, operations, f } = await framedDesktop(t);
+    const before = surfaces(h);
+    const entered = Promise.withResolvers(),
+      release = Promise.withResolvers();
+    const verifier = phase === "maintenance" ? operations : peer.binding;
+    verifier.verifyAsync = () => {
+      entered.resolve();
+      return release.promise;
+    };
+    host.modal.input.value = "absent";
+    const pending = host.modal.search();
+    await entered.promise;
+    if (action === "modify") {
+      writeFileSync(join(f.sources, initial), "EDIT-17\n");
+      host.handlers.get("modify")({ path: initial });
+    }
+    if (action === "revoke") host.root = "/unadmitted";
+    if (action !== "complete") host.modal.close();
+    host.root = f.sources;
+    if (action === "reject") release.reject(Error("REVOKED"));
+    else release.resolve();
+    await pending;
+    if (action === "complete") host.modal.close();
+    await peer.session.exited;
+    await turn();
+    const complete = action === "complete";
+    assert.deepEqual(peer.requests, complete ? ["search", "search", "close"] : ["search", "close"]);
+    if (action === "dismiss") assert.deepEqual(surfaces(h), before);
+    if (action === "revoke" || action === "reject")
+      assert.deepEqual(surfaces(h), unavailableSurfaces());
+    if (["complete", "modify"].includes(action)) {
+      assert.equal(h.item.textContent, complete ? "OKP: 0 hits" : "OKP: changes");
+      for (const surface of surfaces(h).slice(1))
+        assert.match(
+          surface,
+          complete ? /0 returned, 0 withheld/u : /Last verified query: unavailable/u,
+        );
+    }
   });
 }

@@ -267,8 +267,29 @@ function guardedPilotSession(
   { maintenance, mixed, admitted, ensureAdmitted, getActive, status },
 ) {
   validateOwnedSession(session, vaultRoot, mixed, maintenance);
+  const unavailable = () => status.state("unavailable");
+  if (status)
+    void session.exited.then(() => {
+      if (admitted() && !getActive()?.closed) unavailable();
+    }, unavailable);
+  // A verifier refusal survives dismissal. A cancelled operation alone
+  // says nothing about either authority or source freshness.
+  const read = status ? observe : (method, input, current) => session[method](input, current);
+  async function observe(method, input, current) {
+    try {
+      return await session[method](input, current);
+    } catch (error) {
+      if (error?.cause === "AUTHORITY") unavailable();
+      else if (current()) {
+        if (error?.message === "REVOKED") unavailable();
+        else if (method === "search") status.state("failed");
+      }
+      throw error;
+    }
+  }
   return {
     ...session,
+    original: (hit, current) => read("original", hit, current),
     waitForIdle: Boolean(maintenance) || mixed,
     revoke() {
       try {
@@ -292,10 +313,7 @@ function guardedPilotSession(
       }
       let result;
       try {
-        result = await session.search(query, permitted);
-      } catch (error) {
-        if (status && permitted()) status.state("failed");
-        throw error;
+        result = await read("search", query, permitted);
       } finally {
         ensureAdmitted();
       }
@@ -320,19 +338,6 @@ async function retireManagedRegistration(pending, maintenance, state) {
     throw Error("UNRETIRED");
   await maintenance?.close();
   if (state().quarantined) throw Error("UNRETIRED");
-}
-
-function openOwnedModal(modal, session, status, admitted) {
-  modal.open();
-  if (!status) return;
-  // A normal modal dismissal keeps the last query. An unexpected reader
-  // retirement or missing exit receipt invalidates the displayed aggregates.
-  void session.exited.then(
-    () => {
-      if (admitted() && !modal.closed) status.state("unavailable");
-    },
-    () => status.state("unavailable"),
-  );
 }
 
 function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBinary, status) {
@@ -413,8 +418,8 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
       if (owned) await releaseClosedPilot(owned, active, release);
       const ready = current() && (await maintenance.flush(true, current));
       if (current() && ready) await openManaged(current);
-    } catch {
-      status?.state("failed");
+    } catch (error) {
+      status?.state(error?.message === "REVOKED" ? "unavailable" : "failed");
       throw Error("PILOT_UNAVAILABLE");
     } finally {
       opening = undefined;
@@ -446,10 +451,10 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
       Modal,
       app,
       guarded,
-      ownedNavigation(app, session, admitted, openBinary, quarantine),
+      ownedNavigation(app, guarded, admitted, openBinary, quarantine),
       () => release(session),
     );
-    openOwnedModal(active, session, status, admitted);
+    active.open();
   }
   function notify(event, path) {
     if (!registered) return;

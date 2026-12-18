@@ -1,9 +1,5 @@
 import { MARKDOWN_COORDINATES, MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
 
-function invalidated(error, current) {
-  return !current() && error?.message === "REVOKED";
-}
-
 // The caller supplies an already-owned asynchronous maintenance boundary.
 // Do not treat a Promise wrapper around synchronous I/O as thread offload.
 export function bindMarkdownActualization(
@@ -23,7 +19,10 @@ export function bindMarkdownActualization(
     full = true;
   }
   function incomplete() {
-    report(closed ? "unavailable" : "stale");
+    // Losing the caller during a verification-only flush creates no work.
+    // Preserve the last observation (including an admission failure).
+    if (closed) report("unavailable");
+    else if (full || pending.size) report("stale");
     return false;
   }
   function checked() {
@@ -35,8 +34,16 @@ export function bindMarkdownActualization(
     else if (result.status === "updated") pending.clear();
     else throw Error("BAD_RESPONSE");
   }
-  function reportFailure(at) {
-    report(closed ? "unavailable" : generation !== at ? "stale" : "failed");
+  function failed(error, at, current, verified) {
+    requireFull();
+    const revoked = error?.message === "REVOKED";
+    const cancelled = !current() && revoked;
+    // Verification has no caller predicate. A refusal there is authority
+    // loss even when the caller also cancelled during the check.
+    if (closed || (revoked && (!verified || !cancelled))) report("unavailable");
+    else report(cancelled || generation !== at ? "stale" : "failed");
+    if (cancelled) return false;
+    throw error;
   }
   report("pending");
   return {
@@ -60,12 +67,14 @@ export function bindMarkdownActualization(
       const settled = Promise.withResolvers();
       idle = settled.promise;
       const at = generation;
+      let verified = false;
       const current = () =>
         !closed && generation === at && (admitted === undefined || admitted() === true);
       try {
         if (full || pending.size) report("checking");
         if (operations.verifyAsync) await operations.verifyAsync();
         else await operations.verify();
+        verified = true;
         if (!current()) return incomplete();
         if (!full && pending.size) {
           const result = await operations.selected([...pending], current);
@@ -79,10 +88,7 @@ export function bindMarkdownActualization(
         full = false;
         return checked();
       } catch (error) {
-        requireFull();
-        if (invalidated(error, current)) return incomplete();
-        reportFailure(at);
-        throw error;
+        return failed(error, at, current, verified);
       } finally {
         busy = false;
         settled.resolve();

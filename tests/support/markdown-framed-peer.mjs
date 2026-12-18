@@ -28,7 +28,8 @@ function assertSingleFrame(chunk) {
 export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = false) {
   const child = new EventEmitter();
   const mixed = mode === "named-mixed";
-  const replyLimit = mixed ? MAX_ORIGINAL_REPLY_BYTES : MAX_RESPONSE_BYTES;
+  const ownedOriginal = mixed || asyncAuthority;
+  const replyLimit = ownedOriginal ? MAX_ORIGINAL_REPLY_BYTES : MAX_RESPONSE_BYTES;
   let beforeReply = () => {};
   let mapReply;
   const stream = (before) =>
@@ -53,6 +54,8 @@ export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = fals
     }
   });
   const worker = fixturePipe(child.stdin, child.stdout, MAX_REQUEST_BYTES, replyLimit);
+  const requests = [];
+  worker.on("message", (message) => requests.push(message?.op));
   let closed = false;
   const close = () => {
     if (closed) return;
@@ -63,17 +66,25 @@ export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = fals
     child.emit("close");
   };
   child.kill = close;
-  worker.on("disconnect", () => setImmediate(close));
+  const onDisconnect = () => setImmediate(close);
+  worker.on("disconnect", onDisconnect);
   t.after(close);
   const binding = mixed ? bindNamedMixedPilotAuthority(f.root) : bindMarkdownPilotAuthority(f.root);
   const options = { expectedRuntime: actualRuntime() };
   const session = mixed
     ? bindNamedMixedObservedChild(child, binding, options, asyncAuthority)
-    : bindMarkdownObservedChild(child, binding, options, mode);
+    : bindMarkdownObservedChild(child, binding, options, mode, ownedOriginal, asyncAuthority);
   t.after(binding.close);
-  bindMarkdownReadChannel(worker, f.root, workerMode, undefined, mixed);
+  bindMarkdownReadChannel(worker, f.root, workerMode, undefined, ownedOriginal);
   return {
     session,
+    binding,
+    requests,
+    holdExit() {
+      worker.off("disconnect", onDisconnect);
+      const disconnected = new Promise((resolve) => worker.once("disconnect", resolve));
+      return { disconnected, exit: close };
+    },
     mapReply(fn) {
       mapReply = fn;
     },

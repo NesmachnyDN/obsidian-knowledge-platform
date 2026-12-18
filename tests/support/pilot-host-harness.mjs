@@ -75,3 +75,162 @@ export function hostHarness(f) {
     leaf,
   };
 }
+
+class Element {
+  children = [];
+  listeners = new Map();
+  attributes = new Map();
+  renders = 0;
+  set textContent(value) {
+    this.text = value;
+    this.renders++;
+  }
+  get textContent() {
+    return this.text;
+  }
+  setAttribute(name, value) {
+    this.attributes.set(name, value);
+  }
+  addEventListener(name, fn) {
+    this.listeners.set(name, fn);
+  }
+  removeEventListener(name, fn) {
+    assert.equal(this.listeners.get(name), fn);
+    this.listeners.delete(name);
+  }
+  createEl(tag, { text }) {
+    this.children.push({ tag, text });
+  }
+  empty() {
+    this.children = [];
+  }
+  remove() {
+    this.removed = true;
+  }
+}
+
+export class ItemView {
+  contentEl = new Element();
+  constructor(leaf) {
+    this.leaf = leaf;
+  }
+}
+
+export function statusHost(viewType) {
+  let factory,
+    admitted = true,
+    created = 0,
+    deferViews = false,
+    beforeState = async () => {},
+    afterState = async () => {},
+    beforeReveal = async () => {};
+  const items = [],
+    leaves = [],
+    reveals = [],
+    revealedLeaves = [];
+  const unrelated = {
+    getViewState: () => ({ type: "other-plugin" }),
+    detach: () => assert.fail("unrelated view detached"),
+  };
+  leaves.push(unrelated);
+  function newLeaf() {
+    const leaf = {
+      type: "empty",
+      detached: false,
+      isDeferred: false,
+      getViewState() {
+        return { type: this.type };
+      },
+      async setViewState(state) {
+        await beforeState();
+        this.type = state.type;
+        if (!leaves.includes(this)) leaves.push(this);
+        this.isDeferred = true;
+        this.view = new ItemView(this);
+        if (!deferViews) await this.loadIfDeferred();
+        await afterState(this);
+      },
+      async loadIfDeferred() {
+        if (!this.isDeferred) return;
+        this.isDeferred = false;
+        this.view = factory(this);
+        await this.view.onOpen();
+      },
+      detach() {
+        this.detached = true;
+        const at = leaves.indexOf(this);
+        if (at >= 0) leaves.splice(at, 1);
+        void this.view?.onClose?.();
+      },
+    };
+    leaves.push(leaf);
+    created++;
+    return leaf;
+  }
+  const plugin = {
+    addStatusBarItem() {
+      const item = new Element();
+      items.push(item);
+      return item;
+    },
+    registerView(type, create) {
+      assert.equal(type, viewType);
+      factory = create;
+    },
+    app: {
+      workspace: {
+        getLeavesOfType(type) {
+          return leaves.filter((leaf) => leaf.getViewState().type === type);
+        },
+        getRightLeaf(split) {
+          assert.equal(split, false);
+          return newLeaf();
+        },
+        async revealLeaf(leaf) {
+          revealedLeaves.push(leaf);
+          reveals.push(leaf.view);
+          assert.equal(leaf.getViewState().type, viewType);
+          await leaf.loadIfDeferred?.();
+          await beforeReveal();
+        },
+      },
+    },
+  };
+  return {
+    get admitted() {
+      return admitted;
+    },
+    plugin,
+    get item() {
+      return items.at(-1);
+    },
+    items,
+    leaves,
+    get created() {
+      return created;
+    },
+    get revealed() {
+      return reveals.length;
+    },
+    reveals,
+    revealedLeaves,
+    set admitted(value) {
+      admitted = value;
+    },
+    set beforeState(fn) {
+      beforeState = fn;
+    },
+    set afterState(fn) {
+      afterState = fn;
+    },
+    set deferViews(value) {
+      deferViews = value;
+    },
+    set beforeReveal(fn) {
+      beforeReveal = fn;
+    },
+    get panel() {
+      return leaves.find((leaf) => leaf.type === viewType)?.view;
+    },
+  };
+}
