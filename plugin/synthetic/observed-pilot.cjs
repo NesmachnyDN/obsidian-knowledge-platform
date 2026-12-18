@@ -364,7 +364,8 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
   function admitted(report = true) {
     if (registered && !disposed && !quarantined && app.vault.adapter.getBasePath() === vaultRoot)
       return true;
-    if (status) active?.invalidate();
+    // Observed access loss fences navigation even without the optional status UI.
+    active?.invalidate();
     if (opening && !opening.invalidated) invalidateOpening();
     if (report) status?.state("unavailable");
     return false;

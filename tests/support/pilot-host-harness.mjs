@@ -313,7 +313,7 @@ export function maintenance(sourceRoot) {
   };
 }
 
-export function connectDesktop(t, root, pilot, mixed = false) {
+export function connectDesktop(t, root, pilot, mixed = false, statusAvailable = true) {
   const sources = root + "/sources";
   const h = statusHost(VIEW_TYPE);
   const host = hostHarness({ sources });
@@ -323,6 +323,10 @@ export function connectDesktop(t, root, pilot, mixed = false) {
   });
   h.plugin.app.vault = host.plugin.app.vault;
   h.plugin.app.workspace.getLeaf = host.plugin.app.workspace.getLeaf;
+  if (!statusAvailable)
+    h.plugin.registerView = () => {
+      throw Error("view collision");
+    };
   const registration = registerDesktopStatusPilot(
     ItemView,
     host.CaptureModal,
@@ -342,6 +346,10 @@ export function connectDesktop(t, root, pilot, mixed = false) {
       host.modal.input.value = term;
       await host.modal.search();
       assert.equal(host.modal.hits.length, 1);
+      if (!statusAvailable) {
+        assert(h.item.removed);
+        return;
+      }
       h.item.listeners.get("click")();
       await turn();
       assert.equal(h.item.textContent, mixed ? "OKP: search" : "OKP: 1 hits");
