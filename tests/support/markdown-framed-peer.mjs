@@ -32,6 +32,7 @@ export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = fals
   const replyLimit = ownedOriginal ? MAX_ORIGINAL_REPLY_BYTES : MAX_RESPONSE_BYTES;
   let beforeReply = () => {};
   let mapReply;
+  let held;
   const stream = (before) =>
     new Transform({
       highWaterMark: replyLimit + 8,
@@ -48,6 +49,11 @@ export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = fals
   child.stdin = stream(() => {});
   child.stdout = stream((chunk) => {
     beforeReply();
+    if (held && requests.at(-1) === held.op) {
+      held.resolve();
+      held = undefined;
+      return Buffer.alloc(0);
+    }
     if (mapReply) {
       assertSingleFrame(chunk);
       return encodeFrame(mapReply(JSON.parse(chunk.subarray(4).toString("utf8"))), replyLimit);
@@ -80,10 +86,17 @@ export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = fals
     session,
     binding,
     requests,
+    holdReply(op) {
+      held = { op, ...Promise.withResolvers() };
+      return held.promise;
+    },
+    interrupt: () => child.emit("error", Error("interrupted")),
     holdExit() {
       worker.off("disconnect", onDisconnect);
+      const killed = Promise.withResolvers();
+      child.kill = killed.resolve;
       const disconnected = new Promise((resolve) => worker.once("disconnect", resolve));
-      return { disconnected, exit: close };
+      return { disconnected, killed: killed.promise, exit: close };
     },
     mapReply(fn) {
       mapReply = fn;

@@ -17,6 +17,24 @@ function failure(code) {
   return new Error(code);
 }
 
+// The first terminal outcome wins, even if cancellation rejects a pending
+// original or a bad proof is followed by a successful close handshake.
+function retirementOutcome(request) {
+  let failed;
+  return {
+    failed: () => failed === true,
+    record(unexpected) {
+      failed ??= unexpected;
+    },
+    original: {
+      original: (input) => request("original", input),
+      rejectOriginal() {
+        failed ??= true;
+      },
+    },
+  };
+}
+
 // Separate binding enables deterministic tests using only synthetic owned transports.
 export function bindOwnedFixtureChild(
   child,
@@ -32,6 +50,7 @@ export function bindOwnedFixtureChild(
   } = {},
 ) {
   let phase = "starting";
+  const outcome = retirementOutcome(request);
   let id = 0;
   let inflight;
   let forcedTimer;
@@ -50,8 +69,9 @@ export function bindOwnedFixtureChild(
     }, graceMs);
   }
 
-  function retire(code) {
+  function retire(code, unexpected = true) {
     if (phase === "closed") return;
+    outcome.record(unexpected);
     phase = "closed";
     clearTimeout(readyTimer);
     output.reject(failure(code));
@@ -162,12 +182,13 @@ export function bindOwnedFixtureChild(
   return {
     ready: output.promise,
     exited: exit.promise,
+    failed: outcome.failed,
     search: (input) => request("search", input),
-    ...(markdownOriginal ? { original: (input) => request("original", input) } : {}),
+    ...(markdownOriginal ? outcome.original : {}),
     close: () => request("close"),
     cancel() {
       if (!inflight || inflight.op === "close") return false;
-      retire("CANCELLED");
+      retire("CANCELLED", false);
       return true;
     },
   };

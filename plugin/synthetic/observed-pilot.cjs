@@ -270,16 +270,16 @@ function guardedPilotSession(
   const unavailable = () => status.state("unavailable");
   if (status)
     void session.exited.then(() => {
-      if (admitted() && !getActive()?.closed) unavailable();
+      if (admitted() && (session.failed?.() || !getActive()?.closed)) unavailable();
     }, unavailable);
-  // A verifier refusal survives dismissal. A cancelled operation alone
+  // Reader failure and verifier refusal survive dismissal. A cancelled operation alone
   // says nothing about either authority or source freshness.
   const read = status ? observe : (method, input, current) => session[method](input, current);
   async function observe(method, input, current) {
     try {
       return await session[method](input, current);
     } catch (error) {
-      if (error?.cause === "AUTHORITY") unavailable();
+      if (session.failed?.() || error?.cause === "AUTHORITY") unavailable();
       else if (current()) {
         if (error?.message === "REVOKED") unavailable();
         else if (method === "search") status.state("failed");

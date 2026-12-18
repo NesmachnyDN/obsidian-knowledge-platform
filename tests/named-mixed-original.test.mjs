@@ -177,6 +177,7 @@ test("mixed original delivery rejects forged targets and retires the channel", a
     });
     await assert.rejects(session.original(hit), /BAD_RESPONSE|REVOKED/u);
     await session.exited;
+    assert.equal(session.failed(), true);
     await assert.rejects(session.original(hit), /REVOKED/u);
   }
 });
@@ -200,6 +201,7 @@ test("mixed original delivery is invalidated on authority replacement, cancel an
     await assert.rejects(session.original(hit), /REVOKED|CANCELLED|CHILD_EXIT/u);
     await closing;
     await session.exited;
+    if (action !== "authority") assert.equal(session.failed(), false);
     await assert.rejects(session.original(hit), /REVOKED/u);
   }
 });

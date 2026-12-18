@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { setImmediate as turn } from "node:timers/promises";
+import statusApi from "../../plugin/desktop/index-status.cjs";
 import { Modal } from "./modal-test-double.mjs";
 
 export function hostHarness(f) {
@@ -231,6 +233,116 @@ export function statusHost(viewType) {
     },
     get panel() {
       return leaves.find((leaf) => leaf.type === viewType)?.view;
+    },
+  };
+}
+
+const { registerDesktopStatusPilot, VIEW_TYPE } = statusApi;
+
+export function desktopFixture(support = true) {
+  const h = statusHost(VIEW_TYPE);
+  const root = "/tmp/okp-markdown-pilot-StatusTest";
+  let sourceRoot = root + "/sources";
+  const events = new Map(),
+    commands = [],
+    calls = [];
+  Object.assign(h.plugin, {
+    addCommand: (command) => commands.push(command),
+    registerEvent: (ref) => assert(events.has(ref)),
+  });
+  h.plugin.app.vault = {
+    adapter: { getBasePath: () => sourceRoot },
+    on(name, callback) {
+      events.set(name, callback);
+      return name;
+    },
+  };
+  if (!support)
+    h.plugin.addStatusBarItem = () => {
+      throw Error("status unavailable");
+    };
+  const ops = {
+    scope: "public",
+    sourceRoot,
+    verify() {
+      calls.push("verify");
+    },
+    selected() {
+      assert.fail("not needed");
+    },
+    reconcile() {
+      calls.push("reconcile");
+      throw Error("synthetic maintenance failure");
+    },
+    close() {
+      calls.push("close");
+    },
+  };
+  function register() {
+    return registerDesktopStatusPilot(
+      ItemView,
+      class {},
+      h.plugin,
+      root,
+      () => assert.fail("not needed"),
+      ops,
+    );
+  }
+  return {
+    h,
+    events,
+    commands,
+    calls,
+    register,
+    revoke: () => {
+      sourceRoot = "/tmp/not-admitted";
+    },
+  };
+}
+
+export function maintenance(sourceRoot) {
+  return {
+    scope: "public",
+    sourceRoot,
+    async verify() {},
+    async selected() {
+      assert.fail("unexpected selected maintenance");
+    },
+    async reconcile() {},
+    async close() {},
+  };
+}
+
+export function connectDesktop(t, root, pilot) {
+  const sources = root + "/sources";
+  const h = statusHost(VIEW_TYPE);
+  const host = hostHarness({ sources });
+  Object.assign(h.plugin, {
+    addCommand: host.plugin.addCommand,
+    registerEvent: host.plugin.registerEvent,
+  });
+  h.plugin.app.vault = host.plugin.app.vault;
+  h.plugin.app.workspace.getLeaf = host.plugin.app.workspace.getLeaf;
+  const registration = registerDesktopStatusPilot(
+    ItemView,
+    host.CaptureModal,
+    h.plugin,
+    root,
+    pilot.start,
+    pilot.operations,
+  );
+  t.after(registration.dispose);
+  return {
+    h,
+    host,
+    async open(term = "single") {
+      await host.commands[0].callback();
+      host.modal.input.value = term;
+      await host.modal.search();
+      assert.equal(host.modal.hits.length, 1);
+      h.item.listeners.get("click")();
+      await turn();
+      assert.equal(h.item.textContent, "OKP: 1 hits");
     },
   };
 }

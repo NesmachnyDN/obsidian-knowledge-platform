@@ -18,7 +18,7 @@ function currentWhile(current, available) {
 // before selected maintenance, and retain the same owned-exit guarantee when
 // a replacement is starting. Unchanged queries keep the warm reader.
 function readerLifetime(first, launch, available) {
-  let reader, retiring, starting;
+  let reader, retiring, starting, readerFailed;
   let closed = false;
   const done = Promise.withResolvers();
   void done.promise.catch(() => {});
@@ -28,6 +28,9 @@ function readerLifetime(first, launch, available) {
   }
   function watch(next) {
     reader = next;
+    // Keep the disposition available while retirement owns the reader and
+    // after exit. Only a replacement starts a new physical lifetime.
+    readerFailed = next.failed;
     void next.exited.then(() => {
       if (reader !== next || closed) return;
       reader = undefined;
@@ -113,6 +116,7 @@ function readerLifetime(first, launch, available) {
       ...(first.mixed === true ? { mixed: true } : {}),
       ready: first.ready,
       exited: done.promise,
+      failed: () => readerFailed?.() === true,
       search: (query, current) => invoke("search", query, current),
       original: (hit, current) => invoke("original", hit, current),
       cancel: () => reader?.cancel() ?? false,

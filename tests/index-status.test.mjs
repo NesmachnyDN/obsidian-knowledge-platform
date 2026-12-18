@@ -8,16 +8,20 @@ import { bindObservedSession } from "../tools/internal/observed-session.mjs";
 import { bindSerializedPortablePilot } from "../tools/internal/portable-markdown-pilot.mjs";
 import { fixture, initial } from "./support/markdown-pilot.mjs";
 import { markdownFramedPeer } from "./support/markdown-framed-peer.mjs";
-import { hostHarness, ItemView, statusHost } from "./support/pilot-host-harness.mjs";
+import {
+  connectDesktop,
+  desktopFixture,
+  ItemView,
+  maintenance,
+  statusHost,
+} from "./support/pilot-host-harness.mjs";
 
-const { registerIndexStatus, registerDesktopStatusPilot, VIEW_TYPE } = statusApi;
+const { registerIndexStatus, VIEW_TYPE } = statusApi;
 
-function harness(t, standalone = true) {
+function harness(t) {
   const h = statusHost(VIEW_TYPE);
-  if (standalone) {
-    h.status = registerIndexStatus(h.plugin, ItemView, () => h.admitted);
-    t.after(h.status.dispose);
-  }
+  h.status = registerIndexStatus(h.plugin, ItemView, () => h.admitted);
+  t.after(h.status.dispose);
   return h;
 }
 
@@ -398,69 +402,8 @@ test("failed right-leaf opening retires the created leaf and permits the next cl
   assert.equal(h.revealed, 1);
 });
 
-function desktopFixture(t, support = true) {
-  const h = harness(t, false);
-  const root = "/tmp/okp-markdown-pilot-StatusTest";
-  let sourceRoot = root + "/sources";
-  const events = new Map(),
-    commands = [],
-    calls = [];
-  Object.assign(h.plugin, {
-    addCommand: (command) => commands.push(command),
-    registerEvent: (ref) => assert(events.has(ref)),
-  });
-  h.plugin.app.vault = {
-    adapter: { getBasePath: () => sourceRoot },
-    on(name, callback) {
-      events.set(name, callback);
-      return name;
-    },
-  };
-  if (!support)
-    h.plugin.addStatusBarItem = () => {
-      throw Error("status unavailable");
-    };
-  const ops = {
-    scope: "public",
-    sourceRoot,
-    verify() {
-      calls.push("verify");
-    },
-    selected() {
-      assert.fail("not needed");
-    },
-    reconcile() {
-      calls.push("reconcile");
-      throw Error("synthetic maintenance failure");
-    },
-    close() {
-      calls.push("close");
-    },
-  };
-  function register() {
-    return registerDesktopStatusPilot(
-      ItemView,
-      class {},
-      h.plugin,
-      root,
-      () => assert.fail("not needed"),
-      ops,
-    );
-  }
-  return {
-    h,
-    events,
-    commands,
-    calls,
-    register,
-    revoke: () => {
-      sourceRoot = "/tmp/not-admitted";
-    },
-  };
-}
-
-test("desktop composition preserves search commands, lifecycle and reload; status alone does no index I/O", async (t) => {
-  const f = desktopFixture(t);
+test("desktop composition preserves search commands, lifecycle and reload; status alone does no index I/O", async () => {
+  const f = desktopFixture();
   for (let i = 0; i < 2; i++) {
     const registration = f.register();
     assert.equal(f.h.item.textContent, "OKP: pending");
@@ -476,8 +419,8 @@ test("desktop composition preserves search commands, lifecycle and reload; statu
   assert.equal(f.commands.length, 2);
 });
 
-test("desktop status reflects actual maintenance error and revoked scope", async (t) => {
-  const f = desktopFixture(t);
+test("desktop status reflects actual maintenance error and revoked scope", async () => {
+  const f = desktopFixture();
   const registration = f.register();
   await assert.rejects(f.commands[0].callback(), /PILOT_UNAVAILABLE/u);
   assert.deepEqual(f.calls, ["verify", "reconcile"]);
@@ -489,61 +432,14 @@ test("desktop status reflects actual maintenance error and revoked scope", async
   assert.deepEqual(f.calls, ["verify", "reconcile", "close"]);
 });
 
-test("optional status initialization failure never prevents managed search registration or retirement", async (t) => {
-  const f = desktopFixture(t, false);
+test("optional status initialization failure never prevents managed search registration or retirement", async () => {
+  const f = desktopFixture(false);
   const registration = f.register();
   assert.equal(f.commands.length, 1);
   await assert.rejects(f.commands[0].callback(), /PILOT_UNAVAILABLE/u);
   await registration.dispose();
   assert.deepEqual(f.calls, ["verify", "reconcile", "close"]);
 });
-
-function maintenance(sourceRoot) {
-  return {
-    scope: "public",
-    sourceRoot,
-    async verify() {},
-    async selected() {
-      assert.fail("unexpected selected maintenance");
-    },
-    async reconcile() {},
-    async close() {},
-  };
-}
-
-function connectDesktop(t, root, pilot) {
-  const sources = root + "/sources";
-  const h = harness(t, false);
-  const host = hostHarness({ sources });
-  Object.assign(h.plugin, {
-    addCommand: host.plugin.addCommand,
-    registerEvent: host.plugin.registerEvent,
-  });
-  h.plugin.app.vault = host.plugin.app.vault;
-  h.plugin.app.workspace.getLeaf = host.plugin.app.workspace.getLeaf;
-  const registration = registerDesktopStatusPilot(
-    ItemView,
-    host.CaptureModal,
-    h.plugin,
-    root,
-    pilot.start,
-    pilot.operations,
-  );
-  t.after(registration.dispose);
-  return {
-    h,
-    host,
-    async open(term = "single") {
-      await host.commands[0].callback();
-      host.modal.input.value = term;
-      await host.modal.search();
-      assert.equal(host.modal.hits.length, 1);
-      h.item.listeners.get("click")();
-      await turn();
-      assert.equal(h.item.textContent, "OKP: 1 hits");
-    },
-  };
-}
 
 function managedStatusFixture(t) {
   const root = "/tmp/okp-markdown-pilot-StatusManaged";
@@ -672,6 +568,113 @@ async function framedDesktop(t) {
   return { ...desktop, peer, operations, f };
 }
 
+async function reopenAfterFailure(h, host) {
+  const previous = host.modal;
+  await host.commands[0].callback();
+  assert.notEqual(host.modal, previous);
+  assert.equal(h.item.textContent, "OKP: search");
+  for (const surface of surfaces(h).slice(1))
+    assert.match(surface, /Last verified query: unavailable/u);
+  host.modal.input.value = "absent";
+  await host.modal.search();
+  assert.equal(h.item.textContent, "OKP: 0 hits");
+}
+
+for (const failure of ["timeout", "wrong revision", "interruption"]) {
+  for (const order of ["dismiss first", "exit first"]) {
+    test(`terminal framed original: ${failure}, ${order}`, async (t) => {
+      const { h, host, peer } = await framedDesktop(t);
+      const { disconnected, killed, exit } = peer.holdExit();
+      const invalid = failure === "wrong revision";
+      let beforeExit;
+      try {
+        const held = invalid ? undefined : peer.holdReply("original");
+        if (invalid)
+          peer.mapReply((reply) =>
+            reply.raw ? { ...reply, raw: Buffer.from("other revision").toString("base64") } : reply,
+          );
+        const pending = host.modal.results.children[0].children[0].handlers.click();
+        await held;
+        if (failure === "interruption") peer.interrupt();
+        await pending;
+        if (invalid) await disconnected;
+        else assert.equal(await killed, "SIGTERM");
+        assert.deepEqual(peer.requests, [
+          "search",
+          "search",
+          "original",
+          ...(invalid ? ["close"] : []),
+        ]);
+        assert.deepEqual(host.opened, []);
+        assert.deepEqual(host.selected, []);
+        assert.equal(host.modal.status.textContent, "Result unavailable. Search again.");
+        if (order === "dismiss first") host.modal.close();
+        beforeExit = surfaces(h);
+      } finally {
+        exit();
+      }
+      await peer.session.exited;
+      await turn();
+      if (order === "exit first") host.modal.close();
+      assert.deepEqual(surfaces(h), unavailableSurfaces());
+      assert.deepEqual(beforeExit, unavailableSurfaces());
+      await reopenAfterFailure(h, host);
+    });
+  }
+}
+
+for (const stage of ["idle", "search", "original"]) {
+  test("interruption immediately followed by dismissal: " + stage, async (t) => {
+    const { h, host, peer } = await framedDesktop(t);
+    const { killed, exit } = peer.holdExit();
+    try {
+      let pending;
+      if (stage !== "idle") {
+        const held = peer.holdReply(stage);
+        pending = host.modal.results.children[0].children[0].handlers.click();
+        await held;
+      }
+      peer.interrupt();
+      host.modal.close();
+      await pending;
+      assert.equal(await killed, "SIGTERM");
+    } finally {
+      exit();
+    }
+    await peer.session.exited;
+    await turn();
+    assert.deepEqual(host.selected, []);
+    assert.deepEqual(surfaces(h), unavailableSurfaces());
+    await reopenAfterFailure(h, host);
+  });
+}
+
+for (const op of ["search", "original"]) {
+  test("authorized dismissal cancels an in-flight framed " + op, async (t) => {
+    const { h, host, peer } = await framedDesktop(t);
+    const { killed, exit } = peer.holdExit();
+    let before;
+    try {
+      const held = peer.holdReply(op);
+      const pending = host.modal.results.children[0].children[0].handlers.click();
+      await held;
+      before = surfaces(h);
+      host.modal.close();
+      await pending;
+      assert.equal(await killed, "SIGTERM");
+    } finally {
+      exit();
+    }
+    await peer.session.exited;
+    await turn();
+    assert.deepEqual(host.opened, []);
+    assert.deepEqual(host.selected, []);
+    assert.deepEqual(surfaces(h), before);
+    await host.commands[0].callback();
+    assert.deepEqual(surfaces(h), before);
+  });
+}
+
 for (const order of ["dismiss first", "exit first", "after original", "authorized"]) {
   test("framed result navigation and reader retirement: " + order, async (t) => {
     const { h, host, peer } = await framedDesktop(t);
@@ -716,17 +719,16 @@ for (const order of ["dismiss first", "exit first", "after original", "authorize
         "close",
       ]);
       assert.equal(h.item.textContent, "OKP: 1 hits");
+      const retained = surfaces(h);
+      for (const surface of retained.slice(1)) assert.match(surface, /1 returned, 0 withheld/u);
+      await host.commands[0].callback();
+      assert.deepEqual(surfaces(h), retained);
       return;
     }
     const originals = order === "after original" ? ["original"] : [];
     assert.deepEqual(peer.requests, ["search", "search", ...originals, "close"]);
     assert.deepEqual(surfaces(h), unavailableSurfaces());
-    await host.commands[0].callback();
-    for (const surface of surfaces(h).slice(1))
-      assert.match(surface, /Last verified query: unavailable/u);
-    host.modal.input.value = "absent";
-    await host.modal.search();
-    assert.equal(h.item.textContent, "OKP: 0 hits");
+    await reopenAfterFailure(h, host);
   });
 }
 
