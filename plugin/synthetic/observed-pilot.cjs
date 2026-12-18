@@ -473,8 +473,10 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
     maintenance?.hint("uncertain");
     const pending = [opening?.done, owned?.exited, active?.idle];
     active?.close();
-    if (maintenance || mixed)
+    if (maintenance || mixed) {
       closing = retireManagedRegistration(pending, maintenance, () => quarantined);
+      if (binary?.notice) closing = binary.notice.retirement(closing);
+    }
     return closing;
   }
   const managed = Boolean(maintenance);

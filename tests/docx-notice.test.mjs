@@ -11,7 +11,7 @@ const b = "B/Same.docx";
 
 // Exercise the real managed registration, modal and handoff with an in-memory
 // reader and host. Duplicate headings retain distinct canonical addresses.
-function managed(t) {
+function managed(t, { unresolved = false, closeFailure } = {}) {
   const root = "/tmp/okp-markdown-pilot-DocxReceipt";
   const sources = root + "/sources";
   const h = hostHarness({ sources });
@@ -75,6 +75,7 @@ function managed(t) {
     async close() {
       await Promise.all(readers);
       closes++;
+      if (closeFailure) throw closeFailure;
     },
   };
   const registration = registerManagedNativeMixedPilot(
@@ -86,7 +87,11 @@ function managed(t) {
     undefined,
     h.Notice,
   );
-  t.after(registration.dispose);
+  t.after(() =>
+    unresolved
+      ? assert.rejects(registration.dispose(), /DOCX_UI_CLEANUP_UNRESOLVED/u)
+      : registration.dispose(),
+  );
   return {
     h,
     calls,
@@ -213,6 +218,157 @@ test("managed DOCX unload clears evidence even while hide repeatedly fails", asy
   notice.hide = hide;
   assert.equal(m.registration.dispose(), closing);
   assert(notice.hidden);
+  assert.equal(m.closes, 1);
+});
+
+// Model independent public host operations failing before modifying the DOM,
+// and publication optionally throwing after assigning evidence.
+function faultNotice(notice, fallback, publicationFails = false) {
+  let text = notice.text;
+  const calls = [];
+  const hide = notice.hide.bind(notice);
+  Object.defineProperty(notice.messageEl, "textContent", {
+    get: () => text,
+    set(value) {
+      if (!value) {
+        calls.push("textContent");
+        if (fallback === "throw-after-clear") text = value;
+        throw Error("clear failed");
+      }
+      text = value;
+      if (publicationFails) throw Error("publication failed after assignment");
+    },
+  });
+  notice.setMessage = (value) => {
+    calls.push("setMessage");
+    if (fallback !== "setMessage") throw Error("setMessage failed");
+    text = value;
+  };
+  notice.messageEl.replaceChildren = () => {
+    calls.push("replaceChildren");
+    if (fallback !== "replaceChildren") throw Error("replaceChildren failed");
+    text = "";
+  };
+  notice.hide = () => {
+    calls.push("hide");
+    throw Error("hide failed");
+  };
+  return { calls, recover: () => (notice.hide = hide) };
+}
+
+test("managed DOCX combined clear and hide failure uses bounded public fallbacks", async (t) => {
+  for (const fallback of ["setMessage", "replaceChildren", "throw-after-clear"]) {
+    await t.test(fallback, async (t) => {
+      const m = managed(t);
+      t.mock.method(console, "error", () => {});
+      await m.select(1);
+      const [old] = m.h.notices;
+      const { calls, recover } = faultNotice(old, fallback);
+      m.modify();
+      assert.deepEqual(calls, [
+        "textContent",
+        "setMessage",
+        ...(fallback === "setMessage" ? [] : ["replaceChildren"]),
+        "hide",
+      ]);
+      assert.equal(old.text, "");
+      await m.select(2);
+      assert.equal(m.h.notices.length, 1);
+      assert.match(m.h.modal.status.textContent, /B\/Same\.docx/u);
+      assert.equal(old.text, "");
+      const closing = m.registration.dispose();
+      await closing;
+      assert.equal(old.text, "");
+      assert.equal(old.hidden, false);
+      recover();
+      assert.equal(m.registration.dispose(), closing);
+      assert(old.hidden);
+      assert.equal(m.closes, 1);
+      assert.deepEqual(m.calls, [
+        [a, "", true],
+        [b, "", true],
+      ]);
+    });
+  }
+});
+
+test("managed DOCX unresolved cleanup remains owned and rejects retirement after draining readers", async (t) => {
+  const m = managed(t, { unresolved: true });
+  t.mock.method(console, "error", () => {});
+  await m.select(1);
+  const [old] = m.h.notices;
+  const { calls, recover } = faultNotice(old);
+  m.modify();
+  assert.deepEqual(calls, ["textContent", "setMessage", "replaceChildren", "hide"]);
+  assert.match(old.text, /A\/Same\.docx/u);
+  await m.select(2);
+  assert.equal(m.h.notices.length, 1);
+  assert.match(m.h.modal.status.textContent, /B\/Same\.docx/u);
+  assert.match(old.text, /A\/Same\.docx/u);
+  const closing = m.registration.dispose();
+  await assert.rejects(closing, /DOCX_UI_CLEANUP_UNRESOLVED/u);
+  assert.equal(m.closes, 1);
+  assert.equal(old.hidden, false);
+  recover();
+  assert.equal(m.registration.dispose(), closing);
+  assert(old.hidden);
+  assert.deepEqual(m.calls, [
+    [a, "", true],
+    [b, "", true],
+  ]);
+});
+
+test("managed DOCX cleanup recovered before unload permits replacement and successful retirement", async (t) => {
+  const m = managed(t);
+  t.mock.method(console, "error", () => {});
+  await m.select(1);
+  const [old] = m.h.notices;
+  const { recover } = faultNotice(old);
+  m.modify();
+  assert.match(old.text, /A\/Same\.docx/u);
+  recover();
+  await m.select(2);
+  assert(old.hidden);
+  assert.match(m.h.notices[1].text, /B\/Same\.docx/u);
+  await m.registration.dispose();
+  assert(m.h.notices[1].hidden);
+  assert.equal(m.closes, 1);
+});
+
+test("managed DOCX partial publication uses the same cleanup and reports unresolved evidence", async (t) => {
+  for (const fallback of ["replaceChildren", undefined]) {
+    await t.test(fallback ?? "all fail", async (t) => {
+      const m = managed(t, { unresolved: !fallback });
+      t.mock.method(console, "error", () => {});
+      m.h.Notice.afterShow = (notice) => faultNotice(notice, fallback, true);
+      await m.select(1);
+      const [old] = m.h.notices;
+      assert.match(m.h.modal.status.textContent, /^DOCX opening request accepted\./u);
+      assert.deepEqual(m.h.modal.hits, []);
+      if (fallback) assert.equal(old.text, "");
+      else assert.match(old.text, /A\/Same\.docx/u);
+      await m.select(2);
+      assert.equal(m.h.notices.length, 1);
+      const closing = m.registration.dispose();
+      if (fallback) await closing;
+      else await assert.rejects(closing, /DOCX_UI_CLEANUP_UNRESOLVED/u);
+      assert.equal(m.closes, 1);
+    });
+  }
+});
+
+test("managed DOCX retirement preserves both worker and unresolved UI failures", async (t) => {
+  const closeFailure = Error("maintenance close failed");
+  const m = managed(t, { unresolved: true, closeFailure });
+  t.mock.method(console, "error", () => {});
+  await m.select(1);
+  faultNotice(m.h.notices[0]);
+  await assert.rejects(m.registration.dispose(), (error) => {
+    assert(error instanceof AggregateError);
+    assert.equal(error.errors[0], closeFailure);
+    assert.match(error.errors[1].message, /DOCX_UI_CLEANUP_UNRESOLVED/u);
+    return true;
+  });
   assert.equal(m.closes, 1);
 });
 

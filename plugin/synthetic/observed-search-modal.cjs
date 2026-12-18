@@ -29,23 +29,47 @@ function createDocxNotice(Notice) {
   let generation = 0,
     showing = false,
     clearing = false,
-    constructionFailed = false;
+    constructionFailed = false,
+    possiblyVisibleEvidence = false;
+  function neutralize() {
+    for (const clear of [
+      () => (messageEl.textContent = ""),
+      () => notice.setMessage(""),
+      () => messageEl.replaceChildren(),
+    ]) {
+      try {
+        clear();
+        possiblyVisibleEvidence = false;
+        return;
+      } catch {
+        // Try the next public API once, even if the previous call threw.
+      }
+    }
+    // A throwing operation can still have cleared the DOM before failing.
+    try {
+      if (messageEl?.textContent === "") possiblyVisibleEvidence = false;
+    } catch {
+      // Without a successful operation or readable empty message, retain evidence risk.
+    }
+  }
   function retire(hide = true) {
     if (!notice || clearing) return;
     clearing = true;
     try {
       // Neutralize the public message element before calling into the host.
       // Keep ownership if hide throws so subsequent cleanup can retry.
-      try {
-        if (messageEl) messageEl.textContent = "";
-      } finally {
-        if (hide) {
-          notice.hide();
-          notice = messageEl = undefined;
-        }
+      neutralize();
+      if (hide) {
+        notice.hide();
+        notice = messageEl = undefined;
+        possiblyVisibleEvidence = false;
       }
     } catch {
-      console.error("OKP DOCX receipt cleanup failed");
+      console.error(
+        possiblyVisibleEvidence
+          ? "OKP DOCX receipt cleanup unresolved"
+          : "OKP DOCX receipt hide failed",
+      );
     } finally {
       clearing = false;
     }
@@ -58,6 +82,19 @@ function createDocxNotice(Notice) {
   }
   return {
     clear,
+    async retirement(workerRetirement) {
+      try {
+        await workerRetirement;
+      } catch (error) {
+        if (possiblyVisibleEvidence)
+          throw new AggregateError(
+            [error, Error("DOCX_UI_CLEANUP_UNRESOLVED")],
+            "UNRETIRED: DOCX_UI_CLEANUP_UNRESOLVED",
+          );
+        throw error;
+      }
+      if (possiblyVisibleEvidence) throw Error("DOCX_UI_CLEANUP_UNRESOLVED");
+    },
     show(text, current) {
       if (showing || clearing) return false;
       showing = true;
@@ -85,10 +122,14 @@ function createDocxNotice(Notice) {
         }
         check();
         try {
+          possiblyVisibleEvidence = true;
           messageEl.textContent = text;
         } catch {
           check();
           return false;
+        } finally {
+          // A reentrant clear may run before the host finishes assigning text.
+          possiblyVisibleEvidence = true;
         }
         check();
         published = true;
