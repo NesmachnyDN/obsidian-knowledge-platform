@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {
+import fs, {
   linkSync,
   lstatSync,
   mkdtempSync,
@@ -10,12 +10,14 @@ import {
   truncateSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { sourceDigest } from "../core/source-primitives.mjs";
 import {
   digestInventoryFile,
   digestInventoryFileAsync,
+  readInventoryFile,
   unchanged,
 } from "../tools/fixture-inventory.mjs";
 import { digestFixtureFileAsync } from "../tools/internal/fixture-file.mjs";
@@ -59,12 +61,58 @@ test("async inventory preserves exact bounded digest and physical file admission
       /input-byte-limit/u,
     );
   }
-  writeFileSync(path, "original");
-  const reading = digestInventoryFileAsync(path, device, 8);
-  renameSync(path, path + ".old");
-  writeFileSync(path, "original");
-  await assert.rejects(reading, /fixture-inventory-changed/u);
 });
+
+for (const read of [readInventoryFile, digestInventoryFile, digestInventoryFileAsync]) {
+  for (const phase of ["open", "final"]) {
+    for (const mutation of ["missing", "replacement", "unrelated"]) {
+      test(`${read.name}: ${mutation} after admission at ${phase}`, async (t) => {
+        const root = mkdtempSync("/tmp/okp-async-inventory-");
+        t.after(() => rmSync(root, { recursive: true, force: true }));
+        const path = join(root, "catalogue");
+        const device = lstatSync(root, { bigint: true }).dev;
+        writeFileSync(path, "original");
+        const originalStat = lstatSync;
+        const failure = Object.assign(Error("unrelated failure"), { code: "EIO" });
+        let observations = 0;
+        // Change the real path after obtaining the initial identity or just
+        // before the final path check, independently of thread scheduling.
+        t.mock.method(fs, "lstatSync", (file, options) => {
+          if (file !== path) return originalStat(file, options);
+          const first = ++observations === 1;
+          if (!first && phase === "final" && mutation === "unrelated") throw failure;
+          const stat = first ? originalStat(file, options) : undefined;
+          if (first === (phase === "open")) {
+            renameSync(path, path + ".old");
+            if (mutation === "replacement") writeFileSync(path, "original");
+            if (mutation === "unrelated") symlinkSync(path + ".old", path);
+          }
+          return stat ?? originalStat(file, options);
+        });
+        syncBuiltinESMExports();
+        try {
+          const expected =
+            mutation === "unrelated"
+              ? phase === "open"
+                ? { code: "ELOOP" }
+                : (error) => error === failure
+              : { message: "fixture-inventory-changed" };
+          await assert.rejects(async () => read(path, device, 8), expected);
+          assert.equal(observations, phase === "open" ? 1 : 2);
+        } finally {
+          t.mock.restoreAll();
+          syncBuiltinESMExports();
+        }
+      });
+    }
+  }
+  test(`${read.name}: initially missing path retains ENOENT`, async (t) => {
+    const root = mkdtempSync("/tmp/okp-async-inventory-");
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const device = lstatSync(root, { bigint: true }).dev;
+    await assert.rejects(async () => read(join(root, "missing"), device, 8), { code: "ENOENT" });
+  });
+}
 
 test("async authority excludes overlapping checks and permanently rejects close or catalogue substitution", async (t) => {
   for (const action of ["close", "replace"]) {
