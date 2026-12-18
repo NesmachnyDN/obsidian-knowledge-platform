@@ -112,9 +112,19 @@ function finishInventoryFile(path, stat, { length, ...result }) {
   return { ...result, stat };
 }
 
+function inventoryReadFailed(error) {
+  // Only after initial admission: a missing path is a changed inventory.
+  if (error.code === "ENOENT") throw Error("fixture-inventory-changed");
+  throw error;
+}
+
 function checkedInventoryFile(path, device, maxBytes, read) {
   const { stat, limit, verify } = inventoryFile(path, device, maxBytes);
-  return finishInventoryFile(path, stat, read(path, limit, verify));
+  try {
+    return finishInventoryFile(path, stat, read(path, limit, verify));
+  } catch (error) {
+    inventoryReadFailed(error);
+  }
 }
 
 export function readInventoryFile(path, device, maxBytes) {
@@ -130,11 +140,15 @@ export function digestInventoryFile(path, device, maxBytes) {
 
 export async function digestInventoryFileAsync(path, device, maxBytes, collectBytes = false) {
   const { stat, limit, verify } = inventoryFile(path, device, maxBytes);
-  return finishInventoryFile(
-    path,
-    stat,
-    await digestFixtureFileAsync(path, limit, verify, collectBytes),
-  );
+  try {
+    return finishInventoryFile(
+      path,
+      stat,
+      await digestFixtureFileAsync(path, limit, verify, collectBytes),
+    );
+  } catch (error) {
+    inventoryReadFailed(error);
+  }
 }
 
 function observe(root, rootStat, admitted, mixed) {
