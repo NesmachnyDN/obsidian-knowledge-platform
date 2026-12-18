@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { Transform } from "node:stream";
 import {
   actualRuntime,
@@ -108,6 +108,12 @@ export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = fals
     holdReply(op) {
       held = { op, ...Promise.withResolvers() };
       return held.promise;
+    },
+    async endReplies() {
+      if (child.stdout.readableEnded) return;
+      const ended = once(child.stdout, "end");
+      if (!child.stdout.writableEnded) child.stdout.end();
+      await ended;
     },
     interrupt: () => child.emit("error", Error("interrupted")),
     holdExit() {

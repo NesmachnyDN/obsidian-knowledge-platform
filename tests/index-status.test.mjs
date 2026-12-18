@@ -648,6 +648,9 @@ for (const op of ["search", "original"]) {
       host.modal.close();
       await pending;
       assert.equal(await killed, "SIGTERM");
+      await peer.endReplies();
+      assert.equal(peer.session.failed(), false);
+      assert.deepEqual(surfaces(h), before);
     } finally {
       exit();
     }

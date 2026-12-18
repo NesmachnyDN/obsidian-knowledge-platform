@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
@@ -217,12 +217,70 @@ test("stdio owner closes on backpressure rather than enqueueing a second frame",
   });
   const pipe = fixturePipe(input, sink, 4096, 4096);
   const signals = [];
+  pipe.on("disconnect", () => signals.push("disconnect"));
   pipe.on("message", (x) => signals.push(x));
   pipe.send({ v: 1 });
   pipe.send({ v: 2 });
-  assert.deepEqual(signals, [null]);
+  assert.deepEqual(signals, ["disconnect", null]);
   assert.equal(input.destroyed, true);
 });
+
+for (const [cause, bytes, code] of [
+  ["EOF", undefined, "CHILD_EXIT"],
+  ["truncated EOF", Buffer.from([0, 0, 0, 8, 123]), "BAD_RESPONSE"],
+  ["malformed frame", Buffer.from([0, 0, 0, 1, 123]), "BAD_RESPONSE"],
+  ["reentrant EOF", undefined, "CHILD_EXIT"],
+  ["reentrant malformed frame", Buffer.from([0, 0, 0, 1, 123]), "BAD_RESPONSE"],
+  ["child error", undefined, "CHILD_EXIT"],
+  ["physical close", undefined, "CHILD_EXIT"],
+]) {
+  test(`framed owner preserves ${cause} outcome and physical exit fence`, async () => {
+    const child = new EventEmitter();
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    const signals = [];
+    const reentrant = cause.startsWith("reentrant");
+    child.kill = (signal) => {
+      signals.push(signal);
+      if (reentrant) child.emit("close");
+    };
+    const session = bindFramedFixtureChild(child, "public", { expectedRuntime: runtime });
+    const outcomes = [];
+    session.onTerminal(() => {
+      throw Error("observer");
+    });
+    session.onTerminal((failed) => outcomes.push(failed));
+    let exited = false;
+    void session.exited.then(() => {
+      exited = true;
+    });
+    child.stdout.write(encodeFrame({ v: 1, id: 0, ok: true, ready: true, ...runtime }, 4096));
+    await session.ready;
+    const pending = session.search(request.input);
+    void pending.catch(() => {});
+    try {
+      if (cause === "physical close") child.emit("close");
+      else if (cause === "child error") child.emit("error", Error("interrupted"));
+      else {
+        const disconnected = once(child.stdout, "close");
+        child.stdout.end(bytes);
+        await disconnected;
+      }
+      assert(session.failed());
+      await assert.rejects(pending, { message: code });
+      assert.deepEqual(outcomes, [true]);
+      assert.deepEqual(signals, cause === "physical close" ? [] : ["SIGTERM"]);
+      assert.equal(exited, reentrant || cause === "physical close");
+      session.revoke();
+      session.onTerminal((failed) => outcomes.push(failed));
+    } finally {
+      child.emit("close");
+      await session.exited;
+    }
+    assert.deepEqual(outcomes, [true, true]);
+    assert.deepEqual(signals, cause === "physical close" ? [] : ["SIGTERM"]);
+  });
+}
 
 test("all exact fixture results via framed sessions; untouched source bytes and scope", async (t) => {
   t.diagnostic(

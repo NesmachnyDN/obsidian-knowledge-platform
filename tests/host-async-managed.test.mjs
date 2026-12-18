@@ -322,39 +322,44 @@ for (const rejectAfterHold of [true, false]) {
   );
 }
 
-for (const replacement of [false, true]) {
-  test(
-    "idle interruption before dismissal clears status with exit held, replacement=" + replacement,
-    async (t) => {
-      const desktop = await framedDesktop(t);
-      const { host, h, peer: first } = desktop;
-      if (replacement) {
-        host.handlers.get("modify")({ path: initial });
-        await host.modal.search();
-        assert.notEqual(desktop.peer, first);
-        assert.deepEqual(first.requests, ["search", "close"]);
-        assert.equal(first.session.failed(), false);
-        assert.equal(h.item.textContent, "OKP: 1 hits");
-      }
-      const { peer } = desktop;
-      const { killed, exit } = peer.holdExit();
-      let reopening;
-      try {
-        peer.interrupt();
-        host.modal.close();
-        assert.equal(await killed, "SIGTERM");
-        await turn();
-        assert(peer.session.failed());
-        assert.deepEqual(surfaces(h), unavailableSurfaces());
-        reopening = reopenAfterFailure(h, host);
-        await turn();
-        assert.equal(desktop.peer, peer);
-      } finally {
-        exit();
-      }
-      await reopening;
-    },
-  );
+for (const [cause, replacement] of [
+  ["error", false],
+  ["error", true],
+  ["EOF", false],
+  ["EOF", true],
+]) {
+  test(`idle ${cause} before dismissal clears status with exit held, replacement=${replacement}`, async (t) => {
+    const desktop = await framedDesktop(t);
+    const { host, h, peer: first } = desktop;
+    if (replacement) {
+      host.handlers.get("modify")({ path: initial });
+      await host.modal.search();
+      assert.notEqual(desktop.peer, first);
+      assert.deepEqual(first.requests, ["search", "close"]);
+      assert.equal(first.session.failed(), false);
+      assert.equal(h.item.textContent, "OKP: 1 hits");
+    }
+    const { peer } = desktop;
+    const { killed, exit } = peer.holdExit();
+    let reopening;
+    try {
+      if (cause === "EOF") await peer.endReplies();
+      else peer.interrupt();
+      await turn();
+      assert.deepEqual(surfaces(h), unavailableSurfaces());
+      assert(peer.session.failed());
+      host.modal.close();
+      await turn();
+      assert.deepEqual(surfaces(h), unavailableSurfaces());
+      assert.equal(await killed, "SIGTERM");
+      reopening = reopenAfterFailure(h, host);
+      await turn();
+      assert.equal(desktop.peer, peer);
+    } finally {
+      exit();
+    }
+    await reopening;
+  });
 }
 
 test("failure during selected retirement clears status before permitting a replacement", async (t) => {
@@ -383,33 +388,60 @@ test("failure during selected retirement clears status before permitting a repla
   assert.deepEqual(surfaces(h), unavailableSurfaces());
 });
 
-test("a reply cannot publish after reader interruption during the final search check", async (t) => {
-  const { host, h, peer } = await framedDesktop(t);
-  const { killed, exit } = peer.holdExit();
-  const verifier = peer.holdVerification(2);
-  host.modal.input.value = "absent";
-  const pending = host.modal.search();
-  try {
-    await verifier.entered;
-    assert.deepEqual(peer.requests, ["search", "search"]);
-    peer.interrupt();
-    assert.equal(await killed, "SIGTERM");
-    assert(peer.session.failed());
-    verifier.release();
-    await pending;
-    assert.deepEqual(surfaces(h), unavailableSurfaces());
-    assert.equal(host.modal.coverage.textContent, "");
-    assert.equal(host.modal.status.textContent, "Search unavailable.");
-    host.modal.close();
-  } finally {
-    verifier.release();
-    exit();
-    await pending;
-  }
-  await reopenAfterFailure(h, host);
-});
+for (const [cause, op] of [
+  ["error", "search"],
+  ["EOF", "search"],
+  ["error", "original"],
+  ["EOF", "original"],
+]) {
+  test(`a reply cannot publish after ${cause} during the final ${op} check`, async (t) => {
+    const { host, h, peer } = await framedDesktop(t);
+    const { killed, exit } = peer.holdExit();
+    const original = op === "original";
+    // Navigation checks the hit and original twice, including the final verifier.
+    const verifier = peer.holdVerification(original ? 10 : 2);
+    if (!original) host.modal.input.value = "absent";
+    const pending = original
+      ? host.modal.results.children[0].children[0].handlers.click()
+      : host.modal.search();
+    try {
+      await verifier.entered;
+      assert.deepEqual(
+        peer.requests,
+        original ? ["search", "search", "original", "search", "original"] : ["search", "search"],
+      );
+      if (cause === "EOF") await peer.endReplies();
+      else peer.interrupt();
+      await turn();
+      assert.deepEqual(surfaces(h), unavailableSurfaces());
+      assert(peer.session.failed());
+      verifier.release();
+      await pending;
+      assert.deepEqual(host.selected, []);
+      assert.deepEqual(surfaces(h), unavailableSurfaces());
+      assert.equal(
+        host.modal.status.textContent,
+        original ? "Result unavailable. Search again." : "Search unavailable.",
+      );
+      if (!original) assert.equal(host.modal.coverage.textContent, "");
+      assert(peer.session.failed());
+      assert.equal(await killed, "SIGTERM");
+      host.modal.close();
+    } finally {
+      verifier.release();
+      exit();
+      await pending;
+    }
+    await reopenAfterFailure(h, host);
+  });
+}
 
-for (const action of ["dismiss before ready", "dismiss after ready", "startup error"]) {
+for (const action of [
+  "dismiss before ready",
+  "dismiss after ready",
+  "startup error",
+  "startup EOF",
+]) {
   test("reopened framed reader with no queries: " + action, async (t) => {
     const desktop = await framedDesktop(t);
     const { host, h, peer: first } = desktop;
@@ -423,22 +455,31 @@ for (const action of ["dismiss before ready", "dismiss after ready", "startup er
     const { killed, disconnected, exit } = peer.holdExit();
     const outcomes = [];
     peer.session.onTerminal((failed) => outcomes.push(failed));
-    const failed = action === "startup error";
+    let exited = false;
+    void peer.session.exited.then(() => {
+      exited = true;
+    });
+    const failed = action.startsWith("startup");
     const ready = action === "dismiss after ready";
     const expected = failed ? unavailableSurfaces() : before;
     try {
       if (ready) await peer.session.ready;
-      if (failed) peer.interrupt();
+      if (action === "startup EOF") {
+        await peer.holdReply(undefined); // Drop readiness, then end exactly between frames.
+        await peer.endReplies();
+      } else if (failed) peer.interrupt();
       host.modal.close();
       if (ready) await disconnected;
       else {
         assert.equal(await killed, "SIGTERM");
         await assert.rejects(peer.session.ready, failed ? /CHILD_EXIT/u : /CANCELLED/u);
       }
+      if (!failed) await peer.endReplies();
       await turn();
       assert.deepEqual(peer.requests, ready ? ["close"] : []);
       assert.deepEqual(outcomes, [failed]);
       assert.equal(peer.session.failed(), failed);
+      assert.equal(exited, false);
       assert.deepEqual(surfaces(h), expected);
     } finally {
       exit();

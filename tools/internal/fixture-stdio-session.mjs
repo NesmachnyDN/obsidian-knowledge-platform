@@ -10,6 +10,9 @@ export function bindFramedFixtureChild(child, scope, options) {
     MAX_REQUEST_BYTES,
   );
   child.on("error", () => channel.emit("error"));
+  channel.on("disconnect", (eof) => {
+    if (eof) channel.emit("error");
+  });
   child.once("close", () => {
     channel.disconnect();
     channel.emit("close");
