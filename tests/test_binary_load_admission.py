@@ -1,6 +1,8 @@
 """Exercise the fixed authority without activating any native extraction."""
 
 import json
+import subprocess
+import sys
 import unittest
 from time import perf_counter_ns
 from unittest.mock import Mock, patch
@@ -111,12 +113,39 @@ class BinaryLoadAdmissionTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             encode_reply(near_limit, 10000, perf_counter_ns(), 0, 0, 0)
 
+    def test_pdf_peer_does_not_load_docx_adapter_or_oracle(self) -> None:
+        code = """
+import sys
+from tests.binary_load_native_peer import extract_timed, pdf_native
+pdf_native.extract = lambda raw, scratch, execute: {"outcome": "partial"}
+assert extract_timed("pdf", b"fixture")[0] == {"outcome": "partial"}
+assert "worker.docx_native" not in sys.modules
+assert "worker.docx_package" not in sys.modules
+assert "tests.check_p1b_docx" not in sys.modules
+"""
+        subprocess.run(
+            [sys.executable, "-B", "-s", "-E", "-c", code],
+            check=True,
+            timeout=10,
+            capture_output=True,
+        )
+
+    def test_invalid_format_does_not_extract(self) -> None:
+        with (
+            patch("tests.binary_load_native_peer.pdf_native.extract") as pdf,
+            patch("worker.docx_native.extract") as docx,
+            self.assertRaisesRegex(ValueError, "fixture-not-admitted"),
+        ):
+            extract_timed("unknown", b"fixture")
+        pdf.assert_not_called()
+        docx.assert_not_called()
+
     def test_timing_preserves_native_inventory_order(self) -> None:
         for kind in ("pdf", "docx"):
             with (
                 patch("tests.binary_load_native_peer.pdf_native.extract") as pdf,
-                patch("tests.binary_load_native_peer.docx_native.extract") as docx,
-                patch("tests.binary_load_native_peer.native_inventory") as inventory,
+                patch("worker.docx_native.extract") as docx,
+                patch("tests.check_p1b_docx.native_inventory") as inventory,
             ):
                 observed = Mock()
                 for name, mock in (("pdf", pdf), ("docx", docx), ("inventory", inventory)):
@@ -140,20 +169,20 @@ class BinaryLoadAdmissionTests(unittest.TestCase):
                 side_effect=[0, 1000, 2000, 5000, 6000, 8000],
             ),
             patch(
-                "tests.binary_load_native_peer.docx_native.extract",
+                "worker.docx_native.extract",
                 return_value={"outcome": "complete"},
             ),
-            patch("tests.binary_load_native_peer.native_inventory"),
+            patch("tests.check_p1b_docx.native_inventory"),
         ):
             self.assertEqual(extract_timed("docx", b"fixture"), ({"outcome": "complete"}, 3, 3))
         for fail_after in (False, True):
             with (
                 patch(
-                    "tests.binary_load_native_peer.docx_native.extract",
+                    "worker.docx_native.extract",
                     return_value={"outcome": "complete"},
                 ) as extract,
                 patch(
-                    "tests.binary_load_native_peer.native_inventory",
+                    "tests.check_p1b_docx.native_inventory",
                     side_effect=[None, ValueError("unqualified-native-closure")]
                     if fail_after
                     else ValueError("unqualified-native-closure"),

@@ -295,3 +295,29 @@ search or any oracle. All final digests, counts, gold, lifecycle and
 cleanup remain mandatory. No deadline or admission change. The raw sample
 batches permit independent reconciliation of the final totals and wall
 percentiles; no causal or formal resource acceptance is inferred.
+
+#### Format-specific peer imports
+
+The [bounded follow-up](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7769997492)
+removes DOCX-only imports from the test-only PDF peer. DOCX still loads the
+same adapter and checks its exact native inventory before and after
+extraction. The per-document process, fixture authority, time/CPU and
+output bounds, result schema and native worker implementation are unchanged.
+The 10k DOCX main-wall measurement now includes the deferred imports;
+do not compare its outside-main residual with the earlier run as an
+isolated startup cost. Compare full per-format adapter wall/CPU instead.
+The earlier receipts retain their original definitions.
+
+On ZenBook, 20 alternating paired fresh-process runs per format in two
+clean archived source trees (no project bytecode before or after), using
+the same development Python and mocked native extraction/inventory,
+measured median child CPU of 48.81 -> 35.89 ms for PDF and
+48.88 -> 49.21 ms for DOCX. Median wall was 49.00 -> 36.07 ms and
+49.12 -> 49.39 ms respectively. The predeclared characterization criterion
+(PDF CPU reduction >=10%, DOCX CPU increase <=10%) passes. The initial
+working-checkout comparison was discarded because cached bytecode could
+bias it. This is startup/dispatch characterization only, not a native
+conversion throughput, actual hosted runtime or product acceptance result.
+A new hosted native attempt, if needed, requires separate independent
+exact-source activation review and the existing unchanged workload and
+controls; no repeated activation of the old candidate.
