@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import { setImmediate as turn } from "node:timers/promises";
+import { compileFunction } from "node:vm";
 
 import {
   createSearchModal,
@@ -9,6 +13,7 @@ import {
 import { Modal } from "./support/modal-test-double.mjs";
 import { gold, query } from "./support/p1a-oracle.mjs";
 import { createObservedSearchModal } from "../plugin/synthetic/observed-search-modal.cjs";
+import { FIXTURES } from "../tools/fixture-child-protocol.mjs";
 
 const first = { sourceId: "g02", line: 2, excerpt: "<b>marker</b>" };
 const second = { sourceId: "g01", line: 4, excerpt: "Новый marker" };
@@ -191,6 +196,110 @@ test("command admits one modal and waits for worker retirement before allowing r
   plugin.interactive.close();
   retired();
   await Promise.resolve();
+});
+
+test("legacy Markdown selection receipt closes the modal and holds command ownership until exit", async (t) => {
+  const source = gold("seed").find((row) => row.source_id === "g01");
+  const hit = { ...source.units[0], sourceId: source.source_id, revision: source.sha256, line: 9 };
+  const raw = Buffer.from(source.utf8);
+  const exit = Promise.withResolvers();
+  let command,
+    revokes = 0;
+  const opened = [],
+    selections = [];
+  const worker = {
+    ready: Promise.resolve(),
+    exited: exit.promise,
+    async search(query) {
+      assert.deepEqual(query, { term: "ERR-42", predicate: null, limit: 5 });
+      return [hit];
+    },
+    revoke() {
+      revokes++;
+    },
+  };
+  const editor = {
+    getRange(from, to) {
+      return source.utf8.split("\n")[from.line].slice(from.ch, to.ch);
+    },
+    setSelection(from, to) {
+      selections.push({ from, to });
+    },
+    getCursor(which) {
+      return selections[0][which];
+    },
+    getSelection() {
+      return this.getRange(selections[0].from, selections[0].to);
+    },
+  };
+  const modules = new Map([
+    ["obsidian", { Modal, Plugin: class {} }],
+    ["node:crypto", { createHash }],
+    ["/work/tools/fixture-child-protocol.mjs", { FIXTURES }],
+    ["/work/tools/synthetic-plugin-fixture/search-modal.cjs", { registerInteractiveSearch }],
+    [
+      "/work/tools/fixture-synthetic-launcher.mjs",
+      { startSyntheticPluginWorker: async () => worker },
+    ],
+    ["/work/tools/fixture-search.mjs", { fixtureReader: () => () => raw }],
+  ]);
+  // Load the actual legacy class with only in-memory host and worker dependencies.
+  const module = { exports: undefined };
+  const main = new URL("../tools/synthetic-plugin-fixture/main.cjs", import.meta.url);
+  compileFunction(readFileSync(main, "utf8"), ["require", "module"], { filename: main.pathname })(
+    (name) => {
+      assert(modules.has(name), name);
+      return modules.get(name);
+    },
+    module,
+  );
+  const plugin = new module.exports();
+  plugin.scope = "public";
+  plugin.addCommand = (entry) => (command = entry);
+  plugin.app = {
+    workspace: {
+      getLeaf() {
+        return { view: { editor }, setViewState: async (state) => opened.push(state) };
+      },
+    },
+  };
+  const open = t.mock.method(plugin, "open");
+  registerInteractiveSearch(Modal, plugin);
+  command.callback();
+  const modal = plugin.interactive;
+  modal.input.value = "ERR-42";
+  await modal.search();
+  assert.equal(plugin.owned, worker);
+  await modal.results.children[0].children[0].handlers.click();
+  const from = { line: 8, ch: 0 },
+    to = { line: 8, ch: 26 };
+  assert.deepEqual(opened, [
+    { type: "markdown", state: { file: "g01.md", mode: "source" }, active: true },
+  ]);
+  assert.deepEqual(selections, [{ from, to }]);
+  assert.equal(open.mock.callCount(), 1);
+  assert.deepEqual(await open.mock.calls[0].result, {
+    id: hit.sourceId,
+    revision: hit.revision,
+    byteStart: 71,
+    byteEnd: 104,
+    line: 9,
+    from,
+    to,
+    excerpt: hit.excerpt,
+  });
+  assert.equal(modal.closed, true);
+  assert.equal(revokes, 1);
+  assert.equal(plugin.owned, undefined);
+  assert.equal(plugin.current, undefined);
+  assert.deepEqual(modal.contentEl.children, []);
+  await turn();
+  command.callback();
+  assert.equal(plugin.interactive, modal);
+  exit.resolve();
+  await turn();
+  assert.equal(plugin.interactive, undefined);
+  assert.equal(revokes, 1);
 });
 
 test("failed retirement keeps admission closed; cancellation while opening cannot dismiss twice", async () => {
@@ -408,7 +517,7 @@ function observedSetup(search, navigate = async () => {}) {
     session,
     async (hit, current) => {
       calls.push(["navigate", hit]);
-      await navigate(hit, current);
+      return navigate(hit, current);
     },
     () => calls.push(["dismiss"]),
   );
@@ -529,4 +638,34 @@ test("observed input edit or failed search clears coverage; successful selection
   await Promise.resolve();
   assert.equal(modal.closed, true);
   assert.deepEqual(calls.slice(-3), [["navigate", observedHit], ["revoke"], ["dismiss"]]);
+});
+
+test("observed modal preserves typed PDF outcomes and refuses unrecognized receipts", async () => {
+  for (const [outcome, status] of [
+    [{ kind: "native-pdf-handoff", status: "accepted" }, undefined],
+    [{ kind: "native-pdf-handoff", status: "requested" }, undefined],
+    [{ kind: "native-pdf-handoff", status: "failed" }, "PDF opening request failed. Search again."],
+    [{ kind: "native-pdf-handoff", status: "unknown" }, "Result unavailable. Search again."],
+    [
+      { id: observedHit.sourceId, excerpt: observedHit.excerpt },
+      "Result unavailable. Search again.",
+    ],
+  ]) {
+    const { modal, calls } = observedSetup(
+      async () => ({ summary, hits: [observedHit] }),
+      async () => outcome,
+    );
+    await modal.search();
+    await modal.select(observedHit);
+    assert.equal(modal.closed, status === undefined);
+    assert.deepEqual(modal.hits, []);
+    if (status !== undefined) {
+      assert.equal(modal.status.textContent, status);
+      assert.equal(modal.coverage.textContent, "");
+      assert.deepEqual(calls.at(-1), ["navigate", observedHit]);
+      modal.close();
+    }
+    await turn();
+    assert.deepEqual(calls.slice(-3), [["navigate", observedHit], ["revoke"], ["dismiss"]]);
+  }
 });

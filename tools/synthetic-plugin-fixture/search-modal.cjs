@@ -114,7 +114,11 @@ function navigationFailure(error) {
     : "Result unavailable. Search again.";
 }
 
-function completeNavigation(modal, outcome) {
+function completeNavigation(modal, outcome, observed) {
+  if (!observed) {
+    modal.close();
+    return;
+  }
   if (outcome?.kind === "native-pdf-handoff") {
     if (outcome.status === "failed") {
       modal.clear();
@@ -266,7 +270,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       this.status.textContent = "Opening…";
       try {
         const outcome = await plugin.open(hit, current, this.navigation?.signal);
-        if (current()) completeNavigation(this, outcome);
+        if (current()) completeNavigation(this, outcome, observed);
       } catch (error) {
         if (current()) {
           this.clear();
