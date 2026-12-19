@@ -22,16 +22,156 @@ function coverageText(summary) {
   ].join(" ");
 }
 
+// One dismissible, plain-text receipt, owned by the registration. It can
+// outlive the search modal but is cleared on observed invalidation or unload.
+function createDocxNotice(Notice) {
+  let notice, messageEl;
+  let generation = 0,
+    showing = false,
+    clearing = false,
+    constructionFailed = false,
+    possiblyVisibleEvidence = false;
+  function neutralize() {
+    for (const clear of [
+      () => (messageEl.textContent = ""),
+      () => notice.setMessage(""),
+      () => messageEl.replaceChildren(),
+    ]) {
+      try {
+        clear();
+        possiblyVisibleEvidence = false;
+        return;
+      } catch {
+        // Try the next public API once, even if the previous call threw.
+      }
+    }
+    // A throwing operation can still have cleared the DOM before failing.
+    try {
+      if (messageEl?.textContent === "") possiblyVisibleEvidence = false;
+    } catch {
+      // Without a successful operation or readable empty message, retain evidence risk.
+    }
+  }
+  function retire(hide = true) {
+    if (!notice || clearing) return;
+    clearing = true;
+    try {
+      // Neutralize the public message element before calling into the host.
+      // Keep ownership if hide throws so subsequent cleanup can retry.
+      neutralize();
+      if (hide) {
+        notice.hide();
+        notice = messageEl = undefined;
+        possiblyVisibleEvidence = false;
+      }
+    } catch {
+      console.error(
+        possiblyVisibleEvidence
+          ? "OKP DOCX receipt cleanup unresolved"
+          : "OKP DOCX receipt hide failed",
+      );
+    } finally {
+      clearing = false;
+    }
+  }
+  function clear() {
+    generation++;
+    // A reentrant invalidation clears any text immediately. The publisher
+    // still owns retirement until its synchronous host call has returned.
+    retire(!showing);
+  }
+  return {
+    clear,
+    async retirement(workerRetirement) {
+      try {
+        await workerRetirement;
+      } catch (error) {
+        if (possiblyVisibleEvidence)
+          throw new AggregateError(
+            [error, Error("DOCX_UI_CLEANUP_UNRESOLVED")],
+            "UNRETIRED: DOCX_UI_CLEANUP_UNRESOLVED",
+          );
+        throw error;
+      }
+      if (possiblyVisibleEvidence) throw Error("DOCX_UI_CLEANUP_UNRESOLVED");
+    },
+    show(text, current) {
+      if (showing || clearing) return false;
+      showing = true;
+      const at = generation;
+      const check = () => {
+        if (!current() || generation !== at) throw Error("REVOKED");
+      };
+      let created = false,
+        published = false;
+      try {
+        check();
+        retire();
+        check();
+        if (notice || constructionFailed) return false;
+        try {
+          // A throwing or reentrant constructor must never receive evidence.
+          notice = new Notice("", 0);
+          created = true;
+          messageEl = notice.messageEl;
+        } catch {
+          // Construction may have left a blank host notice without a handle.
+          if (!created) constructionFailed = true;
+          check();
+          return false;
+        }
+        check();
+        try {
+          possiblyVisibleEvidence = true;
+          messageEl.textContent = text;
+        } catch {
+          check();
+          return false;
+        } finally {
+          // A reentrant clear may run before the host finishes assigning text.
+          possiblyVisibleEvidence = true;
+        }
+        check();
+        published = true;
+        return true;
+      } finally {
+        if (!published && (created || generation !== at)) retire();
+        showing = false;
+      }
+    },
+  };
+}
+
+// Both dispatch and receipt publication are fenced by the same modal and
+// owner authority. The navigation implementation is supplied by the owner.
+function createOwnedSearchModal(
+  Modal,
+  app,
+  session,
+  navigateOriginal,
+  dismissed,
+  admitted,
+  binary,
+  quarantine,
+) {
+  const permitted = (current) => () => admitted() && current() && !session.failed?.();
+  const navigate = (hit, current, recheck, signal) =>
+    navigateOriginal(hit, permitted(current), recheck, binary && { ...binary, signal, quarantine });
+  const present = (text, current) => binary.notice.show(text, permitted(current));
+  return createObservedSearchModal(Modal, app, session, navigate, dismissed, present);
+}
+
 // Headless-ready adapter only: the trusted caller supplies the existing
 // validated observed session and an original-verifying navigation callback.
 // No Obsidian host/runtime or watcher is admitted by this module.
-function createObservedSearchModal(Modal, app, session, navigate, dismissed) {
+function createObservedSearchModal(Modal, app, session, navigate, dismissed, presentDocx) {
   const plugin = {
     app,
     mixed: session.mixed === true,
     namedMixed: session.searchMode === "named-mixed",
     verified: session.searchMode === "verified",
     waitForIdle: session.waitForIdle === true,
+    presentDocx,
     coverageText(response) {
       if (this.verified) {
         if (
@@ -64,7 +204,7 @@ function createObservedSearchModal(Modal, app, session, navigate, dismissed) {
           throw Error("REVOKED");
       };
       await recheck();
-      await navigate(hit, current, recheck, signal);
+      return navigate(hit, current, recheck, signal);
     },
     async stopFixture() {
       session.revoke();
@@ -74,4 +214,4 @@ function createObservedSearchModal(Modal, app, session, navigate, dismissed) {
   return createSearchModal(Modal, plugin, dismissed, true);
 }
 
-module.exports = { createObservedSearchModal };
+module.exports = { createObservedSearchModal, createDocxNotice, createOwnedSearchModal };

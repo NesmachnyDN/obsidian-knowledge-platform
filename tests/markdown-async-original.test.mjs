@@ -290,10 +290,14 @@ test("actual navigation adapter checks async originals before and after editor o
         editor: {
           getValue: () => (alteration === "editor" ? "forged" : target.text),
           getRange: () => selected.excerpt,
+          focus() {},
+          scrollIntoView() {},
           setSelection: (from, to) => {
             assert.deepEqual({ from, to }, { from: target.from, to: target.to });
             selections++;
           },
+          getSelection: () => selected.excerpt,
+          getCursor: (side) => target[side],
         },
       },
       async setViewState(state) {

@@ -2,6 +2,8 @@ const { validSearch } = require("../fixture-child-protocol.mjs");
 const { PDF_PROFILE, DOCX_PROFILE } = require("../../core/extraction-profile.mjs");
 
 const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/u;
+const RESULT_BUTTON_STYLE =
+  "display: block; box-sizing: border-box; max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere;";
 
 function propertyValue(type, raw) {
   if (type === "string") return raw;
@@ -106,6 +108,58 @@ function closeModal(modal, plugin, dismissed) {
   // Keep the command occupied until the owned worker and operation have retired.
   const stopped = plugin.stopFixture();
   void (plugin.waitForIdle ? stopped.then(() => modal.idle) : stopped).then(dismissed, () => {});
+}
+
+function completeDocxHandoff(modal, outcome, hit, present, current) {
+  if (hit.profile !== DOCX_PROFILE) throw Error("MISMATCH");
+  if (outcome.status === "failed") {
+    modal.clear();
+    modal.status.textContent =
+      "DOCX opening request failed. Check that a compatible viewer is available. Search again.";
+    return;
+  }
+  if (outcome.status !== "requested" && outcome.status !== "accepted") throw Error("MISMATCH");
+  const status =
+    outcome.status === "accepted" ? "DOCX opening request accepted." : "DOCX opening requested.";
+  const text =
+    status +
+    " Compatible viewer required; display unverified.\n" +
+    mixedLocation(hit, true) +
+    "\n" +
+    hit.excerpt;
+  const presented = present(text, current);
+  if (!current()) return;
+  if (presented) modal.close();
+  else {
+    modal.clear();
+    modal.status.textContent = text;
+  }
+}
+
+function completeNavigation(modal, outcome, observed, hit, presentDocx, current) {
+  if (!observed) {
+    modal.close();
+    return;
+  }
+  if (outcome?.kind === "native-pdf-handoff") {
+    if (outcome.status === "failed") {
+      modal.clear();
+      modal.status.textContent = "PDF opening request failed. Search again.";
+    } else if (outcome.status === "requested" || outcome.status === "accepted") {
+      // The native tab is host-owned. A settled request is not display proof.
+      modal.close();
+    } else throw Error("MISMATCH");
+  } else if (outcome?.kind === "native-docx-handoff") {
+    completeDocxHandoff(modal, outcome, hit, presentDocx, current);
+  } else if (outcome?.kind === "markdown-selection" && !hit.profile) {
+    outcome.verifySelection();
+    if (!current()) return;
+    // Closing normally restores the selection saved when the modal opened.
+    // Preserve only the successfully verified Markdown selection.
+    modal.shouldRestoreSelection = false;
+    modal.close();
+  } else if (outcome === undefined) modal.close();
+  else throw Error("MISMATCH");
 }
 
 function createSearchModal(Modal, plugin, dismissed, observed = false) {
@@ -229,7 +283,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
         const row = this.results.createEl("li");
         const button = row.createEl("button", {
           text: resultLocation(hit, plugin, observed, response) + " — " + hit.excerpt,
-          attr: { type: "button" },
+          attr: { type: "button", style: RESULT_BUTTON_STYLE },
         });
         button.addEventListener("click", () => {
           if (this.hits === hits) return this.select(hit);
@@ -246,8 +300,9 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       if (plugin.namedMixed) this.navigation = new AbortController();
       this.status.textContent = "Opening…";
       try {
-        await plugin.open(hit, current, this.navigation?.signal);
-        if (current()) this.close();
+        const outcome = await plugin.open(hit, current, this.navigation?.signal);
+        if (current())
+          completeNavigation(this, outcome, observed, hit, plugin.presentDocx, current);
       } catch {
         if (current()) {
           this.clear();

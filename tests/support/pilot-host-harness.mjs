@@ -9,15 +9,38 @@ export function hostHarness(f) {
   const handlers = new Map(),
     commands = [],
     opened = [],
-    selected = [];
+    selected = [],
+    notices = [];
   let modal,
     root = f.sources,
     editorText,
     afterOpen = async () => {};
+  const caret = { line: 0, ch: 0 };
+  let selection = { from: caret, to: caret };
   class CaptureModal extends Modal {
+    shouldRestoreSelection = true;
     open() {
       modal = this;
+      this.savedSelection = selection;
       super.open();
+    }
+    close() {
+      super.close();
+      if (this.shouldRestoreSelection) selection = this.savedSelection;
+    }
+  }
+  class Notice {
+    constructor(text, duration) {
+      Notice.beforeShow?.();
+      Object.assign(this, { messageEl: { textContent: text }, duration, hidden: false });
+      notices.push(this);
+      Notice.afterShow?.(this);
+    }
+    get text() {
+      return this.messageEl.textContent;
+    }
+    hide() {
+      this.hidden = true;
     }
   }
   const editor = {
@@ -26,7 +49,20 @@ export function hostHarness(f) {
       return editorText.split("\n")[from.line].slice(from.ch, to.ch);
     },
     setSelection(from, to) {
-      selected.push({ from, to });
+      selection = { from, to };
+      selected.push(selection);
+    },
+    getSelection() {
+      return this.getRange(selection.from, selection.to);
+    },
+    getCursor(side) {
+      return selection[side];
+    },
+    focus() {
+      this.focused = true;
+    },
+    scrollIntoView(range, center) {
+      this.scrolled = { range, center };
     },
   };
   const leaf = {
@@ -57,6 +93,8 @@ export function hostHarness(f) {
   };
   return {
     CaptureModal,
+    Notice,
+    notices,
     plugin,
     handlers,
     commands,
@@ -313,7 +351,7 @@ export function maintenance(sourceRoot) {
   };
 }
 
-export function connectDesktop(t, root, pilot) {
+export function connectDesktop(t, root, pilot, mixed = false, statusAvailable = true) {
   const sources = root + "/sources";
   const h = statusHost(VIEW_TYPE);
   const host = hostHarness({ sources });
@@ -323,6 +361,10 @@ export function connectDesktop(t, root, pilot) {
   });
   h.plugin.app.vault = host.plugin.app.vault;
   h.plugin.app.workspace.getLeaf = host.plugin.app.workspace.getLeaf;
+  if (!statusAvailable)
+    h.plugin.registerView = () => {
+      throw Error("view collision");
+    };
   const registration = registerDesktopStatusPilot(
     ItemView,
     host.CaptureModal,
@@ -330,19 +372,26 @@ export function connectDesktop(t, root, pilot) {
     root,
     pilot.start,
     pilot.operations,
+    mixed,
+    host.Notice,
   );
   t.after(registration.dispose);
   return {
     h,
     host,
+    dispose: registration.dispose,
     async open(term = "single") {
       await host.commands[0].callback();
       host.modal.input.value = term;
       await host.modal.search();
       assert.equal(host.modal.hits.length, 1);
+      if (!statusAvailable) {
+        assert(h.item.removed);
+        return;
+      }
       h.item.listeners.get("click")();
       await turn();
-      assert.equal(h.item.textContent, "OKP: 1 hits");
+      assert.equal(h.item.textContent, mixed ? "OKP: search" : "OKP: 1 hits");
     },
   };
 }
