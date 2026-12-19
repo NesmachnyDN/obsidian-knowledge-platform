@@ -15,10 +15,18 @@ export function hostHarness(f) {
     root = f.sources,
     editorText,
     afterOpen = async () => {};
+  const caret = { line: 0, ch: 0 };
+  let selection = { from: caret, to: caret };
   class CaptureModal extends Modal {
+    shouldRestoreSelection = true;
     open() {
       modal = this;
+      this.savedSelection = selection;
       super.open();
+    }
+    close() {
+      super.close();
+      if (this.shouldRestoreSelection) selection = this.savedSelection;
     }
   }
   class Notice {
@@ -41,7 +49,20 @@ export function hostHarness(f) {
       return editorText.split("\n")[from.line].slice(from.ch, to.ch);
     },
     setSelection(from, to) {
-      selected.push({ from, to });
+      selection = { from, to };
+      selected.push(selection);
+    },
+    getSelection() {
+      return this.getRange(selection.from, selection.to);
+    },
+    getCursor(side) {
+      return selection[side];
+    },
+    focus() {
+      this.focused = true;
+    },
+    scrollIntoView(range, center) {
+      this.scrolled = { range, center };
     },
   };
   const leaf = {

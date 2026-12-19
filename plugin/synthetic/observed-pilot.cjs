@@ -5,7 +5,11 @@ const {
   validMarkdownPilotRoot,
 } = require("../../tools/fixture-child-protocol.mjs");
 const observedModal = require("./observed-search-modal.cjs");
-const { nativePdfHandoff, nativeDocxHandoff } = require("./native-file-handoff.cjs");
+const {
+  selectMarkdownOriginal,
+  nativePdfHandoff,
+  nativeDocxHandoff,
+} = require("./native-file-handoff.cjs");
 const { PDF_PROFILE } = require("../../core/extraction-profile.mjs");
 
 const BINARY_OPEN_MS = 1000;
@@ -124,21 +128,14 @@ async function navigateOriginal(app, session, hit, current, recheck, binary) {
     return;
   }
   const leaf = app.workspace.getLeaf(false);
+  if (!current()) throw Error("REVOKED");
   await leaf.setViewState({
     type: "markdown",
     state: { file: original.path, mode: "source" },
     active: true,
   });
   await verify();
-  const editor = leaf.view.editor;
-  if (
-    !current() ||
-    leaf.view.file?.path !== original.path ||
-    editor.getValue().replace(/\r\n|\r/gu, "\n") !== original.text ||
-    editor.getRange(original.from, original.to) !== hit.excerpt
-  )
-    throw Error("MISMATCH");
-  editor.setSelection(original.from, original.to);
+  return selectMarkdownOriginal(leaf, original, hit.excerpt, current);
 }
 
 // Integration adapter requiring an admitted owned session factory.

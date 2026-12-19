@@ -128,6 +128,7 @@ test("mixed desktop shares one status view, keeps strict coverage and dismisses 
   const click = host.modal.results.children[0].children[0].handlers.click;
   await Promise.all([click(), click()]);
   assert.equal(host.modal.closed, true);
+  assert.equal(host.modal.shouldRestoreSelection, true);
   assert.deepEqual(reads, ["search", "search", "original", "search", "original"]);
   assert.deepEqual(native.calls, [
     ["file", pdfPath],
@@ -307,6 +308,7 @@ test("mixed desktop DOCX retains exact passage in a dismissible receipt after mo
   const hit = host.modal.hits[0];
   await host.modal.select(hit);
   assert(host.modal.closed);
+  assert.equal(host.modal.shouldRestoreSelection, true);
   assert.deepEqual(native.calls, [
     ["file", docxPath],
     ["resolve", docxPath, ""],

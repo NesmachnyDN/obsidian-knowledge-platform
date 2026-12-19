@@ -2,6 +2,8 @@ const { validSearch } = require("../fixture-child-protocol.mjs");
 const { PDF_PROFILE, DOCX_PROFILE } = require("../../core/extraction-profile.mjs");
 
 const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/u;
+const RESULT_BUTTON_STYLE =
+  "display: block; box-sizing: border-box; max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere;";
 
 function propertyValue(type, raw) {
   if (type === "string") return raw;
@@ -149,6 +151,13 @@ function completeNavigation(modal, outcome, observed, hit, presentDocx, current)
     } else throw Error("MISMATCH");
   } else if (outcome?.kind === "native-docx-handoff") {
     completeDocxHandoff(modal, outcome, hit, presentDocx, current);
+  } else if (outcome?.kind === "markdown-selection" && !hit.profile) {
+    outcome.verifySelection();
+    if (!current()) return;
+    // Closing normally restores the selection saved when the modal opened.
+    // Preserve only the successfully verified Markdown selection.
+    modal.shouldRestoreSelection = false;
+    modal.close();
   } else if (outcome === undefined) modal.close();
   else throw Error("MISMATCH");
 }
@@ -274,7 +283,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
         const row = this.results.createEl("li");
         const button = row.createEl("button", {
           text: resultLocation(hit, plugin, observed, response) + " — " + hit.excerpt,
-          attr: { type: "button" },
+          attr: { type: "button", style: RESULT_BUTTON_STYLE },
         });
         button.addEventListener("click", () => {
           if (this.hits === hits) return this.select(hit);

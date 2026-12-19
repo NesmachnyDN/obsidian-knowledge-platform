@@ -3,6 +3,54 @@ const { docxLocator } = require("../../core/docx-evidence.mjs");
 const { MIXED_COORDINATES } = require("../../core/source-coordinates.mjs");
 const { pdfLocator } = require("../../core/evidence-locator.mjs");
 
+function samePosition(actual, expected) {
+  return actual?.line === expected.line && actual.ch === expected.ch;
+}
+
+function selectMarkdownOriginal(leaf, original, excerpt, current) {
+  const { view } = leaf;
+  const { editor, file } = view;
+  const { from, to } = original;
+  function checkIdentity() {
+    if (
+      leaf.view !== view ||
+      view.editor !== editor ||
+      view.file !== file ||
+      file?.path !== original.path ||
+      !current()
+    )
+      throw Error("MISMATCH");
+  }
+  function checkTarget() {
+    checkIdentity();
+    if (
+      editor.getValue().replace(/\r\n|\r/gu, "\n") !== original.text ||
+      editor.getRange(from, to) !== excerpt
+    )
+      throw Error("MISMATCH");
+    checkIdentity();
+  }
+  function verifySelection() {
+    checkIdentity();
+    if (
+      editor.getSelection() !== excerpt ||
+      !samePosition(editor.getCursor("from"), from) ||
+      !samePosition(editor.getCursor("to"), to)
+    )
+      throw Error("MISMATCH");
+    checkTarget();
+  }
+  checkTarget();
+  editor.focus();
+  checkTarget();
+  editor.scrollIntoView({ from, to }, true);
+  checkTarget();
+  editor.setSelection(from, to);
+  verifySelection();
+  // Recheck at modal completion, after the asynchronous navigation return.
+  return { kind: "markdown-selection", verifySelection };
+}
+
 function nativeLink(app, original, expectedProfile, format) {
   const { path, profile, locator } = original;
   if (
@@ -88,4 +136,4 @@ function nativeDocxHandoff(app, original, current, verify, signal) {
   return nativeFileHandoff(app, original, current, verify, signal, DOCX_PROFILE, "docx");
 }
 
-module.exports = { nativePdfHandoff, nativeDocxHandoff };
+module.exports = { selectMarkdownOriginal, nativePdfHandoff, nativeDocxHandoff };
