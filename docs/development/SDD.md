@@ -28,6 +28,39 @@ is insufficient. Record exact base/HEAD, independent reviewer/session evidence,
 checks, authorization basis and merge commit in the existing PR/issue.
 Use the normal protected workflow, with no bypass.
 
+## Portable contributor workflow and proportionate qualification
+
+[Owner-approved ENG-TEST-01 (#121)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/121)
+establishes three engineering principles: **Developer Experience First**,
+**Portable Tests First**, and **Specialized Qualification Only When Needed**.
+Ordinary contributors should be able to use standard local tools and documented
+entry points such as `make quick` and `make accept` without a custom VM or
+Docker. Reuse standard platform tooling; Docker is optional for portable
+headless engine, SQLite and extraction tests. Keep test harnesses independent
+of product runtime dependencies and avoid coupling to machine-specific paths,
+dependency resolution or operator-specific setup.
+
+Four testing tiers guide the choice of environment and evidence:
+
+1. Local standard unit, integration, build and static checks.
+2. Hosted PR CI with pinned dependencies and synthetic fixtures.
+3. Actual Obsidian checks with a separate synthetic Vault/profile on an
+   explicitly admitted host, using approved isolation appropriate to the
+   change and risk.
+4. Specialized qualification for significant release or phase resource and
+   lifecycle acceptance, using a justified reference host (a desktop VM
+   only when needed), recorded hardware/runtime, reproducible corpus and
+   methodology, and actual raw evidence.
+
+Functional outcomes and qualification procedures should be reproducible.
+Performance metrics depend on hardware and runtime; compare measurements
+under recorded comparable conditions and apply the existing scoped budgets.
+Evidence from portable tests cannot replace required actual-host or
+representative qualification. Follow the synthetic smoke/pilot progression
+below and the existing native, host, privacy and acceptance controls. All
+mandatory gates and thresholds remain in force; retain the original scope of
+previously accepted evidence.
+
 ## Proportionate synthetic smoke and pilot progression
 
 [Owner-approved delivery reset](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7646389185).

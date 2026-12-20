@@ -59,6 +59,19 @@ service or KMM dependency for lexical search. Do not modify native status
 items or other plugins. Exact implementation and verification belong to the
 linked issues under SDD/CAD, including authorized synthetic-host UI evidence.
 
+## Post-P1 contributor workflow and qualification
+
+After P1 PHASE_CLOSE, implement
+[ENG-TEST-01 (#121)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/121)
+under the [portable contributor workflow and proportionate qualification guidance](../development/SDD.md#portable-contributor-workflow-and-proportionate-qualification).
+Standardize portable test entry points, reproducible qualification and evidence
+fixtures, with explicit admission for isolated host checks. Measure setup time
+and environment footprint, and demonstrate a clean independent clone on a
+second environment running the portable tier without a specialized VM.
+Document optional reference qualification provisioning where justified;
+preserve representative qualification and hosted CI. This engineering work
+introduces no additional P1 exit gate and does not interrupt P1 delivery.
+
 ## Coordinated delivery with KMM
 
 Follow [the pinned KMM integration contract](../contracts/kmm-integration.md). P1 aligns source identity, revisions, original locators and evidence interfaces without a KMM runtime dependency. Before P2 semantic implementation, consume the actual minimal KMM P1/P2 package, qualify local structure/graph validation and supported Markdown mapping, and prove a bounded read-only compatibility/migration preview (IAC-03/04/05). KMM P4 qualification semantics precede OKP P4 evolution. Full migration apply/recovery remains P5. Do not defer integration to release or maintain a parallel normative schema.
