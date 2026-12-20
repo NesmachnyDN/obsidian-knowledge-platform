@@ -16,11 +16,70 @@ P1a does not satisfy all CAP-01/02. P1 closure requires P1b. Select the smallest
 
 - One lexical engine and ordered API contract (query, scope, typed predicates, bounded limit, ordered source ID/revision/locator, original excerpt, coverage/freshness); normalize deterministically. Compare Obsidian actual host vs Node CLI on identical fixture and query inputs: 100% ordered golden parity, stable tie-break, no stale hits or scope leak. Startup feature probe and exact supported runtime/SQLite matrix; re-run parity, lifecycle, integrity after runtime/Obsidian upgrade. Unicode61 case folding, default Latin diacritic handling, quoted whole-token/phrase semantics with '-_.' token characters; not arbitrary substring or case-sensitive byte equality. Preserve original spelling; any required case-sensitive identity comparison is explicit on canonical data. No arbitrary SQL from UI/CLI. Parameterize query, bound query length/terms/result limits, reject malformed FTS and invalid predicates safely.
 - Frozen synthetic corpora 100/1,000/10,000 sources, realistic varied lengths and sections, RU/EN, identifiers including punctuation/case and lookalikes, lists, duplicate phrases, Properties (typed scalar/list, tags, invalid YAML). Reuse [P0 frozen 39-judgment oracle](../discovery/p0-search-reproducer.md) and pinned OKS Properties fixtures. Independently define actual file bytes and expected typed parsing/locators before implementation, include at least 30 positive/negative/boundary search judgments; 100% exact-identifier and scope oracle hits; lexical ranking quality separately (recall@10 and MRR with per-query misses; proposed recall@10 >=0.90 on bounded judged text subset). No benchmark text in query oracle generation by engine. P0 typed JSON projections are not proof of actual Properties parsing.
-- Actual UI: open source and correct location; bounded result list, no private paths/text in logs; show outcomes, current coverage and freshness per matrix below. Test rename, edit, delete, restart, interrupted indexing, stale source revision and index rebuild. CLI and UI agree on fresh state. Do not serve stale hits as current or claim full coverage from a partial build.
+- Actual UI: open source and select the correct Markdown location or provide the format-specific binary handoff below; bounded result list, no private paths/text in logs; show outcomes, current coverage and freshness per matrix below. Test rename, edit, delete, restart, interrupted indexing, stale source revision and index rebuild. CLI and UI agree on fresh state. Do not serve stale hits as current or claim full coverage from a partial build.
 - One canonical extraction identity binds source revision, extractor/profile/version and relevant options. Coordinate admission before expensive extraction across host and CLI, not just serialized writes. Deterministic barrier/counter test: two concurrent same-key requests produce exactly one compatible successful extraction and one committed canonical evidence set (explicit interrupted retry allowed only with recorded invalidation); concurrent readers see committed snapshot. If source revision or authorized scope changes before commit, discard stale output, do not overwrite fresh data; rename preserves stable identity or explicitly reconciles identity/cache; delete invalidates outstanding work and stale hits. Test writer contention, process interruption, restart/rebuild, FTS external-content integrity-check and database integrity, no loss/change of authoritative Vault files. No duplicate permanent index or speculative scheduler. Future workflow/audit state must survive rebuilding derived indexes; test durable state when introduced P2.
 - P1b: at least 12 independently labeled synthetic MD/PDF/DOCX fixtures including native text, multiple pages/columns, lists, headings, tables, merged cells, RU/EN and scan/invalid/unsupported/blank inputs. Reuse [P0 predeclared extraction oracle and locator evidence](../discovery/p0-extraction-evidence.md), extend for chosen route before execution, never select supported subset after seeing misses. 100% addressable gold evidence for supported text subset; >=90% expected structure only for explicitly predeclared supported structural subset, report per-format numerator/denominator and errors; 100% correct explicit outcomes. PDF text page locator verified in actual UI; DOCX exact structural path/paragraph/cell locator without invented pagination; MD original UTF-8 byte/line mapping. No OCR guarantee for image-only input. Compare actual reuse, lightweight alternatives and pinned model-free extraction before selecting one per compatible source/profile.
 - Offline and authorization: real network-denied Obsidian and CLI, no unapproved egress, no KMM/AI dependency, no runtime model download. Test absent, invalid and incompatible synthetic profile configuration without changes to lexical golden results. Actual KMM package conformance/migration preview is an explicit prerequisite before P2 semantic implementation under the [pinned integration contract](kmm-integration.md), contingent on owner-approved deferral at P0. P1 must meet shared IAC-01/02 identity, revision, original-locator, evidence reuse and lexical-isolation cases without a KMM runtime. Use the canonical shared oracle, not a copied normative schema. Scope checks precede source admission/read, retrieval disclosure and publication and are independent of semantic profile; recheck current authority before returning hit/locator. Single-owner local scope threat model, not multi-tenant confidentiality: SQL scope predicates alone prove no out-of-scope returned hits in tested queries, not protection of filesystem or global BM25 document-frequency/timing statistics. Exclude prohibited sources from admitted corpus, do not expose unauthorized paths/content or raw global statistics. If stronger isolation needed, review policy/architecture first; no second index by default.
 - Background execution: use bounded local-only IPC with validated message size/schema/IDs, owner/vault binding, scope and deadlines, one coordinated writer, progress and cancellation, no shell interpolation or arbitrary file access. Test child start/stop/crash, no orphan writer, not-ready during rebuild, no stale results, fallback denied on unsupported runtime. No long synchronous rebuild/integrity-check on renderer; if child unavailable, only admit a measured cooperative route that passes every UI gate. P0 exact query IPC smoke is not product IPC acceptance.
+
+## Native PDF handoff
+
+The [owner-approved responsibility decision, issue #7 (2026-12-18)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7826222219)
+supersedes only loaded-byte identity and post-dispatch viewer retirement
+requirements for ordinary, explicitly user-initiated native PDF opening.
+OKP validates the canonical current hit, authorized source revision, profile,
+locator and exact file/page resolution before one native workspace request
+per action. Recheck observed authority, cancellation and generation at the
+synchronous dispatch boundary; observed A → B → A invalidates the old action.
+The last canonical original read is asynchronous: an external change not yet
+observed after that read cannot be inferred from path equality. No atomic
+filesystem snapshot or synchronous full-document renderer read is promised.
+
+Once dispatched, the host owns opening, rendering and its ordinary user tab.
+Distinguish requested, accepted by the workspace Promise, failed and revoked
+before dispatch. Bound OKP-side waiting, observe late errors, never replay a
+stale request or claim that cancellation after dispatch cancels the host.
+Promise settlement is not evidence of displayed page, loaded-byte digest or
+exact visual selection. Actual supported-host file/page navigation, tab
+ownership/footprint and independent oracle verification remain mandatory.
+Strict verified Markdown navigation and binary leases retain their existing
+contracts; no change to maintenance, native/child retirement, resource,
+security, scope, KMM or Quality Gates. This decision does not authorize actual host activation,
+real Vault use, merge or phase close.
+
+## Native DOCX handoff
+
+The [owner's P1 DOCX decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/117#issuecomment-7855226776)
+requires one user action to open the canonical original DOCX inside Obsidian
+with a compatible viewer and keep its exact structural address (part,
+paragraph path and cell range where applicable) and original excerpt visible.
+Automatic visual positioning to arbitrary paragraphs and cells is deferred
+to P2. All canonical extraction, locator and revision fidelity requirements
+remain in force.
+
+Reuse the native PDF handoff's canonical hit and original verification,
+exact path and metadata resolution in empty source context, synchronous
+authority/generation/cancellation check, one-second cooperative wait, and
+distinct requested, accepted, failed and pre-dispatch revoked outcomes.
+Use one ordinary public workspace open request for the original DOCX path
+without a fragment. A compatible viewer is an optional separate plugin.
+Promise settlement alone establishes request acceptance; actual file display
+and viewer availability require observed installed-host evidence. Retain the
+canonical structural address and excerpt in current UI, with invalidation
+on observed source/access change and unload. No invented visual position,
+private viewer API, synthetic DOM click, second index or parser in OKP.
+
+[Final viewer selection and dispatch](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/117#issuecomment-7855240482):
+Office Lite Viewer 0.3.6, MIT, source
+`d1d8448286f4230e1c4aa776ca3c3461d73b5539`, selected for qualification
+after static source review. It offers bounded read-only plain-text DOCX
+preview, with limited formatting/table layout/image fidelity, and cached
+XLSX values. XLSX compatibility is viewer-only; P1 search scope remains
+MD/PDF/DOCX and Properties. No bundle, direct dependency, installation or
+viewer activation is authorized by this decision. The actual integrated
+mixed-host witness, original file display, visible structural address
+and excerpt, CLI parity, retirement, resource/recovery, security, and
+independent acceptance remain required.
 
 ## Coverage, outcome and freshness semantics
 

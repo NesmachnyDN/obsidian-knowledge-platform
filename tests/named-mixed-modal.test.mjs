@@ -137,8 +137,10 @@ async function checkModal(t, owned = false) {
       );
       assert.equal(h.modal.hits.length, 1);
     }
-    await h.modal.select(h.modal.hits.find((hit) => hit.profile === profile));
+    const index = h.modal.hits.findIndex((hit) => hit.profile === profile);
+    await h.modal.results.children[index].children[0].handlers.click();
     assert(h.modal.closed);
+    assert.equal(h.modal.shouldRestoreSelection, Boolean(profile));
     await m.peers.at(-1).session.exited;
     await nextTurn();
   }
@@ -153,6 +155,12 @@ async function checkModal(t, owned = false) {
   assert.deepEqual(h.selected, [
     { from: { line: 3, ch: 0 }, to: { line: 3, ch: "Решение REQ-17".length } },
   ]);
+  const editor = h.leaf.view.editor;
+  assert.equal(editor.getSelection(), "Решение REQ-17");
+  assert.deepEqual(editor.getCursor("from"), h.selected[0].from);
+  assert.deepEqual(editor.getCursor("to"), h.selected[0].to);
+  assert.equal(editor.focused, true);
+  assert.deepEqual(editor.scrolled, { range: h.selected[0], center: true });
   unchanged();
 }
 test(
@@ -164,6 +172,75 @@ test(
   { skip: !supportedRuntime() },
   (t) => checkModal(t, true),
 );
+
+for (const change of [
+  "focus invalidates",
+  "focus dismisses",
+  "scroll replaces editor",
+  "scroll changes text",
+  "selection revokes access",
+  "readback text mismatch",
+  "readback endpoint mismatch",
+  "replacement before completion",
+]) {
+  test(`Markdown keeps ordinary modal restoration when ${change}`, async (t) => {
+    const { h, run, search } = mixedHarness(t);
+    run();
+    h.modal.filter.key.value = "kind";
+    h.modal.filter.type.value = "string";
+    h.modal.filter.value.value = "adr";
+    const [hit] = await search();
+    assert.equal(hit.excerpt, "Решение REQ-17");
+    const editor = h.leaf.view.editor;
+    const select = editor.setSelection.bind(editor);
+    const replace = () => (h.leaf.view.editor = { ...editor });
+    if (change === "focus invalidates")
+      editor.focus = () => h.handlers.get("modify")({ path: initial });
+    if (change === "focus dismisses") editor.focus = () => h.modal.close();
+    if (change === "scroll replaces editor") editor.scrollIntoView = replace;
+    if (change === "scroll changes text") editor.scrollIntoView = () => (h.editorText = "stale");
+    if (change === "selection revokes access") {
+      editor.setSelection = (...args) => {
+        select(...args);
+        h.root = "/not-admitted";
+      };
+    }
+    if (change === "readback text mismatch") editor.getSelection = () => "REQ-17";
+    if (change === "readback endpoint mismatch") editor.getCursor = () => ({ line: 0, ch: 0 });
+    if (change === "replacement before completion") {
+      editor.setSelection = (...args) => {
+        select(...args);
+        queueMicrotask(replace);
+      };
+    }
+    await h.modal.results.children[0].children[0].handlers.click();
+    assert.equal(h.modal.shouldRestoreSelection, true);
+    assert.equal(h.modal.closed, change === "focus dismisses");
+    assert.equal(h.selected.length, /^(focus|scroll)/u.test(change) ? 0 : 1);
+    if (!h.modal.closed) {
+      assert.equal(h.modal.hits.length, 0);
+      h.modal.close();
+    }
+    assert.equal(h.modal.shouldRestoreSelection, true);
+  });
+}
+
+test("ordinary dismissal restores the saved editor selection", async (t) => {
+  const { h, run, search } = mixedHarness(t);
+  h.editorText = "previous selection";
+  const editor = h.leaf.view.editor;
+  const from = { line: 0, ch: 0 };
+  const to = { line: 0, ch: 8 };
+  editor.setSelection(from, to);
+  run();
+  await search();
+  editor.setSelection(to, to);
+  h.modal.close();
+  assert.equal(h.modal.shouldRestoreSelection, true);
+  assert.equal(editor.getSelection(), "previous");
+  assert.deepEqual(editor.getCursor("from"), from);
+  assert.deepEqual(editor.getCursor("to"), to);
+});
 
 test("named mixed navigation refuses changed bytes, wrong viewer and invalidated selection", async (t) => {
   for (const reason of [

@@ -36,6 +36,12 @@ remaining representative corpus, extraction, UI, recovery, resource and IAC
 checks before phase close. Pause nonblocking KMM expansions until the basic
 OKP pilot is usable; preserve independent repositories and the P2 prerequisites.
 
+The [owner-approved DOCX navigation contract](../contracts/p1-basic-search.md#native-docx-handoff)
+defines P1 opening of the canonical original in a compatible Obsidian viewer
+with its exact structural address and excerpt visible. Arbitrary visual
+paragraph/cell positioning is deferred to P2. XLSX viewer compatibility
+does not expand P1 search scope.
+
 ## Native Obsidian status and platform sidebar
 
 Owner-directed UX increment (2026-12-17), aligned with CAP/AC-01/02/08
