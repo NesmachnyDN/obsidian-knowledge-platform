@@ -59,6 +59,25 @@ service or KMM dependency for lexical search. Do not modify native status
 items or other plugins. Exact implementation and verification belong to the
 linked issues under SDD/CAD, including authorized synthetic-host UI evidence.
 
+## Deferred agent-skill reference discovery
+
+[Owner direction (2026-12-20)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/123#issuecomment-7883132935)
+schedules reference discovery after PHASE_CLOSE P1. Preserve P1 delivery,
+exit criteria and all IAC prerequisites. These references carry no adoption
+approval or normative change.
+
+- P2–P3 — [#123](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/123): Graphify and Understand Anything for evidence-grounded graph extraction in P2 and graph-assisted query/retrieval in P3 if useful. Coordinate semantic interpretation with [KMM #34](https://github.com/NesmachnyDN/knowledge-metamodel/issues/34) and respect the pre-P2 integration prerequisites.
+- P2–P4 — [#124](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/124): scoped graph exploration as corresponding capabilities are admitted, and targeted Impeccable / UI/UX Pro Max audits of the existing native Obsidian UI.
+- P2 — [#125](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/125): Anthropic document skills as extraction and publication quality-assurance references at ingestion/publication design.
+- After PHASE_CLOSE P1 — [#126](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/126): selectively evaluate Matt Pocock, Ponytail, Karpathy, Osmani and related engineering practices at the first eligible process improvement, jointly with KMM and [ENG-TEST-01 (#121)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/121).
+
+Preserve one canonical source-processing, evidence, retrieval and publication
+path, offline lexical search and Vault protection. No paid inference, cloud
+service or parallel store by default. Use synthetic/public inputs only;
+before any PoC, qualify exact sources, artifacts, provenance, licenses and
+execution/egress boundaries under CAD/SDD. Detailed scope and evidence
+criteria belong to the linked issues.
+
 ## Coordinated delivery with KMM
 
 Follow [the pinned KMM integration contract](../contracts/kmm-integration.md). P1 aligns source identity, revisions, original locators and evidence interfaces without a KMM runtime dependency. Before P2 semantic implementation, consume the actual minimal KMM P1/P2 package, qualify local structure/graph validation and supported Markdown mapping, and prove a bounded read-only compatibility/migration preview (IAC-03/04/05). KMM P4 qualification semantics precede OKP P4 evolution. Full migration apply/recovery remains P5. Do not defer integration to release or maintain a parallel normative schema.
