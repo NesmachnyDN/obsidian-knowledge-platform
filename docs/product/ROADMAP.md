@@ -36,6 +36,17 @@ remaining representative corpus, extraction, UI, recovery, resource and IAC
 checks before phase close. Pause nonblocking KMM expansions until the basic
 OKP pilot is usable; preserve independent repositories and the P2 prerequisites.
 
+[Owner decision (2026-12-21)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7896877355):
+apply the [portable/proportionate testing tiers](../development/SDD.md#portable-contributor-workflow-and-proportionate-qualification)
+immediately to P1. Prefer prospectively admitted same-OS isolated synthetic
+Obsidian checks on ZenBook with standard tools and direct raw evidence. Avoid
+bespoke harness expansion. Specialized VM use requires a specific risk or
+representativeness justification. Prioritize the actual-host functional 100
+trial or explicitly labeled partial functional checks; D03 matrix and resource
+measurements remain mandatory and separately subject to independent acceptance.
+All criteria, budgets, security guards and prior admitted evidence scope remain
+in force. Working Vault access and operational activation require separate approval.
+
 ## Native Obsidian status and platform sidebar
 
 Owner-directed UX increment (2026-12-17), aligned with CAP/AC-01/02/08
@@ -58,6 +69,19 @@ Vault scan, permanent store/index, recurring database polling, mandatory
 service or KMM dependency for lexical search. Do not modify native status
 items or other plugins. Exact implementation and verification belong to the
 linked issues under SDD/CAD, including authorized synthetic-host UI evidence.
+
+## Post-P1 contributor workflow and qualification
+
+After P1 PHASE_CLOSE, implement the broader
+[ENG-TEST-01 (#121)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/121)
+under the [portable contributor workflow and proportionate qualification guidance](../development/SDD.md#portable-contributor-workflow-and-proportionate-qualification).
+Standardize portable test entry points, reproducible qualification and evidence
+fixtures, with explicit admission for isolated host checks. Measure setup time
+and environment footprint, and demonstrate a clean independent clone on a
+second environment running the portable tier without a specialized VM.
+Document optional reference qualification provisioning where justified;
+preserve representative qualification and hosted CI. This engineering work
+introduces no additional P1 exit gate and does not interrupt P1 delivery.
 
 ## Coordinated delivery with KMM
 
