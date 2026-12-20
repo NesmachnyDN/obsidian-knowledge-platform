@@ -46,6 +46,8 @@ export function ownMaintenanceChild(
     clearTimeout(timer);
     reader.end();
     if (!reply || code !== 0 || signal) failure ??= "CHILD_EXIT";
+    // Close can arrive before an overdue timer callback.
+    if (performance.now() >= deadline) failure ??= "TIMEOUT";
     if (failure) done.reject(Error(failure));
     else done.resolve(reply);
   });
