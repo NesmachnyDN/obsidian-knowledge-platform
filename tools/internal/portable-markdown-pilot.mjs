@@ -256,7 +256,7 @@ function bindPortablePilot(root, { ticket, operations }, mixed) {
     const expected = await operations.verifyAsync();
     if (current() !== true) throw Error("REVOKED");
     return mixed
-      ? startPortableNamedMixedFixture(root, ticket, expected, current)
+      ? startPortableNamedMixedFixture(root, ticket, expected, current, "verified")
       : startPortableMarkdownFixture(root, ticket, expected, "verified", current);
   });
 }

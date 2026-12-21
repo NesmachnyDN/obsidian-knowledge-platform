@@ -42,6 +42,18 @@ with its exact structural address and excerpt visible. Arbitrary visual
 paragraph/cell positioning is deferred to P2. XLSX viewer compatibility
 does not expand P1 search scope.
 
+The [owner-approved #130 acceptance amendment](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/130#issuecomment-7900171211)
+prospectively separates default installed verified mixed search and equivalent
+operational CLI search from the mandatory independent strict mixed audit.
+Follow the [P1 contract](../contracts/p1-basic-search.md#operational-verified-mixed-search-and-mandatory-strict-audit).
+The complete 10k operational scenario retains 300 ms warm-p95, 30 CPU-s
+aggregate, 100 genuine same-process warm CLI queries and every other resource
+and repetition requirement. Strict full-corpus correctness, freshness,
+coverage, negative cases and navigation remain mandatory with separately
+reported raw resource costs. Historical qualification retains its scope;
+complete exact-candidate review and impact-based installed acceptance before
+phase close.
+
 ## Native Obsidian status and platform sidebar
 
 Owner-directed UX increment (2026-12-17), aligned with CAP/AC-01/02/08

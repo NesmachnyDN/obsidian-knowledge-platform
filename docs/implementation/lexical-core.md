@@ -403,3 +403,18 @@ pending generation, `remove(id, generation)` to invalidate it, then
 UUID. If removal fails or the generation changed, re-observe instead of
 invalidating another generation. No automatic replay, real Vault access or
 native extraction qualification is implied.
+
+### Mixed verified-candidate reads (#130)
+
+The read-only named view shares the existing Markdown candidate selection
+with the mixed coordinate policy. It ranks accepted complete/partial indexed
+sources with exact catalogue bindings using canonical FTS and Properties,
+then calls the original resolver with `evidenceReference(hit)` for each
+selected hit. Typed PDF/DOCX locators and exact source SHA-256, revision and
+profile survive the same generation and canonical hit comparison as Markdown.
+A concurrent index commit during selection/verification refuses disclosure;
+selected file and catalogue authority checks remain in the owning adapter.
+Missing/changed originals withhold selected candidates without backfill.
+Unrelated physical sources are not traversed. See the [pilot guide](obsidian-pilot.md#default-installed-mixed-verified-candidates-130)
+and the [owner-approved contract](../contracts/p1-basic-search.md#operational-verified-mixed-search-and-mandatory-strict-audit)
+for operational versus strict audit acceptance.

@@ -92,7 +92,43 @@ independent acceptance remain required.
 | failed      | Supported route could not safely complete; typed failure reason; no successful coverage claim                                                       | Malformed PDF, invalid encoding, interrupted conversion/resource limit                                |
 | unsupported | No supported route/profile for format or required capability; no invented text/locator                                                              | Unknown extension or unavailable format capability                                                    |
 
-Freshness is orthogonal: an outcome binds exact source revision and extraction profile; stale evidence cannot be presented as a current hit, and invalidated coverage is pending/stale until new extraction commits. Deleted/revoked sources yield no hits. UI/CLI use same outcome/freshness oracle; converter SUCCESS is not a completeness or emptiness proof. Report unsupported and excluded content explicitly even when no hits. Supported text/structure subsets and original-source locators are predeclared, not retrospective.
+Freshness is orthogonal: an outcome binds exact source revision and extraction profile; stale evidence cannot be presented as a current hit, and invalidated coverage is pending/stale until new extraction commits. Deleted/revoked sources yield no hits. Strict UI/CLI audit uses the same outcome/freshness oracle; operational verified candidates use the explicit disclosure contract below. Converter SUCCESS is not a completeness or emptiness proof. Report unsupported and excluded content explicitly in strict coverage even when no hits. Supported text/structure subsets and original-source locators are predeclared, not retrospective.
+
+## Operational verified mixed search and mandatory strict audit
+
+The [owner decision for #130](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/130#issuecomment-7900171211)
+(2026-12-21) prospectively approves separate operational and strict mixed
+search acceptance under AC-01/02/08. The default admitted installed mixed
+interactive search and explicit `--search-mixed-verified` CLI rank bounded
+candidates in the canonical index. Each disclosed hit must match the exact
+admitted UUID/path, revision, extraction profile, original SHA-256 and canonical
+locator/evidence through the current original resolver. Preserve Properties,
+ordering, outcome eligibility, scope, generation, revocation and one-click
+original navigation. Withhold selected candidates whose originals changed or
+are missing; unsafe coordinates or revoked authority refuse disclosure.
+The reply and UI must explicitly disclose verified candidates only, the
+withheld count, unverified corpus freshness and completeness, and
+non-exhaustive empty results. Unmapped files are outside candidate discovery.
+
+The existing strict `--search-mixed` CLI and strict named-mixed session remain
+mandatory independent full-corpus byte/revision observation and coverage
+surfaces. Perform the exact 66-case initial and rebuilt correctness audit,
+including currentness, Properties, negative cases, outcome/freshness and
+coverage, and verify original navigation. Record the independent audit and
+raw strict resource costs separately. The independent audit itself has no
+300 ms warm-p95 or 30 CPU-s aggregate ceiling.
+
+For the ordinary complete operational scenario the original ceilings remain
+applicable, including 300 ms warm-p95 and 30 CPU-s aggregate for the 10k
+scenario. Measure genuine default installed interactive verified mixed search
+and equivalent genuine same-process operational CLI search (100 warm queries).
+Preserve every other metric, size, phase boundary, warmup and at least three
+comparable trials per size, including cold launch, build, update/delete,
+rebuild/integrity, cleanup, actual UI input, RSS, swap and storage. Account
+for actual maintenance and delivery. A strict audit or a mock query cannot
+supply operational metric credit. The previous evidence retains its original
+scope. This decision provides no retrospective acceptance, host activation,
+real Vault admission or PHASE_CLOSE.
 
 ## Proposed resource budgets on ZenBook
 

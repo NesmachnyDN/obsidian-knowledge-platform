@@ -58,11 +58,17 @@ export function bindMarkdownObservedChild(
   };
 }
 
-export function bindNamedMixedObservedChild(child, binding, options, asyncAuthority = false) {
+export function bindNamedMixedObservedChild(
+  child,
+  binding,
+  options,
+  asyncAuthority = false,
+  mode = "strict",
+) {
   const session = bindFramedFixtureChild(child, binding.scope, {
     ...options,
     markdownOriginal: namedMixedOriginalProtocol,
-    validateReply: namedMixedObservedReply(binding.sources),
+    validateReply: namedMixedObservedReply(binding.sources, mode),
     resultOf: (message) => message.result,
   });
   return {
@@ -76,6 +82,6 @@ export function bindNamedMixedObservedChild(child, binding, options, asyncAuthor
       asyncAuthority,
     ),
     mixed: true,
-    searchMode: "named-mixed",
+    searchMode: mode === "verified" ? "named-mixed-verified" : "named-mixed",
   };
 }

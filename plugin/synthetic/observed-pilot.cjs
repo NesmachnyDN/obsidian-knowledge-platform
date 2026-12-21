@@ -237,12 +237,12 @@ function registerPilotCallbacks(plugin, { mixed, managed, callback }, notify, di
 }
 
 function validateOwnedSession(session, vaultRoot, mixed, maintenance) {
+  const namedMixed =
+    session.searchMode === "named-mixed" || session.searchMode === "named-mixed-verified";
   if (
     session.sourceRoot !== vaultRoot ||
     session.scope !== "public" ||
-    (mixed
-      ? session.mixed !== true || session.searchMode !== "named-mixed"
-      : session.mixed === true || session.searchMode === "named-mixed") ||
+    (mixed ? session.mixed !== true || !namedMixed : session.mixed === true || namedMixed) ||
     (maintenance && !mixed && session.searchMode !== "verified")
   )
     throw Error("REVOKED");
@@ -251,6 +251,9 @@ function validateOwnedSession(session, vaultRoot, mixed, maintenance) {
 function guardedPilotSession(session, vaultRoot, context) {
   const { maintenance, mixed, admitted, ensureAdmitted, getActive, status } = context;
   validateOwnedSession(session, vaultRoot, mixed, maintenance);
+  // Only verified replies carry query-local candidate counts.
+  const project =
+    status && (session.searchMode === "verified" || session.searchMode === "named-mixed-verified");
   let stopping = false;
   const unavailable = () => status.state("unavailable");
   if (status) {
@@ -290,8 +293,6 @@ function guardedPilotSession(session, vaultRoot, context) {
     async search(query, current = () => true) {
       ensureAdmitted();
       const permitted = () => admitted() && current();
-      // Strict mixed summaries are not verified-candidate counts.
-      const project = status && !mixed;
       const started = project ? performance.now() : 0;
       try {
         if (maintenance && !(await maintenance.flush(false, permitted)))

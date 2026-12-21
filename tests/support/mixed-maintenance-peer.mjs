@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
+import { hostHarness } from "./pilot-host-harness.mjs";
 
 export function startMixedMaintenancePeer(root, executable = process.execPath, payload) {
   return startFixedMixedPeer(root, false, undefined, executable, payload);
@@ -217,5 +218,40 @@ export async function checkPortableReaderClose(root, node, bindMixed, bindMarkdo
   } finally {
     childProcess.spawn = originalSpawn;
     syncBuiltinESMExports();
+  }
+}
+
+// Exercise the installed registration and default portable reader with the
+// existing UI double, without activating Obsidian or a native parser.
+export async function checkInstalledMixedModal(
+  f,
+  interactive,
+  registerManagedNativeMixedPilot,
+  oracle,
+) {
+  const h = hostHarness(f);
+  const registration = registerManagedNativeMixedPilot(
+    h.CaptureModal,
+    h.plugin,
+    f.root,
+    interactive.start,
+    interactive.operations,
+    undefined,
+    h.Notice,
+  );
+  try {
+    await h.commands[0].callback();
+    h.modal.input.value = "EDIT-42";
+    await h.modal.search();
+    assert.deepEqual(
+      h.modal.hits,
+      oracle("--search-mixed-verified", { term: "EDIT-42", predicate: null, limit: 5 }).hits,
+    );
+    assert.match(
+      h.modal.coverage.textContent,
+      /Verified candidates only.*freshness and completeness unverified.*Withheld: 0/u,
+    );
+  } finally {
+    await registration.dispose();
   }
 }

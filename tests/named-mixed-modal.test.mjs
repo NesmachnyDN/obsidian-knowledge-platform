@@ -36,7 +36,7 @@ function expectedHits(f, predicate = null) {
   return f.search("REQ-17", predicate).hits;
 }
 
-function mixedHarness(t, wrap = (session) => session, owned = false) {
+function mixedHarness(t, wrap = (session) => session, owned = false, verified = false) {
   const f = setup(t);
   f.refresh();
   const h = hostHarness(f),
@@ -50,9 +50,10 @@ function mixedHarness(t, wrap = (session) => session, owned = false) {
   let expectQuarantine = false;
   let opening = async (target) => target;
   const start = () => {
+    const mode = verified ? "named-mixed-verified" : "named-mixed";
     const peer = owned
-      ? { session: startObservedNamedMixedFixture(f.root) }
-      : markdownFramedPeer(t, f, "named-mixed", "named-mixed");
+      ? { session: startObservedNamedMixedFixture(f.root, verified ? "verified" : "strict") }
+      : markdownFramedPeer(t, f, mode, mode);
     peers.push(peer);
     return wrap(peer.session);
   };
@@ -112,8 +113,8 @@ function mixedHarness(t, wrap = (session) => session, owned = false) {
   };
 }
 
-async function checkModal(t, owned = false) {
-  const m = mixedHarness(t, undefined, owned),
+async function checkModal(t, owned = false, verified = false) {
+  const m = mixedHarness(t, undefined, owned, verified),
     { f, h } = m;
   const unchanged = readOnlyWitness(f);
   for (const profile of [PDF_PROFILE, DOCX_PROFILE, undefined]) {
@@ -126,7 +127,11 @@ async function checkModal(t, owned = false) {
     assert(labels.some((label) => label.startsWith(pdfPath + ": page 1, line 3")));
     assert(labels.some((label) => label.startsWith(docxPath + ": word/document.xml [0.3]")));
     assert(labels.some((label) => label.startsWith(initial + ":")));
-    assert.match(h.modal.coverage.textContent, /incomplete within plan/u);
+    if (verified) {
+      assert.match(h.modal.coverage.textContent, /Verified candidates only/u);
+      assert.match(h.modal.coverage.textContent, /freshness and completeness unverified/u);
+      assert.match(h.modal.coverage.textContent, /Withheld: 0/u);
+    } else assert.match(h.modal.coverage.textContent, /incomplete within plan/u);
     if (!profile) {
       h.modal.filter.key.value = "kind";
       h.modal.filter.type.value = "string";
@@ -172,6 +177,9 @@ test(
   { skip: !supportedRuntime() },
   (t) => checkModal(t, true),
 );
+
+test("verified mixed modal keeps exact ordered evidence and original navigation", (t) =>
+  checkModal(t, supportedRuntime(), true));
 
 for (const change of [
   "focus invalidates",

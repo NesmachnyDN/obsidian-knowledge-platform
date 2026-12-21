@@ -27,6 +27,7 @@ import {
 } from "../tools/local-plugin.mjs";
 import { hostHarness } from "./support/pilot-host-harness.mjs";
 import {
+  checkInstalledMixedModal,
   checkPortableFactoryClose,
   checkPortableReaderClose,
   startMixedMaintenancePeer,
@@ -377,9 +378,13 @@ async function checkPortableMixedMaintenance({
     session = await pilot.start();
     await session.ready;
     assert.equal(session.mixed, true);
-    assert.equal(session.searchMode, "named-mixed");
+    assert.equal(session.searchMode, "named-mixed-verified");
     const q = { term: "REQ-17", predicate: null, limit: 5 };
-    assert.deepEqual(await session.search(q), expected);
+    const initial = await session.search(q);
+    assert.deepEqual(initial, oracle("--search-mixed-verified", q));
+    assert.deepEqual(initial.hits, expected.hits);
+    assert.equal(initial.completeWithinPlan, false);
+    assert.equal(initial.withheld, 0);
     await assert.rejects(ops.reconcile(), /BUSY/u);
     const pdf = expected.hits.find((h) => h.locator?.kind === "pdf-page");
     const docx = expected.hits.find((h) => h.locator?.kind === "docx-structure");
@@ -394,7 +399,8 @@ async function checkPortableMixedMaintenance({
     const changed = { ...q, term: "EDIT-42" };
     const updated = await session.search(changed);
     assert.equal(updated.hits.length, 2);
-    assert.deepEqual(updated, oracle("--search-mixed", changed));
+    assert.deepEqual(updated, oracle("--search-mixed-verified", changed));
+    assert.deepEqual(updated.hits, oracle("--search-mixed", changed).hits);
     for (const hit of updated.hits)
       assert.deepEqual(
         await session.original(hit),
@@ -418,7 +424,8 @@ async function checkPortableMixedMaintenance({
     const added = { ...q, term: "RECONCILE-MIXED-42" };
     const result = await session.search(added);
     assert.equal(result.hits.length, 1);
-    assert.deepEqual(result, oracle("--search-mixed", added));
+    assert.deepEqual(result, oracle("--search-mixed-verified", added));
+    assert.deepEqual(result.hits, oracle("--search-mixed", added).hits);
     // Premature owner close must revoke the actual reader before permitting
     // a different owner to reserve this root, even without modal disposal.
     const checking = assert.rejects(ops.verifyAsync(), /REVOKED|CLOSED/u);
@@ -459,12 +466,21 @@ async function checkPortableMixedMaintenance({
   );
   assert.deepEqual(liveWorkers(), []);
   assert.equal(starts, 3);
+  const { registerManagedNativeMixedPilot } = await load(
+    "../../plugin/synthetic/observed-pilot.cjs",
+  );
+  await checkInstalledMixedModal(
+    f,
+    await bindPortableNamedMixedPilot(f.root, launch),
+    registerManagedNativeMixedPilot,
+    oracle,
+  );
+  assert.deepEqual(liveWorkers(), []);
   console.log(
-    "Installed mixed owner: selected binary edits, canonical reuse, strict typed originals, serialized retirement, premature owner close, factory/predicate reentrant close without dispatch, search/original zero late frames, cancellation and reconcile token rotation PASS (opaque synthetic evidence)",
+    "Installed mixed owner: default verified CLI/modal parity, selected binary edits, canonical reuse, strict typed originals, serialized retirement, premature owner close, factory/predicate reentrant close without dispatch, search/original zero late frames, cancellation and reconcile token rotation PASS (opaque synthetic evidence)",
   );
 }
 
-// A separate synthetic mixed catalogue is built by the pinned SQLite child.
 // The installed payload runs its actual fixed mixed reader from the SQLite-free
 // host. Opaque fixture evidence is not native extraction or a viewer proof.
 async function checkPortableMixedReader(installed, markdownRoot) {

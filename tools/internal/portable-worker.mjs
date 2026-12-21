@@ -2,7 +2,7 @@
 // The caller cannot supply a path, executable, environment or worker script.
 import { fileURLToPath } from "node:url";
 import { validMarkdownPilotRoot } from "../fixture-child-protocol.mjs";
-import { checkedMarkdownSearchMode } from "./current-fixture-reply.mjs";
+import { checkedMarkdownSearchMode, isNamedMixedSearchMode } from "./current-fixture-reply.mjs";
 import { validToken } from "./markdown-maintenance-protocol.mjs";
 import { admitExecutable } from "./portable-executable.mjs";
 import { spawnOwnedWorker } from "./owned-reader-launch.mjs";
@@ -35,8 +35,9 @@ export function spawnPortableReader(ticket, root, mode, token) {
 }
 
 // Mixed read authority is explicit; it does not admit a native extractor.
-export function spawnPortableNamedMixedReader(ticket, root, token) {
-  return spawnFixedReader(ticket, root, "named-mixed", token);
+export function spawnPortableNamedMixedReader(ticket, root, token, mode = "named-mixed") {
+  if (!isNamedMixedSearchMode(mode)) throw Error("invalid-search-mode");
+  return spawnFixedReader(ticket, root, mode, token);
 }
 
 function spawnFixedReader(ticket, root, mode, token) {

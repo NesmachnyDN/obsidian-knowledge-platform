@@ -77,7 +77,12 @@ function bindPilotView(root, expected, mixed) {
   function verified(query) {
     if (!validSearch(query)) throw Error("invalid-query");
     admitted ??= new Map(authority.sources.map(({ id, pathKey }) => [id, pathKey]));
-    return verifiedMarkdownCandidates(root, admitted, query);
+    return verifiedNamedCandidates(
+      root,
+      admitted,
+      query,
+      mixed ? MIXED_COORDINATES : MARKDOWN_COORDINATES,
+    );
   }
   function guardedOriginal(resolve) {
     return (hit) => {
@@ -96,6 +101,7 @@ function bindPilotView(root, expected, mixed) {
     return {
       ...bound,
       search: guardedSearch((query) => checkedMixedResult(searchNamedMixedPilot(root, query))),
+      searchVerified: guardedSearch((query) => checkedMixedResult(verified(query))),
       originalPayload: guardedOriginal((reference) =>
         resolveNamedMixedPilot(root, reference, rawOriginal),
       ),
@@ -294,10 +300,13 @@ export function resolveNamedMixedPilot(root, reference, projectMarkdown = markdo
 
 // Explicitly incomplete candidate search. No global current coverage is
 // synthesized from indexed revisions, even when every selected hit verifies.
-function verifiedMarkdownCandidates(root, admitted, query) {
+function verifiedNamedCandidates(root, admitted, query, coordinates) {
   const paths = pilotPaths(root);
-  const selected = bindSelectedNamedReads(paths.sources);
-  const view = readMarkdownView(paths.db, "public");
+  const selected = bindSelectedNamedReads(paths.sources, coordinates);
+  const view =
+    coordinates === MIXED_COORDINATES
+      ? readNamedMixedView(paths.db, "public")
+      : readMarkdownView(paths.db, "public");
   try {
     const result = view.verifiedCandidates(admitted, query, selected.read);
     selected.verify();
@@ -313,8 +322,16 @@ function verifiedMarkdownCandidates(root, admitted, query) {
 }
 
 export function searchVerifiedMarkdownCandidates(root, query) {
+  return searchVerifiedNamedCandidates(root, query, false);
+}
+
+export function searchVerifiedNamedMixedCandidates(root, query) {
+  return searchVerifiedNamedCandidates(root, query, true);
+}
+
+function searchVerifiedNamedCandidates(root, query, mixed) {
   if (!validSearch(query)) throw Error("invalid-query");
-  const binding = bindMarkdownPilotAuthority(root);
+  const binding = bindPilotView(root, undefined, mixed);
   try {
     return binding.searchVerified(query.term, query.predicate, query.limit);
   } finally {
@@ -404,6 +421,7 @@ function run(args) {
       "--resolve",
       "--refresh-changed",
       "--search-mixed",
+      "--search-mixed-verified",
       "--resolve-mixed",
     ].includes(action) &&
     args.length === 2
@@ -414,6 +432,8 @@ function run(args) {
     if (action === "--refresh-changed") return refreshChangedMarkdown(root, input);
     if (action === "--search") return searchMarkdownPilot(root, input);
     if (action === "--search-verified") return searchVerifiedMarkdownCandidates(root, input);
+    if (action === "--search-mixed-verified")
+      return searchVerifiedNamedMixedCandidates(root, input);
     if (action === "--search-mixed") return checkedMixedResult(searchNamedMixedPilot(root, input));
     if (action === "--resolve-mixed")
       return checkedMixedResult(cliResolution(resolveNamedMixedPilot(root, input)));

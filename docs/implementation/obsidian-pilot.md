@@ -245,15 +245,17 @@ existing standalone read child and anonymous bounded frames, with the same
 pinned Node/SQLite runtime. Its out-of-band named-mixed authority token and
 reply validation bind the exact mixed catalogue, root/index identities,
 public scope and typed evidence. Each search executes the existing strict
-canonical mixed search and complete result-size guard; no verified-candidate
-fallback, extraction, writes or host activation is admitted. Catalogue replacement
+canonical mixed search and complete result-size guard in the default strict
+standalone mode. The explicit `verified` mode uses the selected candidate
+path described below. Extraction, writes and host activation remain outside
+both read modes. Catalogue replacement
 revokes the reader. Legacy Markdown modes are unchanged.
 
-### Portable strict mixed reader
+### Portable mixed reader
 
-The explicit `startPortableNamedMixedFixture(root, ticket, expected, current)`
-entry reuses the already-admitted packaged Node/SQLite executable, fixed
-read-worker script, named-mixed authority token and strict reply/original
+The explicit `startPortableNamedMixedFixture(root, ticket, expected, current, mode)`
+entry (strict by default) reuses the already-admitted packaged Node/SQLite executable, fixed
+read-worker script, named-mixed authority token and mode-specific reply/original
 validators. Its catalogue observation and per-operation host verification use
 the same asynchronous authority/retirement guard as the portable Markdown
 reader. The Markdown entry still accepts only its own search modes. The
@@ -261,8 +263,7 @@ mixed reader requires the exact mixed token, current admission and latest
 accepted hit before delivering the typed target; it neither extracts nor
 writes evidence. The supplemental installed-artifact witness exercises it
 with SQLite disabled in the host and the existing opaque mixed test fixture.
-This is not native parser admission, actual viewer qualification or a change
-to the installed desktop activation path.
+Native parser admission and actual viewer qualification remain separate.
 
 ### Owned mixed original navigation
 
@@ -544,6 +545,40 @@ snapshot guarantee or a substitute for accepted operational parity and
 resource gates. Do not silently substitute candidate results for strict
 current coverage; future UI integration must display the distinction.
 
+### Default installed mixed verified candidates (#130)
+
+Under the [2026-12-21 owner decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/130#issuecomment-7900171211),
+`--search-mixed-verified ROOT` accepts the same bounded JSON query as
+`--search-mixed ROOT`. The explicit standalone `startObservedNamedMixedFixture(root, "verified")`
+retains one owned framed CLI worker for repeated genuine operational queries.
+Use its search operation for the 100 warm same-process CLI searches in the
+operational scenario. The exact same query and verification path is exposed
+by the one-request CLI. The standalone default remains strict.
+
+The installed portable mixed owner selects `named-mixed-verified` at the
+fixed reader launch, including replacement readers after selected refresh.
+The modal and status bar disclose verified candidates and bounded withheld
+counts, with corpus freshness and completeness unverified. Empty results
+are non-exhaustive. The strict mode still returns its full current-plan
+summary and remains the independent audit. Strict and verified reply shapes
+are separately validated under the exact mixed catalogue and typed hit
+rules. Original navigation uses the existing strict `--resolve-mixed` and
+owned original protocol, with exact latest hit, canonical requery, revision
+and typed locator verification before the original handoff. The modal's
+existing cancellation, source events, serialized maintenance and authority
+revocation continue to fence delivery and navigation.
+
+This adapts the repository's Apache-2.0 verified Markdown candidate path at
+`8c968a739757ec5a3f604847e8ebe8587ef7d7ca`, the existing mixed original
+resolver, selected reads and fixed portable transport. No added dependency,
+service, cache or index. Candidate ranking reads indexed metadata; only
+selected source bytes are read per ordinary query. See the
+[prospective P1 resource and audit contract](../contracts/p1-basic-search.md#operational-verified-mixed-search-and-mandatory-strict-audit).
+The bounded synthetic tests cover typed mixed parity, stale and deleted
+candidates, unsafe/unmapped paths, malformed IPC, and guarded navigation.
+Actual installed host, native viewer and representative trials require
+separate evidence; earlier results retain their original scope.
+
 ### Bounded known-path actualization
 
 After changing already registered Markdown originals in the disposable
@@ -685,10 +720,12 @@ measurements describe the predecessor, not this transport change.
 The explicitly bound `registerNamedMixedPilot` adapter reuses the admitted
 named-mixed reader, observed modal and canonical index. The trusted owner
 supplies a session factory for the exact public synthetic source root and
-an asynchronous binary viewer opener. The adapter refuses Markdown-only,
-verified-candidate and generic mixed fixture sessions. Search reports strict
-observed plan coverage, renders exact paths (including original extensions),
-PDF page/line and DOCX structural coordinates, and preserves Properties.
+an asynchronous binary viewer opener. The adapter accepts strict and verified
+named-mixed sessions and refuses Markdown-only and generic mixed fixture
+sessions. Search reports strict observed plan coverage or verified-candidate
+disclosure according to the session mode, renders exact paths (including
+original extensions), PDF page/line and DOCX structural coordinates, and
+preserves Properties.
 Markdown opens through the existing guarded editor selection. For binary hits
 the supplied opener receives only the canonical path and profile and must
 synchronously return an owned lease: `ready` is a promise for the current view
@@ -720,11 +757,12 @@ number is inferred. No additional reader, extraction or index is introduced.
 The explicit `registerManagedNamedMixedPilot` composes the existing managed
 hint coordinator and typed original modal with a **mixed** admitted
 maintenance authority for the same public synthetic root. Startup reconciles
-before starting the strict named-mixed reader. Modify hints coalesce up to
+before starting the named-mixed reader. Modify hints coalesce up to
 sixteen admitted relative Markdown/PDF/DOCX paths. The next search processes
 only changed compatible revisions; notifications invalidate displayed hits
-immediately. A selected receipt never asserts corpus completeness: the strict
-reader still independently observes and verifies the entire physical plan.
+immediately. A selected receipt never asserts corpus completeness. Strict sessions
+independently observe and verify the entire physical plan. Ordinary verified
+sessions verify the selected candidate originals.
 Unknown paths, create/delete/rename, overflow and uncertain or concurrent
 notifications require full reconciliation after retiring the old reader and
 outstanding operation. Ordinary rename notifications reconcile remove/add;
@@ -767,8 +805,8 @@ The explicit `bindPortableNamedMixedPilot` composes that trusted mixed
 child factory with the portable packaged Node capability, asynchronously
 verified mixed authority and serialized physical reader/writer lifetime.
 The factory is invoked with the checked fixed executable and owned root,
-not from any renderer configuration or request frame. The logical session
-retains its mixed mode during selected refresh and reader rotation.
+not from any renderer configuration or request frame. The portable owner starts the verified mixed reader by default. The logical
+session retains that mode during selected refresh and reader rotation.
 Full reconciliation is refused while the portable reader is owned;
 only after its retirement may the shared maintenance owner rotate the
 catalogue token. Closing the composed owner revokes new work and waits
@@ -1043,7 +1081,7 @@ using the pinned public Obsidian declaration already cited above. One status
 item is registered only on the admitted synthetic desktop path. Click, Enter
 or Space reveals the same native right-dock ItemView; startup does not create
 or reveal a leaf. The status projection observes the existing managed
-actualization lifecycle in both modes. Only verified-candidate Markdown
+actualization lifecycle in both modes. Verified-candidate Markdown and mixed
 replies populate last-query aggregates. Strict mixed plan coverage stays in
 the modal; the status item does not infer a verified or withheld count from it.
 There is no new query, inventory scan, background timer, process, dependency

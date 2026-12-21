@@ -1,4 +1,7 @@
-import { MAX_SOURCES } from "./lexical.mjs";
+import { isDeepStrictEqual } from "node:util";
+import { MAX_SOURCES, lexicalReader } from "./lexical.mjs";
+import { evidenceReference } from "./original-reference.mjs";
+import { exact } from "./evidence-shape.mjs";
 
 const DIGEST = /^[0-9a-f]{64}$/u;
 const GENERATION = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
@@ -43,5 +46,55 @@ export function bindNamedSources(db, scope, coordinates) {
     indexed: () => [...checked(indexed)],
     coverage: () => [...checked(coverage)],
     indexedRows: () => checked(indexed),
+  };
+}
+
+// Candidate ranking is against the committed index, not a physical corpus
+// observation. The only returned evidence has passed the original resolver.
+export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, coordinates) {
+  const version = db.prepare("PRAGMA data_version");
+  return (admitted, query, readSource) => {
+    if (
+      !(admitted instanceof Map) ||
+      admitted.size > MAX_SOURCES ||
+      !exact(query, ["term", "predicate", "limit"])
+    )
+      throw Error("invalid-candidate-request");
+    const before = version.get().data_version;
+    let candidates;
+    db.exec("BEGIN");
+    try {
+      const eligible = new Set();
+      for (const row of markdown.indexedRows())
+        if (admitted.get(row.id) === row.pathKey && ["complete", "partial"].includes(row.outcome))
+          eligible.add(row.id);
+      const reader = lexicalReader(
+        storage,
+        (entry) => entry.scope === scope && eligible.has(entry.id),
+        coordinates,
+      );
+      candidates = reader.search(query.term, query.predicate, query.limit);
+    } finally {
+      db.exec("ROLLBACK");
+    }
+    const hits = [];
+    for (const candidate of candidates) {
+      const { sourceId, sourcePath } = candidate;
+      if (admitted.get(sourceId) !== sourcePath) throw Error("invalid-markdown-index");
+      try {
+        const hit = resolve(evidenceReference(candidate), (path, max) => {
+          if (path !== sourcePath) throw Error("invalid-markdown-index");
+          return readSource(path, max);
+        });
+        if (!isDeepStrictEqual(hit, candidate)) throw Error("invalid-markdown-index");
+        hits.push(hit);
+      } catch (error) {
+        if (error.message !== "evidence-unavailable" && error.code !== "ENOENT") throw error;
+      }
+    }
+    // A later candidate read could otherwise invalidate an earlier hit or its
+    // ranking/Properties snapshot through a concurrent index commit.
+    if (version.get().data_version !== before) throw Error("evidence-unavailable");
+    return { hits, withheld: candidates.length - hits.length };
   };
 }

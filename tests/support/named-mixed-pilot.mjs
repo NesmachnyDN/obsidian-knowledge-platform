@@ -37,6 +37,18 @@ export const docxLocator = {
 export const identity = (f) =>
   new Map(loadCatalog(f.catalog, MIXED_COORDINATES).map(({ id, pathKey }) => [pathKey, id]));
 
+export const invalidMixedHitMutations = [
+  (r) => {
+    r.hits.find((h) => h.profile === PDF_PROFILE).locator.page = 0;
+  },
+  (r) => {
+    r.hits.find((h) => h.profile === DOCX_PROFILE).profile = PDF_PROFILE;
+  },
+  (r) => {
+    r.hits.find((h) => h.profile === PDF_PROFILE).sourcePath = docxPath;
+  },
+];
+
 export function docxResult(raw) {
   assert(raw.equals(docx) || raw.equals(editedDocx));
   return {
