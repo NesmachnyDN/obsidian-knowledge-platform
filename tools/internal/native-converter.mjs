@@ -9,6 +9,7 @@ import { requireNativeEnrollment } from "./native-host.mjs";
 const MAX_INPUT = 65536;
 const MAX_OUTPUT = 1048576;
 export const MAX_BATCHED_SOURCE = 64 * 1024 ** 2;
+export const MAX_DOCX_SCALE_SOURCE = 32 * 1024 ** 2;
 const WORKER = fileURLToPath(new URL("../../worker", import.meta.url));
 const BWRAP = "/usr/bin/bwrap";
 const BWRAP_SHA256 = "e318903862396f96de3df57264e0158682b952fd3fb53ac23d876413e7b30f71";
@@ -275,4 +276,54 @@ export function createCandidateNativeAdapters() {
     batchedPdfExtractor: (path, revision, sink, signal) =>
       extractBatchedPdf(path, revision, allowed.pdf, sink, signal, spawn, nativeReceipt, true),
   };
+}
+
+// Separate authority and factory: the active and batched PDF adapters retain
+// their original DOCX cap and never select scale by suffix or IPC fields.
+export function docxScaleAuthority(text) {
+  const allowed = parseAuthority(text, ["docx"], MAX_DOCX_SCALE_SOURCE).docx;
+  if ([...allowed.keys()].some((revision) => revision.length !== 64))
+    throw Error("NATIVE_AUTHORITY_INVALID");
+  return allowed;
+}
+
+function scaleReceipt(receipt, event, kind, revision) {
+  try {
+    receipt(event, kind, revision);
+  } catch {
+    throw Error("NATIVE_RECEIPT_FAILED");
+  }
+}
+
+// Explicit launch/receipt injection is reserved for synthetic tests.
+export async function extractDocxScale(path, revision, allowed, signal, launch, receipt) {
+  const { readDocxScaleSource } = await import("./docx-scale-source.mjs");
+  const { superviseDocxScale } = await import("./docx-scale-supervisor.mjs");
+  const kind = "docx-scale-v2";
+  const snapshot = await readDocxScaleSource(path, revision, allowed, signal);
+  signal?.throwIfAborted();
+  scaleReceipt(receipt, "attempt", kind, revision);
+  const result = await superviseDocxScale(
+    () =>
+      launch(BWRAP, [...args, kind, revision, String(snapshot.length)], {
+        env: {},
+        stdio: ["pipe", "pipe", "pipe"],
+      }),
+    snapshot,
+    revision,
+    signal,
+  );
+  signal?.throwIfAborted();
+  // This certifies a validated transport result, including truthful producer
+  // partial/failed outcomes. It is not a product coverage or commit receipt.
+  scaleReceipt(receipt, "complete", kind, revision);
+  return result;
+}
+
+export function createDocxScaleExtractor() {
+  requireNativeEnrollment();
+  verifyRuntime();
+  const allowed = docxScaleAuthority(readFileSync("/native-authority.json", "utf8"));
+  return (path, revision, signal) =>
+    extractDocxScale(path, revision, allowed, signal, spawn, nativeReceipt);
 }

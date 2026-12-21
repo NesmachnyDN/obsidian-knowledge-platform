@@ -36,13 +36,27 @@ class NativePeerTest(unittest.TestCase):
                     "-E",
                     "-S",
                     "-c",
-                    "import worker.native_peer, worker.pdf_batched, worker.pdf_batched_wire",
+                    "import worker.native_peer, worker.pdf_batched, worker.pdf_batched_wire, worker.docx_scale_peer",
                 ],
                 cwd=payload,
                 env={},
                 check=True,
             )
-            for name in ("pdf_batched.py", "pdf_batched_wire.py"):
+            self.assertLessEqual(
+                sum(
+                    (payload / name).stat().st_size
+                    for name in members
+                    if name.startswith("worker/")
+                ),
+                1024**2,
+            )
+            for name in (
+                "pdf_batched.py",
+                "pdf_batched_wire.py",
+                "docx_scale.py",
+                "docx_scale_package.py",
+                "docx_scale_peer.py",
+            ):
                 candidate = payload / "worker" / name
                 self.assertTrue(candidate.is_file())
                 candidate.unlink()
@@ -185,11 +199,12 @@ class NativePeerTest(unittest.TestCase):
                 ("pdf", 10, 1048576),
                 ("docx", 5, 1048576),
                 ("pdf-batched-v2", 45, 64 * 1024**2),
+                ("docx-scale-v2", 10, 1048576),
             ):
                 native_peer.prepare(kind)
                 limits.assert_any_call(resource.RLIMIT_CPU, (cpu, cpu))
                 limits.assert_any_call(resource.RLIMIT_FSIZE, (fsize, fsize))
-            self.assertEqual(mkdir.call_count, 9)
+            self.assertEqual(mkdir.call_count, 12)
             mkdir.reset_mock()
             opened.side_effect = lambda *a, **k: io.BytesIO(b"wrong")
             with self.assertRaisesRegex(ValueError, "native-runtime-mismatch"):

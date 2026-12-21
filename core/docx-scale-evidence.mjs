@@ -1,0 +1,278 @@
+import { DOCX_PARTIAL_REASONS } from "./docx-evidence.mjs";
+import { exact } from "./evidence-shape.mjs";
+
+export const DOCX_SCALE_PROFILE = "docx-zip-xml-structural-scale-v2";
+export const MAX_DOCX_SCALE_REPLY = 24 * 1024 ** 2;
+const MAX_EXCERPTS = 4 * 1024 ** 2;
+const MAX_UNITS = 8192;
+const MAIN = "word/document.xml";
+const PARTIAL = new Set(DOCX_PARTIAL_REASONS);
+// Exact DocxError/refusal_reason codes in the scale producer and shared admission.
+const FAILED = new Set([
+  "active-content-type",
+  "active-part",
+  "active-relationship",
+  "archive-compression-mismatch",
+  "archive-crc-or-size-mismatch",
+  "archive-header-mismatch",
+  "archive-limit",
+  "archive-member-limit",
+  "archive-overlap",
+  "archive-overlap-or-prefix",
+  "archive-size-mismatch",
+  "archive-unlisted-data",
+  "empty-xml",
+  "excerpt-limit",
+  "external-or-invalid-relationship",
+  "invalid-archive-directory",
+  "invalid-archive-extra",
+  "invalid-content-type-default",
+  "invalid-content-type-target",
+  "invalid-content-types",
+  "invalid-document",
+  "invalid-document-root",
+  "invalid-encoding",
+  "invalid-furniture-reference",
+  "invalid-image-reference",
+  "invalid-image-signature",
+  "invalid-image-target",
+  "invalid-main-content-type",
+  "invalid-or-unsafe-docx",
+  "invalid-relationship",
+  "invalid-relationship-part",
+  "invalid-relationship-reference",
+  "invalid-relationships",
+  "malformed-archive",
+  "malformed-xml",
+  "misnamed-relationships",
+  "missing-package-reference",
+  "part-content-type-mismatch",
+  "relationship-escapes-package",
+  "retained-xml-limit",
+  "source-limit",
+  "unit-limit",
+  "unsafe-archive-entry",
+  "unsafe-part-name",
+  "unsafe-xml",
+  "unsupported-archive-zip64",
+  "unsupported-part",
+  "unsupported-xml-encoding",
+  "xml-byte-limit",
+  "xml-limit",
+]);
+
+function invalid() {
+  throw Error("INVALID_DOCX_SCALE_EVIDENCE");
+}
+
+export function exactRevision(value) {
+  return typeof value === "string" && value.length === 64 && /^[0-9a-f]{64}$/u.test(value);
+}
+
+function index(value, max) {
+  return Number.isSafeInteger(value) && value >= 0 && value <= max;
+}
+
+// The producer supports referenced hdr/ftr roots even in nonconventional OPC
+// XML parts. Their canonical safe ASCII names may contain quotes or spaces.
+function validPart(part) {
+  if (typeof part !== "string" || part.length > 255) return false;
+  const lower = part.toLowerCase();
+  return (
+    lower.endsWith(".xml") &&
+    !/[^\x20-\x7e]|[\\:%?#]/u.test(part) &&
+    part.split("/").every((component) => component && component !== "." && component !== "..") &&
+    !["vbaproject", "activex", "/embeddings/", "vbadata"].some((term) => lower.includes(term)) &&
+    lower !== "[content_types].xml" &&
+    (part === MAIN || lower !== MAIN)
+  );
+}
+
+function validCell(range, path) {
+  return (
+    Array.isArray(range) &&
+    range.length === 4 &&
+    range.every((n, i) => index(n, i < 2 ? 100000 : 128)) &&
+    range[1] === range[0] + 1 &&
+    range[0] <= path.at(-3) &&
+    range[2] < range[3] &&
+    (path.at(-2) !== 0 || range[2] === 0)
+  );
+}
+
+function checkLocator(locator) {
+  if (
+    !exact(locator, ["kind", "part", "path", "startChar", "endChar", "cellRange"]) ||
+    locator.kind !== "docx-structure" ||
+    !validPart(locator.part) ||
+    !Array.isArray(locator.path) ||
+    locator.path.length > 61 ||
+    !locator.path.every((n) => index(n, 99999)) ||
+    locator.startChar !== 0 ||
+    !index(locator.endChar, MAX_EXCERPTS) ||
+    locator.endChar === 0
+  )
+    invalid();
+  const { part, path, cellRange } = locator;
+  const depth = path.length - (part === MAIN ? 2 : 1);
+  if (cellRange === null ? depth !== 0 : depth < 3 || depth % 3 || !validCell(cellRange, path))
+    invalid();
+}
+
+function checkExcerpt(excerpt, endChar) {
+  // Match Python str.strip on XML 1.0 text, including NEL and excluding BOM.
+  if (
+    typeof excerpt !== "string" ||
+    !excerpt.isWellFormed() ||
+    !/[^\t\n\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/u.test(excerpt)
+  )
+    invalid();
+  const bytes = Buffer.byteLength(excerpt);
+  if (bytes > MAX_EXCERPTS) invalid();
+  let count = 0;
+  for (const char of excerpt) {
+    if (
+      (char.charCodeAt(0) < 32 && !["\t", "\n", "\r"].includes(char)) ||
+      char === "\ufffe" ||
+      char === "\uffff"
+    )
+      invalid();
+    count++;
+  }
+  if (count !== endChar) invalid();
+  return bytes;
+}
+
+function checkUnit(unit) {
+  if (!exact(unit, ["id", "locator", "label", "excerpt"])) invalid();
+  checkLocator(unit.locator);
+  const { part, path, endChar } = unit.locator;
+  const labels = part === MAIN ? ["text", "heading", "list_item"] : ["furniture"];
+  if (unit.id !== part + ":" + path.join(".") || !labels.includes(unit.label)) invalid();
+  return checkExcerpt(unit.excerpt, endChar);
+}
+
+function checkOutcome({ outcome, reasons, units }) {
+  if (outcome === "failed") {
+    if (units.length || reasons.length !== 1 || !FAILED.has(reasons[0])) invalid();
+  } else if (outcome === "complete") {
+    if (!units.length || reasons.length) invalid();
+  } else if (
+    outcome !== "partial" ||
+    !reasons.length ||
+    reasons.length > PARTIAL.size ||
+    !reasons.every((reason, i) => PARTIAL.has(reason) && (!i || reasons[i - 1] < reason)) ||
+    reasons.includes("empty-content-unverified") !== (units.length === 0)
+  )
+    invalid();
+}
+
+function strictlyAfter(path, previous) {
+  for (let i = 0; i < Math.min(path.length, previous.length); i++) {
+    if (path[i] !== previous[i]) return path[i] > previous[i];
+  }
+  // A paragraph is a leaf; neither duplicate nor ancestor/descendant is valid.
+  return false;
+}
+
+function checkTable(tables, { path, cellRange: range }) {
+  if (range === null) return;
+  const table = path.slice(0, -3).join(".");
+  const row = path.at(-3),
+    cell = path.at(-2);
+  const prior = tables.get(table);
+  if (prior) {
+    if (row === prior.row) {
+      if (range[0] !== prior.range[0]) invalid();
+      if (
+        cell === prior.cell ? range.some((n, i) => n !== prior.range[i]) : range[2] < prior.range[3]
+      )
+        invalid();
+      if (cell === prior.cell + 1 && range[2] !== prior.range[3]) invalid();
+    } else if (range[0] <= prior.range[0] || range[0] - prior.range[0] > row - prior.row) invalid();
+  }
+  tables.set(table, { row, cell, range });
+}
+
+function checkPart(parts, part, path, reasons) {
+  if (parts.has(part.toLowerCase()) || parts.size >= 1024) invalid();
+  if (part === MAIN) {
+    if (parts.size || (path[0] !== 0 && !reasons.includes("unsupported-package-content")))
+      invalid();
+  } else if (!reasons.includes("furniture-placement-unqualified")) invalid();
+  parts.add(part.toLowerCase());
+}
+
+function checkUnits(units, reasons) {
+  let bytes = 0,
+    previous;
+  const parts = new Set();
+  const tables = new Map();
+  for (const unit of units) {
+    bytes += checkUnit(unit);
+    if (bytes > MAX_EXCERPTS) invalid();
+    const { part, path } = unit.locator;
+    if (part === previous?.part) {
+      if (!strictlyAfter(path, previous.path) || (part === MAIN && path[0] !== previous.path[0]))
+        invalid();
+    } else {
+      checkPart(parts, part, path, reasons);
+      tables.clear();
+    }
+    checkTable(tables, unit.locator);
+    previous = unit.locator;
+  }
+}
+
+// Bound container depth and structural token allocation before JSON.parse,
+// even for invalid frames with vast arrays or deeply nested objects.
+function checkJsonShape(text) {
+  let depth = 0,
+    tokens = 0,
+    quoted = false;
+  const delta = { "{": 1, "[": 1, "}": -1, "]": -1, ",": 0, ":": 0 };
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (quoted) {
+      if (char === "\\") i++;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') quoted = true;
+    else if (Object.hasOwn(delta, char)) {
+      depth += delta[char];
+      if (++tokens > 128 * MAX_UNITS + 1024 || depth > 5 || depth < 0) invalid();
+    }
+  }
+  if (depth || quoted) invalid();
+}
+
+// The parser owns the only object graph returned; no partially validated units
+// are visible to the caller. Compact JSON equality also rejects duplicate keys,
+// BOM, alternate numeric spellings and extra whitespace/frames.
+export function checkedDocxScaleFrame(frame, revision) {
+  if (
+    !Buffer.isBuffer(frame) ||
+    !frame.length ||
+    frame.length > MAX_DOCX_SCALE_REPLY ||
+    !exactRevision(revision)
+  )
+    invalid();
+  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(frame);
+  checkJsonShape(text);
+  const value = JSON.parse(text);
+  if (
+    !exact(value, ["revision", "profile", "outcome", "reasons", "properties", "units"]) ||
+    value.revision !== revision ||
+    value.profile !== DOCX_SCALE_PROFILE ||
+    !Array.isArray(value.properties) ||
+    value.properties.length ||
+    !Array.isArray(value.units) ||
+    value.units.length > MAX_UNITS ||
+    !Array.isArray(value.reasons) ||
+    value.reasons.length > PARTIAL.size
+  )
+    invalid();
+  checkOutcome(value);
+  checkUnits(value.units, value.reasons);
+  if (JSON.stringify(value) !== text) invalid();
+  return value;
+}
