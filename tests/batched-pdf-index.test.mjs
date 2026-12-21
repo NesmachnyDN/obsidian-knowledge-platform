@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  writeFileSync,
+  lstatSync,
+  symlinkSync,
+  readlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -11,7 +19,7 @@ import {
 } from "../core/storage/lexical-storage.mjs";
 import { FIXTURE_COORDINATES } from "../core/source-coordinates.mjs";
 import { openBatchedPdfIndex, readBatchedPdfIndex } from "../tools/internal/batched-pdf-index.mjs";
-import { pdfBatchedWire } from "../tools/internal/pdf-batched-wire.mjs";
+import { certifiedPdfReceipt, pdfBatchedWire } from "../tools/internal/pdf-batched-wire.mjs";
 import { encodeFrame } from "../tools/internal/fixture-stdio-frames.mjs";
 
 const revision = "a".repeat(64);
@@ -114,6 +122,28 @@ test("v6 explicit new file and exact version refusal, v5 default unchanged", (t)
   assert.equal(sourceProfile("test.pdf", true), PDF_PROFILE);
 });
 
+test("candidate creation refuses and preserves orphan sidecar entries", (t) => {
+  const root = directory(t);
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    const regular = join(root, `regular${suffix}.sqlite`);
+    writeFileSync(regular + suffix, "orphan");
+    assert.throws(() => openCandidateLexicalStorage(regular, true), {
+      message: "candidate-sidecar-exists",
+    });
+    assert.throws(() => lstatSync(regular), { code: "ENOENT" });
+    assert.equal(readFileSync(regular + suffix, "utf8"), "orphan");
+    const dangling = join(root, `dangling${suffix}.sqlite`);
+    const target = join(root, "missing");
+    symlinkSync(target, dangling + suffix);
+    assert.throws(() => openCandidateLexicalStorage(dangling, true), {
+      message: "candidate-sidecar-exists",
+    });
+    assert.throws(() => lstatSync(dangling), { code: "ENOENT" });
+    assert.equal(readlinkSync(dangling + suffix), target);
+    assert.throws(() => lstatSync(target), { code: "ENOENT" });
+  }
+});
+
 test("B1 frames publish canonical evidence and FTS together, WAL snapshot and BM25 unchanged during staging", async (t) => {
   const { writer, reader, sql, generation, rank } = setup(t);
   const baseline = rank();
@@ -149,31 +179,71 @@ test("failure, discard, cancel, stale fence, invalid terminal and missing receip
     if (revoked) throw Error("stale-authority");
   });
   const baseline = rank();
-  for (const mode of ["throw", "discard", "cancel", "stale", "bad-terminal", "missing", "forged"]) {
+  const failures = {
+    throw: { message: "failed-source" },
+    discard: { message: "invalid-pdf-publication-receipt" },
+    cancel: { name: "AbortError" },
+    stale: { message: "stale-authority" },
+    "bad-terminal": { message: "invalid-pdf-wire" },
+    missing: { message: "invalid-pdf-publication-receipt" },
+    forged: { message: "invalid-pdf-publication-receipt" },
+    "late-completion": { message: "completion-receipt-failed" },
+  };
+  for (const [mode, expected] of Object.entries(failures)) {
     const controller = new AbortController();
+    let staged = false;
+    let failureReached = false;
+    let certified = false;
     await assert.rejects(
       writer.replace(
         "g02",
         generation,
         100,
         async (_, sink) => {
-          const wire = pdfBatchedWire(revision, sink);
+          const wire = pdfBatchedWire(
+            revision,
+            mode === "bad-terminal"
+              ? {
+                  stage(event) {
+                    sink.stage(event);
+                    staged = true;
+                  },
+                  discard: sink.discard,
+                }
+              : sink,
+          );
           push(wire, batch(1, 8, [unit(8, 1)]));
-          if (mode === "throw") throw Error("failed-source");
-          if (mode === "discard") sink.discard();
-          if (mode === "missing") return undefined;
-          if (mode === "forged") return terminal(8, 1, 6);
-          if (mode === "bad-terminal") push(wire, terminal(8, 2, 6));
-          else push(wire, terminal(8, 1, 6));
+          if (mode === "bad-terminal") {
+            push(wire, terminal(8, 2, 6));
+            wire.end();
+            failureReached = true;
+            return wire.finish(status);
+          }
+          push(wire, terminal(8, 1, 6));
           wire.end();
           const receipt = wire.finish(status);
+          certified = certifiedPdfReceipt(receipt, sink.stage);
+          staged = certified;
+          if (mode === "throw") {
+            failureReached = true;
+            throw Error("failed-source");
+          }
+          if (mode === "discard") sink.discard();
           if (mode === "cancel") controller.abort();
           if (mode === "stale") revoked = true;
+          failureReached = true;
+          if (mode === "missing") return undefined;
+          if (mode === "forged") return terminal(8, 1, 6);
+          if (mode === "late-completion") throw Error("completion-receipt-failed");
           return receipt;
         },
         controller.signal,
       ),
+      expected,
     );
+    assert.equal(staged, true, mode);
+    assert.equal(failureReached, true, mode);
+    assert.equal(certified, mode !== "bad-terminal", mode);
     revoked = false;
     assert.deepEqual(rank(), baseline, mode);
     assert.deepEqual(reader.describe("g02").units, [], mode);
@@ -190,20 +260,74 @@ test("failure, discard, cancel, stale fence, invalid terminal and missing receip
 test("bounded original corpus checks precede extraction and leave pending retriable", async (t) => {
   const { writer, reader, generation, rank } = setup(t, 109);
   const baseline = rank();
+  let extractionReached = false;
+  const extract = () => {
+    extractionReached = true;
+  };
+  await assert.rejects(writer.replace("g02", generation, 100, extract), /corpus-byte-limit/);
   await assert.rejects(
-    writer.replace("g02", generation, 100, () => assert.fail()),
-    /corpus-byte-limit/,
-  );
-  await assert.rejects(
-    writer.replace("g02", generation, 64 * 1024 ** 2 + 1, () => assert.fail()),
+    writer.replace("g02", generation, 64 * 1024 ** 2 + 1, extract),
     /invalid-candidate-source/,
   );
+  assert.equal(extractionReached, false);
   assert.deepEqual(rank(), baseline);
   assert.equal(reader.describe("g02").outcome, "pending");
   assert.equal(
     await writer.replace("g02", generation, 99, (_, sink) => successfulWire(sink)),
     true,
   );
+});
+
+test("named candidate fences path, profile, scope and replaced generation", async (t) => {
+  const file = join(directory(t), "named.sqlite");
+  const id = "12345678-1234-4234-8234-123456789abc";
+  const md = "12345678-1234-4234-8234-123456789abd";
+  const path = "papers/source.pdf";
+  const options = { corpusBytes: 1000 };
+  const db = openCandidateLexicalStorage(file, true);
+  bindStorage(db).stage(md, revision, "public", "old-profile", PDF_PROFILE, "papers/old.pdf");
+  db.close();
+  assert.throws(() => openBatchedPdfIndex(file, "restricted", options), {
+    message: "invalid-candidate-scope",
+  });
+  const writer = openBatchedPdfIndex(file, "public", options);
+  const reader = readBatchedPdfIndex(file, "public");
+  const otherScope = readBatchedPdfIndex(file, "restricted");
+  t.after(() => {
+    writer.close();
+    reader.close();
+    otherScope.close();
+  });
+  assert.throws(() => writer.stage(id, revision, "../source.pdf"), {
+    message: "invalid-candidate-source",
+  });
+  assert.throws(() => writer.stage(id, revision, "papers/source.md"), {
+    message: "invalid-candidate-source",
+  });
+  assert.throws(() => writer.stage(md, revision, "papers/old.pdf"), {
+    message: "source-profile-or-scope-mismatch",
+  });
+  const { generation } = writer.stage(id, revision, path);
+  assert.throws(() => writer.stage(id, revision, "papers/other.pdf"), {
+    message: "source-profile-or-scope-mismatch",
+  });
+  assert.equal(await writer.replace(id, generation, 100, (_, sink) => successfulWire(sink)), true);
+  assert.equal(otherScope.describe(id), null);
+  assert.deepEqual(otherScope.search("repeat"), []);
+  const nextRevision = "b".repeat(64);
+  const next = writer.stage(id, nextRevision, path);
+  assert.notEqual(next.generation, generation);
+  let extractionReached = false;
+  const extract = () => {
+    extractionReached = true;
+  };
+  assert.equal(await writer.replace(id, generation, 100, extract), false);
+  assert.equal(await writer.replace(md, "old-profile", 100, extract), false);
+  assert.equal(extractionReached, false);
+  assert.equal(reader.describe(id).revision, nextRevision);
+  assert.equal(reader.describe(id).outcome, "pending");
+  assert.deepEqual(reader.describe(id).units, []);
+  assert.deepEqual(reader.search("repeat"), []);
 });
 
 test("owner-authorized recovery clears only the exact interrupted pending claim", async (t) => {

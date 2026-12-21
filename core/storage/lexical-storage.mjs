@@ -1,4 +1,4 @@
-import { closeSync, existsSync, lstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { storageLocator } from "../evidence-locator.mjs";
@@ -22,8 +22,15 @@ export function openCandidateLexicalStorage(path, create, { readOnly = false } =
   if (typeof path !== "string" || !path.endsWith(".sqlite")) throw Error("invalid-candidate-path");
   if (create) {
     if (readOnly) throw Error("readonly-create");
-    if (["-wal", "-shm", "-journal"].some((suffix) => existsSync(path + suffix)))
+    for (const suffix of ["-wal", "-shm", "-journal"]) {
+      try {
+        lstatSync(path + suffix);
+      } catch (error) {
+        if (error.code === "ENOENT") continue;
+        throw error;
+      }
       throw Error("candidate-sidecar-exists");
+    }
     closeSync(openSync(path, "wx", 0o600));
   } else if (!lstatSync(path).isFile()) throw Error("invalid-candidate-path");
   const sql = create
