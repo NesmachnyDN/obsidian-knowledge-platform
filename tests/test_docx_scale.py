@@ -54,6 +54,18 @@ def rewrite_fields(
     return bytes(data)
 
 
+def metadata_archive() -> bytes:
+    stream = BytesIO()
+    with ZipFile(stream, "w", ZIP_STORED) as zipped:
+        zipped.comment = b"ordinary archive comment"
+        for name, value in parts(paragraph("ordinary metadata")).items():
+            info = ZipInfo(name)
+            info.extra = struct.pack("<HHQQ", 0xCAFE, 16, len(value), len(value))
+            info.comment = b"ordinary member comment"
+            zipped.writestr(info, value)
+    return stream.getvalue()
+
+
 class NonSeekable(BytesIO):
     def seek(self, offset: int, whence: int = 0) -> int:
         raise OSError("nonseekable synthetic writer")
@@ -138,6 +150,59 @@ class DocxScaleControls(unittest.TestCase):
             b"word/b.xml", b"word/a.xml"
         )
         self.assert_failed(duplicate, "unsafe-archive-entry")
+
+    def test_central_member_zip64(self) -> None:
+        raw = metadata_archive()
+        item, _, central = offsets(raw, MAIN)
+        extra = central + 46 + len(MAIN)
+        data = bytearray(raw)
+        struct.pack_into("<H", data, extra, 0x0001)
+        # ZIP64 extra alone is refused even when the ordinary fields are intact.
+        self.assert_failed(bytes(data), "unsupported-archive-zip64")
+        struct.pack_into("<2I", data, central + 20, 0xFFFFFFFF, 0xFFFFFFFF)
+        # Ordinary EOCD and local header, with ZIP64 sizes only in the directory.
+        # ZipFile normalizes the central sizes, and the original XML still reads.
+        with ZipFile(BytesIO(data)) as zipped:
+            self.assertEqual(zipped.getinfo(MAIN).file_size, item.file_size)
+            self.assertEqual(zipped.getinfo(MAIN).compress_size, item.compress_size)
+            self.assertEqual(zipped.read(MAIN), parts(paragraph("ordinary metadata"))[MAIN])
+        self.assert_failed(bytes(data), "unsupported-archive-zip64")
+        for field in (20, 24, 42):
+            with self.subTest(field=field):
+                sentinel = bytearray(raw)
+                struct.pack_into("<I", sentinel, central + field, 0xFFFFFFFF)
+                self.assert_failed(bytes(sentinel), "unsupported-archive-zip64")
+
+    def test_local_member_zip64(self) -> None:
+        raw = metadata_archive()
+        item, _, _ = offsets(raw, MAIN)
+        data = bytearray(raw)
+        struct.pack_into("<H", data, item.header_offset + 30 + len(MAIN), 0x0001)
+        with ZipFile(BytesIO(data)) as zipped:
+            self.assertEqual(zipped.read(MAIN), parts(paragraph("ordinary metadata"))[MAIN])
+        self.assert_failed(bytes(data), "unsupported-archive-zip64")
+        for field in (18, 22):
+            with self.subTest(field=field):
+                sentinel = bytearray(raw)
+                struct.pack_into("<I", sentinel, item.header_offset + field, 0xFFFFFFFF)
+                self.assert_failed(bytes(sentinel), "unsupported-archive-zip64")
+
+    def test_central_member_disk_and_consumption(self) -> None:
+        raw = metadata_archive()
+        item, _, central = offsets(raw, MAIN)
+        result = extract_scale(raw)
+        self.assertEqual(result["outcome"], "complete")
+        self.assertEqual(result["revision"], hashlib.sha256(raw).hexdigest())
+        self.assertEqual(result["units"], extract(raw)["units"])
+        for disk in (1, 0xFFFF):
+            with self.subTest(disk=disk):
+                data = bytearray(raw)
+                struct.pack_into("<H", data, central + 34, disk)
+                self.assert_failed(bytes(data), "invalid-archive-directory")
+        # The final member's comment ends at the ordinary EOCD; claim one more byte.
+        data = bytearray(raw)
+        struct.pack_into("<H", data, central + 32, len(item.comment) + 1)
+        self.assert_failed(bytes(data), "invalid-archive-directory")
 
     def test_crc_and_stream_termination(self) -> None:
         raw = fixture("small")

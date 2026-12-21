@@ -34,6 +34,38 @@ MAX_RETAINED_XML = 8 * MiB
 CHUNK = 64 * 1024
 
 
+def ordinary_extra(raw: bytes, start: int, end: int) -> None:
+    # Inspect extra-field IDs without interpreting unrelated metadata payloads.
+    while start + 4 <= end:
+        kind, length = struct.unpack_from("<HH", raw, start)
+        if kind == 0x0001:
+            raise DocxError("unsupported-archive-zip64")
+        start += 4 + length
+        if start > end:
+            raise DocxError("invalid-archive-extra")
+
+
+def validate_directory(raw: bytes, position: int, end: int, count: int) -> None:
+    # Check raw fields before ZipFile can normalize ZIP64 member metadata.
+    for _ in range(count):
+        if position + 46 > end or raw[position : position + 4] != b"PK\x01\x02":
+            raise DocxError("invalid-archive-directory")
+        compressed, size, name, extra, comment, disk, _, _, offset = struct.unpack_from(
+            "<2I5H2I", raw, position + 20
+        )
+        if 0xFFFFFFFF in (compressed, size, offset):
+            raise DocxError("unsupported-archive-zip64")
+        if disk:
+            raise DocxError("invalid-archive-directory")
+        extra_start = position + 46 + name
+        position = extra_start + extra + comment
+        if position > end:
+            raise DocxError("invalid-archive-directory")
+        ordinary_extra(raw, extra_start, extra_start + extra)
+    if position != end:
+        raise DocxError("invalid-archive-directory")
+
+
 def directory_bounds(raw: bytes) -> tuple[int, int]:
     # Bound central-directory allocation BEFORE ZipFile constructs ZipInfo objects.
     # This profile admits single-disk ordinary ZIP, not ZIP64 or concatenated ZIPs.
@@ -49,6 +81,7 @@ def directory_bounds(raw: bytes) -> tuple[int, int]:
         raise DocxError("invalid-archive-directory")
     if count > MAX_ENTRIES or size > MAX_DIRECTORY:
         raise DocxError("archive-limit")
+    validate_directory(raw, offset, end, count)
     return count, offset
 
 
@@ -78,11 +111,14 @@ def local_payload(raw: bytes, archive: ZipFile, item: ZipInfo, end: int) -> memo
         )
     if flags != item.flag_bits or method != item.compress_type:
         raise DocxError("archive-header-mismatch")
+    if 0xFFFFFFFF in (compressed, size):
+        raise DocxError("unsupported-archive-zip64")
     expected = (item.CRC, item.compress_size, item.file_size)
     start = item.header_offset + 30 + name + extra
     stop = start + item.compress_size
     if stop > end:
         raise DocxError("archive-overlap")
+    ordinary_extra(raw, start - extra, start)
     if flags & 8:
         # Ordinary (non-ZIP64) data descriptor, with optional signature.
         descriptor_matches = any(
