@@ -609,7 +609,7 @@ test("v7 rename rechecks the exact verified source before moving or minting a ge
   }
 });
 
-test("v7 incompatible same-generation claims retain their token until exact-generation recovery", (t) => {
+test("v7 incompatible claims retain their token until exact-generation recovery", (t) => {
   const { writer, reader, peer, commit } = fixture(t);
   const raw = Buffer.from("original");
   const revision = sourceDigest(raw);
@@ -621,16 +621,19 @@ test("v7 incompatible same-generation claims retain their token until exact-gene
     ["scope", "restricted"],
     ["profile", "incompatible-profile"],
     ["outcome", "empty"],
+    ["generation", OTHER],
   ]) {
     const { generation } = writer.stage(ID, revision, MD_SCALE_PROFILE, PATH);
-    const claimRow = () => peer.prepare("SELECT * FROM source WHERE generation=?").get(generation);
     let token, changed;
+    const claimRow = () => peer.prepare("SELECT * FROM source WHERE detail=?").get(token);
     assert.throws(
       () =>
         writer.replace(ID, generation, (key, max) => {
           assert.equal(key, PATH);
           assert.equal(max, BYTES);
-          token = claimRow().detail;
+          token = peer
+            .prepare("SELECT detail FROM source WHERE generation=?")
+            .get(generation).detail;
           assert.notEqual(token, "{}");
           peer.prepare(`UPDATE source SET ${field}=? WHERE generation=?`).run(value, generation);
           changed = claimRow();
@@ -648,16 +651,18 @@ test("v7 incompatible same-generation claims retain their token until exact-gene
         .run(MD_SCALE_PROFILE, generation);
     if (field === "scope")
       peer.prepare("UPDATE source SET scope='public' WHERE generation=?").run(generation);
-    const currentId = claimRow().id;
+    const [{ id: currentId, generation: currentGeneration }] = writer.indexedSources();
+    assert.equal(currentGeneration, field === "generation" ? value : generation);
     assert.equal(
-      writer.replace(currentId, generation, () => assert.fail("claim token was released")),
+      writer.replace(currentId, currentGeneration, () => assert.fail("claim token was released")),
       false,
     );
-    assert.equal(writer.remove(currentId, OTHER), false);
+    assert.equal(writer.remove(currentId, field === "generation" ? generation : OTHER), false);
     assert.equal(claimRow().detail, token);
-    assert.equal(writer.remove(currentId, generation), true);
+    assert.equal(writer.remove(currentId, currentGeneration), true);
     assert.equal(claimRow(), undefined);
     const recovered = commit(raw);
+    assert.notEqual(recovered, currentGeneration);
     assert.notEqual(recovered, generation);
     assert.equal(reader.search("original")[0].sourceId, ID);
     assert(writer.remove(ID, recovered));

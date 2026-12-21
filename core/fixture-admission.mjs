@@ -12,7 +12,7 @@ export function bindFixtureAdmission(db, snapshot, fence, guardRelease = false) 
   const reserve = db.prepare(`UPDATE source SET detail=?
     WHERE id=? AND generation=? AND outcome='pending' AND detail=?`);
   const held = guardRelease
-    ? db.prepare("SELECT count(*) AS total FROM source WHERE generation=? AND detail=?")
+    ? db.prepare("SELECT count(*) AS total FROM source WHERE detail=?")
     : null;
   function active(id, generation, claim) {
     fence();
@@ -76,9 +76,9 @@ export function bindFixtureAdmission(db, snapshot, fence, guardRelease = false) 
       try {
         if (guardRelease)
           transaction(db, () => {
-            // Absence of the acquired token at its generation is harmless.
+            // Only disappearance of the acquired token is harmless.
             // Its continued presence requires the same full active identity.
-            const { total } = held.get(claim.generation, claim.token);
+            const { total } = held.get(claim.token);
             if (total === 0) return;
             if (
               total !== 1 ||
