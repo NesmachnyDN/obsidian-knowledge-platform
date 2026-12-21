@@ -1,6 +1,6 @@
 # P1 Basic Search — accepted execution and acceptance contract
 
-Status: **Accepted; P1 implementation authorized within this contract.** [Owner decision D-01–D-11](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/2#issuecomment-7538479507); [P0 complete](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/2#issuecomment-7538523216). Proposed wording below records the original reviewed decision basis; approved scope and ceilings are unchanged. Scope: SPEC CAP-01/02/08 and AC-01/02/08, ROADMAP P1; CAP-05 boundary independence only. P0 execution history: [Issue #1](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/1); [ADR-0001](../adr/0001-embedded-lexical-core.md). The original requirement for owner approval of this contract and ADR was satisfied by the linked P0 decision. The measurable budgets below retain their reviewed scope; this does not amend SPEC or grant a new host/install authorization.
+Status: **Accepted; P1 implementation authorized within this contract.** [Owner decision D-01–D-11](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/2#issuecomment-7538479507); [P0 complete](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/2#issuecomment-7538523216). Proposed wording below records the original reviewed decision basis; approved scope and ceilings are unchanged except for the prospective resource-budget exception below. Scope: SPEC CAP-01/02/08 and AC-01/02/08, ROADMAP P1; CAP-05 boundary independence only. P0 execution history: [Issue #1](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/1); [ADR-0001](../adr/0001-embedded-lexical-core.md). The original requirement for owner approval of this contract and ADR was satisfied by the linked P0 decision. The measurable budgets below retain their reviewed scope; this does not amend SPEC or grant a new host/install authorization.
 
 ## Bounded delivery
 
@@ -115,13 +115,14 @@ mandatory independent full-corpus byte/revision observation and coverage
 surfaces. Perform the exact 66-case initial and rebuilt correctness audit,
 including currentness, Properties, negative cases, outcome/freshness and
 coverage, and verify original navigation. Record the independent audit and
-raw strict resource costs separately. The independent audit itself has no
-300 ms warm-p95 or 30 CPU-s aggregate ceiling.
+raw strict resource costs separately. The operational warm-p95 and aggregate
+CPU ceilings in the [resource contract below](#proposed-resource-budgets-on-zenbook)
+do not apply to the independent audit.
 
-For the ordinary complete operational scenario the original ceilings remain
-applicable, including 300 ms warm-p95 and 30 CPU-s aggregate for the 10k
-scenario. Measure genuine default installed interactive verified mixed search
-and equivalent genuine same-process operational CLI search (100 warm queries).
+For the complete ordinary operational scenario apply the approved prospective
+resource-budget exception below. Measure genuine default installed interactive
+verified mixed search and equivalent genuine same-process operational CLI
+search as specified there.
 Preserve every other metric, size, phase boundary, warmup and at least three
 comparable trials per size, including cold launch, build, update/delete,
 rebuild/integrity, cleanup, actual UI input, RSS, swap and storage. Account
@@ -145,13 +146,41 @@ The ordinary note update target is one UTF-8 Markdown note of 1–4 KiB, up to t
 | Optional isolated extraction peak                                 | <=2 GiB; no new attributable swap, one bounded worker                                                                                                                                                               |
 | Cold launch to plugin/CLI ready with existing index; first search | <=10 s cold launch to ready; <=1 s open existing DB and first query, record each separately                                                                                                                         |
 | Initial build and rebuild, 10k frozen synthetic corpus            | <=60 s each, responsive/cancellable; no stale results; do not hide maintenance latency                                                                                                                              |
-| CPU on 10k frozen scenario                                        | <=30 CPU-s aggregate process-tree for cold launch, build, 100 warm queries, update/delete, rebuild/integrity, cleanup; report phase CPU and unrelated baseline separately                                           |
+| CPU on 10k frozen scenario                                        | <=60 CPU-s maximum aggregate process-tree for the complete ordinary operational cycle (see approved exception below); <=30 CPU-s follow-up optimization target                                                      |
 | Derived DB/WAL/SHM footprint                                      | <=100 MiB peak for same 10k frozen corpus; report closed DB bytes, sidecars and temporary footprint                                                                                                                 |
 | Additional temporary workspace                                    | <=150 MiB peak delta above fresh profile baseline for same corpus; no persistent second index                                                                                                                       |
 | Cleanup                                                           | <=5 s database/sidecar/temp cleanup after safe close; zero residual derived/test artifacts when cleanup requested; vault originals unchanged                                                                        |
 | UI responsiveness while indexing/searching/rebuilding             | baseline and active real input/long-task/10 ms event-loop delay: active lag p95 <=25 ms; fail any reproducible or unexplained attributable >100 ms stall; bounded query/transaction/IPC work, no unbounded fallback |
 
-These are proposed ceilings, not accepted until owner explicitly approves them **before corresponding implementation**, with exact corpus, phase boundaries, sampling and environment. For P1b pin supported subset and per-format input/page/expanded-byte bounds, deadline, CPU and scratch-storage limits before implementation; any unresolved non-gated metric must have explicit owner-approved bounded measurement-only disposition before that slice, never retrofitted at acceptance. Additional corpus sizes may use separately preapproved measurement-only characterization; no retrospective threshold change, gate modification or waiver.
+Except where explicitly approved below, these are proposed ceilings, not accepted until owner explicitly approves them **before corresponding implementation**, with exact corpus, phase boundaries, sampling and environment. For P1b pin supported subset and per-format input/page/expanded-byte bounds, deadline, CPU and scratch-storage limits before implementation; any unresolved non-gated metric must have explicit owner-approved bounded measurement-only disposition before that slice, never retrofitted at acceptance. Additional corpus sizes may use separately preapproved measurement-only characterization; no retrospective threshold change, gate modification or waiver.
+
+**Owner-approved prospective exception (2026-12-21).** The
+[decision for #130](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/130#issuecomment-7902586500)
+and [phase #7 confirmation](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7902586878)
+set the first-version ceiling at 60 CPU-s per complete ordinary 10k
+operational cycle, retaining 30 CPU-s as the follow-up product optimization
+target. Conservatively aggregate actual installed interactive UI activity
+(100 ordinary warm searches) and the equivalent 100 genuine same-process CLI
+searches, including every warmup and phase (cold launch, index opening, first
+search, build, extraction, update/delete, rebuild/integrity and cleanup).
+Count all actual ordinary-cycle operations, including ordinary restart and
+rebuild. Standalone failure-injection/recovery exercises remain mandatory
+separate safety checks outside the ordinary cycle and provide no ordinary
+resource credit. Exclude only the authorized test driver and the separately
+measured strict audit. Report raw phase CPU, UI and CLI CPU, aggregate CPU and
+unrelated baseline separately, without subtracting unrelated baseline CPU
+from the operational total.
+
+Under the [prior owner decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/130#issuecomment-7900171211),
+measure and report the raw costs of the mandatory independent strict
+full-corpus audit of bytes/revisions, correctness and coverage separately.
+The operational CPU and 300 ms warm-p95 ceilings do not apply to the audit.
+The ordinary operational 300 ms warm-p95 ceiling, all other original
+thresholds, at least three fresh comparable trials at each of 100, 1,000 and
+10,000 sources, and every correctness, freshness, safety, coverage, recovery
+and independent acceptance requirement remain in force.
+Earlier failures and diagnostic results retain their original status;
+revised acceptance requires new evidence against the exact candidate.
 
 Measure all relevant descendants (Obsidian root, renderer, approved local child and any extraction subprocess; exclude Xvfb/test driver, state exclusions). Prefer cgroup/process-tree accounting including exited children; if RSS sum, disclose shared-page double counting and sampling interval, baseline median in quiescent open app with no active OKP work, idle median after operation and peak delta relative to baseline; fresh process per trial, record absolute values and no negative delta as freed application memory claim. Sample per-process swap and system-wide swap/memory pressure before/during/after; system changes alone are not attributable; investigate pressure and stop if worker or attributable swap increases. Record DB/WAL/SHM and scratch baseline/peak/end, cleanup time; include temporary/unlinked files where measurable, state limitations.
 

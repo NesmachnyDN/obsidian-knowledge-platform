@@ -46,11 +46,20 @@ The [owner-approved #130 acceptance amendment](https://github.com/NesmachnyDN/ob
 prospectively separates default installed verified mixed search and equivalent
 operational CLI search from the mandatory independent strict mixed audit.
 Follow the [P1 contract](../contracts/p1-basic-search.md#operational-verified-mixed-search-and-mandatory-strict-audit).
-The complete 10k operational scenario retains 300 ms warm-p95, 30 CPU-s
-aggregate, 100 genuine same-process warm CLI queries and every other resource
-and repetition requirement. Strict full-corpus correctness, freshness,
-coverage, negative cases and navigation remain mandatory with separately
-reported raw resource costs. Historical qualification retains its scope;
+The [owner-approved #130 resource amendment (2026-12-21)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/130#issuecomment-7902586500)
+and [phase #7 confirmation](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7902586878)
+retain the 300 ms warm-p95 ceiling and set a prospective first-version maximum
+of 60 CPU-s for the complete ordinary 10k operational cycle, including 100
+actual interactive UI warm searches and the equivalent 100 genuine
+same-process CLI warm searches. The 30 CPU-s target remains an explicit
+follow-up product optimization goal. Follow the
+[P1 resource contract](../contracts/p1-basic-search.md#proposed-resource-budgets-on-zenbook)
+for accounting and all other resource and repetition requirements. Strict
+full-corpus correctness, freshness, coverage, negative cases and navigation
+remain mandatory with separately reported raw resource costs, without the
+operational warm-p95 or CPU ceilings. Earlier failures and diagnostics retain
+their original status and historical qualification retains its scope.
+Acceptance of an exact candidate under the revised budget remains pending;
 complete exact-candidate review and impact-based installed acceptance before
 phase close.
 
