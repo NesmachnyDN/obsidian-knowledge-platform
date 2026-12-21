@@ -18,6 +18,7 @@ import {
 } from "../tools/internal/candidate-named-mixed.mjs";
 import { pdfBatchedWire } from "../tools/internal/pdf-batched-wire.mjs";
 import { encodeFrame } from "../tools/internal/fixture-stdio-frames.mjs";
+import { supportedRuntime } from "../tools/fixture-child-protocol.mjs";
 import { discardDerived, fixture, q } from "./support/markdown-pilot.mjs";
 import { docx, docxPath, docxResult, pdfPath, identity } from "./support/named-mixed-pilot.mjs";
 
@@ -326,7 +327,7 @@ test("deterministic failed PDF coverage rolls back evidence, retains budget and 
   );
 });
 
-test("candidate CLI parity and asynchronous framed selected maintenance", async (t) => {
+async function candidateCliFixture(t) {
   const f = fixture(t);
   discardDerived(f);
   writeFileSync(join(f.sources, pdfPath), raw);
@@ -335,6 +336,22 @@ test("candidate CLI parity and asynchronous framed selected maintenance", async 
       return certified(revision, sink);
     },
   });
+  return f;
+}
+
+function expectCli(result, expected) {
+  if (supportedRuntime()) {
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), expected);
+  } else {
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /Markdown pilot failed/u);
+  }
+}
+
+test("candidate CLI parity on pinned runtime and fail-closed runtime admission", async (t) => {
+  const f = await candidateCliFixture(t);
   const cli = (flag, input) =>
     spawnSync(process.execPath, ["tools/markdown-pilot.mjs", flag, f.root], {
       input: JSON.stringify(input),
@@ -345,19 +362,21 @@ test("candidate CLI parity and asynchronous framed selected maintenance", async 
     ["--search-candidate-mixed-verified", "verified"],
   ]) {
     const result = cli(flag, query);
-    assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout), searchCandidateNamedMixed(f.root, query, mode));
+    expectCli(result, searchCandidateNamedMixed(f.root, query, mode));
   }
   const hit = searchCandidateNamedMixed(f.root, query).hits.find((h) => h.profile);
   const ref = evidenceReference(hit);
   const result = cli("--resolve-candidate-mixed", ref);
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), {
+  expectCli(result, {
     hit,
     target: resolveCandidateOriginal(f.root, ref).original,
   });
   assert.equal(cli("--search-mixed", query).status, 1);
   assert.equal(cli("--search-candidate-mixed", { ...query, limit: 0 }).status, 1);
+});
+
+test("candidate asynchronous framed selected maintenance completes and fails closed", async (t) => {
+  const f = await candidateCliFixture(t);
   const authority = bindNamedPilotAuthority(f.root, undefined, CANDIDATE_MIXED_COORDINATES);
   t.after(() => authority.close());
   const request = { op: "selected", token: authority.token, paths: [pdfPath] };
@@ -382,8 +401,23 @@ test("candidate CLI parity and asynchronous framed selected maintenance", async 
       stdio: ["pipe", "pipe", "ignore"],
     });
     const operation = ownMaintenanceChild(child, request);
-    if (fail) await assert.rejects(operation.done, /MAINTENANCE_FAILED/);
-    else assert.deepEqual((await operation.done).result.changes, { processed: 1, unchanged: 0 });
+    let work = operation.done;
+    let failure = /MAINTENANCE_FAILED/;
+    if (!supportedRuntime()) {
+      // The product worker must reject the generic runtime. Exercise the
+      // canonical async operation directly, as the existing generic tests do.
+      await assert.rejects(work, /INCOMPATIBLE/);
+      failure = /transport failed/;
+      work = executeCandidateMixedMaintenance(f.root, request, {
+        async batchedPdfExtractor(_path, revision, sink) {
+          await new Promise((resolve) => setImmediate(resolve));
+          if (fail) throw Error("transport failed");
+          return certified(revision, sink, "REQ-17", { reason: "page-count" });
+        },
+      });
+    }
+    if (fail) await assert.rejects(work, failure);
+    else assert.deepEqual((await work).result.changes, { processed: 1, unchanged: 0 });
     const summary = searchCandidateNamedMixed(f.root, query).summary;
     assert.equal(summary.outcomes.pending, Number(fail));
     assert.equal(summary.outcomes.failed, Number(!fail));
