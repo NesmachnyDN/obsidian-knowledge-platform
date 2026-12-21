@@ -1,5 +1,10 @@
 // Coordinate shape only; the owning application supplies admission and exact paths.
-import { BATCHED_PDF_PROFILE, PDF_PROFILE, sourceProfile } from "./extraction-profile.mjs";
+import {
+  BATCHED_PDF_PROFILE,
+  PDF_PROFILE,
+  MD_SCALE_DESCRIPTOR,
+  sourceProfile,
+} from "./extraction-profile.mjs";
 import { MAX_SOURCE_BYTES } from "./source-primitives.mjs";
 const FIXTURE_ID = /^(?:g\d{2}|b\d{6})$/u;
 const SOURCE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
@@ -62,4 +67,14 @@ export const CANDIDATE_MIXED_COORDINATES = Object.freeze({
   },
   maxBytes: (path) => (path.endsWith(".pdf") ? BATCHED_PDF_SOURCE_BYTES : MAX_SOURCE_BYTES),
   basis: "trusted-named-mixed-plan",
+});
+
+// v7 is selected only by the explicit core owner; no mixed or default mapping.
+export const SCALE_MARKDOWN_COORDINATES = Object.freeze({
+  ...MARKDOWN_COORDINATES,
+  profile: (path) =>
+    typeof path === "string" && path.endsWith(MD_SCALE_DESCRIPTOR.suffix)
+      ? MD_SCALE_DESCRIPTOR.profile
+      : null,
+  basis: "trusted-scale-markdown-plan",
 });

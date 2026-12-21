@@ -40,6 +40,18 @@ and installed package still use only their declared v5 resources. Rebuild
 into a new owned candidate file, preserving source identity and originals,
 and verify before any authorized retirement. See the [B3 contract](../../../docs/contracts/pdf-scale-slice-a.md#slice-b3-candidate-canonical-index).
 
+## Candidate v7
+
+[0007-index.sql](0007-index.sql) retains the v5/v6 canonical evidence and
+external-content FTS schema with an `extraction_profile` table referenced by
+`source.profile`. No profile enumeration appears in DDL. The explicit scale
+core opener initializes the fixed application registry atomically, and verifies
+its exact contents, source compatibility and the FK on open. The v7 writer
+and committed reader fence peer metadata changes. Only the scale Markdown
+profile is registered. See the [B1 contract](../../../docs/contracts/md-scale-slice-b1.md)
+for access, ownership, refusal, preservation, rebuild and measured costs. v7
+is an inactive source-tree candidate with no authorized package activation.
+
 ## Why there is no v1-to-v5 migration runner
 
 | Format | Historical change                           |

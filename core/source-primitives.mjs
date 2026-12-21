@@ -1,5 +1,6 @@
 // Shared source limits and byte identity; no storage or parser dependency.
 import { createHash } from "node:crypto";
+import { MD_SCALE_DESCRIPTOR } from "./extraction-profile.mjs";
 
 export const MAX_SOURCE_BYTES = 64 * 1024;
 export const MAX_SOURCES = 10_000;
@@ -12,7 +13,15 @@ export function sourceDigest(raw) {
 }
 
 export function checkedRead(read, id) {
-  const raw = read(id, MAX_SOURCE_BYTES);
-  if (!(raw instanceof Uint8Array) || raw.length > MAX_SOURCE_BYTES) throw Error("source-limit");
+  return readWithin(read, id, MAX_SOURCE_BYTES);
+}
+
+export function checkedScaleRead(read, id) {
+  return readWithin(read, id, MD_SCALE_DESCRIPTOR.maxBytes);
+}
+
+function readWithin(read, id, maxBytes) {
+  const raw = read(id, maxBytes);
+  if (!(raw instanceof Uint8Array) || raw.length > maxBytes) throw Error("source-limit");
   return raw;
 }

@@ -1,13 +1,19 @@
 import { isMap, isScalar, isSeq, parseDocument } from "yaml";
 
+import { isDeepStrictEqual } from "node:util";
+import {
+  MD_SCALE_DESCRIPTOR,
+  MD_HEADER_BYTES,
+  MD_SCALE_PROFILE,
+  checkScaleDetail,
+  checkedScaleUnit,
+} from "./extraction-profile.mjs";
 import { MAX_SOURCE_BYTES } from "./source-primitives.mjs";
 export { MAX_SOURCE_BYTES } from "./source-primitives.mjs";
-const MAX_HEADER_BYTES = 8 * 1024;
+const MAX_HEADER_BYTES = MD_HEADER_BYTES;
 const MAX_PROPERTIES = 64;
 const MAX_UNITS = 128;
-export const MD_SCALE_PROFILE = "markdown-yaml-2.9.1-lines-scale-v2";
-const MAX_SCALE_SOURCE_BYTES = 1024 * 1024;
-const MAX_SCALE_UNITS = 16_384;
+export { MD_SCALE_PROFILE };
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 function scalar(node) {
@@ -71,29 +77,52 @@ function properties(yaml) {
   }
 }
 
-function evidence(body, offset, firstLine, maxUnits) {
-  const units = [];
+function* lineEvidence(body, offset, firstLine) {
+  let ordinal = 0;
   let line = firstLine;
   for (const [full, excerpt] of body.matchAll(/([^\r\n]*)(\r\n|\n|\r|$)/gu)) {
     if (!full) break;
     if (excerpt.trim()) {
-      if (units.length === maxUnits) return null;
-      units.push({
-        id: "h" + (units.length + 1),
+      yield {
+        id: "h" + ++ordinal,
         start: offset,
         end: offset + Buffer.byteLength(excerpt),
         line,
         excerpt,
-      });
+      };
     }
     offset += Buffer.byteLength(full);
     line++;
+  }
+}
+
+function evidence(body, offset, line, maxUnits) {
+  const units = [];
+  for (const unit of lineEvidence(body, offset, line)) {
+    if (units.length === maxUnits) return null;
+    units.push(unit);
   }
   return units;
 }
 
 function failed(reason) {
   return { outcome: "failed", reason, properties: [], units: [] };
+}
+
+function bodySpan(text, headerLineBreaks) {
+  let header = "";
+  let body = text;
+  let bytes = 0;
+  let line = 1;
+  if (/^\uFEFF?---\r?\n/u.test(text)) {
+    const block = /^\uFEFF?---\r?\n([\s\S]*?)^---(?:\r?\n|$)/mu.exec(text);
+    if (!block) return null;
+    header = block[1];
+    body = text.slice(block[0].length);
+    bytes = Buffer.byteLength(block[0]);
+    line += (block[0].match(headerLineBreaks) ?? []).length;
+  }
+  return { header, body, bytes, line };
 }
 
 function parseLines(raw, maxBytes, maxUnits, headerLineBreaks) {
@@ -104,19 +133,10 @@ function parseLines(raw, maxBytes, maxUnits, headerLineBreaks) {
   } catch {
     return failed("invalid-utf8");
   }
-  let header = "";
-  let body = text;
-  let bytes = 0;
-  let line = 1;
-  if (/^\uFEFF?---\r?\n/u.test(text)) {
-    const block = /^\uFEFF?---\r?\n([\s\S]*?)^---(?:\r?\n|$)/mu.exec(text);
-    if (!block)
-      return { outcome: "partial", reason: "unclosed-frontmatter", properties: [], units: [] };
-    header = block[1];
-    body = text.slice(block[0].length);
-    bytes = Buffer.byteLength(block[0]);
-    line += (block[0].match(headerLineBreaks) ?? []).length;
-  }
+  const span = bodySpan(text, headerLineBreaks);
+  if (!span)
+    return { outcome: "partial", reason: "unclosed-frontmatter", properties: [], units: [] };
+  const { header, body, bytes, line } = span;
   const parsed = properties(header);
   const units = evidence(body, bytes, line, maxUnits);
   if (!units) return failed("unit-limit");
@@ -133,11 +153,60 @@ export function parseMarkdown(raw) {
   return parseLines(raw, MAX_SOURCE_BYTES, MAX_UNITS, /\n/gu);
 }
 
-// Explicit extraction-only candidate; no source admission or route registration.
+// Explicit fixed-profile extraction, shared by the inactive candidate writer.
 export function parseMarkdownScale(raw) {
   const parsed =
     raw instanceof Uint8Array
-      ? parseLines(raw, MAX_SCALE_SOURCE_BYTES, MAX_SCALE_UNITS, /\r\n|\r|\n/gu)
+      ? parseLines(raw, MD_SCALE_DESCRIPTOR.maxBytes, MD_SCALE_DESCRIPTOR.maxUnits, /\r\n|\r|\n/gu)
       : failed("invalid-source-bytes");
   return { profile: MD_SCALE_PROFILE, ...parsed };
+}
+
+// Only the trusted in-process parser supplies the Properties. Check its complete
+// evidence stream against the immutable original before canonical publication.
+export function checkedMarkdownScale(raw) {
+  const { profile, units, outcome, ...detail } = parseMarkdownScale(raw);
+  if (
+    profile !== MD_SCALE_PROFILE ||
+    !Array.isArray(units) ||
+    units.length > MD_SCALE_DESCRIPTOR.maxUnits ||
+    raw.length > MD_SCALE_DESCRIPTOR.maxBytes
+  )
+    throw Error("invalid-scale-result");
+  checkScaleDetail(outcome, detail, units.length);
+  verifyScaleCoverage(raw, units, outcome, detail.reason);
+  return { units, outcome, ...detail };
+}
+
+function verifyScaleCoverage(raw, units, outcome, reason) {
+  let text;
+  try {
+    text = UTF8.decode(raw);
+  } catch {
+    if (outcome === "failed" && reason === "invalid-utf8") return;
+    throw Error("invalid-scale-coverage");
+  }
+  const span = bodySpan(text, /\r\n|\r|\n/gu);
+  if (!span) {
+    if (outcome === "partial" && reason === "unclosed-frontmatter") return;
+    throw Error("invalid-scale-coverage");
+  }
+  verifyScaleLines(span, raw.length, units, outcome, reason);
+}
+
+function verifyScaleLines(span, bytes, units, outcome, reason) {
+  let count = 0;
+  for (const expected of lineEvidence(span.body, span.bytes, span.line)) {
+    if (++count > MD_SCALE_DESCRIPTOR.maxUnits) {
+      if (outcome === "failed" && reason === "unit-limit") return;
+      throw Error("invalid-scale-coverage");
+    }
+    if (
+      outcome !== "failed" &&
+      !isDeepStrictEqual(checkedScaleUnit(units[count - 1], bytes), expected)
+    )
+      throw Error("invalid-scale-coverage");
+  }
+  if (outcome === "failed" || reason === "unclosed-frontmatter" || count !== units.length)
+    throw Error("invalid-scale-coverage");
 }

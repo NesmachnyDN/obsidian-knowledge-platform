@@ -8,14 +8,21 @@ const VACANT = "{}";
 // Pending detail is private to the lifecycle and is never published by the lexical reader.
 // Source revision and fixed extractor/options profile are both bound to the private claim.
 // Scope, generation and optional shared epoch are selected by snapshot and fence.
-export function bindFixtureAdmission(db, snapshot, fence) {
+export function bindFixtureAdmission(db, snapshot, fence, guardRelease = false) {
   const reserve = db.prepare(`UPDATE source SET detail=?
     WHERE id=? AND generation=? AND outcome='pending' AND detail=?`);
+  const held = guardRelease
+    ? db.prepare("SELECT count(*) AS total FROM source WHERE detail=?")
+    : null;
   function active(id, generation, claim) {
     fence();
     const current = snapshot(id, generation);
     return (
       current?.outcome === "pending" &&
+      (!guardRelease ||
+        (current.id === claim.id &&
+          current.generation === claim.generation &&
+          current.scope === claim.scope)) &&
       current.rev === claim.revision &&
       current.profile === claim.profile &&
       current.path_key === claim.pathKey &&
@@ -34,6 +41,9 @@ export function bindFixtureAdmission(db, snapshot, fence) {
     const token = JSON.stringify({ fixtureAdmission: randomUUID() });
     if (reserve.run(token, id, generation, VACANT).changes !== 1) return null;
     return {
+      ...(guardRelease
+        ? { id: current.id, generation: current.generation, scope: current.scope }
+        : {}),
       revision: current.rev,
       profile: current.profile,
       pathKey: current.path_key,
@@ -64,7 +74,20 @@ export function bindFixtureAdmission(db, snapshot, fence) {
     release(id, generation, claim, failure) {
       // Token-constrained cleanup cannot unlock newer, replaced or complete evidence.
       try {
-        reserve.run(VACANT, id, generation, claim.token);
+        if (guardRelease)
+          transaction(db, () => {
+            // Only disappearance of the acquired token is harmless.
+            // Its continued presence requires the same full active identity.
+            const { total } = held.get(claim.token);
+            if (total === 0) return;
+            if (
+              total !== 1 ||
+              !active(id, generation, claim) ||
+              reserve.run(VACANT, id, generation, claim.token).changes !== 1
+            )
+              throw Error("fixture-admission-identity-mismatch");
+          });
+        else reserve.run(VACANT, id, generation, claim.token);
       } catch (cleanup) {
         const error = Error("Fixture claim cleanup unavailable; explicit recovery required.", {
           cause: failure ?? cleanup,

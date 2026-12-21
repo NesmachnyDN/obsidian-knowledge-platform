@@ -11,9 +11,15 @@ import {
   openCandidateLexicalStorage,
   verifyLexicalStorage,
   verifyCandidateLexicalStorage,
+  openScaleLexicalStorage,
+  verifyScaleLexicalStorage,
+  scaleIdentityRows,
+  projectScaleIdentityRows,
+  transaction,
 } from "./storage/lexical-storage.mjs";
 import {
   MARKDOWN_COORDINATES,
+  SCALE_MARKDOWN_COORDINATES,
   CANDIDATE_MIXED_COORDINATES,
   CANDIDATE_CORPUS_BYTES,
   BATCHED_PDF_SOURCE_BYTES,
@@ -44,6 +50,7 @@ export function bindNamedSources(db, scope, coordinates) {
     )
       throw Error("invalid-markdown-index");
   }
+  const scale = coordinates === SCALE_MARKDOWN_COORDINATES;
   function checkScopeAndBudget() {
     if (foreign.get(scope)) throw Error("invalid-markdown-index");
     if (coordinates === CANDIDATE_MIXED_COORDINATES) {
@@ -59,10 +66,10 @@ export function bindNamedSources(db, scope, coordinates) {
         throw Error("invalid-markdown-index");
     }
   }
-  function* checked(query) {
+  function* checked(query, scaleRows = scaleIdentityRows) {
     checkScopeAndBudget();
     let count = 0;
-    for (const row of query.iterate(scope, MAX_SOURCES + 1)) {
+    for (const row of scale ? scaleRows(db, scope) : query.iterate(scope, MAX_SOURCES + 1)) {
       checkRow(++count, row.id, row.pathKey, row.revision, row.profile, row.generation);
       yield row;
     }
@@ -101,6 +108,7 @@ export function bindNamedSources(db, scope, coordinates) {
   const version = db.prepare("PRAGMA data_version");
   let validatedVersion;
   function verifyWrite() {
+    if (scale) verifyScaleLexicalStorage(db);
     const current = version.get().data_version;
     if (current === validatedVersion) return;
     for (const _row of checked(indexed)) {
@@ -108,9 +116,31 @@ export function bindNamedSources(db, scope, coordinates) {
     }
     validatedVersion = current;
   }
+  function readSnapshot(work) {
+    const before = version.get().data_version;
+    try {
+      const result = transaction(
+        db,
+        () => {
+          verifyWrite();
+          return work();
+        },
+        true,
+      );
+      if (version.get().data_version !== before) throw Error("evidence-unavailable");
+      return result;
+    } catch (error) {
+      validatedVersion = undefined;
+      throw error;
+    }
+  }
   return {
     verifyWrite,
-    indexed: () => [...checked(indexed)],
+    readSnapshot,
+    indexed: () =>
+      scale
+        ? readSnapshot(() => [...checked(indexed, projectScaleIdentityRows)])
+        : [...checked(indexed)],
     coverage: () => [...checked(coverage)],
     eligibleIds,
   };
@@ -197,14 +227,27 @@ export function readNamedView(path, scope, coordinates, admission) {
   if (typeof path !== "string" || !path.endsWith(".sqlite") || !lstatSync(path).isFile())
     throw Error("invalid-fixture-db-path");
   const candidate = coordinates === CANDIDATE_MIXED_COORDINATES;
-  const db = (candidate ? openCandidateLexicalStorage : openLexicalStorage)(path, false, {
+  const scale = coordinates === SCALE_MARKDOWN_COORDINATES;
+  const opener = scale
+    ? openScaleLexicalStorage
+    : candidate
+      ? openCandidateLexicalStorage
+      : openLexicalStorage;
+  const db = opener(path, false, {
     readOnly: true,
   });
   try {
     verifyNamedReadStorage(db, scope);
     const markdown = bindNamedSources(db, scope, coordinates);
     const mdOnly = coordinates === MARKDOWN_COORDINATES;
-    const storage = bindStorage(db);
+    const storage = bindStorage(db, scale);
+    if (scale) {
+      markdown.readSnapshot(() => {});
+      return {
+        ...bindReadOperations(db, storage, scope, undefined, coordinates, markdown),
+        close: () => db.close(),
+      };
+    }
     const { current, resolve } = bindReadOperations(
       db,
       storage,
@@ -239,6 +282,13 @@ export function readNamedView(path, scope, coordinates, admission) {
 
 export function bindReadOperations(db, storage, scope, boundWriter, coordinates, markdown) {
   const read = lexicalReader(storage, (entry) => entry.scope === scope, coordinates);
+  if (coordinates === SCALE_MARKDOWN_COORDINATES) {
+    return {
+      search: (...args) => markdown.readSnapshot(() => read.search(...args)),
+      describe: (id) => markdown.readSnapshot(() => read.describe(id)),
+      selected: (id, unit) => markdown.readSnapshot(() => read.selected(id, unit)),
+    };
+  }
   return {
     ...read,
     resolve: bindOriginalResolver(db, storage, read, boundWriter, coordinates),
