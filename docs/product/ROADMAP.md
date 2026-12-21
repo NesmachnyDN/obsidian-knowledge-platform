@@ -67,6 +67,30 @@ service or KMM dependency for lexical search. Do not modify native status
 items or other plugins. Exact implementation and verification belong to the
 linked issues under SDD/CAD, including authorized synthetic-host UI evidence.
 
+## Canonical evidence and search quality follow-ups
+
+Owner-directed 2026-12-21; see
+[architecture principles](../architecture/ARCHITECTURE.md#canonical-evidence-retention-and-retrieval).
+Schedule after usable PHASE_CLOSE P1; do not interrupt current P1 delivery,
+change accepted resource/correctness/security budgets or authorize real Vault
+access. Retain the existing [P1 storage contract](../contracts/p1-basic-search.md#proposed-resource-budgets-on-zenbook),
+strict audit and post-P1 CPU target ([#130](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/130),
+[#133](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/133)).
+Before each implementation/PoC, freeze representative public/synthetic
+inputs, supported bounds, independent oracle and measurable exit under
+CAD/SDD. Actual-data admission remains separate ([#104](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/104)).
+
+| Sequence                                              | Scheduled increment and observable exit                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Post-P1, before representative authorized deployment  | [PERF-STORAGE-01 (#134)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/134): characterize original/text/locator/FTS bytes, closed DB and WAL/SHM/temporary footprint by format, page and source (p50/p95/max and weighted totals), and build/update/rebuild CPU, RSS and query latency; assess recoverable local-cache/sync/backup policy, reuse available authorized aggregates from #109; P3 measures vector bytes separately. No new P1 gate or polling. |
+| Post-P1 usability, alongside storage characterization | [PDF-SCALE-01 (#135)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/135): qualify practical-size native PDF extraction/navigation with explicit supported profile and coverage, measured limits and safe failure/cancellation. The current bounded adapter is limited to 64 KiB, two pages and 128 units; recheck exact base before work.                                                                                                                   |
+| Post-P1 usability                                     | [LEX-PHRASE-01 (#136)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/136): qualify evidence-preserving phrases across supported line/structural boundaries, false-join negatives, locators, ranking and resource cost without duplicate corpus.                                                                                                                                                                                                             |
+| Post-P1 lexical quality                               | [LEX-MODES-01 (#137)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/137): independently evaluate optional literal substring and RU/EN morphology modes; preserve default P1 whole-token/phrase and exact technical-identifier semantics and compare quality/resources before adoption.                                                                                                                                                                      |
+| P2 then P3                                            | [CANON-REUSE-01 (#138)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/138): after applicable KMM IAC prerequisites, qualify P2 sections/evidence/chunk references and publication lifecycle; in P3 qualify shared compatible embeddings/hybrid retrieval and incremental re-embedding against unchanged evidence; measure vector footprint and protect rebuild-independent history. No premature engine selection or physical store decision.               |
+| P2, optional after practical native PDF profile       | [OCR-01 (#139)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/139): evidence-led assessment of scanned/mixed-layer document extraction, provenance/coverage, OCR quality and bounded resources; reuse assessment #125, no mandatory OCR or model/service for P1.                                                                                                                                                                                            |
+
+These are open backlog items, not implementation or operational permissions.
+
 ## Coordinated delivery with KMM
 
 Follow [the pinned KMM integration contract](../contracts/kmm-integration.md). P1 aligns source identity, revisions, original locators and evidence interfaces without a KMM runtime dependency. Before P2 semantic implementation, consume the actual minimal KMM P1/P2 package, qualify local structure/graph validation and supported Markdown mapping, and prove a bounded read-only compatibility/migration preview (IAC-03/04/05). KMM P4 qualification semantics precede OKP P4 evolution. Full migration apply/recovery remains P5. Do not defer integration to release or maintain a parallel normative schema.
