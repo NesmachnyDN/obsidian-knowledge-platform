@@ -3,8 +3,10 @@ import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { readNamedMixedView } from "../core/fixture-lifecycle.mjs";
-import { DOCX_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
+import { persistentNamedMixedView, readNamedMixedView } from "../core/fixture-lifecycle.mjs";
+import { DOCX_PROFILE, MD_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
+import { sourceDigest } from "../core/lexical.mjs";
+import { bindNamedSources } from "../core/named-sources.mjs";
 import { MIXED_COORDINATES } from "../core/source-coordinates.mjs";
 import { supportedRuntime, VERSION } from "../tools/fixture-child-protocol.mjs";
 import { startObservedNamedMixedFixture } from "../tools/fixture-current-client.mjs";
@@ -15,7 +17,7 @@ import {
   searchVerifiedNamedMixedCandidates,
 } from "../tools/markdown-pilot.mjs";
 import { markdownFramedPeer } from "./support/markdown-framed-peer.mjs";
-import { initial, q } from "./support/markdown-pilot.mjs";
+import { fixture, initial, q } from "./support/markdown-pilot.mjs";
 import {
   setup,
   pdfPath,
@@ -88,6 +90,69 @@ async function checkVerifiedSearch(t, owned) {
 
 test("verified mixed framed search preserves ordered strict evidence and Properties", (t) =>
   checkVerifiedSearch(t, false));
+
+test("verified candidate scan preserves canonical ties independent of insertion order", (t) => {
+  const f = fixture(t);
+  const raw = Buffer.from("TIE-42\n");
+  const entries = [2, 1].map((i) => ({
+    id: `00000000-0000-4000-8000-00000000000${i}`,
+    pathKey: `Tie-${i}.md`,
+    profile: MD_PROFILE,
+    revision: sourceDigest(raw),
+  }));
+  const writer = persistentNamedMixedView(f.db, "public");
+  try {
+    const staged = writer.stageMixedMany(entries);
+    assert(
+      writer.replaceMarkdownMany(
+        entries.map(({ id }, i) => ({ id, generation: staged[i].generation })),
+        () => raw,
+      ),
+    );
+  } finally {
+    writer.close();
+  }
+  const view = readNamedMixedView(f.db, "public");
+  try {
+    const admitted = new Map(entries.map(({ id, pathKey }) => [id, pathKey]));
+    const request = q("TIE-42");
+    const expected = view.current({ sources: entries, excluded: 0 }, request).hits;
+    assert.deepEqual(
+      expected.map((hit) => hit.sourceId),
+      [entries[1].id, entries[0].id],
+    );
+    assert.deepEqual(
+      view.verifiedCandidates(admitted, request, () => raw),
+      { hits: expected, withheld: 0 },
+    );
+    assert.deepEqual(
+      view.verifiedCandidates(admitted, { ...request, limit: 1 }, () => raw),
+      { hits: expected.slice(0, 1), withheld: 0 },
+    );
+  } finally {
+    view.close();
+  }
+});
+
+test("verified eligibility rejects same-connection corruption outside the admitted subset", (t) => {
+  const f = setup(t);
+  f.refresh();
+  const db = new DatabaseSync(f.db);
+  try {
+    const named = bindNamedSources(db, "public", MIXED_COORDINATES);
+    const [selected, unadmitted] = named.indexed();
+    const admitted = new Map([[selected.id, selected.pathKey]]);
+    assert.deepEqual(named.eligibleIds(admitted), new Set([selected.id]));
+    const version = db.prepare("PRAGMA data_version");
+    const before = version.get().data_version;
+    db.prepare("UPDATE source SET rev='invalid' WHERE id=?").run(unadmitted.id);
+    assert.equal(version.get().data_version, before);
+    assert.throws(() => named.eligibleIds(admitted), /invalid-markdown-index/u);
+  } finally {
+    db.close();
+  }
+});
+
 test(
   "pinned operational CLI and 100 warm owned searches match strict evidence",
   { skip: !supportedRuntime() },

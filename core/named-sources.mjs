@@ -35,7 +35,9 @@ export function bindNamedSources(db, scope, coordinates) {
   }
   function eligibleIds(admitted) {
     if (foreign.get(scope)) throw Error("invalid-markdown-index");
-    const rows = db.prepare(indexedSql);
+    // Eligibility is a set. Scan the source table without UUID ordering;
+    // canonical FTS ranking supplies the ordering of disclosed hits.
+    const rows = db.prepare(`SELECT ${columns} FROM source WHERE scope=? LIMIT ?`);
     rows.setReturnArrays(true);
     const eligible = new Set();
     let count = 0;
