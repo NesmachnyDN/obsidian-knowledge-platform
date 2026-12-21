@@ -5,11 +5,10 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { readFileSync, writeSync } from "node:fs";
 import { requireNativeEnrollment } from "./native-host.mjs";
-import { withBatchedPdfSource, MAX_BATCHED_SOURCE } from "./batched-pdf-source.mjs";
-import { superviseBatchedPdf } from "./batched-pdf-supervisor.mjs";
 
 const MAX_INPUT = 65536;
 const MAX_OUTPUT = 1048576;
+export const MAX_BATCHED_SOURCE = 64 * 1024 ** 2;
 const WORKER = fileURLToPath(new URL("../../worker", import.meta.url));
 const BWRAP = "/usr/bin/bwrap";
 const BWRAP_SHA256 = "e318903862396f96de3df57264e0158682b952fd3fb53ac23d876413e7b30f71";
@@ -200,6 +199,8 @@ export function createNativeAdapters() {
 
 // Candidate-only trusted caller seam. Neither this path nor the sink is IPC data.
 export async function extractBatchedPdf(path, revision, allowed, sink, signal, launch, receipt) {
+  const { withBatchedPdfSource } = await import("./batched-pdf-source.mjs");
+  const { superviseBatchedPdf } = await import("./batched-pdf-supervisor.mjs");
   const kind = "pdf-batched-v2";
   let staged = false;
   try {

@@ -5,6 +5,10 @@ import io
 import json
 import os
 import resource
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,6 +19,25 @@ from worker.native_runtime import native_inventory
 
 
 class NativePeerTest(unittest.TestCase):
+    def test_sealed_payload_import_without_candidate_modules(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        members = (root / "tools/pilot-payload.files").read_text().splitlines()
+        with tempfile.TemporaryDirectory() as directory:
+            payload = Path(directory)
+            for name in members:
+                if name.startswith("worker/"):
+                    target = payload / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(root / name, target)
+            for name in ("pdf_batched.py", "pdf_batched_wire.py"):
+                self.assertFalse((payload / "worker" / name).exists())
+            subprocess.run(
+                [sys.executable, "-B", "-E", "-S", "-c", "import worker.native_peer"],
+                cwd=payload,
+                env={},
+                check=True,
+            )
+
     def test_bounds_and_format_before_conversion(self) -> None:
         for kind, raw in (("bad", b"x"), ("pdf", b""), ("docx", b"x" * 65537)):
             with self.assertRaisesRegex(ValueError, "native-input"):
@@ -195,8 +218,8 @@ class NativePeerTest(unittest.TestCase):
             patch("worker.native_peer.sys.argv", ["peer", "pdf-batched-v2", revision]),
             patch("worker.native_peer.sandbox") as sandbox,
             patch("worker.native_peer.prepare") as prepare,
-            patch("worker.native_peer.pdf_batched.produce") as produce,
-            patch("worker.native_peer.pdf_batched_wire.write_events") as write,
+            patch("worker.pdf_batched.produce") as produce,
+            patch("worker.pdf_batched_wire.write_events") as write,
             patch("worker.native_peer.sys.stdin", SimpleNamespace(buffer=source)),
             patch("worker.native_peer.sys.stdout", SimpleNamespace(buffer=sink)),
         ):

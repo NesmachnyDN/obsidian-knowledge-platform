@@ -9,7 +9,7 @@ import socket
 import sys
 from pathlib import Path
 
-from worker import docx_native, pdf_batched, pdf_batched_wire, pdf_native
+from worker import docx_native, pdf_native
 from worker.native_runtime import native_inventory
 
 
@@ -57,7 +57,11 @@ def sandbox() -> None:
 
 
 def prepare(kind: str) -> None:
-    fsize = pdf_batched.MAX_SOURCE if kind == "pdf-batched-v2" else pdf_native.MAX_OUTPUT
+    fsize = pdf_native.MAX_OUTPUT
+    if kind == "pdf-batched-v2":
+        from worker import pdf_batched
+
+        fsize = pdf_batched.MAX_SOURCE
     resource.setrlimit(resource.RLIMIT_FSIZE, (fsize, fsize))
     cpu = {"pdf": 10, "docx": 5, "pdf-batched-v2": 45}[kind]
     resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
@@ -94,6 +98,8 @@ def main() -> None:
     elif len(args) == 2 and args[0] == "pdf-batched-v2" and re.fullmatch(r"[0-9a-f]{64}", args[1]):
         sandbox()
         prepare(args[0])
+        from worker import pdf_batched, pdf_batched_wire
+
         events = pdf_batched.produce(
             sys.stdin.buffer,
             args[1],

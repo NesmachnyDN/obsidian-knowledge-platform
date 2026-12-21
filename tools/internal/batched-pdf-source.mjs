@@ -3,8 +3,7 @@ import { createHash } from "node:crypto";
 import { lstat, open, realpath } from "node:fs/promises";
 import { unchanged } from "../fixture-inventory.mjs";
 import { READ_FLAGS } from "./fixture-file.mjs";
-
-export const MAX_BATCHED_SOURCE = 64 * 1024 ** 2;
+import { MAX_BATCHED_SOURCE } from "./native-converter.mjs";
 
 function denied() {
   throw Error("NATIVE_INPUT_NOT_ADMITTED");

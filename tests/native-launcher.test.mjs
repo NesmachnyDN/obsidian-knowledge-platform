@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 import fs, { readFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { EventEmitter, once } from "node:events";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
 import {
@@ -244,7 +246,7 @@ test("native converter uses fixed stdin-only isolation and rejects bad replies",
   }
 });
 
-test("sealed payload declares the fixed launcher, peer and both existing adapters", () => {
+test("sealed payload declares the fixed launcher, peer and both existing adapters", (t) => {
   const members = new Set(
     readFileSync(new URL("../tools/pilot-payload.files", import.meta.url), "utf8")
       .trim()
@@ -267,6 +269,30 @@ test("sealed payload declares the fixed launcher, peer and both existing adapter
     assert.ok(readFileSync(new URL("../" + name, import.meta.url)).length > 0);
   }
   assert.ok([...members].every((name) => !name.startsWith("tests/")));
+  const payload = fs.mkdtempSync(join(tmpdir(), "okp-sealed-native-"));
+  t.after(() => fs.rmSync(payload, { recursive: true, force: true }));
+  for (const name of members) {
+    const target = join(payload, name);
+    fs.mkdirSync(dirname(target), { recursive: true });
+    fs.copyFileSync(new URL("../" + name, import.meta.url), target);
+  }
+  for (const name of [
+    "tools/internal/batched-pdf-source.mjs",
+    "tools/internal/batched-pdf-supervisor.mjs",
+    "tools/internal/pdf-batched-wire.mjs",
+  ])
+    assert.equal(fs.existsSync(join(payload, name)), false, name);
+  const imported = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      'import { extractNative } from "./tools/internal/native-converter.mjs"; if (typeof extractNative !== "function") process.exit(1);',
+    ],
+    { cwd: payload, env: {}, encoding: "utf8" },
+  );
+  assert.ifError(imported.error);
+  assert.equal(imported.status, 0, imported.stderr);
 });
 
 function mockHost(t) {

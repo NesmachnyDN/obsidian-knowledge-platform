@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { renameSync } from "node:fs";
-import { mkdtemp, writeFile, rm, symlink } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -135,10 +135,15 @@ test("late completion receipt failure invalidates all staged evidence", async (t
   assert.deepEqual(sink.staged, []);
 });
 
-test("descriptor and revision denial precede spawn, including mutation before streaming", async (t) => {
+test("descriptor and revision denial precede spawn", async (t) => {
   const path = await fixture(t);
   const link = path + ".link";
   await symlink(path, link);
+  let launches = 0;
+  const launch = () => {
+    launches++;
+    throw Error("unexpected launch");
+  };
   for (const [source, expected, admitted] of [
     [link, revision, authority],
     [path, "b".repeat(64), authority],
@@ -146,31 +151,21 @@ test("descriptor and revision denial precede spawn, including mutation before st
     [path, revision + "\n", authority],
   ]) {
     await assert.rejects(
-      extractBatchedPdf(
-        source,
-        expected,
-        admitted,
-        receiver(),
-        undefined,
-        () => assert.fail("launched denied source"),
-        () => {},
-      ),
+      extractBatchedPdf(source, expected, admitted, receiver(), undefined, launch, () => {}),
     );
+    assert.equal(launches, 0);
   }
   await writeFile(path, Buffer.alloc(raw.length, 7));
   await assert.rejects(
-    extractBatchedPdf(
-      path,
-      revision,
-      authority,
-      receiver(),
-      undefined,
-      () => assert.fail("launched bad revision"),
-      () => {},
-    ),
+    extractBatchedPdf(path, revision, authority, receiver(), undefined, launch, () => {}),
   );
-  await writeFile(path, raw);
+  assert.equal(launches, 0);
+});
+
+test("descriptor mutation after admission discards the launched extraction", async (t) => {
+  const path = await fixture(t);
   const sink = receiver();
+  let launches = 0;
   await assert.rejects(
     extractBatchedPdf(
       path,
@@ -179,20 +174,23 @@ test("descriptor and revision denial precede spawn, including mutation before st
       sink,
       undefined,
       () => {
-        // Replace the trusted name after digest admission; the pinned descriptor cannot silently switch.
+        // Rename the trusted path after digest admission; the descriptor must not certify it.
+        launches++;
         renameSync(path, path + ".replaced");
         return peer(script());
       },
       () => {},
     ),
   );
+  assert.equal(launches, 1);
+  assert.deepEqual(await readFile(path + ".replaced"), raw);
   assert.equal(sink.discarded(), 1);
+  assert.deepEqual(sink.staged, []);
 });
 
-test("actual child failure, invalid wire, diagnostic, early exit, cancellation and timeout discard", async () => {
+test("actual child failure, invalid wire, early exit, cancellation and timeout discard", async () => {
   for (const body of [
     script("process.exitCode=9;"),
-    script("process.stderr.write('warning');"),
     script("process.stdout.write('x');"),
     "process.exit(0)",
     "process.stdin.resume(); process.stdin.on('end',()=>process.stdout.write(Buffer.from([0,0,0,3,1])));",
@@ -215,26 +213,38 @@ test("actual child failure, invalid wire, diagnostic, early exit, cancellation a
   }
   const sink = receiver(),
     controller = new AbortController();
+  let stages = 0;
+  let closed;
   const result = superviseBatchedPdf(
-    () => peer(script("setInterval(()=>{},1000);")),
+    () => {
+      const child = peer(script("setInterval(()=>{},1000);"));
+      child.once("close", (code, signal) => {
+        closed = { code, signal };
+      });
+      return child;
+    },
     [raw],
     revision,
     {
       ...sink,
       stage(event) {
+        stages++;
         sink.stage(event);
         controller.abort();
       },
     },
     controller.signal,
     async () => {},
+    5000,
   );
   await assert.rejects(result);
+  assert.equal(stages, 1);
+  assert.deepEqual(closed, { code: null, signal: "SIGKILL" });
   assert.equal(sink.discarded(), 1);
   assert.deepEqual(sink.staged, []);
   await assert.rejects(
     superviseBatchedPdf(
-      () => spawn("/nonexistent-okp-peer"),
+      () => spawn("/nonexistent-okp-peer", [], { env: {} }),
       [raw],
       revision,
       receiver(),
@@ -242,4 +252,29 @@ test("actual child failure, invalid wire, diagnostic, early exit, cancellation a
       async () => {},
     ),
   );
+});
+
+test("actual diagnostic on otherwise valid wire discards evidence", async () => {
+  const sink = receiver();
+  let diagnostic = "";
+  await assert.rejects(
+    superviseBatchedPdf(
+      () => {
+        const child = peer(script("process.stderr.write('warning');"));
+        child.stderr.on("data", (chunk) => {
+          diagnostic += chunk.toString();
+        });
+        return child;
+      },
+      [raw],
+      revision,
+      sink,
+      undefined,
+      async () => {},
+      5000,
+    ),
+  );
+  assert.equal(diagnostic, "warning");
+  assert.equal(sink.discarded(), 1);
+  assert.deepEqual(sink.staged, []);
 });
