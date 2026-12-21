@@ -342,3 +342,16 @@ Component tests and the synthetic mixed witness are distinct from admission
 of an exact installed artifact. Installed host qualification, resource
 measurements and independent acceptance remain required before candidate
 activation; the working Vault is not admitted.
+
+Candidate CLI uses explicit `--search-candidate-mixed` (strict audit),
+`--search-candidate-mixed-verified` (verified index candidates) and
+`--resolve-candidate-mixed` (exact original target). Existing CLI flags
+retain v1 semantics. A deterministic, admitted native PDF failure may
+produce typed failure coverage only in candidate mode: the worker verifies
+the staged source even on failure, the wire requires complete EOF and clean
+child exit/close, and the certified failure receipt is bound to the exact
+sink. Provisional evidence and FTS writes are rolled back to the source
+savepoint before publishing the failed outcome, with final claim, revision,
+scope, cancellation and byte-budget fences. Other sources can continue.
+Protocol/transport/diagnostic, source identity or cancellation failures do
+not establish deterministic coverage and still fail closed.

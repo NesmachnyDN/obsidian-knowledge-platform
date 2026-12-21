@@ -201,7 +201,16 @@ export function createNativeAdapters() {
 }
 
 // Candidate-only trusted caller seam. Neither this path nor the sink is IPC data.
-export async function extractBatchedPdf(path, revision, allowed, sink, signal, launch, receipt) {
+export async function extractBatchedPdf(
+  path,
+  revision,
+  allowed,
+  sink,
+  signal,
+  launch,
+  receipt,
+  candidateFailure = false,
+) {
   const { withBatchedPdfSource } = await import("./batched-pdf-source.mjs");
   const { superviseBatchedPdf } = await import("./batched-pdf-supervisor.mjs");
   const kind = "pdf-batched-v2";
@@ -225,6 +234,8 @@ export async function extractBatchedPdf(path, revision, allowed, sink, signal, l
           sink,
           signal,
           verify,
+          undefined,
+          candidateFailure,
         );
         staged = true;
         return terminal;
@@ -262,6 +273,6 @@ export function createCandidateNativeAdapters() {
   return {
     docxExtractor: (raw) => extractNative("docx", raw, allowed, spawnSync, nativeReceipt),
     batchedPdfExtractor: (path, revision, sink, signal) =>
-      extractBatchedPdf(path, revision, allowed.pdf, sink, signal, spawn, nativeReceipt),
+      extractBatchedPdf(path, revision, allowed.pdf, sink, signal, spawn, nativeReceipt, true),
   };
 }

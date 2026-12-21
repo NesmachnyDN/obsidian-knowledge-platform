@@ -247,6 +247,7 @@ class NativePeerTest(unittest.TestCase):
                 (source, revision, Path("/scratch/tmp"), pdf_batched.run_batched_tool),
             )
             self.assertFalse(args[4]())
+            self.assertEqual(produce.call_args.kwargs, {"certify_failures": True})
             write.assert_called_once_with(produce.return_value, revision, sink)
         for args in ([], [revision.upper()], [revision + "\n"], [revision, "extra"], ["--limit=9"]):
             with (

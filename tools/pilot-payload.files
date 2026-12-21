@@ -56,6 +56,7 @@ tools/internal/markdown-maintenance-protocol.mjs
 tools/internal/markdown-maintenance.mjs
 tools/internal/markdown-observed-session.mjs
 tools/internal/markdown-original-protocol.mjs
+tools/internal/markdown-pilot-cli.mjs
 tools/internal/markdown-read-channel.mjs
 tools/internal/named-pilot-authority.mjs
 tools/internal/named-pilot-paths.mjs

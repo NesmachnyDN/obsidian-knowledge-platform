@@ -94,6 +94,7 @@ async function writeCandidatePlan(
     };
     writer = openBatchedPdfIndex(paths.db, "public", {
       corpusBytes: CANDIDATE_CORPUS_BYTES,
+      candidateFailure: true,
       coordinates,
       fence,
     });

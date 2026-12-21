@@ -27,13 +27,8 @@ import {
   verifyIndexStamp,
 } from "./internal/named-pilot-paths.mjs";
 import { markdownEditorTarget } from "./internal/markdown-editor-target.mjs";
-import {
-  supportedRuntime,
-  checkedMixedResult,
-  validSearch,
-  MAX_REQUEST_BYTES,
-} from "./fixture-child-protocol.mjs";
-import { collect } from "./internal/fixture-file.mjs";
+import { checkedMixedResult, validSearch } from "./fixture-child-protocol.mjs";
+import { runPilotCli } from "./internal/markdown-pilot-cli.mjs";
 import { bindNamedPilotAuthority } from "./internal/named-pilot-authority.mjs";
 import { validPaths, reconciliationRequired } from "./internal/markdown-maintenance-protocol.mjs";
 import { loadCatalog } from "./internal/markdown-catalog.mjs";
@@ -449,51 +444,16 @@ export function prepareMarkdownPilot() {
   return preparePilotFixture(refreshMarkdownPilot);
 }
 
-// Only a navigation target crosses the CLI boundary, not the original text.
-function cliResolution({ hit, original }) {
-  const { path, from, to } = original;
-  return { hit, target: hit.profile ? original : { path, from, to } };
-}
-
-function run(args) {
-  const [action, root, from, to] = args;
-  if (action === "--prepare" && args.length === 1) return prepareMarkdownPilot();
-  if (action === "--refresh" && args.length === 2) return refreshMarkdownPilot(root);
-  if (action === "--move" && args.length === 4) return refreshMarkdownPilot(root, { from, to });
-  if (
-    [
-      "--search",
-      "--search-verified",
-      "--resolve",
-      "--refresh-changed",
-      "--search-mixed",
-      "--search-mixed-verified",
-      "--resolve-mixed",
-    ].includes(action) &&
-    args.length === 2
-  ) {
-    const input = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(collect(0, MAX_REQUEST_BYTES)),
-    );
-    if (action === "--refresh-changed") return refreshChangedMarkdown(root, input);
-    if (action === "--search") return searchMarkdownPilot(root, input);
-    if (action === "--search-verified") return searchVerifiedMarkdownCandidates(root, input);
-    if (action === "--search-mixed-verified")
-      return searchVerifiedNamedMixedCandidates(root, input);
-    if (action === "--search-mixed") return checkedMixedResult(searchNamedMixedPilot(root, input));
-    if (action === "--resolve-mixed")
-      return checkedMixedResult(cliResolution(resolveNamedMixedPilot(root, input)));
-    return cliResolution(resolveMarkdownPilot(root, input));
-  }
-  throw Error("invalid-arguments");
-}
-
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try {
-    if (!supportedRuntime()) throw Error("INCOMPATIBLE");
-    process.stdout.write(JSON.stringify(run(process.argv.slice(2))) + "\n");
-  } catch {
-    process.stderr.write("Markdown pilot failed: invalid fixture, request, index or runtime.\n");
-    process.exitCode = 1;
-  }
+  runPilotCli(process.argv.slice(2), {
+    prepareMarkdownPilot,
+    refreshMarkdownPilot,
+    refreshChangedMarkdown,
+    searchMarkdownPilot,
+    searchVerifiedMarkdownCandidates,
+    searchVerifiedNamedMixedCandidates,
+    searchNamedMixedPilot,
+    resolveNamedMixedPilot,
+    resolveMarkdownPilot,
+  });
 }
