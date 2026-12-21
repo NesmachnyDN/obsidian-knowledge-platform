@@ -6,6 +6,10 @@ import {
   DOCX_PROFILE,
   PDF_PROFILE,
   profileFields,
+  MD_SCALE_PROFILE,
+  MD_SCALE_DESCRIPTOR,
+  checkedScaleUnit,
+  checkScaleDetail,
 } from "./extraction-profile.mjs";
 import { bindStorage, openLexicalStorage, transaction } from "./storage/lexical-storage.mjs";
 
@@ -83,8 +87,37 @@ function readUnit(row) {
     ...readLocator(row),
     excerpt: Buffer.from(row.excerpt).toString("utf8"),
   };
+  if (row.profile === MD_SCALE_PROFILE) {
+    if (!Buffer.from(unit.excerpt).equals(Buffer.from(row.excerpt)))
+      throw Error("invalid-scale-evidence");
+    return checkedScaleUnit(unit, row.bytes);
+  }
   if (row.profile === BATCHED_PDF_PROFILE) return checkedBatchedPdfUnit(unit);
   return row.profile === DOCX_PROFILE ? checkedDocxUnit({ ...unit, label: row.label }) : unit;
+}
+
+function scaleDetail(row, count) {
+  const detail = JSON.parse(row.detail);
+  checkScaleDetail(row.outcome, detail, count);
+  return detail;
+}
+
+function describedUnits(rows, source) {
+  const units = rows.filter((row) => row.id !== null).map(readUnit);
+  if (source.profile !== MD_SCALE_PROFILE) return units;
+  if (units.length > MD_SCALE_DESCRIPTOR.maxUnits) throw Error("invalid-scale-evidence");
+  let end = -1,
+    line = 0;
+  for (const [i, unit] of units.entries()) {
+    if (unit.id !== `h${i + 1}` || unit.start <= end || unit.line <= line)
+      throw Error("invalid-scale-evidence");
+    end = unit.end;
+    line = unit.line;
+  }
+  if (source.outcome === "pending") {
+    if (units.length) throw Error("invalid-scale-evidence");
+  } else scaleDetail(source, units.length);
+  return units;
 }
 
 function pathFields(id, pathKey, coordinates) {
@@ -105,7 +138,13 @@ export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES)
     const hits = [];
     for (const { scope, detail, ...hit } of storage.search(matchExpression(term))) {
       if (!admit({ id: hit.sourceId, scope })) continue;
-      if (predicate === null || matches(JSON.parse(detail).properties, predicate))
+      const properties =
+        hit.profile === MD_SCALE_PROFILE
+          ? scaleDetail({ ...hit, detail }, 1).properties
+          : predicate === null
+            ? null
+            : JSON.parse(detail).properties;
+      if (predicate === null || matches(properties, predicate))
         hits.push({
           sourceId: hit.sourceId,
           ...pathFields(hit.sourceId, hit.path_key, coordinates),
@@ -128,12 +167,13 @@ export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES)
       outcome,
       ...profileFields(profile),
       ...(outcome === "pending" ? { properties: [] } : JSON.parse(detail)),
-      units: rows.filter((row) => row.id !== null).map(readUnit),
+      units: describedUnits(rows, source),
     };
   }
   function selected(id, unit) {
     const row = storage.unit(id, unit);
     if (!row || !admit({ id, scope: row.scope })) return null;
+    if (row.profile === MD_SCALE_PROFILE) scaleDetail(row, 1);
     return {
       revision: row.rev,
       ...pathFields(id, row.path_key, coordinates),

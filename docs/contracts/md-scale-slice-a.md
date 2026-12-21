@@ -55,7 +55,9 @@ Source and unit limits are logical bounds; serialized metadata, heap, CPU,
 SQLite/FTS, IPC and renderer costs need separate evidence. No Markdown scale
 registration, dispatch or activation in the current product.
 
-## Remaining integration and proposed next slice
+## Remaining integration at slice A and proposed next slice
+
+The later [B1 contract](md-scale-slice-b1.md) records the bounded core-only registration and publication decision.
 
 Observed at the dispatch base:
 

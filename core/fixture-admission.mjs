@@ -8,7 +8,7 @@ const VACANT = "{}";
 // Pending detail is private to the lifecycle and is never published by the lexical reader.
 // Source revision and fixed extractor/options profile are both bound to the private claim.
 // Scope, generation and optional shared epoch are selected by snapshot and fence.
-export function bindFixtureAdmission(db, snapshot, fence) {
+export function bindFixtureAdmission(db, snapshot, fence, guardRelease = false) {
   const reserve = db.prepare(`UPDATE source SET detail=?
     WHERE id=? AND generation=? AND outcome='pending' AND detail=?`);
   function active(id, generation, claim) {
@@ -64,7 +64,12 @@ export function bindFixtureAdmission(db, snapshot, fence) {
     release(id, generation, claim, failure) {
       // Token-constrained cleanup cannot unlock newer, replaced or complete evidence.
       try {
-        reserve.run(VACANT, id, generation, claim.token);
+        if (guardRelease)
+          transaction(db, () => {
+            fence();
+            reserve.run(VACANT, id, generation, claim.token);
+          });
+        else reserve.run(VACANT, id, generation, claim.token);
       } catch (cleanup) {
         const error = Error("Fixture claim cleanup unavailable; explicit recovery required.", {
           cause: failure ?? cleanup,

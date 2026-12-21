@@ -5,6 +5,18 @@ import { BATCHED_PDF_PROFILE, batchedPdfLocator, pdfLocator } from "./evidence-l
 
 export const MD_PROFILE = "markdown-yaml-2.9.1-lines-v1";
 export { BATCHED_PDF_PROFILE };
+export const MD_SCALE_PROFILE = "markdown-yaml-2.9.1-lines-scale-v2";
+// Trusted static registry for v7. The contract identity binds the fixed descriptor;
+// SQL metadata is only a compatibility assertion, never an adapter selector.
+export const MD_SCALE_DESCRIPTOR = Object.freeze({
+  profile: MD_SCALE_PROFILE,
+  contract: "markdown-line-evidence-v1",
+  suffix: ".md",
+  locator: "utf8-line",
+  maxBytes: 1024 * 1024,
+  maxUnits: 16_384,
+});
+export const V7_PROFILES = Object.freeze([MD_SCALE_DESCRIPTOR]);
 export const PDF_PROFILE = "pdf-poppler-24.02.0-noble.11-native-lines-v1";
 // The existing fixed profile names are also the sole named-format mapping.
 export function sourceProfile(path, mixed = false) {
@@ -85,5 +97,108 @@ export function checkedPdfResult(value, revision) {
 }
 
 export function profileFields(profile) {
-  return [PDF_PROFILE, BATCHED_PDF_PROFILE, DOCX_PROFILE].includes(profile) ? { profile } : {};
+  return [PDF_PROFILE, BATCHED_PDF_PROFILE, DOCX_PROFILE, MD_SCALE_PROFILE].includes(profile)
+    ? { profile }
+    : {};
+}
+
+const SCALE_PARTIAL_REASONS = new Set([
+  "frontmatter-limit",
+  "unsupported-directive",
+  "duplicate-frontmatter-key",
+  "malformed-frontmatter",
+  "unsupported-frontmatter",
+  "unsupported-property",
+  "unclosed-frontmatter",
+]);
+
+function propertyAtom(value) {
+  return (
+    value === null ||
+    typeof value === "boolean" ||
+    typeof value === "string" ||
+    (typeof value === "number" &&
+      Number.isFinite(value) &&
+      (!Number.isInteger(value) || Number.isSafeInteger(value)))
+  );
+}
+
+function scaleProperty(property) {
+  if (
+    !exact(property, ["key", "type", "value"]) ||
+    typeof property.key !== "string" ||
+    !/^[A-Za-z_][\w-]{0,63}$/u.test(property.key)
+  )
+    return false;
+  const { type, value } = property;
+  if (type === "list")
+    return Array.isArray(value) && value.length <= 64 && value.every(propertyAtom);
+  if (type === "date")
+    return (
+      typeof value === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/u.test(value) &&
+      !Number.isNaN(Date.parse(value)) &&
+      new Date(value).toISOString().slice(0, 10) === value
+    );
+  return propertyAtom(value) && type === (value === null ? "null" : typeof value);
+}
+
+// Validate the canonical outcome and typed metadata without accessing originals.
+export function checkScaleDetail(outcome, detail, count) {
+  const reasoned = outcome === "partial" || outcome === "failed";
+  if (
+    !exact(detail, reasoned ? ["properties", "reason"] : ["properties"]) ||
+    !Array.isArray(detail.properties) ||
+    detail.properties.length > 64 ||
+    !detail.properties.every(scaleProperty) ||
+    new Set(detail.properties.map(({ key }) => key)).size !== detail.properties.length ||
+    (reasoned && detail.properties.length !== 0)
+  )
+    throw Error("invalid-scale-detail");
+  checkScaleOutcome(outcome, detail, count);
+}
+
+function checkScaleOutcome(outcome, { reason, properties }, count) {
+  if (outcome === "failed" && ["invalid-utf8", "unit-limit"].includes(reason) && count === 0)
+    return;
+  if (
+    outcome === "partial" &&
+    SCALE_PARTIAL_REASONS.has(reason) &&
+    (reason !== "unclosed-frontmatter" || count === 0)
+  )
+    return;
+  if (outcome === "empty" && count === 0 && properties.length === 0) return;
+  if (outcome === "complete" && (count > 0 || properties.length > 0)) return;
+  throw Error("invalid-scale-outcome");
+}
+
+export function checkedScaleUnit(unit, bytes) {
+  const { maxBytes, maxUnits } = MD_SCALE_DESCRIPTOR;
+  if (
+    !exact(unit, ["id", "start", "end", "line", "excerpt"]) ||
+    typeof unit.id !== "string" ||
+    !/^h[1-9][0-9]{0,4}$/u.test(unit.id) ||
+    Number(unit.id.slice(1)) > maxUnits ||
+    ![bytes, unit.start, unit.end, unit.line].every(Number.isSafeInteger) ||
+    bytes > maxBytes ||
+    unit.start < 0 ||
+    unit.end <= unit.start ||
+    unit.end > bytes ||
+    unit.line < Number(unit.id.slice(1)) ||
+    unit.line > unit.start + 1
+  )
+    throw Error("invalid-scale-evidence");
+  checkScaleExcerpt(unit);
+  return unit;
+}
+
+function checkScaleExcerpt(unit) {
+  if (
+    typeof unit.excerpt !== "string" ||
+    !unit.excerpt.isWellFormed() ||
+    !unit.excerpt.trim() ||
+    /[\r\n]/u.test(unit.excerpt) ||
+    Buffer.byteLength(unit.excerpt) !== unit.end - unit.start
+  )
+    throw Error("invalid-scale-evidence");
 }

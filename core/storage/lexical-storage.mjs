@@ -7,6 +7,8 @@ import {
   DOCX_PROFILE,
   MD_PROFILE,
   PDF_PROFILE,
+  V7_PROFILES,
+  MD_SCALE_DESCRIPTOR,
 } from "../extraction-profile.mjs";
 
 const FORMAT_ID = 0x4f4b5031;
@@ -19,6 +21,14 @@ export function openLexicalStorage(path, create, { readOnly = false } = {}) {
 
 // Separate owned candidate file. Never migrate, truncate or replace an existing index.
 export function openCandidateLexicalStorage(path, create, { readOnly = false } = {}) {
+  return openOwnedCandidate(path, create, readOnly, 6);
+}
+
+export function openScaleLexicalStorage(path, create, { readOnly = false } = {}) {
+  return openOwnedCandidate(path, create, readOnly, 7);
+}
+
+function openOwnedCandidate(path, create, readOnly, version) {
   if (typeof path !== "string" || !path.endsWith(".sqlite")) throw Error("invalid-candidate-path");
   if (create) {
     if (readOnly) throw Error("readonly-create");
@@ -34,9 +44,9 @@ export function openCandidateLexicalStorage(path, create, { readOnly = false } =
     closeSync(openSync(path, "wx", 0o600));
   } else if (!lstatSync(path).isFile()) throw Error("invalid-candidate-path");
   const sql = create
-    ? readFileSync(new URL("./schema/0006-index.sql", import.meta.url), "utf8")
+    ? readFileSync(new URL(`./schema/000${version}-index.sql`, import.meta.url), "utf8")
     : undefined;
-  return openStorage(path, create, readOnly, 6, sql);
+  return openStorage(path, create, readOnly, version, sql);
 }
 
 function openStorage(path, create, readOnly, version, sql) {
@@ -48,10 +58,19 @@ function openStorage(path, create, readOnly, version, sql) {
       db.exec("PRAGMA journal_mode=WAL");
       transaction(db, () => {
         db.exec(sql);
+        if (version === 7) {
+          const insert = db.prepare("INSERT INTO extraction_profile(profile,contract) VALUES(?,?)");
+          for (const { profile, contract } of V7_PROFILES) insert.run(profile, contract);
+          verifyProfileRegistry(db);
+        }
         db.exec(`PRAGMA application_id=${FORMAT_ID}; PRAGMA user_version=${version};`);
       });
       verifyRequiredSchema(db);
     } else verifyFormat(db, version);
+    if (version === 7) {
+      verifyScaleLexicalStorage(db);
+      verifyScaleSourceMetadata(db);
+    }
     return db;
   } catch (error) {
     db.close();
@@ -74,6 +93,63 @@ function verifyFormat(db, version) {
   )
     throw Error("unrecognized-index");
   verifyRequiredSchema(db);
+  if (version === 7) verifyProfileRegistry(db);
+}
+
+export function verifyScaleLexicalStorage(db) {
+  verifyFormat(db, 7);
+  if (
+    db.prepare("PRAGMA journal_mode").get().journal_mode !== "wal" ||
+    db.prepare("SELECT 1 FROM sqlite_schema WHERE name='fixture_binding'").get()
+  )
+    throw Error("invalid-scale-index");
+}
+
+// Source compatibility is checked on open and after a peer commit by the named
+// policy. Only source metadata is scanned, independent of evidence volume.
+export function verifyScaleSourceMetadata(db) {
+  const { profile, suffix, maxBytes } = MD_SCALE_DESCRIPTOR;
+  const bad = db.prepare(`SELECT 1 FROM source WHERE profile<>? OR typeof(profile)<>'text'
+    OR typeof(path_key)<>'text' OR substr(path_key,-length(?))<>?
+    OR typeof(bytes)<>'integer' OR bytes<0 OR bytes>? OR (outcome='pending' AND bytes<>0)
+    OR outcome NOT IN ('pending','complete','partial','empty','failed')
+    OR typeof(detail)<>'text' OR instr(detail,char(0))
+    OR octet_length(id)>72 OR octet_length(path_key)>2048 OR octet_length(rev)>128
+    OR octet_length(scope)>20 OR octet_length(generation)>72 OR octet_length(outcome)>16
+    OR instr(id,char(0)) OR instr(path_key,char(0)) OR instr(rev,char(0))
+    OR instr(scope,char(0)) OR instr(generation,char(0)) OR instr(profile,char(0))
+    OR instr(outcome,char(0)) LIMIT 1`);
+  if (bad.get(profile, suffix, suffix, maxBytes)) throw Error("invalid-scale-index");
+}
+
+function verifyProfileRegistry(db) {
+  const foreign = db.prepare("PRAGMA foreign_key_list(source)").all();
+  if (
+    !db
+      .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='extraction_profile'")
+      .get() ||
+    foreign.length !== 1 ||
+    foreign[0].table !== "extraction_profile" ||
+    foreign[0].from !== "profile" ||
+    foreign[0].to !== "profile"
+  )
+    throw Error("invalid-profile-registry");
+  const rows = db
+    .prepare(
+      "SELECT typeof(profile) AS profile_type, typeof(contract) AS contract_type, CAST(profile AS BLOB) AS profile, CAST(contract AS BLOB) AS contract FROM extraction_profile ORDER BY profile LIMIT ?",
+    )
+    .all(V7_PROFILES.length + 1);
+  if (
+    rows.length !== V7_PROFILES.length ||
+    !V7_PROFILES.every(
+      ({ profile, contract }, i) =>
+        rows[i].profile_type === "text" &&
+        rows[i].contract_type === "text" &&
+        Buffer.from(rows[i].profile).equals(Buffer.from(profile)) &&
+        Buffer.from(rows[i].contract).equals(Buffer.from(contract)),
+    )
+  )
+    throw Error("invalid-profile-registry");
 }
 
 function verifyRequiredSchema(db) {
@@ -87,8 +163,8 @@ function verifyRequiredSchema(db) {
   if (required.count !== 5) throw Error("incomplete-index-schema");
 }
 
-export function transaction(db, work) {
-  db.exec("BEGIN IMMEDIATE");
+export function transaction(db, work, readOnly = false) {
+  db.exec(readOnly ? "BEGIN" : "BEGIN IMMEDIATE");
   try {
     const result = work();
     db.exec("COMMIT");
@@ -149,17 +225,17 @@ export function bindStorage(db) {
     VALUES(?,?,?,?,?,?,?,?)`);
   // Read canonical TEXT as bytes: Node SQLite's TEXT conversion stops at embedded NUL.
   const describe =
-    db.prepare(`SELECT source.rev,source.scope,source.outcome,source.detail,source.profile,source.path_key,
+    db.prepare(`SELECT source.rev,source.scope,source.outcome,source.detail,source.profile,source.path_key,source.bytes,
     evidence.unit AS id,evidence.start,evidence.end,evidence.line,evidence.locator,evidence.label,CAST(evidence.body AS BLOB) AS excerpt
     FROM source LEFT JOIN evidence ON evidence.source=source.id WHERE source.id=? ORDER BY evidence.rowid`);
   const selectedUnit =
-    db.prepare(`SELECT source.rev,source.scope,source.outcome,source.profile,source.path_key,
+    db.prepare(`SELECT source.rev,source.scope,source.outcome,source.profile,source.path_key,source.bytes,source.detail,
     evidence.unit AS id,evidence.start,evidence.end,evidence.line,evidence.locator,evidence.label,CAST(evidence.body AS BLOB) AS excerpt
     FROM source JOIN evidence ON evidence.source=source.id WHERE source.id=? AND evidence.unit=?`);
   const remove = db.prepare("DELETE FROM source WHERE id=?");
   const movePath = db.prepare("UPDATE source SET path_key=?,generation=? WHERE id=?");
   const search = db.prepare(`
-    SELECT source.id AS sourceId, source.rev AS revision, source.scope, source.detail, source.profile, source.path_key,
+    SELECT source.id AS sourceId, source.rev AS revision, source.scope, source.detail, source.profile, source.path_key, source.bytes, source.outcome,
       evidence.unit AS id, evidence.start, evidence.end, evidence.line, evidence.locator, evidence.label, CAST(evidence.body AS BLOB) AS excerpt
     FROM lexical JOIN evidence ON evidence.rowid=lexical.rowid
     JOIN source ON source.id=evidence.source

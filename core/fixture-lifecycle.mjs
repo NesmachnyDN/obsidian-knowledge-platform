@@ -4,6 +4,7 @@ import {
   checkedPdfResult,
   DOCX_PROFILE,
   MD_PROFILE,
+  MD_SCALE_PROFILE,
   PDF_PROFILE,
   BATCHED_PDF_PROFILE,
 } from "./extraction-profile.mjs";
@@ -15,15 +16,18 @@ import {
   bindStorage,
   openCandidateLexicalStorage,
   openLexicalStorage,
+  openScaleLexicalStorage,
   transaction,
 } from "./storage/lexical-storage.mjs";
 import { bindFixtureMaintenance } from "./storage/fixture-repair.mjs";
 import { bindFixtureAdmission } from "./fixture-admission.mjs";
 import { bindFixtureWriter } from "./storage/shared-fixture-binding.mjs";
-import { parseMarkdown } from "./markdown.mjs";
+import { checkedScaleRead } from "./source-primitives.mjs";
+import { checkedMarkdownScale, parseMarkdown } from "./markdown.mjs";
 import {
   FIXTURE_COORDINATES,
   MARKDOWN_COORDINATES,
+  SCALE_MARKDOWN_COORDINATES,
   MIXED_COORDINATES,
   CANDIDATE_MIXED_COORDINATES,
   CANDIDATE_CORPUS_BYTES,
@@ -74,7 +78,8 @@ function checkExtractor(extractor, boundWriter, name) {
     throw Error(`invalid-${name}-extractor`);
 }
 
-function available(profile, pdfExtractor, docxExtractor) {
+function available(profile, pdfExtractor, docxExtractor, coordinates) {
+  if (coordinates === SCALE_MARKDOWN_COORDINATES) return profile === MD_SCALE_PROFILE;
   return (
     profile === MD_PROFILE ||
     (profile === PDF_PROFILE && typeof pdfExtractor === "function") ||
@@ -100,6 +105,11 @@ export function persistentMarkdownView(path, scope, { create = false } = {}) {
   return persistentView(path, scope, MARKDOWN_COORDINATES, { create });
 }
 
+// Inactive v7 core-only entry point: one source per claim and publication.
+export function persistentScaleMarkdownView(path, scope, { create = false } = {}) {
+  return persistentView(path, scope, SCALE_MARKDOWN_COORDINATES, { create });
+}
+
 // Explicit named mixed synthetic writer; binary adapters are caller-admitted.
 export function persistentNamedMixedView(
   path,
@@ -118,6 +128,10 @@ export function persistentCandidateMixedView(path, scope, { create = false, docx
 
 export function readCandidateMixedView(path, scope) {
   return readNamedView(path, scope, CANDIDATE_MIXED_COORDINATES);
+}
+
+export function readScaleMarkdownView(path, scope) {
+  return readNamedView(path, scope, SCALE_MARKDOWN_COORDINATES);
 }
 
 export function readMarkdownView(path, scope) {
@@ -160,13 +174,19 @@ function persistentView(
 ) {
   checkExtractor(pdfExtractor, boundWriter, "pdf");
   checkExtractor(docxExtractor, boundWriter, "docx");
-  const candidate = coordinates === CANDIDATE_MIXED_COORDINATES;
+  const opener =
+    coordinates === SCALE_MARKDOWN_COORDINATES
+      ? openScaleLexicalStorage
+      : coordinates === CANDIDATE_MIXED_COORDINATES
+        ? openCandidateLexicalStorage
+        : openLexicalStorage;
+  const candidate = opener !== openLexicalStorage;
   if (!["public", "restricted"].includes(scope)) throw Error("invalid-scope");
   if (!candidate) preparePath(path, scope, create);
 
   let db;
   try {
-    db = (candidate ? openCandidateLexicalStorage : openLexicalStorage)(path, create);
+    db = opener(path, create);
     const view = bindPersistentView(db, scope, coordinates, {
       create,
       boundWriter,
@@ -191,7 +211,9 @@ function bindPersistentView(
   const bindingFence = bindFixtureWriter(db, scope, create, boundWriter);
   const storage = bindStorage(db);
   const markdown = coordinates.profile ? bindNamedSources(db, scope, coordinates) : null;
-  if (coordinates !== MARKDOWN_COORDINATES) markdown?.verifyWrite();
+  const scale = coordinates === SCALE_MARKDOWN_COORDINATES;
+  if (scale) markdown.readSnapshot(() => {});
+  else if (coordinates !== MARKDOWN_COORDINATES) markdown?.verifyWrite();
   function fence() {
     bindingFence();
     markdown?.verifyWrite();
@@ -206,7 +228,7 @@ function bindPersistentView(
       coordinates.path(source.path_key) &&
       (!coordinates.profile || coordinates.profile(source.path_key) === source.profile) &&
       (!boundWriter || source.path_key === id) &&
-      (!requireExtractor || available(source.profile, pdfExtractor, docxExtractor))
+      (!requireExtractor || available(source.profile, pdfExtractor, docxExtractor, coordinates))
       ? source
       : null;
   }
@@ -214,6 +236,7 @@ function bindPersistentView(
     db,
     (id, generation) => snapshot(id, generation, true),
     fence,
+    scale,
   );
   const staging = bindStaging(db, storage, fence, {
     scope,
@@ -253,7 +276,12 @@ function bindPersistentView(
     const revision =
       source.profile === BATCHED_PDF_PROFILE
         ? readSource.digest(target)
-        : sourceDigest(checkedRead((id, max) => readSource(id, max, source.profile), target));
+        : sourceDigest(
+            readForProfile(source.profile)(
+              (id, max) => readSource(id, max, source.profile),
+              target,
+            ),
+          );
     if (revision !== source.rev) throw Error("revision-mismatch");
     return transaction(db, () => {
       if (!eligible()) return false;
@@ -271,7 +299,7 @@ function bindPersistentView(
   }
   const view = {
     ...read,
-    ...bindFixtureMaintenance(db, scope, boundWriter),
+    ...bindFixtureMaintenance(db, scope, boundWriter, scale ? fence : undefined),
     stage: staging.stage,
     replace: extraction.replace,
     remove,
@@ -282,8 +310,10 @@ function bindPersistentView(
   if (markdown) {
     const mixed = coordinates !== MARKDOWN_COORDINATES;
     view.indexedSources = markdown.indexed;
-    view[mixed ? "stageMixedMany" : "stageMany"] = staging.stageMany;
-    view[mixed ? "replaceMarkdownMany" : "replaceMany"] = extraction.replaceMany;
+    if (!scale) {
+      view[mixed ? "stageMixedMany" : "stageMany"] = staging.stageMany;
+      view[mixed ? "replaceMarkdownMany" : "replaceMany"] = extraction.replaceMany;
+    }
   }
   return view;
 }
@@ -312,7 +342,7 @@ function bindStaging(
     checkSourceId(id, coordinates);
     if (
       !(coordinates === CANDIDATE_MIXED_COORDINATES && profile === BATCHED_PDF_PROFILE) &&
-      !available(profile, pdfExtractor, docxExtractor)
+      !available(profile, pdfExtractor, docxExtractor, coordinates)
     )
       throw Error("unavailable-extraction-profile");
     if (typeof revision !== "string" || !DIGEST.test(revision)) throw Error("invalid-revision");
@@ -343,7 +373,12 @@ function bindStaging(
     return { generation, outcome: "pending" };
   }
   return {
-    stage(id, revision, profile = MD_PROFILE, pathKey) {
+    stage(
+      id,
+      revision,
+      profile = coordinates === SCALE_MARKDOWN_COORDINATES ? MD_SCALE_PROFILE : MD_PROFILE,
+      pathKey,
+    ) {
       validate(id, revision, profile, pathKey);
       return transaction(db, () => stageOne(id, revision, profile, pathKey));
     },
@@ -367,6 +402,17 @@ function bindStaging(
   };
 }
 
+function readForProfile(profile) {
+  return profile === MD_SCALE_PROFILE ? checkedScaleRead : checkedRead;
+}
+
+function extract(raw, claim, pdfExtractor, docxExtractor) {
+  if (claim.profile === MD_SCALE_PROFILE) return checkedMarkdownScale(raw);
+  if (claim.profile === PDF_PROFILE) return checkedPdfResult(pdfExtractor(raw), claim.revision);
+  if (claim.profile === DOCX_PROFILE) return checkedDocxResult(docxExtractor(raw), claim.revision);
+  return parseMarkdown(raw);
+}
+
 function bindExtraction(
   db,
   storage,
@@ -377,15 +423,10 @@ function bindExtraction(
   function prepare(entry, readSource) {
     const { id, generation, claim } = entry;
     if (!admission.active(id, generation, claim)) return null;
-    const raw = Buffer.from(checkedRead(readSource, claim.pathKey));
+    const raw = Buffer.from(readForProfile(claim.profile)(readSource, claim.pathKey));
     if (!admission.active(id, generation, claim)) return null;
     if (sourceDigest(raw) !== claim.revision) throw Error("revision-mismatch");
-    const parsed =
-      claim.profile === PDF_PROFILE
-        ? checkedPdfResult(pdfExtractor(raw), claim.revision)
-        : claim.profile === DOCX_PROFILE
-          ? checkedDocxResult(docxExtractor(raw), claim.revision)
-          : parseMarkdown(raw);
+    const parsed = extract(raw, claim, pdfExtractor, docxExtractor);
     if (sourceDigest(raw) !== claim.revision) throw Error("revision-mismatch");
     return { ...entry, bytes: raw.length, parsed };
   }
