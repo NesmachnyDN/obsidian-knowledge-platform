@@ -16,7 +16,7 @@ function validateBox(box) {
     throw Error("invalid-pdf-geometry");
 }
 
-export function pdfLocator(value) {
+function checkedPdfLocator(value, maxPage) {
   if (
     !value ||
     typeof value !== "object" ||
@@ -25,7 +25,7 @@ export function pdfLocator(value) {
       Object.hasOwn(value, key),
     ) ||
     value.kind !== "pdf-page" ||
-    !index(value.page, 1, 2) ||
+    !index(value.page, 1, maxPage) ||
     !index(value.line, 1) ||
     !index(value.startWord, 0) ||
     !index(value.endWord, 1) ||
@@ -37,6 +37,14 @@ export function pdfLocator(value) {
   const { page, line, startWord, endWord, box } = value;
   validateBox(box);
   return { kind: "pdf-page", page, line, startWord, endWord, box: [...box] };
+}
+
+export function pdfLocator(value) {
+  return checkedPdfLocator(value, 2);
+}
+
+export function batchedPdfLocator(value) {
+  return checkedPdfLocator(value, 1000);
 }
 
 export function storageLocator(unit, profile) {
