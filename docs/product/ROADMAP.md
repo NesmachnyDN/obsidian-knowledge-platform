@@ -36,6 +36,14 @@ remaining representative corpus, extraction, UI, recovery, resource and IAC
 checks before phase close. Pause nonblocking KMM expansions until the basic
 OKP pilot is usable; preserve independent repositories and the P2 prerequisites.
 
+The [owner-approved P1 resource amendment (2026-12-21)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7902586878)
+sets a prospective first-version maximum of 60 CPU-s for the complete
+ordinary 10k operational cycle, with 30 CPU-s retained as an explicit
+follow-up product optimization target. Follow the
+[P1 resource contract](../contracts/p1-basic-search.md#proposed-resource-budgets-on-zenbook)
+for accounting and the independent strict audit. Acceptance of an exact
+candidate under the revised budget remains pending.
+
 ## Native Obsidian status and platform sidebar
 
 Owner-directed UX increment (2026-12-17), aligned with CAP/AC-01/02/08
