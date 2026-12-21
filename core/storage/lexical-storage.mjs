@@ -2,6 +2,7 @@ import { closeSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { storageLocator } from "../evidence-locator.mjs";
+import { MAX_SOURCES, MAX_CORPUS_BYTES } from "../source-primitives.mjs";
 import {
   BATCHED_PDF_PROFILE,
   DOCX_PROFILE,
@@ -9,6 +10,7 @@ import {
   PDF_PROFILE,
   V7_PROFILES,
   MD_SCALE_DESCRIPTOR,
+  SCALE_DETAIL_BYTES,
 } from "../extraction-profile.mjs";
 
 const FORMAT_ID = 0x4f4b5031;
@@ -99,27 +101,125 @@ function verifyFormat(db, version) {
 export function verifyScaleLexicalStorage(db) {
   verifyFormat(db, 7);
   if (
+    db.prepare("PRAGMA encoding").get().encoding !== "UTF-8" ||
     db.prepare("PRAGMA journal_mode").get().journal_mode !== "wal" ||
     db.prepare("SELECT 1 FROM sqlite_schema WHERE name='fixture_binding'").get()
   )
     throw Error("invalid-scale-index");
 }
 
-// Source compatibility is checked on open and after a peer commit by the named
-// policy. Only source metadata is scanned, independent of evidence volume.
-export function verifyScaleSourceMetadata(db) {
+// v7 is always created as UTF-8. Bound values in SQL before SQLite transfers
+// them to JS; byte-equivalent decoding is shared by the proof and per-row reads.
+const SCALE_IDENTITY_LIMITS = Object.freeze({
+  id: 36,
+  path_key: 1024,
+  rev: 64,
+  scope: 10,
+  generation: 36,
+  profile: Buffer.byteLength(MD_SCALE_DESCRIPTOR.profile),
+  outcome: 8,
+});
+const SCALE_SOURCE_LIMITS = Object.freeze({ ...SCALE_IDENTITY_LIMITS, detail: SCALE_DETAIL_BYTES });
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+function boundedText(column, bytes) {
+  return `CASE WHEN typeof(${column})='text' AND octet_length(${column})<=${bytes} THEN CAST(${column} AS BLOB) END AS ${column}`;
+}
+function textColumns(limits) {
+  return Object.entries(limits)
+    .map(([field, bytes]) => boundedText(field, bytes))
+    .join(",");
+}
+function exactText(value, error) {
+  if (!(value instanceof Uint8Array)) throw Error(error);
+  let decoded;
+  try {
+    decoded = UTF8.decode(value);
+  } catch {
+    throw Error(error);
+  }
+  if (decoded.includes("\0") || !Buffer.from(decoded).equals(Buffer.from(value)))
+    throw Error(error);
+  return decoded;
+}
+function readSourceText(row, limits) {
+  for (const field of Object.keys(limits))
+    row[field] = exactText(row[field], "invalid-scale-index");
+  return row;
+}
+
+// Only source/evidence metadata is inspected on open or after a peer commit;
+// no canonical excerpt or original is materialized by this proof.
+function verifyScaleMetadataBounds(db) {
   const { profile, suffix, maxBytes } = MD_SCALE_DESCRIPTOR;
-  const bad = db.prepare(`SELECT 1 FROM source WHERE profile<>? OR typeof(profile)<>'text'
-    OR typeof(path_key)<>'text' OR substr(path_key,-length(?))<>?
+  const invalidText = Object.entries(SCALE_SOURCE_LIMITS)
+    .map(
+      ([field, limit]) =>
+        `typeof(${field})<>'text' OR octet_length(${field})>${limit} OR instr(${field},char(0))`,
+    )
+    .join(" OR ");
+  const bad = db.prepare(`SELECT 1 FROM source WHERE ${invalidText}
+    OR profile<>? OR substr(path_key,-length(?))<>?
     OR typeof(bytes)<>'integer' OR bytes<0 OR bytes>? OR (outcome='pending' AND bytes<>0)
     OR outcome NOT IN ('pending','complete','partial','empty','failed')
-    OR typeof(detail)<>'text' OR instr(detail,char(0))
-    OR octet_length(id)>72 OR octet_length(path_key)>2048 OR octet_length(rev)>128
-    OR octet_length(scope)>20 OR octet_length(generation)>72 OR octet_length(outcome)>16
-    OR instr(id,char(0)) OR instr(path_key,char(0)) OR instr(rev,char(0))
-    OR instr(scope,char(0)) OR instr(generation,char(0)) OR instr(profile,char(0))
-    OR instr(outcome,char(0)) LIMIT 1`);
+    OR scope NOT IN ('public','restricted') LIMIT 1`);
   if (bad.get(profile, suffix, suffix, maxBytes)) throw Error("invalid-scale-index");
+  const totals = db
+    .prepare("SELECT count(*) AS sources,coalesce(sum(bytes),0) AS bytes FROM source")
+    .get();
+  if (
+    totals.sources > MAX_SOURCES ||
+    !Number.isSafeInteger(totals.bytes) ||
+    totals.bytes > MAX_CORPUS_BYTES
+  )
+    throw Error("invalid-scale-index");
+  verifyScaleEvidenceMetadata(db);
+}
+
+// Bounded identity rows, consumed by the existing named-source proof/inventory.
+export function* scaleIdentityRows(db, scope) {
+  verifyScaleMetadataBounds(db);
+  const query = db.prepare(
+    `SELECT ${textColumns(SCALE_IDENTITY_LIMITS)} FROM source WHERE (? IS NULL OR scope=?) ORDER BY id LIMIT ?`,
+  );
+  for (const row of query.iterate(scope, scope, MAX_SOURCES + 1)) {
+    const {
+      id,
+      path_key,
+      rev,
+      profile,
+      outcome,
+      generation,
+      scope: storedScope,
+    } = readSourceText(row, SCALE_IDENTITY_LIMITS);
+    if (scope !== null && storedScope !== scope) throw Error("invalid-scale-index");
+    yield { id, pathKey: path_key, revision: rev, profile, outcome, generation };
+  }
+}
+
+export function verifyScaleSourceMetadata(db) {
+  for (const _row of scaleIdentityRows(db, null)) {
+    // The low-level opener also refuses lossy persisted identity bytes.
+  }
+}
+
+function verifyScaleEvidenceMetadata(db) {
+  const { maxUnits } = MD_SCALE_DESCRIPTOR;
+  // Comparing the original unit bytes to their canonical ASCII construction
+  // catches malformed UTF-8, NUL suffixes, noncanonical numbers and aliases.
+  const ordinal = "CAST(substr(e.unit,2) AS INTEGER)";
+  const bad = db.prepare(`SELECT 1 FROM evidence e LEFT JOIN source s ON s.id=e.source
+    WHERE s.id IS NULL OR typeof(e.unit)<>'text' OR octet_length(e.unit)>6
+    OR ${ordinal} NOT BETWEEN 1 AND ?
+    OR CAST(e.unit AS BLOB)<>CAST('h'||${ordinal} AS BLOB)
+    OR e.locator IS NOT NULL OR e.label IS NOT NULL OR typeof(e.body)<>'text'
+    OR typeof(e.start)<>'integer' OR typeof(e.end)<>'integer' OR typeof(e.line)<>'integer'
+    OR e.start<0 OR e.end<=e.start OR e.end>s.bytes OR e.line<${ordinal} OR e.line>e.start+1
+    OR octet_length(e.body)<>e.end-e.start OR s.outcome NOT IN ('complete','partial') LIMIT 1`);
+  const aggregate = db.prepare(`SELECT 1 FROM evidence e JOIN source s ON s.id=e.source
+    GROUP BY e.source HAVING count(*)>? OR sum(octet_length(e.body))>s.bytes
+    OR max(${ordinal})<>count(*) LIMIT 1`);
+  if (bad.get(maxUnits) || aggregate.get(maxUnits)) throw Error("invalid-scale-evidence");
 }
 
 function verifyProfileRegistry(db) {
@@ -136,15 +236,17 @@ function verifyProfileRegistry(db) {
     throw Error("invalid-profile-registry");
   const rows = db
     .prepare(
-      "SELECT typeof(profile) AS profile_type, typeof(contract) AS contract_type, CAST(profile AS BLOB) AS profile, CAST(contract AS BLOB) AS contract FROM extraction_profile ORDER BY profile LIMIT ?",
+      `SELECT ${boundedText("profile", Math.max(...V7_PROFILES.map(({ profile }) => Buffer.byteLength(profile))))},
+      ${boundedText("contract", Math.max(...V7_PROFILES.map(({ contract }) => Buffer.byteLength(contract))))}
+      FROM extraction_profile LIMIT ?`,
     )
     .all(V7_PROFILES.length + 1);
   if (
     rows.length !== V7_PROFILES.length ||
     !V7_PROFILES.every(
       ({ profile, contract }, i) =>
-        rows[i].profile_type === "text" &&
-        rows[i].contract_type === "text" &&
+        rows[i].profile !== null &&
+        rows[i].contract !== null &&
         Buffer.from(rows[i].profile).equals(Buffer.from(profile)) &&
         Buffer.from(rows[i].contract).equals(Buffer.from(contract)),
     )
@@ -205,9 +307,97 @@ export function bindCorpusCommit(db, maxBytes) {
   };
 }
 
-export function bindStorage(db) {
+// Both routes use the same canonical FTS order and membership.
+const MATCH_ROWS = `FROM lexical JOIN evidence ON evidence.rowid=lexical.rowid
+    JOIN source ON source.id=evidence.source
+    WHERE lexical MATCH ? AND source.outcome IN ('complete','partial')
+    ORDER BY bm25(lexical),source.id,evidence.unit`;
+
+function bindScaleReads(db) {
+  const one = db.prepare(`SELECT ${textColumns(SCALE_SOURCE_LIMITS)},bytes FROM source WHERE id=?`);
+  const path = db.prepare(
+    `SELECT ${boundedText("id", SCALE_IDENTITY_LIMITS.id)} FROM source WHERE path_key=?`,
+  );
+  const fields = `${boundedText("unit", 6)},start,end,line,CASE WHEN locator IS NULL AND label IS NULL AND typeof(body)='text' AND octet_length(body)<=${MD_SCALE_DESCRIPTOR.maxBytes} AND octet_length(body)=end-start THEN CAST(body AS BLOB) END AS excerpt`;
+  const all = db.prepare(`SELECT ${fields} FROM evidence WHERE source=? ORDER BY rowid LIMIT ?`);
+  const selected = db.prepare(`SELECT ${fields} FROM evidence WHERE source=? AND unit=?`);
+  const matched = db.prepare(`SELECT source.id AS sourceId,evidence.rowid ${MATCH_ROWS}`);
+  const hit = db.prepare(`SELECT ${fields} FROM evidence WHERE rowid=?`);
+  const budget = db.prepare(
+    "SELECT count(*) AS units, coalesce(sum(octet_length(body)),0) AS bytes FROM evidence WHERE source=?",
+  );
+  function evidence(row) {
+    if (!row) return undefined;
+    const { unit, excerpt, ...locator } = row;
+    if (!(excerpt instanceof Uint8Array)) throw Error("invalid-scale-evidence");
+    return {
+      id: exactText(unit, "invalid-scale-evidence"),
+      ...locator,
+      excerpt,
+      locator: null,
+      label: null,
+    };
+  }
+  return {
+    one(id) {
+      const row = one.get(id);
+      return row && readSourceText(row, SCALE_SOURCE_LIMITS);
+    },
+    byPath(key) {
+      const row = path.get(key);
+      return row && { id: exactText(row.id, "invalid-scale-index") };
+    },
+    describe(id, bytes) {
+      const count = budget.get(id);
+      if (
+        !Number.isSafeInteger(bytes) ||
+        bytes < 0 ||
+        bytes > MD_SCALE_DESCRIPTOR.maxBytes ||
+        count.units > MD_SCALE_DESCRIPTOR.maxUnits ||
+        count.bytes > bytes
+      )
+        throw Error("invalid-scale-evidence");
+      return all.all(id, MD_SCALE_DESCRIPTOR.maxUnits + 1).map(evidence);
+    },
+    selected: (id, unit) => evidence(selected.get(id, unit)),
+    matches: (term) => matched.iterate(term),
+    hit: (rowid) => evidence(hit.get(rowid)),
+  };
+}
+
+function bindOrdinaryReads(db) {
   const one = db.prepare("SELECT * FROM source WHERE id=?");
   const byPath = db.prepare("SELECT id FROM source WHERE path_key=?");
+  // Read canonical TEXT as bytes: Node SQLite's TEXT conversion stops at embedded NUL.
+  const describe =
+    db.prepare(`SELECT source.rev,source.scope,source.outcome,source.detail,source.profile,source.path_key,source.bytes,
+    evidence.unit AS id,evidence.start,evidence.end,evidence.line,evidence.locator,evidence.label,CAST(evidence.body AS BLOB) AS excerpt
+    FROM source LEFT JOIN evidence ON evidence.source=source.id WHERE source.id=? ORDER BY evidence.rowid`);
+  const selectedUnit =
+    db.prepare(`SELECT source.rev,source.scope,source.outcome,source.profile,source.path_key,source.bytes,source.detail,
+    evidence.unit AS id,evidence.start,evidence.end,evidence.line,evidence.locator,evidence.label,CAST(evidence.body AS BLOB) AS excerpt
+    FROM source JOIN evidence ON evidence.source=source.id WHERE source.id=? AND evidence.unit=?`);
+  const search = db.prepare(`
+    SELECT source.id AS sourceId, source.rev AS revision, source.scope, source.detail, source.profile, source.path_key, source.bytes, source.outcome,
+      evidence.unit AS id, evidence.start, evidence.end, evidence.line, evidence.locator, evidence.label, CAST(evidence.body AS BLOB) AS excerpt
+    ${MATCH_ROWS}`);
+  return {
+    one: (id) => one.get(id),
+    byPath: (pathKey) => byPath.get(pathKey),
+    describe: (id) => describe.all(id),
+    unit: (id, unit) => selectedUnit.get(id, unit),
+    search: (term) => search.iterate(term),
+  };
+}
+
+export function bindStorage(
+  db,
+  scale = db.prepare("PRAGMA user_version").get().user_version === 7,
+) {
+  const scaleRead = scale ? bindScaleReads(db) : undefined;
+  const reads = scaleRead
+    ? { one: scaleRead.one, byPath: scaleRead.byPath, scaleRead }
+    : bindOrdinaryReads(db);
   const stage =
     db.prepare(`INSERT INTO source(id,path_key,rev,scope,generation,profile,bytes,outcome,detail)
     VALUES(?,?,?,?,?,?,0,'pending','{}') ON CONFLICT(id) DO UPDATE SET rev=excluded.rev,
@@ -223,24 +413,8 @@ export function bindStorage(db) {
     AND source.path_key=excluded.path_key`);
   const insert = db.prepare(`INSERT INTO evidence(source,unit,start,end,line,locator,body,label)
     VALUES(?,?,?,?,?,?,?,?)`);
-  // Read canonical TEXT as bytes: Node SQLite's TEXT conversion stops at embedded NUL.
-  const describe =
-    db.prepare(`SELECT source.rev,source.scope,source.outcome,source.detail,source.profile,source.path_key,source.bytes,
-    evidence.unit AS id,evidence.start,evidence.end,evidence.line,evidence.locator,evidence.label,CAST(evidence.body AS BLOB) AS excerpt
-    FROM source LEFT JOIN evidence ON evidence.source=source.id WHERE source.id=? ORDER BY evidence.rowid`);
-  const selectedUnit =
-    db.prepare(`SELECT source.rev,source.scope,source.outcome,source.profile,source.path_key,source.bytes,source.detail,
-    evidence.unit AS id,evidence.start,evidence.end,evidence.line,evidence.locator,evidence.label,CAST(evidence.body AS BLOB) AS excerpt
-    FROM source JOIN evidence ON evidence.source=source.id WHERE source.id=? AND evidence.unit=?`);
   const remove = db.prepare("DELETE FROM source WHERE id=?");
   const movePath = db.prepare("UPDATE source SET path_key=?,generation=? WHERE id=?");
-  const search = db.prepare(`
-    SELECT source.id AS sourceId, source.rev AS revision, source.scope, source.detail, source.profile, source.path_key, source.bytes, source.outcome,
-      evidence.unit AS id, evidence.start, evidence.end, evidence.line, evidence.locator, evidence.label, CAST(evidence.body AS BLOB) AS excerpt
-    FROM lexical JOIN evidence ON evidence.rowid=lexical.rowid
-    JOIN source ON source.id=evidence.source
-    WHERE lexical MATCH ? AND source.outcome IN ('complete','partial')
-    ORDER BY bm25(lexical),source.id,evidence.unit`);
   function finish(id, rev, scope, generation, bytes, outcome, detail, profile, pathKey) {
     if (
       upsert.run(
@@ -267,8 +441,7 @@ export function bindStorage(db) {
     insert.run(id, unit.id, ...storageLocator(unit, profile), unit.excerpt, unit.label ?? null);
   }
   return {
-    one: (id) => one.get(id),
-    byPath: (pathKey) => byPath.get(pathKey),
+    ...reads,
     stage(id, rev, scope, generation, profile = MD_PROFILE, pathKey = id) {
       if (stage.run(id, pathKey, rev, scope, generation, profile).changes !== 1)
         throw Error("source-profile-or-scope-mismatch");
@@ -284,9 +457,6 @@ export function bindStorage(db) {
     reconcileRename(id, target, generation) {
       if (movePath.run(target, generation, id).changes !== 1) throw Error("missing-source");
     },
-    describe: (id) => describe.all(id),
-    unit: (id, unit) => selectedUnit.get(id, unit),
     remove: (id) => remove.run(id),
-    search: (term) => search.iterate(term),
   };
 }

@@ -209,9 +209,9 @@ function bindPersistentView(
   { create, boundWriter, pdfExtractor, docxExtractor },
 ) {
   const bindingFence = bindFixtureWriter(db, scope, create, boundWriter);
-  const storage = bindStorage(db);
-  const markdown = coordinates.profile ? bindNamedSources(db, scope, coordinates) : null;
   const scale = coordinates === SCALE_MARKDOWN_COORDINATES;
+  const storage = bindStorage(db, scale);
+  const markdown = coordinates.profile ? bindNamedSources(db, scope, coordinates) : null;
   if (scale) markdown.readSnapshot(() => {});
   else if (coordinates !== MARKDOWN_COORDINATES) markdown?.verifyWrite();
   function fence() {

@@ -3,13 +3,14 @@ import { isMap, isScalar, isSeq, parseDocument } from "yaml";
 import { isDeepStrictEqual } from "node:util";
 import {
   MD_SCALE_DESCRIPTOR,
+  MD_HEADER_BYTES,
   MD_SCALE_PROFILE,
   checkScaleDetail,
   checkedScaleUnit,
 } from "./extraction-profile.mjs";
 import { MAX_SOURCE_BYTES } from "./source-primitives.mjs";
 export { MAX_SOURCE_BYTES } from "./source-primitives.mjs";
-const MAX_HEADER_BYTES = 8 * 1024;
+const MAX_HEADER_BYTES = MD_HEADER_BYTES;
 const MAX_PROPERTIES = 64;
 const MAX_UNITS = 128;
 export { MD_SCALE_PROFILE };

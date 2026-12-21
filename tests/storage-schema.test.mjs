@@ -135,6 +135,7 @@ test("copied storage source resources load outside their checkout and missing SQ
     "evidence-locator.mjs",
     "docx-evidence.mjs",
     "extraction-profile.mjs",
+    "source-primitives.mjs",
     "storage/lexical-storage.mjs",
     "storage/shared-fixture-binding.mjs",
     "storage/schema/0005-index.sql",

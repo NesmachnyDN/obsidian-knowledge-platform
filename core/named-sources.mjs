@@ -13,7 +13,7 @@ import {
   verifyCandidateLexicalStorage,
   openScaleLexicalStorage,
   verifyScaleLexicalStorage,
-  verifyScaleSourceMetadata,
+  scaleIdentityRows,
   transaction,
 } from "./storage/lexical-storage.mjs";
 import {
@@ -23,7 +23,7 @@ import {
   CANDIDATE_CORPUS_BYTES,
   BATCHED_PDF_SOURCE_BYTES,
 } from "./source-coordinates.mjs";
-import { MAX_SOURCE_BYTES, MAX_CORPUS_BYTES } from "./source-primitives.mjs";
+import { MAX_SOURCE_BYTES } from "./source-primitives.mjs";
 import { BATCHED_PDF_PROFILE } from "./extraction-profile.mjs";
 import { exact } from "./evidence-shape.mjs";
 
@@ -52,14 +52,6 @@ export function bindNamedSources(db, scope, coordinates) {
   const scale = coordinates === SCALE_MARKDOWN_COORDINATES;
   function checkScopeAndBudget() {
     if (foreign.get(scope)) throw Error("invalid-markdown-index");
-    if (scale) {
-      verifyScaleSourceMetadata(db);
-      if (
-        db.prepare("SELECT coalesce(sum(bytes),0) AS total FROM source").get().total >
-        MAX_CORPUS_BYTES
-      )
-        throw Error("invalid-scale-index");
-    }
     if (coordinates === CANDIDATE_MIXED_COORDINATES) {
       const bad = db.prepare(
         "SELECT 1 FROM source WHERE typeof(bytes)<>'integer' OR bytes<0 OR bytes>CASE WHEN profile=? THEN ? ELSE ? END OR (outcome='pending' AND bytes<>0) LIMIT 1",
@@ -76,7 +68,9 @@ export function bindNamedSources(db, scope, coordinates) {
   function* checked(query) {
     checkScopeAndBudget();
     let count = 0;
-    for (const row of query.iterate(scope, MAX_SOURCES + 1)) {
+    for (const row of scale
+      ? scaleIdentityRows(db, scope)
+      : query.iterate(scope, MAX_SOURCES + 1)) {
       checkRow(++count, row.id, row.pathKey, row.revision, row.profile, row.generation);
       yield row;
     }
@@ -244,7 +238,7 @@ export function readNamedView(path, scope, coordinates, admission) {
     verifyNamedReadStorage(db, scope);
     const markdown = bindNamedSources(db, scope, coordinates);
     const mdOnly = coordinates === MARKDOWN_COORDINATES;
-    const storage = bindStorage(db);
+    const storage = bindStorage(db, scale);
     if (scale) {
       markdown.readSnapshot(() => {});
       return {

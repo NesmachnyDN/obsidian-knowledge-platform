@@ -97,26 +97,30 @@ function readUnit(row) {
 }
 
 function scaleDetail(row, count) {
-  const detail = JSON.parse(row.detail);
+  let detail;
+  try {
+    detail = JSON.parse(row.detail);
+  } catch {
+    throw Error("invalid-scale-detail");
+  }
   checkScaleDetail(row.outcome, detail, count);
   return detail;
 }
 
-function describedUnits(rows, source) {
-  const units = rows.filter((row) => row.id !== null).map(readUnit);
-  if (source.profile !== MD_SCALE_PROFILE) return units;
-  if (units.length > MD_SCALE_DESCRIPTOR.maxUnits) throw Error("invalid-scale-evidence");
+function describedScaleUnits(rows, source) {
+  if (rows.length > MD_SCALE_DESCRIPTOR.maxUnits) throw Error("invalid-scale-evidence");
+  const units = [];
   let end = -1,
     line = 0;
-  for (const [i, unit] of units.entries()) {
-    if (unit.id !== `h${i + 1}` || unit.start <= end || unit.line <= line)
+  for (const row of rows) {
+    const unit = readUnit({ ...row, profile: source.profile, bytes: source.bytes });
+    if (unit.id !== `h${units.length + 1}` || unit.start <= end || unit.line <= line)
       throw Error("invalid-scale-evidence");
+    units.push(unit);
     end = unit.end;
     line = unit.line;
   }
-  if (source.outcome === "pending") {
-    if (units.length) throw Error("invalid-scale-evidence");
-  } else scaleDetail(source, units.length);
+  if (source.outcome === "pending" && units.length) throw Error("invalid-scale-evidence");
   return units;
 }
 
@@ -132,54 +136,87 @@ function matchExpression(term) {
   return /^\p{L}[\p{L}\p{M}]*$/u.test(term) ? `(${quoted} OR "${term}.")` : quoted;
 }
 
+// Keep only a decision per rejected source and small identity metadata for
+// accepted sources. Each accepted source yields at least one of MAX_RESULTS
+// hits. Neither parsed Properties nor excerpts are kept in this query cache.
+function* scaleCandidates(storage, admit, expression, predicate) {
+  const decisions = new Map();
+  for (const { sourceId, rowid } of storage.scaleRead.matches(expression)) {
+    if (!decisions.has(sourceId)) {
+      if (decisions.size >= MAX_SOURCES) throw Error("invalid-scale-index");
+      const source = storage.one(sourceId);
+      if (!source) throw Error("invalid-scale-index");
+      const { rev: revision, scope, profile, path_key, bytes } = source;
+      const detail = scaleDetail(source, 1);
+      const accepted = admit({ id: sourceId, scope }) && matches(detail.properties, predicate);
+      decisions.set(sourceId, accepted ? { revision, profile, path_key, bytes } : null);
+    }
+    const source = decisions.get(sourceId);
+    if (source) yield { sourceId, ...source, ...storage.scaleRead.hit(rowid) };
+  }
+}
+
+function* ordinaryCandidates(storage, admit, expression, predicate) {
+  for (const { scope, detail, ...hit } of storage.search(expression)) {
+    if (!admit({ id: hit.sourceId, scope })) continue;
+    if (predicate === null || matches(JSON.parse(detail).properties, predicate)) yield hit;
+  }
+}
+
 export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES) {
   function search(term, predicate = null, limit = MAX_RESULTS) {
     validation(term, predicate, limit);
     const hits = [];
-    for (const { scope, detail, ...hit } of storage.search(matchExpression(term))) {
-      if (!admit({ id: hit.sourceId, scope })) continue;
-      const properties =
-        hit.profile === MD_SCALE_PROFILE
-          ? scaleDetail({ ...hit, detail }, 1).properties
-          : predicate === null
-            ? null
-            : JSON.parse(detail).properties;
-      if (predicate === null || matches(properties, predicate))
-        hits.push({
-          sourceId: hit.sourceId,
-          ...pathFields(hit.sourceId, hit.path_key, coordinates),
-          revision: hit.revision,
-          ...profileFields(hit.profile),
-          ...readUnit(hit),
-        });
+    const candidates = storage.scaleRead ? scaleCandidates : ordinaryCandidates;
+    for (const hit of candidates(storage, admit, matchExpression(term), predicate)) {
+      hits.push({
+        sourceId: hit.sourceId,
+        ...pathFields(hit.sourceId, hit.path_key, coordinates),
+        revision: hit.revision,
+        ...profileFields(hit.profile),
+        ...readUnit(hit),
+      });
       if (hits.length === limit) break;
     }
     return hits;
   }
   function describe(id) {
-    const rows = storage.describe(id);
-    const source = rows[0];
+    const rows = storage.scaleRead ? null : storage.describe(id);
+    const source = storage.scaleRead ? storage.one(id) : rows[0];
     if (!source || !admit({ id, scope: source.scope })) return null;
-    const { rev, outcome, detail, profile } = source;
-    return {
+    const { rev, outcome, profile } = source;
+    const fields = {
       revision: rev,
       ...pathFields(id, source.path_key, coordinates),
       outcome,
       ...profileFields(profile),
-      ...(outcome === "pending" ? { properties: [] } : JSON.parse(detail)),
-      units: describedUnits(rows, source),
+    };
+    if (storage.scaleRead) {
+      const units = describedScaleUnits(storage.scaleRead.describe(id, source.bytes), source);
+      return {
+        ...fields,
+        ...(outcome === "pending" ? { properties: [] } : scaleDetail(source, units.length)),
+        units,
+      };
+    }
+    return {
+      ...fields,
+      ...(outcome === "pending" ? { properties: [] } : JSON.parse(source.detail)),
+      units: rows.filter((row) => row.id !== null).map(readUnit),
     };
   }
   function selected(id, unit) {
-    const row = storage.unit(id, unit);
-    if (!row || !admit({ id, scope: row.scope })) return null;
-    if (row.profile === MD_SCALE_PROFILE) scaleDetail(row, 1);
+    const source = storage.scaleRead ? storage.one(id) : storage.unit(id, unit);
+    if (!source || !admit({ id, scope: source.scope })) return null;
+    const row = storage.scaleRead ? storage.scaleRead.selected(id, unit) : source;
+    if (!row) return null;
+    if (storage.scaleRead) scaleDetail(source, 1);
     return {
-      revision: row.rev,
-      ...pathFields(id, row.path_key, coordinates),
-      outcome: row.outcome,
-      ...profileFields(row.profile),
-      units: [readUnit(row)],
+      revision: source.rev,
+      ...pathFields(id, source.path_key, coordinates),
+      outcome: source.outcome,
+      ...profileFields(source.profile),
+      units: [readUnit({ ...row, profile: source.profile, bytes: source.bytes })],
     };
   }
   return { search, describe, selected };

@@ -492,6 +492,22 @@ test("corpus admission uses the ordinary inclusive byte and source-count limits"
     view.stage(idAt(33), sourceDigest(over), MD_SCALE_PROFILE, "33.md").outcome,
     "complete",
   );
+  // A peer bypassing admission must also be refused by the persisted-data proof.
+  insert.run(idAt(10002), "10002.md", pendingRevision, "public", idAt(10002), MD_SCALE_PROFILE);
+  assert.throws(() => readScaleMarkdownView(file, "public"), /invalid-scale-index/u);
+  assert.throws(() => view.search("x"), /invalid-scale-index/u);
+  db.prepare("DELETE FROM source WHERE id=?").run(idAt(10002));
+  db.prepare("UPDATE source SET bytes=?,outcome='empty' WHERE id IN (?,?)").run(
+    BYTES,
+    idAt(34),
+    idAt(35),
+  );
+  assert.throws(() => view.search("x"), /invalid-scale-index/u);
+  db.prepare("UPDATE source SET bytes=0,outcome='pending' WHERE id IN (?,?)").run(
+    idAt(34),
+    idAt(35),
+  );
+  assert.equal(view.search("x")[0].sourceId, idAt(33));
 });
 
 test("closed clean reopen retains exact source, revision, generation and rowid; claim tampering fails fenced", (t) => {

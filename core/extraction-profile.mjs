@@ -5,6 +5,7 @@ import { BATCHED_PDF_PROFILE, batchedPdfLocator, pdfLocator } from "./evidence-l
 
 export const MD_PROFILE = "markdown-yaml-2.9.1-lines-v1";
 export { BATCHED_PDF_PROFILE };
+export const MD_HEADER_BYTES = 8 * 1024;
 export const MD_SCALE_PROFILE = "markdown-yaml-2.9.1-lines-scale-v2";
 // Trusted static registry for v7. The contract identity binds the fixed descriptor;
 // SQL metadata is only a compatibility assertion, never an adapter selector.
@@ -15,8 +16,14 @@ export const MD_SCALE_DESCRIPTOR = Object.freeze({
   locator: "utf8-line",
   maxBytes: 1024 * 1024,
   maxUnits: 16_384,
+  maxHeaderBytes: MD_HEADER_BYTES,
 });
 export const V7_PROFILES = Object.freeze([MD_SCALE_DESCRIPTOR]);
+// Escaping up to six bytes per header byte, at most 64*64 atoms with up
+// to 32 bytes of numeric/JSON overhead each, 64 property wrappers/keys
+// at 128 bytes each, and 256 bytes for the outer envelope/reason.
+export const SCALE_DETAIL_BYTES =
+  6 * MD_SCALE_DESCRIPTOR.maxHeaderBytes + 64 * 64 * 32 + 64 * 128 + 256;
 export const PDF_PROFILE = "pdf-poppler-24.02.0-noble.11-native-lines-v1";
 // The existing fixed profile names are also the sole named-format mapping.
 export function sourceProfile(path, mixed = false) {
@@ -116,7 +123,8 @@ function propertyAtom(value) {
   return (
     value === null ||
     typeof value === "boolean" ||
-    typeof value === "string" ||
+    (typeof value === "string" &&
+      Buffer.byteLength(value) <= 6 * MD_SCALE_DESCRIPTOR.maxHeaderBytes) ||
     (typeof value === "number" &&
       Number.isFinite(value) &&
       (!Number.isInteger(value) || Number.isSafeInteger(value)))
@@ -156,6 +164,13 @@ export function checkScaleDetail(outcome, detail, count) {
   )
     throw Error("invalid-scale-detail");
   checkScaleOutcome(outcome, detail, count);
+  // Count serialized bytes incrementally to avoid constructing an oversized
+  // aggregate even when this validator receives an invalid in-memory object.
+  let bytes = Buffer.byteLength(JSON.stringify({ ...detail, properties: [] }));
+  for (const [i, property] of detail.properties.entries()) {
+    bytes += Buffer.byteLength(JSON.stringify(property)) + Number(i > 0);
+    if (bytes > SCALE_DETAIL_BYTES) throw Error("invalid-scale-detail");
+  }
 }
 
 function checkScaleOutcome(outcome, { reason, properties }, count) {
