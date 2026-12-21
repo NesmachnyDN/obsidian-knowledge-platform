@@ -1,6 +1,12 @@
 import { checkedDocxUnit } from "./docx-evidence.mjs";
 import { readLocator } from "./evidence-locator.mjs";
-import { DOCX_PROFILE, PDF_PROFILE, profileFields } from "./extraction-profile.mjs";
+import {
+  BATCHED_PDF_PROFILE,
+  checkedBatchedPdfUnit,
+  DOCX_PROFILE,
+  PDF_PROFILE,
+  profileFields,
+} from "./extraction-profile.mjs";
 import { bindStorage, openLexicalStorage, transaction } from "./storage/lexical-storage.mjs";
 
 import { parseMarkdown } from "./markdown.mjs";
@@ -67,7 +73,8 @@ function validation(term, predicate, limit) {
 
 function readUnit(row) {
   if (
-    [PDF_PROFILE, DOCX_PROFILE].includes(row.profile) !== (row.locator !== null) ||
+    [PDF_PROFILE, BATCHED_PDF_PROFILE, DOCX_PROFILE].includes(row.profile) !==
+      (row.locator !== null) ||
     (row.profile === DOCX_PROFILE) !== (row.label !== null)
   )
     throw Error("profile-locator-mismatch");
@@ -76,6 +83,7 @@ function readUnit(row) {
     ...readLocator(row),
     excerpt: Buffer.from(row.excerpt).toString("utf8"),
   };
+  if (row.profile === BATCHED_PDF_PROFILE) return checkedBatchedPdfUnit(unit);
   return row.profile === DOCX_PROFILE ? checkedDocxUnit({ ...unit, label: row.label }) : unit;
 }
 

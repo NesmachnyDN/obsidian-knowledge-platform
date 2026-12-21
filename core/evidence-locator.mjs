@@ -1,6 +1,8 @@
 import { DOCX_PROFILE, docxLocator } from "./docx-evidence.mjs";
 
-// The PDF profile admits at most two pages, 64 KiB input and 2000pt page dimensions.
+export const BATCHED_PDF_PROFILE = "pdf-poppler-24.02.0-noble.11-native-lines-batched-v2";
+
+// The v1 PDF profile admits at most two pages, 64 KiB input and 2000pt page dimensions.
 // Bounds are defense in depth; only the extractor can verify the actual page dimensions.
 function index(value, min, max = 65536) {
   return Number.isSafeInteger(value) && value >= min && value <= max;
@@ -47,21 +49,22 @@ export function batchedPdfLocator(value) {
   return checkedPdfLocator(value, 1000);
 }
 
+function typedLocator(value, profile) {
+  if (profile === DOCX_PROFILE) return docxLocator(value);
+  if (profile === BATCHED_PDF_PROFILE) return batchedPdfLocator(value);
+  return pdfLocator(value);
+}
+
 export function storageLocator(unit, profile) {
   if (!Object.hasOwn(unit, "locator")) return [unit.start, unit.end, unit.line, null];
   if (["start", "end", "line"].some((key) => Object.hasOwn(unit, key)))
     throw Error("mixed-evidence-locator");
-  return [
-    null,
-    null,
-    null,
-    JSON.stringify(profile === DOCX_PROFILE ? docxLocator(unit.locator) : pdfLocator(unit.locator)),
-  ];
+  return [null, null, null, JSON.stringify(typedLocator(unit.locator, profile))];
 }
 
 export function readLocator({ start, end, line, locator, profile }) {
   if (locator === null) return { start, end, line };
   if (start !== null || end !== null || line !== null) throw Error("mixed-evidence-locator");
   const parsed = JSON.parse(locator);
-  return { locator: profile === DOCX_PROFILE ? docxLocator(parsed) : pdfLocator(parsed) };
+  return { locator: typedLocator(parsed, profile) };
 }

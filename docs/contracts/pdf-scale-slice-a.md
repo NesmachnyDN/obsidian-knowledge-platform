@@ -286,3 +286,36 @@ not real-document outlier rates. The image-bearing source is approximately
   publication, final generation/scope/revision fences, operational budgets and
   installed admission remain separate acceptance work. No IPC callback or result
   accumulation is introduced.
+
+## Slice B3 candidate canonical index
+
+Base `92eb3584c577f3cbef22892bed0ba202d1d2014a` (B2 #150).
+The internal `openBatchedPdfIndex` writer and `readBatchedPdfIndex` reader
+use a separate explicitly created v6 derived SQLite file. The same application
+ID, source/evidence tables, external-content FTS5 and triggers are retained;
+v6 adds the batched profile to the source CHECK. Existing v5 and candidate v6
+openers reject each other's format. Rebuild into a fresh owned file from
+retained identities and admitted originals; no in-place migration or automatic
+retirement. Preserve incompatible files and sidecars for owner recovery.
+
+The synthetic owner supplies the exact scope, original byte count from its
+admitted source authority, finite corpus byte budget and B2 extractor bound
+to the canonical original path. It must coordinate one writer and independent
+WAL readers. `replace(id, generation, bytes, extract, signal)` calls the
+trusted extractor as `extract(revision, sink, signal)`. A synchronous stage
+writes checked batches directly into canonical evidence and FTS within one
+dedicated asynchronous immediate transaction. The writer exposes no concurrent
+read or mutation on that connection. A certified B1 receipt returned by B2,
+exact cumulative totals, current pending claim and final owner/cancellation
+and corpus budget fences precede atomic source completion. Failure rolls back
+all provisional rows and releases only the exact pending claim. After a crash,
+the outer owner must establish writer retirement before explicitly recovering
+an exact pending generation/token or arranging a new admitted revision.
+The original corpus budget is separate from measured derived DB/WAL costs.
+
+The B2 inner process receipt and SQLite publication do not retire the outer
+maintenance subgroup. Its owner still performs mandatory retirement before
+acknowledging completion or releasing ownership. B4 must integrate this
+candidate with installed authority, original navigation, coverage and
+resource qualification. The active v1 package, default profile and limits
+remain as before.
