@@ -4,7 +4,13 @@ const {
   checkedFixtureRoot,
   validMarkdownPilotRoot,
 } = require("../../tools/fixture-child-protocol.mjs");
-const { createObservedSearchModal } = require("./observed-search-modal.cjs");
+const observedModal = require("./observed-search-modal.cjs");
+const {
+  selectMarkdownOriginal,
+  nativePdfHandoff,
+  nativeDocxHandoff,
+} = require("./native-file-handoff.cjs");
+const { PDF_PROFILE } = require("../../core/extraction-profile.mjs");
 
 const BINARY_OPEN_MS = 1000;
 
@@ -106,6 +112,10 @@ async function navigateOriginal(app, session, hit, current, recheck, binary) {
   };
   if (original.profile) {
     if (!binary) throw Error("MISMATCH");
+    if (binary.nativeHandoff) {
+      const handoff = original.profile === PDF_PROFILE ? nativePdfHandoff : nativeDocxHandoff;
+      return handoff(app, original, current, verify, binary.signal);
+    }
     await navigateBinary(
       original,
       hit,
@@ -118,25 +128,17 @@ async function navigateOriginal(app, session, hit, current, recheck, binary) {
     return;
   }
   const leaf = app.workspace.getLeaf(false);
+  if (!current()) throw Error("REVOKED");
   await leaf.setViewState({
     type: "markdown",
     state: { file: original.path, mode: "source" },
     active: true,
   });
   await verify();
-  const editor = leaf.view.editor;
-  if (
-    !current() ||
-    leaf.view.file?.path !== original.path ||
-    editor.getValue().replace(/\r\n|\r/gu, "\n") !== original.text ||
-    editor.getRange(original.from, original.to) !== hit.excerpt
-  )
-    throw Error("MISMATCH");
-  editor.setSelection(original.from, original.to);
+  return selectMarkdownOriginal(leaf, original, hit.excerpt, current);
 }
 
-// Integration adapter, NOT a host admission/activation entrypoint.
-// The future qualified harness must supply the admitted owned session factory.
+// Integration adapter requiring an admitted owned session factory.
 function registerObservedPilot(Modal, plugin, vaultRoot, start) {
   const { app } = plugin;
   if (
@@ -153,24 +155,30 @@ function registerNamedMixedPilot(Modal, plugin, root, start, openBinary) {
   const vaultRoot = join(root, "sources");
   if (plugin.app.vault.adapter.getBasePath() !== vaultRoot || typeof openBinary !== "function")
     throw Error("REVOKED");
-  return registerOwnedPilot(Modal, plugin, vaultRoot, start, undefined, openBinary).dispose;
+  return registerOwnedPilot(Modal, plugin, vaultRoot, start, undefined, { open: openBinary })
+    .dispose;
 }
 
-// A qualified caller must supply an admitted session factory and maintenance
-// executor. The mixed executor must explicitly bind the mixed authority.
+// A qualified caller supplies admitted session and maintenance factories.
 function registerManagedMarkdownPilot(Modal, plugin, root, start, operations, status) {
   return registerManagedPilot(Modal, plugin, root, start, operations, undefined, status);
 }
 
 function registerManagedNamedMixedPilot(Modal, plugin, root, start, operations, openBinary) {
   if (typeof openBinary !== "function") throw Error("REVOKED");
-  return registerManagedPilot(Modal, plugin, root, start, operations, openBinary);
+  return registerManagedPilot(Modal, plugin, root, start, operations, { open: openBinary });
 }
 
-function registerManagedPilot(Modal, plugin, root, start, operations, openBinary, status) {
+// Fixed desktop candidate: host-owned file opening.
+function registerManagedNativeMixedPilot(Modal, plugin, root, start, operations, status, Notice) {
+  const binary = { nativeHandoff: true, notice: observedModal.createDocxNotice(Notice) };
+  return registerManagedPilot(Modal, plugin, root, start, operations, binary, status);
+}
+
+function registerManagedPilot(Modal, plugin, root, start, operations, binary, status) {
   if (!validMarkdownPilotRoot(root)) throw Error("REVOKED");
   const vaultRoot = join(root, "sources");
-  const mixed = Boolean(openBinary);
+  const mixed = Boolean(binary);
   if (
     plugin.app.vault.adapter.getBasePath() !== vaultRoot ||
     operations?.sourceRoot !== vaultRoot ||
@@ -194,23 +202,11 @@ function registerManagedPilot(Modal, plugin, root, start, operations, openBinary
     vaultRoot,
     start,
     maintenance,
-    openBinary,
+    binary,
     status,
   );
   // The projection checks admission without reporting back to itself.
   return { dispose, checkAdmission, uncertain: () => notify("uncertain") };
-}
-
-function ownedNavigation(app, session, admitted, openBinary, quarantine) {
-  return (hit, current, recheck, signal) =>
-    navigateOriginal(
-      app,
-      session,
-      hit,
-      () => admitted() && current(),
-      recheck,
-      openBinary && { open: openBinary, signal, quarantine },
-    );
 }
 
 // Registration may fail after the host retains a callback. Revoke admission
@@ -240,22 +236,13 @@ function registerPilotCallbacks(plugin, { mixed, managed, callback }, notify, di
   }
 }
 
-async function retireStartup(session, retire, quarantine) {
-  try {
-    await retire(session);
-  } catch (error) {
-    quarantine();
-    throw error;
-  }
-}
-
 function validateOwnedSession(session, vaultRoot, mixed, maintenance) {
+  const namedMixed =
+    session.searchMode === "named-mixed" || session.searchMode === "named-mixed-verified";
   if (
     session.sourceRoot !== vaultRoot ||
     session.scope !== "public" ||
-    (mixed
-      ? session.mixed !== true || session.searchMode !== "named-mixed"
-      : session.mixed === true || session.searchMode === "named-mixed") ||
+    (mixed ? session.mixed !== true || !namedMixed : session.mixed === true || namedMixed) ||
     (maintenance && !mixed && session.searchMode !== "verified")
   )
     throw Error("REVOKED");
@@ -264,6 +251,9 @@ function validateOwnedSession(session, vaultRoot, mixed, maintenance) {
 function guardedPilotSession(session, vaultRoot, context) {
   const { maintenance, mixed, admitted, ensureAdmitted, getActive, status } = context;
   validateOwnedSession(session, vaultRoot, mixed, maintenance);
+  // Only verified replies carry query-local candidate counts.
+  const project =
+    status && (session.searchMode === "verified" || session.searchMode === "named-mixed-verified");
   let stopping = false;
   const unavailable = () => status.state("unavailable");
   if (status) {
@@ -303,7 +293,7 @@ function guardedPilotSession(session, vaultRoot, context) {
     async search(query, current = () => true) {
       ensureAdmitted();
       const permitted = () => admitted() && current();
-      const started = status ? performance.now() : 0;
+      const started = project ? performance.now() : 0;
       try {
         if (maintenance && !(await maintenance.flush(false, permitted)))
           throw Error("RECONCILIATION_REQUIRED");
@@ -319,7 +309,7 @@ function guardedPilotSession(session, vaultRoot, context) {
       } finally {
         ensureAdmitted();
       }
-      if (status && permitted() && !session.failed?.())
+      if (project && permitted() && !session.failed?.())
         status.query(result, performance.now() - started);
       return result;
     },
@@ -333,27 +323,26 @@ async function releaseClosedPilot(session, modal, release) {
   release(session);
 }
 
-async function retireManagedRegistration(pending, maintenance, state) {
-  // Observe every receipt, including startup's quarantine decision,
-  // before closing maintenance. A rejection must not short-circuit it.
+async function retireManagedRegistration(pending, maintenance, isQuarantined) {
+  // Drain startup, reader and modal before checking quarantine. An unproved
+  // startup or binary lease retirement must retain the writer reservation.
   const outcomes = await Promise.allSettled(pending);
-  if (state().unretiredStartup || outcomes.some((outcome) => outcome.status === "rejected"))
+  if (isQuarantined() || outcomes.some((outcome) => outcome.status === "rejected"))
     throw Error("UNRETIRED");
   await maintenance?.close();
-  if (state().quarantined) throw Error("UNRETIRED");
 }
 
-function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBinary, status) {
-  const mixed = Boolean(openBinary);
+function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary, status) {
+  const mixed = Boolean(binary);
   const { app } = plugin;
+  const clearReceipt = binary?.notice?.clear ?? (() => {});
   let active,
     owned,
     opening,
     closing,
     disposed = false,
     registered = false,
-    quarantined = false,
-    unretiredStartup = false;
+    quarantined = false;
   function invalidateOpening() {
     opening.invalidated = true;
     if (!disposed) maintenance.hint("uncertain");
@@ -361,7 +350,9 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
   function admitted(report = true) {
     if (registered && !disposed && !quarantined && app.vault.adapter.getBasePath() === vaultRoot)
       return true;
-    if (status) active?.invalidate();
+    // Observed access loss fences navigation even without the optional status UI.
+    active?.invalidate();
+    clearReceipt();
     if (opening && !opening.invalidated) invalidateOpening();
     if (report) status?.state("unavailable");
     return false;
@@ -386,10 +377,13 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     session.revoke();
     return session.exited.then(() => release(session));
   }
-  function quarantineStartup() {
-    // Unconfirmed retirement must retain the writer slot.
-    quarantined = true;
-    unretiredStartup = true;
+  async function retireStartup(session) {
+    try {
+      await retire(session);
+    } catch (error) {
+      quarantined = true;
+      throw error;
+    }
   }
   async function openManaged(current) {
     let session;
@@ -401,13 +395,13 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     }
     owned = session;
     if (!current()) {
-      await retireStartup(session, retire, quarantineStartup);
+      await retireStartup(session);
       return;
     }
     try {
       publish(session);
     } catch (error) {
-      await retireStartup(session, retire, quarantineStartup);
+      await retireStartup(session);
       throw error;
     }
   }
@@ -418,6 +412,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     opening = attempt;
     const current = () => admitted() && !attempt.invalidated;
     try {
+      clearReceipt();
       if (owned) await releaseClosedPilot(owned, active, release);
       const ready = current() && (await maintenance.flush(true, current));
       if (current() && ready) await openManaged(current);
@@ -445,12 +440,15 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     const getActive = () => active;
     const guards = { maintenance, mixed, admitted, ensureAdmitted, getActive, status };
     const guarded = guardedPilotSession(session, vaultRoot, guards);
-    active = createObservedSearchModal(
+    active = observedModal.createOwnedSearchModal(
       Modal,
       app,
       guarded,
-      ownedNavigation(app, guarded, admitted, openBinary, quarantine),
+      navigateOriginal.bind(null, app, guarded),
       () => release(session),
+      admitted,
+      binary,
+      quarantine,
     );
     active.open();
   }
@@ -464,25 +462,23 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, openBi
     }
     active?.invalidate();
     if (maintenance?.hint(event, path)) active?.close();
+    clearReceipt();
   }
   function dispose() {
-    if (closing) return closing;
     disposed = true;
+    clearReceipt();
+    if (closing) return closing;
     maintenance?.hint("uncertain");
     const pending = [opening?.done, owned?.exited, active?.idle];
     active?.close();
-    if (maintenance || mixed)
-      closing = retireManagedRegistration(pending, maintenance, () => ({
-        unretiredStartup,
-        quarantined,
-      }));
+    if (maintenance || mixed) {
+      closing = retireManagedRegistration(pending, maintenance, () => quarantined);
+      if (binary?.notice) closing = binary.notice.retirement(closing);
+    }
     return closing;
   }
-  const callbacks = {
-    mixed,
-    managed: Boolean(maintenance),
-    callback: maintenance ? prepare : open,
-  };
+  const managed = Boolean(maintenance);
+  const callbacks = { mixed, managed, callback: managed ? prepare : open };
   registerPilotCallbacks(plugin, callbacks, notify, dispose);
   registered = true;
   return { notify, dispose, checkAdmission: () => admitted(false) };
@@ -492,6 +488,7 @@ module.exports = {
   registerObservedPilot,
   registerManagedMarkdownPilot,
   registerManagedNamedMixedPilot,
+  registerManagedNativeMixedPilot,
   registerNamedMixedPilot,
   navigateOriginal,
 };

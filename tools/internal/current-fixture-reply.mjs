@@ -161,8 +161,13 @@ export function markdownObservedReply(sources, mode = "strict") {
   checkedMarkdownSearchMode(mode);
   return namedObservedReply(sources, MARKDOWN_COORDINATES, mode);
 }
-export function namedMixedObservedReply(sources) {
-  return namedObservedReply(sources, MIXED_COORDINATES, "strict");
+export function namedMixedObservedReply(sources, mode = "strict") {
+  checkedMarkdownSearchMode(mode);
+  return namedObservedReply(sources, MIXED_COORDINATES, mode);
+}
+
+export function isNamedMixedSearchMode(mode) {
+  return mode === "named-mixed" || mode === "named-mixed-verified";
 }
 function namedObservedReply(sources, coordinates, mode) {
   const rows = validateMarkdownCatalog({ version: 1, sources }, coordinates);

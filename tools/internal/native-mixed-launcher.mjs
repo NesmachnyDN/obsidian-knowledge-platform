@@ -1,4 +1,4 @@
-// Fixed packaged synthetic mixed route, not selected by desktop or IPC.
+// Fixed packaged synthetic mixed route, selected only by admitted synthetic desktop or trusted callers, never IPC.
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { validMarkdownPilotRoot } from "../fixture-child-protocol.mjs";

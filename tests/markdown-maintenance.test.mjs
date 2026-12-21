@@ -101,6 +101,41 @@ test("successful reply does not settle until actual child close", async (t) => {
   assert.deepEqual(await operation.done, reply);
   assert.deepEqual(child.kills, []);
 });
+for (const { closeAt, cancel = false, error } of [
+  { closeAt: 59_999 },
+  { closeAt: 60_000, error: "TIMEOUT" },
+  { closeAt: 60_001, error: "TIMEOUT" },
+  { closeAt: 60_001, cancel: true, error: "CLOSED" },
+]) {
+  test(`maintenance close at ${closeAt} ms returns ${error ?? "success"}`, async (t) => {
+    let now = 0;
+    t.mock.method(performance, "now", () => now);
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { child, operation, send } = childHarness(t);
+    let settled = false;
+    operation.done
+      .finally(() => {
+        settled = true;
+      })
+      .catch(() => {});
+    now = 59_999;
+    send(reply);
+    if (cancel) operation.cancel();
+    await Promise.resolve();
+    assert.equal(settled, false);
+    // Let monotonic time advance independently of the overdue timer callback.
+    now = closeAt;
+    await Promise.resolve();
+    assert.equal(settled, false);
+    const kills = cancel ? ["SIGKILL"] : [];
+    assert.deepEqual(child.kills, kills);
+    child.emit("close", 0, null);
+    if (error) await assert.rejects(operation.done, { message: error });
+    else assert.deepEqual(await operation.done, reply);
+    t.mock.timers.tick(60_001);
+    assert.deepEqual(child.kills, kills);
+  });
+}
 for (const fault of [
   "duplicate",
   "malformed",

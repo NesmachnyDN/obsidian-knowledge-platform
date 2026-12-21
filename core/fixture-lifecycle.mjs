@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import {
   checkedDocxResult,
   checkedPdfResult,
@@ -21,6 +20,7 @@ import {
   bindStorage,
   openLexicalStorage,
   transaction,
+  verifyLexicalStorage,
 } from "./storage/lexical-storage.mjs";
 import { bindCurrentCoverage } from "./current-coverage.mjs";
 import { bindFixtureMaintenance } from "./storage/fixture-repair.mjs";
@@ -36,7 +36,7 @@ import {
   isNamedSourceId,
 } from "./source-coordinates.mjs";
 import { exact } from "./evidence-shape.mjs";
-import { bindNamedSources } from "./named-sources.mjs";
+import { bindNamedSources, bindVerifiedCandidates } from "./named-sources.mjs";
 
 export { MAX_MARKDOWN_BATCH } from "./source-coordinates.mjs";
 
@@ -125,13 +125,55 @@ export function readNamedMixedView(path, scope) {
   return readNamedView(path, scope, MIXED_COORDINATES);
 }
 
-function readNamedView(path, scope, coordinates) {
+// The physical authority owns this read-only connection and private admission.
+export function readAdmittedNamedCandidates(path, scope, coordinates, sources) {
+  if (!Array.isArray(sources) || sources.length > MAX_SOURCES)
+    throw Error("invalid-candidate-request");
+  const admission = new Map(sources.map(({ id, pathKey }) => [id, pathKey]));
+  let view = readNamedView(path, scope, coordinates, admission);
+  function close() {
+    view?.close();
+    view = undefined;
+  }
+  return {
+    search(query, read, verify) {
+      if (!view) throw Error("REVOKED");
+      try {
+        return view.verifiedCandidates(admission, query, read, () => verify());
+      } catch (error) {
+        close();
+        throw error;
+      }
+    },
+    close,
+  };
+}
+
+function verifiedEligibility(db, scope, markdown, admission) {
+  let proof;
+  return {
+    eligibleIds(_admitted, version) {
+      if (proof?.version !== version) {
+        verifyLexicalStorage(db);
+        verifyNamedReadStorage(db, scope);
+        proof = { version, ids: markdown.eligibleIds(admission) };
+      }
+      return proof.ids;
+    },
+  };
+}
+
+function verifyNamedReadStorage(db, scope) {
+  bindFixtureWriter(db, scope, false, undefined);
+  if (db.prepare("PRAGMA journal_mode").get().journal_mode !== "wal")
+    throw Error("invalid-markdown-index");
+}
+
+function readNamedView(path, scope, coordinates, admission) {
   preparePath(path, scope, false);
   const db = openLexicalStorage(path, false, { readOnly: true });
   try {
-    bindFixtureWriter(db, scope, false, undefined);
-    if (db.prepare("PRAGMA journal_mode").get().journal_mode !== "wal")
-      throw Error("invalid-markdown-index");
+    verifyNamedReadStorage(db, scope);
     const markdown = bindNamedSources(db, scope, coordinates);
     const mdOnly = coordinates === MARKDOWN_COORDINATES;
     const storage = bindStorage(db);
@@ -145,9 +187,14 @@ function readNamedView(path, scope, coordinates) {
     );
     return {
       current,
-      ...(mdOnly
-        ? { verifiedCandidates: bindVerifiedCandidates(db, storage, scope, markdown, resolve) }
-        : {}),
+      verifiedCandidates: bindVerifiedCandidates(
+        db,
+        storage,
+        scope,
+        admission ? verifiedEligibility(db, scope, markdown, admission) : markdown,
+        resolve,
+        coordinates,
+      ),
       resolve(reference, readSource) {
         if (mdOnly && !validMarkdownReference(reference, coordinates))
           throw Error("invalid-evidence-reference");
@@ -160,51 +207,6 @@ function readNamedView(path, scope, coordinates) {
     db.close();
     throw error;
   }
-}
-
-// Candidate ranking is against the committed index, not a physical corpus
-// observation. The only returned evidence has passed the original resolver.
-function bindVerifiedCandidates(db, storage, scope, markdown, resolve) {
-  return (admitted, query, readSource) => {
-    if (
-      !(admitted instanceof Map) ||
-      admitted.size > MAX_SOURCES ||
-      !exact(query, ["term", "predicate", "limit"])
-    )
-      throw Error("invalid-candidate-request");
-    let candidates;
-    db.exec("BEGIN");
-    try {
-      const eligible = new Set();
-      for (const row of markdown.indexedRows())
-        if (admitted.get(row.id) === row.pathKey && ["complete", "partial"].includes(row.outcome))
-          eligible.add(row.id);
-      const reader = lexicalReader(
-        storage,
-        (entry) => entry.scope === scope && eligible.has(entry.id),
-        MARKDOWN_COORDINATES,
-      );
-      candidates = reader.search(query.term, query.predicate, query.limit);
-    } finally {
-      db.exec("ROLLBACK");
-    }
-    const hits = [];
-    for (const candidate of candidates) {
-      const { sourceId, sourcePath, revision, id, start, end } = candidate;
-      if (admitted.get(sourceId) !== sourcePath) throw Error("invalid-markdown-index");
-      try {
-        const hit = resolve({ sourceId, revision, id, start, end }, (path, max) => {
-          if (path !== sourcePath) throw Error("invalid-markdown-index");
-          return readSource(path, max);
-        });
-        if (!isDeepStrictEqual(hit, candidate)) throw Error("invalid-markdown-index");
-        hits.push(hit);
-      } catch (error) {
-        if (error.message !== "evidence-unavailable" && error.code !== "ENOENT") throw error;
-      }
-    }
-    return { hits, withheld: candidates.length - hits.length };
-  };
 }
 
 function persistentView(

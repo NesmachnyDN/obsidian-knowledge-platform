@@ -1,7 +1,10 @@
 // Desktop-only projection of existing admitted lifecycle/query events.
 const { isDeepStrictEqual } = require("node:util");
 const { join } = require("node:path");
-const { registerManagedMarkdownPilot } = require("../synthetic/observed-pilot.cjs");
+const {
+  registerManagedMarkdownPilot,
+  registerManagedNativeMixedPilot,
+} = require("../synthetic/observed-pilot.cjs");
 const { MAX_RESULTS } = require("../../tools/fixture-child-protocol.mjs");
 
 const VIEW_TYPE = "okp-index-status";
@@ -217,8 +220,17 @@ function registerIndexStatus(plugin, ItemView, admitted) {
 }
 
 // Compose optional UI with the already-owned search registration. UI failure
-// must never skip existing worker retirement or prevent Markdown search.
-function registerDesktopStatusPilot(ItemView, Modal, plugin, root, start, operations) {
+// must never skip existing worker retirement or prevent search.
+function registerDesktopStatusPilot(
+  ItemView,
+  Modal,
+  plugin,
+  root,
+  start,
+  operations,
+  mixed = false,
+  Notice,
+) {
   let status, registration;
   try {
     status = registerIndexStatus(
@@ -239,7 +251,9 @@ function registerDesktopStatusPilot(ItemView, Modal, plugin, root, start, operat
     }
   }
   try {
-    registration = registerManagedMarkdownPilot(Modal, plugin, root, start, operations, status);
+    const register =
+      mixed === true ? registerManagedNativeMixedPilot : registerManagedMarkdownPilot;
+    registration = register(Modal, plugin, root, start, operations, status, Notice);
     return {
       dispose() {
         retireStatus();

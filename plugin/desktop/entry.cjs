@@ -60,16 +60,23 @@ function locate(plugin, FileSystemAdapter) {
   return { root, directory: ownedDirectory(join(source, relative)) };
 }
 
-function loadPayload(directory, ItemView) {
+function loadPayload(directory, ItemView, env = process.env, Notice) {
   const payload = ownedDirectory(join(directory, "payload"));
-  const { bindPortableMarkdownPilot } = require(
-    join(payload, "tools/internal/portable-markdown-pilot.mjs"),
-  );
+  const flag = env.OKP_SYNTHETIC_NATIVE_MIXED;
+  if (flag !== undefined && flag !== "1") throw Error("INVALID_SYNTHETIC_MODE");
+  // The fixed mixed factory independently checks mounts and writer ownership.
+  // Never fall back to Markdown if the explicitly selected bind fails.
+  const mixed = flag === "1";
+  const bind = mixed
+    ? require(join(payload, "tools/internal/native-mixed-launcher.mjs"))
+        .bindPortableNativeMixedPilot
+    : require(join(payload, "tools/internal/portable-markdown-pilot.mjs"))
+        .bindPortableMarkdownPilot;
   const { registerDesktopStatusPilot } = require(join(payload, "plugin/desktop/index-status.cjs"));
   return {
-    bind: bindPortableMarkdownPilot,
+    bind,
     register: (Modal, plugin, root, start, operations) =>
-      registerDesktopStatusPilot(ItemView, Modal, plugin, root, start, operations),
+      registerDesktopStatusPilot(ItemView, Modal, plugin, root, start, operations, mixed, Notice),
   };
 }
 
@@ -77,7 +84,7 @@ function loadPayload(directory, ItemView) {
 // development opt-in is not operational admission or a sandbox. Only tests
 // supply a different policy or loader.
 function createDesktopPlugin(
-  { Plugin, Modal, FileSystemAdapter, ItemView, apiVersion },
+  { Plugin, Modal, FileSystemAdapter, ItemView, Notice, apiVersion },
   admitHost = () => developmentHostAllowed(apiVersion),
   load = loadPayload,
 ) {
@@ -104,7 +111,7 @@ function createDesktopPlugin(
     async #activate({ root, directory }) {
       let pilot, register;
       try {
-        const payload = load(directory, ItemView);
+        const payload = load(directory, ItemView, undefined, Notice);
         if (this.#retired) {
           this.#owner.resolve();
           return;
@@ -159,6 +166,7 @@ function createDesktopPlugin(
 
 module.exports = {
   createDesktopPlugin,
+  loadPayload,
   developmentHostAllowed,
   checkedConfigDir,
   ownedDirectory,

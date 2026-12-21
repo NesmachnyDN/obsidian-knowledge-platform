@@ -56,6 +56,7 @@ import {
   reference,
   readOnlyWitness,
   mixedCli,
+  invalidMixedHitMutations,
 } from "./support/named-mixed-pilot.mjs";
 
 test("named mixed discovery reuses the Markdown UUID catalogue and one typed canonical index", (t) => {
@@ -441,15 +442,7 @@ test("named mixed authority and replies distinguish explicit modes and typed coo
     (r) => {
       r.summary.freshness.current--;
     },
-    (r) => {
-      r.hits.find((h) => h.profile === PDF_PROFILE).locator.page = 0;
-    },
-    (r) => {
-      r.hits.find((h) => h.profile === DOCX_PROFILE).profile = PDF_PROFILE;
-    },
-    (r) => {
-      r.hits.find((h) => h.profile === PDF_PROFILE).sourcePath = docxPath;
-    },
+    ...invalidMixedHitMutations,
     (r) => {
       r.hits.find((h) => h.profile === DOCX_PROFILE).sourceId = md.sources[0].id;
     },

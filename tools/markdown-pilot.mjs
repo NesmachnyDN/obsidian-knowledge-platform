@@ -8,6 +8,7 @@ import {
   readMarkdownView,
   persistentNamedMixedView,
   readNamedMixedView,
+  readAdmittedNamedCandidates,
 } from "../core/fixture-lifecycle.mjs";
 import { DOCX_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
 import { exact } from "../core/evidence-shape.mjs";
@@ -15,7 +16,13 @@ import { sourceDigest, MAX_SOURCE_BYTES } from "../core/source-primitives.mjs";
 import { evidenceReference, validMarkdownReference } from "../core/original-resolver.mjs";
 import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../core/source-coordinates.mjs";
 import { unchanged } from "./fixture-inventory.mjs";
-import { pilotPaths } from "./internal/named-pilot-paths.mjs";
+import {
+  pilotPaths,
+  pilotIndexStamp,
+  verifyIndexCoordinates,
+  verifyIndexOpen,
+  verifyIndexStamp,
+} from "./internal/named-pilot-paths.mjs";
 import { markdownEditorTarget } from "./internal/markdown-editor-target.mjs";
 import {
   supportedRuntime,
@@ -39,7 +46,6 @@ import {
   stageTargets,
 } from "./internal/named-pilot-reconcile.mjs";
 
-// Preserve the standalone worker facade and existing synchronous exports.
 export function bindMarkdownPilotAuthority(root, expected) {
   return bindPilotView(root, expected, false);
 }
@@ -49,22 +55,28 @@ export function bindNamedMixedPilotAuthority(root, expected) {
 function bindPilotView(root, expected, mixed) {
   const authority = bindNamedPilotAuthority(root, expected, mixed);
   const rawOriginal = (_path, bytes) => bytes.toString("base64");
-  let admitted;
-  function retire() {
-    admitted = undefined;
-    authority.close();
+  let reader;
+  function closeReader() {
+    reader?.close();
+    reader = undefined;
   }
-  function verify() {
+  function retire() {
+    authority.close();
+    closeReader();
+  }
+  function verify(check = authority.verify) {
     try {
-      authority.verify();
+      check();
+      reader?.verifyCoordinates();
     } catch (error) {
-      admitted = undefined;
+      if (reader) retire();
       throw error;
     }
   }
   function guardedSearch(search) {
     return (term, predicate, limit) => {
       verify();
+      closeReader();
       try {
         return search({ term, predicate, limit });
       } finally {
@@ -72,16 +84,29 @@ function bindPilotView(root, expected, mixed) {
       }
     };
   }
-  // Catalogue coordinates are immutable for this authority; revisions and
-  // eligibility must still be checked in the canonical index on every query.
-  function verified(query) {
-    if (!validSearch(query)) throw Error("invalid-query");
-    admitted ??= new Map(authority.sources.map(({ id, pathKey }) => [id, pathKey]));
-    return verifiedMarkdownCandidates(root, admitted, query);
+  function verified(term, predicate, limit) {
+    verify();
+    try {
+      const query = { term, predicate, limit };
+      if (!validSearch(query)) throw Error("invalid-query");
+      reader ??= bindVerifiedNamedCandidates(
+        root,
+        authority.sources,
+        mixed ? MIXED_COORDINATES : MARKDOWN_COORDINATES,
+      );
+      const result = reader.search(query, verify);
+      return mixed ? checkedMixedResult(result) : result;
+    } catch (error) {
+      if (error.message === "REVOKED") retire();
+      else closeReader();
+      verify();
+      throw error;
+    }
   }
   function guardedOriginal(resolve) {
     return (hit) => {
       verify();
+      closeReader();
       try {
         const resolved = resolve(evidenceReference(hit));
         if (!isDeepStrictEqual(resolved.hit, hit)) throw Error("MISMATCH");
@@ -91,7 +116,22 @@ function bindPilotView(root, expected, mixed) {
       }
     };
   }
-  const bound = { ...authority, verify, close: retire };
+  const bound = {
+    ...authority,
+    verify: () => verify(),
+    verifyCoordinates: () => verify(authority.verifyCoordinates),
+    searchVerified: verified,
+    async verifyAsync() {
+      try {
+        await authority.verifyAsync();
+        reader?.verifyCoordinates();
+      } catch (error) {
+        if (reader) retire();
+        throw error;
+      }
+    },
+    close: retire,
+  };
   if (mixed)
     return {
       ...bound,
@@ -103,7 +143,6 @@ function bindPilotView(root, expected, mixed) {
   return {
     ...bound,
     search: guardedSearch((query) => searchMarkdownPilot(root, query)),
-    searchVerified: guardedSearch(verified),
     original: guardedOriginal((reference) => resolveMarkdownPilot(root, reference)),
     originalVerified: guardedOriginal((reference) =>
       resolveSelectedMarkdown(root, authority.sources, reference),
@@ -292,29 +331,54 @@ export function resolveNamedMixedPilot(root, reference, projectMarkdown = markdo
   );
 }
 
-// Explicitly incomplete candidate search. No global current coverage is
-// synthesized from indexed revisions, even when every selected hit verifies.
-function verifiedMarkdownCandidates(root, admitted, query) {
-  const paths = pilotPaths(root);
-  const selected = bindSelectedNamedReads(paths.sources);
-  const view = readMarkdownView(paths.db, "public");
-  try {
-    const result = view.verifiedCandidates(admitted, query, selected.read);
-    selected.verify();
+// Explicitly incomplete candidates, even when every selected original verifies.
+function bindVerifiedNamedCandidates(root, sources, coordinates) {
+  let view, stamp;
+  function close() {
+    view?.close();
+    view = undefined;
+    stamp = undefined;
+  }
+  function verifyCoordinates() {
+    if (view) verifyIndexCoordinates(stamp, pilotIndexStamp(root));
+  }
+  function search(query, verifyAuthority) {
+    const before = pilotIndexStamp(root);
+    if (view) verifyIndexCoordinates(stamp, before);
+    if (view && !isDeepStrictEqual(before, stamp)) close();
+    const paths = pilotPaths(root);
+    if (!view) {
+      view = readAdmittedNamedCandidates(paths.db, "public", coordinates, sources);
+      stamp = pilotIndexStamp(root);
+      verifyIndexOpen(before, stamp);
+    }
+    const selected = bindSelectedNamedReads(paths.sources, coordinates);
+    const result = view.search(query, selected.read, () => {
+      selected.verify();
+      verifyAuthority();
+      verifyIndexStamp(stamp, pilotIndexStamp(root));
+    });
     return {
       basis: "verified-index-candidates",
       corpusFreshness: "unverified",
       completeWithinPlan: false,
       ...result,
     };
-  } finally {
-    view.close();
   }
+  return { search, close, verifyCoordinates };
 }
 
 export function searchVerifiedMarkdownCandidates(root, query) {
+  return searchVerifiedNamedCandidates(root, query, false);
+}
+
+export function searchVerifiedNamedMixedCandidates(root, query) {
+  return searchVerifiedNamedCandidates(root, query, true);
+}
+
+function searchVerifiedNamedCandidates(root, query, mixed) {
   if (!validSearch(query)) throw Error("invalid-query");
-  const binding = bindMarkdownPilotAuthority(root);
+  const binding = bindPilotView(root, undefined, mixed);
   try {
     return binding.searchVerified(query.term, query.predicate, query.limit);
   } finally {
@@ -404,6 +468,7 @@ function run(args) {
       "--resolve",
       "--refresh-changed",
       "--search-mixed",
+      "--search-mixed-verified",
       "--resolve-mixed",
     ].includes(action) &&
     args.length === 2
@@ -414,6 +479,8 @@ function run(args) {
     if (action === "--refresh-changed") return refreshChangedMarkdown(root, input);
     if (action === "--search") return searchMarkdownPilot(root, input);
     if (action === "--search-verified") return searchVerifiedMarkdownCandidates(root, input);
+    if (action === "--search-mixed-verified")
+      return searchVerifiedNamedMixedCandidates(root, input);
     if (action === "--search-mixed") return checkedMixedResult(searchNamedMixedPilot(root, input));
     if (action === "--resolve-mixed")
       return checkedMixedResult(cliResolution(resolveNamedMixedPilot(root, input)));

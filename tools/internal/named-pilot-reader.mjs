@@ -1,7 +1,7 @@
 // Named synthetic parent: authority and owned transport only, no storage.
 import { fileURLToPath } from "node:url";
 import { supportedRuntime } from "../fixture-child-protocol.mjs";
-import { checkedMarkdownSearchMode } from "./current-fixture-reply.mjs";
+import { checkedMarkdownSearchMode, isNamedMixedSearchMode } from "./current-fixture-reply.mjs";
 import {
   bindMarkdownObservedChild,
   bindNamedMixedObservedChild,
@@ -36,9 +36,14 @@ function standalone(root, mode, token) {
   return spawnOwnedReader(MARKDOWN_WORKER, root, [mode, token]);
 }
 
-export function startObservedNamedMixedFixture(root) {
+export function startObservedNamedMixedFixture(root, mode = "strict") {
   if (!supportedRuntime()) throw Error("INCOMPATIBLE");
-  return startNamedReader(root, "named-mixed", standalone);
+  checkMode(mode);
+  return startNamedReader(
+    root,
+    mode === "verified" ? "named-mixed-verified" : "named-mixed",
+    standalone,
+  );
 }
 
 // Only the already-admitted fixed portable capability is accepted here.
@@ -53,14 +58,27 @@ export async function startPortableMarkdownFixture(
   return startPortableNamedReader(root, ticket, expected, mode, current);
 }
 
-export async function startPortableNamedMixedFixture(root, ticket, expected, current = () => true) {
-  return startPortableNamedReader(root, ticket, expected, "named-mixed", current);
+export async function startPortableNamedMixedFixture(
+  root,
+  ticket,
+  expected,
+  current = () => true,
+  mode = "strict",
+) {
+  checkMode(mode);
+  return startPortableNamedReader(
+    root,
+    ticket,
+    expected,
+    mode === "verified" ? "named-mixed-verified" : "named-mixed",
+    current,
+  );
 }
 
 async function startPortableNamedReader(root, ticket, expected, mode, current) {
   checkPortableWorker(ticket, root);
   if (!validToken(expected)) throw Error("BAD_REQUEST");
-  const mixed = mode === "named-mixed";
+  const mixed = isNamedMixedSearchMode(mode);
   let binding;
   try {
     binding = await bindNamedPilotAuthorityAsync(root, expected, mixed);
@@ -80,7 +98,7 @@ async function startPortableNamedReader(root, ticket, expected, mode, current) {
     mode,
     (root, mode, token) =>
       mixed
-        ? spawnPortableNamedMixedReader(ticket, root, token)
+        ? spawnPortableNamedMixedReader(ticket, root, token, mode)
         : spawnPortableReader(ticket, root, mode, token),
     binding,
     true,
@@ -88,7 +106,7 @@ async function startPortableNamedReader(root, ticket, expected, mode, current) {
 }
 
 function startNamedReader(root, mode, launch) {
-  const mixed = mode === "named-mixed";
+  const mixed = isNamedMixedSearchMode(mode);
   let binding;
   try {
     binding = bindNamedPilotAuthority(root, undefined, mixed);
@@ -108,10 +126,15 @@ function launchNamedReader(root, mode, launch, binding, asyncAuthority = false) 
   let child;
   try {
     child = launch(root, mode, binding.token);
-    const session =
-      mode === "named-mixed"
-        ? bindNamedMixedObservedChild(child, binding, undefined, asyncAuthority)
-        : bindMarkdownObservedChild(child, binding, undefined, mode, true, asyncAuthority);
+    const session = isNamedMixedSearchMode(mode)
+      ? bindNamedMixedObservedChild(
+          child,
+          binding,
+          undefined,
+          asyncAuthority,
+          mode === "named-mixed-verified" ? "verified" : "strict",
+        )
+      : bindMarkdownObservedChild(child, binding, undefined, mode, true, asyncAuthority);
     void session.exited.then(binding.close);
     return session;
   } catch {

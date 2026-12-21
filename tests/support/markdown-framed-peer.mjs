@@ -32,7 +32,7 @@ function assertSingleFrame(chunk) {
 // executable, runtime qualification or Obsidian registration is implied.
 export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = false) {
   const child = new EventEmitter();
-  const mixed = mode === "named-mixed";
+  const mixed = mode === "named-mixed" || mode === "named-mixed-verified";
   const ownedOriginal = mixed || asyncAuthority;
   const replyLimit = ownedOriginal ? MAX_ORIGINAL_REPLY_BYTES : MAX_RESPONSE_BYTES;
   let beforeReply = () => {};
@@ -83,7 +83,13 @@ export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = fals
   const binding = mixed ? bindNamedMixedPilotAuthority(f.root) : bindMarkdownPilotAuthority(f.root);
   const options = { expectedRuntime: actualRuntime() };
   const session = mixed
-    ? bindNamedMixedObservedChild(child, binding, options, asyncAuthority)
+    ? bindNamedMixedObservedChild(
+        child,
+        binding,
+        options,
+        asyncAuthority,
+        mode === "named-mixed-verified" ? "verified" : "strict",
+      )
     : bindMarkdownObservedChild(child, binding, options, mode, ownedOriginal, asyncAuthority);
   t.after(binding.close);
   bindMarkdownReadChannel(worker, f.root, workerMode, undefined, ownedOriginal);
