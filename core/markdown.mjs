@@ -5,6 +5,9 @@ export { MAX_SOURCE_BYTES } from "./source-primitives.mjs";
 const MAX_HEADER_BYTES = 8 * 1024;
 const MAX_PROPERTIES = 64;
 const MAX_UNITS = 128;
+export const MD_SCALE_PROFILE = "markdown-yaml-2.9.1-lines-scale-v2";
+const MAX_SCALE_SOURCE_BYTES = 1024 * 1024;
+const MAX_SCALE_UNITS = 16_384;
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 function scalar(node) {
@@ -68,13 +71,13 @@ function properties(yaml) {
   }
 }
 
-function evidence(body, offset, firstLine) {
+function evidence(body, offset, firstLine, maxUnits) {
   const units = [];
   let line = firstLine;
   for (const [full, excerpt] of body.matchAll(/([^\r\n]*)(\r\n|\n|\r|$)/gu)) {
     if (!full) break;
     if (excerpt.trim()) {
-      if (units.length === MAX_UNITS) return null;
+      if (units.length === maxUnits) return null;
       units.push({
         id: "h" + (units.length + 1),
         start: offset,
@@ -93,8 +96,8 @@ function failed(reason) {
   return { outcome: "failed", reason, properties: [], units: [] };
 }
 
-export function parseMarkdown(raw) {
-  if (raw.length > MAX_SOURCE_BYTES) return failed("source-limit");
+function parseLines(raw, maxBytes, maxUnits, headerLineBreaks) {
+  if (raw.length > maxBytes) return failed("source-limit");
   let text;
   try {
     text = UTF8.decode(raw);
@@ -112,10 +115,10 @@ export function parseMarkdown(raw) {
     header = block[1];
     body = text.slice(block[0].length);
     bytes = Buffer.byteLength(block[0]);
-    line += (block[0].match(/\n/gu) ?? []).length;
+    line += (block[0].match(headerLineBreaks) ?? []).length;
   }
   const parsed = properties(header);
-  const units = evidence(body, bytes, line);
+  const units = evidence(body, bytes, line, maxUnits);
   if (!units) return failed("unit-limit");
   if (parsed.reason) return { outcome: "partial", ...parsed, units };
   return {
@@ -123,4 +126,18 @@ export function parseMarkdown(raw) {
     ...parsed,
     units,
   };
+}
+
+export function parseMarkdown(raw) {
+  // Keep the historical v1 header line count and limits.
+  return parseLines(raw, MAX_SOURCE_BYTES, MAX_UNITS, /\n/gu);
+}
+
+// Explicit extraction-only candidate; no source admission or route registration.
+export function parseMarkdownScale(raw) {
+  const parsed =
+    raw instanceof Uint8Array
+      ? parseLines(raw, MAX_SCALE_SOURCE_BYTES, MAX_SCALE_UNITS, /\r\n|\r|\n/gu)
+      : failed("invalid-source-bytes");
+  return { profile: MD_SCALE_PROFILE, ...parsed };
 }
