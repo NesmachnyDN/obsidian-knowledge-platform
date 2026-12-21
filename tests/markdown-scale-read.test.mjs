@@ -12,11 +12,13 @@ import {
   checkScaleDetail,
 } from "../core/extraction-profile.mjs";
 import { sourceDigest } from "../core/source-primitives.mjs";
+import { checkedMarkdownScale } from "../core/markdown.mjs";
 import { SCALE_MARKDOWN_COORDINATES } from "../core/source-coordinates.mjs";
 import { bindNamedSources } from "../core/named-sources.mjs";
 import { lexicalReader } from "../core/lexical.mjs";
 import {
   bindStorage,
+  transaction,
   verifyScaleLexicalStorage,
   verifyScaleSourceMetadata,
 } from "../core/storage/lexical-storage.mjs";
@@ -475,4 +477,315 @@ test("a peer commits incompatible source metadata inside an active cached WAL re
   peer.prepare("UPDATE source SET path_key=?").run(PATH);
   assert.equal(named.readSnapshot(getPath), PATH);
   assert.equal(named.indexed()[0].pathKey, PATH);
+});
+
+test("shared v7 proof refuses cross-unit contradictions before any committed disclosure", (t) => {
+  const { writer, reader, peer, commit } = fixture(t);
+  function refuse() {
+    for (const operation of [
+      () => verifyScaleSourceMetadata(peer),
+      () => reader.search("bbbb"),
+      () => reader.search("absent"),
+      () => reader.selected(ID, "h1"),
+      () => reader.selected(ID, "h2"),
+      () => reader.describe(ID),
+      () => writer.indexedSources(),
+    ])
+      assert.throws(operation, /invalid-scale-evidence/u);
+  }
+  const raw = Buffer.from("aaaa\nbbbb");
+  commit(raw);
+  assert.deepEqual(reader.describe(ID).units, [
+    { id: "h1", start: 0, end: 4, line: 1, excerpt: "aaaa" },
+    { id: "h2", start: 5, end: 9, line: 2, excerpt: "bbbb" },
+  ]);
+  assert.equal(raw.subarray(1, 5).toString(), "aaa\n");
+  // Widths, unit IDs, row count and aggregate byte budget are all valid.
+  for (const start of [1, 4]) {
+    peer.prepare("UPDATE evidence SET start=?,end=? WHERE unit='h2'").run(start, start + 4);
+    refuse();
+    peer.exec("UPDATE evidence SET start=5,end=9 WHERE unit='h2'");
+    assert.equal(reader.search("bbbb")[0].start, 5);
+    assert.equal(reader.selected(ID, "h2").units[0].end, 9);
+    assert.equal(writer.indexedSources().length, 1);
+  }
+  // Nonconsecutive physical source lines are canonical; monotonicity, not
+  // adjacency, is required. Each corrupted line still passes its row bounds.
+  commit(Buffer.from("\n\naaaa\n\nbbbb"));
+  const expected = [
+    { id: "h1", start: 2, end: 6, line: 3, excerpt: "aaaa" },
+    { id: "h2", start: 8, end: 12, line: 5, excerpt: "bbbb" },
+  ];
+  assert.deepEqual(reader.describe(ID).units, expected);
+  for (const line of [3, 2]) {
+    peer.prepare("UPDATE evidence SET line=? WHERE unit='h2'").run(line);
+    refuse();
+    peer.exec("UPDATE evidence SET line=5 WHERE unit='h2'");
+    assert.equal(reader.search("bbbb")[0].line, 5);
+    assert.deepEqual(reader.selected(ID, "h2").units, [expected[1]]);
+  }
+  peer.exec("UPDATE evidence SET unit='h3' WHERE unit='h2'");
+  refuse();
+  peer.exec("UPDATE evidence SET unit='h2' WHERE unit='h3'");
+  const rowid = peer.prepare("SELECT rowid FROM evidence WHERE unit='h2'").get().rowid;
+  peer.exec("UPDATE evidence SET rowid=-1 WHERE unit='h2'");
+  refuse();
+  peer.prepare("UPDATE evidence SET rowid=? WHERE unit='h2'").run(rowid);
+  assert.deepEqual(reader.describe(ID).units, expected);
+  assert.equal(writer.indexedSources()[0].pathKey, PATH);
+});
+
+test("v7 rename rechecks the exact verified source before moving or minting a generation", (t) => {
+  const { file, writer, reader, peer, commit } = fixture(t);
+  const raw = Buffer.from("verified original");
+  const revision = sourceDigest(raw);
+  const generation = commit(raw);
+  const target = "target.md";
+  const otherRevision = sourceDigest(Buffer.from("different peer bytes"));
+  const row = () => peer.prepare("SELECT * FROM source WHERE id=?").get(ID);
+  const before = row();
+  for (const [tamper, restore] of [
+    [
+      () => peer.prepare("UPDATE source SET rev=? WHERE id=?").run(otherRevision, ID),
+      () => peer.prepare("UPDATE source SET rev=? WHERE id=?").run(revision, ID),
+    ],
+    [
+      () => peer.prepare("UPDATE source SET path_key=? WHERE id=?").run("peer.md", ID),
+      () => peer.prepare("UPDATE source SET path_key=? WHERE id=?").run(PATH, ID),
+    ],
+    [
+      () =>
+        peer
+          .prepare("UPDATE source SET outcome='partial',detail=? WHERE id=?")
+          .run(JSON.stringify({ properties: [], reason: "malformed-frontmatter" }), ID),
+      () =>
+        peer
+          .prepare("UPDATE source SET outcome='complete',detail=? WHERE id=?")
+          .run(before.detail, ID),
+    ],
+  ]) {
+    let changed;
+    assert.equal(
+      writer.rename(ID, generation, target, (key, max, profile) => {
+        assert.equal(key, target);
+        assert.equal(max, BYTES);
+        assert.equal(profile, MD_SCALE_PROFILE);
+        tamper();
+        changed = row();
+        return raw;
+      }),
+      false,
+    );
+    assert.deepEqual(row(), changed);
+    assert.equal(row().generation, generation);
+    assert.equal(peer.prepare("SELECT 1 FROM source WHERE path_key=?").get(target), undefined);
+    restore();
+    assert.deepEqual(row(), before);
+    assert.equal(reader.search("verified")[0].sourcePath, PATH);
+  }
+  // Ordinary supersession is still a harmless refusal, using a real second writer.
+  const second = persistentScaleMarkdownView(file, "public");
+  try {
+    const next = Buffer.from("newer source");
+    let newer;
+    assert.equal(
+      writer.rename(ID, generation, target, () => {
+        newer = second.stage(ID, sourceDigest(next), MD_SCALE_PROFILE, PATH);
+        return raw;
+      }),
+      false,
+    );
+    assert.equal(row().generation, newer.generation);
+    assert.notEqual(newer.generation, generation);
+    assert.equal(row().path_key, PATH);
+    assert.equal(row().outcome, "pending");
+    assert.equal(peer.prepare("SELECT 1 FROM source WHERE path_key=?").get(target), undefined);
+    assert(second.replace(ID, newer.generation, () => next));
+    const moved = writer.rename(ID, newer.generation, target, () => next);
+    assert.notEqual(moved.generation, newer.generation);
+    assert.equal(reader.search("newer")[0].sourcePath, target);
+  } finally {
+    second.close();
+  }
+});
+
+test("v7 incompatible same-generation claims retain their token until exact-generation recovery", (t) => {
+  const { writer, reader, peer, commit } = fixture(t);
+  const raw = Buffer.from("original");
+  const revision = sourceDigest(raw);
+  peer.exec("PRAGMA foreign_keys=OFF"); // deliberately corrupt only the disposable owned store
+  for (const [field, value] of [
+    ["rev", sourceDigest(Buffer.from("different peer bytes"))],
+    ["path_key", "peer.md"],
+    ["id", OTHER],
+    ["scope", "restricted"],
+    ["profile", "incompatible-profile"],
+    ["outcome", "empty"],
+  ]) {
+    const { generation } = writer.stage(ID, revision, MD_SCALE_PROFILE, PATH);
+    const claimRow = () => peer.prepare("SELECT * FROM source WHERE generation=?").get(generation);
+    let token, changed;
+    assert.throws(
+      () =>
+        writer.replace(ID, generation, (key, max) => {
+          assert.equal(key, PATH);
+          assert.equal(max, BYTES);
+          token = claimRow().detail;
+          assert.notEqual(token, "{}");
+          peer.prepare(`UPDATE source SET ${field}=? WHERE generation=?`).run(value, generation);
+          changed = claimRow();
+          return raw;
+        }),
+      { code: "FIXTURE_ADMISSION_RECOVERY_REQUIRED", generation },
+    );
+    assert.deepEqual(claimRow(), changed);
+    assert.equal(claimRow().detail, token);
+    assert.equal(peer.prepare("SELECT count(*) AS total FROM evidence").get().total, 0);
+    // Restore incompatible authorization fields before deliberately recovering.
+    if (field === "profile")
+      peer
+        .prepare("UPDATE source SET profile=? WHERE generation=?")
+        .run(MD_SCALE_PROFILE, generation);
+    if (field === "scope")
+      peer.prepare("UPDATE source SET scope='public' WHERE generation=?").run(generation);
+    const currentId = claimRow().id;
+    assert.equal(
+      writer.replace(currentId, generation, () => assert.fail("claim token was released")),
+      false,
+    );
+    assert.equal(writer.remove(currentId, OTHER), false);
+    assert.equal(claimRow().detail, token);
+    assert.equal(writer.remove(currentId, generation), true);
+    assert.equal(claimRow(), undefined);
+    const recovered = commit(raw);
+    assert.notEqual(recovered, generation);
+    assert.equal(reader.search("original")[0].sourceId, ID);
+    assert(writer.remove(ID, recovered));
+  }
+});
+
+test("v7 guarded cleanup leaves superseding or completed rows and other tokens alone", (t) => {
+  const { file, writer, reader, peer } = fixture(t);
+  const raw = Buffer.from("initial");
+  const revision = sourceDigest(raw);
+  let { generation } = writer.stage(ID, revision, MD_SCALE_PROFILE, PATH);
+  const otherToken = JSON.stringify({ fixtureAdmission: OTHER });
+  assert.equal(
+    writer.replace(ID, generation, () => {
+      peer.prepare("UPDATE source SET detail=? WHERE id=?").run(otherToken, ID);
+      return raw;
+    }),
+    false,
+  );
+  const current = () => peer.prepare("SELECT * FROM source WHERE id=?").get(ID);
+  assert.equal(current().detail, otherToken);
+  assert.equal(current().generation, generation);
+  assert(writer.remove(ID, generation));
+  // Simulate an already completed revision through canonical storage and FTS.
+  ({ generation } = writer.stage(ID, revision, MD_SCALE_PROFILE, PATH));
+  assert.equal(
+    writer.replace(ID, generation, () => {
+      transaction(peer, () =>
+        bindStorage(peer).complete(
+          ID,
+          revision,
+          "public",
+          generation,
+          raw.length,
+          checkedMarkdownScale(raw),
+          MD_SCALE_PROFILE,
+          PATH,
+        ),
+      );
+      return raw;
+    }),
+    false,
+  );
+  assert.equal(current().detail, '{"properties":[]}');
+  assert.equal(current().generation, generation);
+  assert.equal(reader.search("initial")[0].sourceId, ID);
+  assert(writer.remove(ID, generation));
+  ({ generation } = writer.stage(ID, revision, MD_SCALE_PROFILE, PATH));
+  const second = persistentScaleMarkdownView(file, "public");
+  try {
+    const next = Buffer.from("superseding");
+    let replacement;
+    assert.equal(
+      writer.replace(ID, generation, () => {
+        replacement = second.stage(ID, sourceDigest(next), MD_SCALE_PROFILE, PATH);
+        return raw;
+      }),
+      false,
+    );
+    assert.equal(current().generation, replacement.generation);
+    assert.equal(current().detail, "{}");
+    assert(second.replace(ID, replacement.generation, () => next));
+    assert.equal(reader.search("superseding")[0].sourceId, ID);
+  } finally {
+    second.close();
+  }
+});
+
+test("inventory reuses the snapshot proof and revalidates exactly once after a peer commit", (t) => {
+  const { db, peer, commit, writer } = fixture(t);
+  commit(Buffer.from("a\n".repeat(UNITS)));
+  commit(Buffer.from("b\n".repeat(UNITS)), OTHER, "other.md");
+  const counts = { ranges: 0, aggregate: 0, projection: 0 };
+  const observed = {
+    exec: (sql) => db.exec(sql),
+    prepare(sql) {
+      const statement = db.prepare(sql);
+      if (sql.includes("FROM evidence e LEFT JOIN source"))
+        return {
+          get(...args) {
+            counts.ranges++;
+            return statement.get(...args);
+          },
+        };
+      if (sql.includes("GROUP BY e.source HAVING"))
+        return {
+          get(...args) {
+            counts.aggregate++;
+            return statement.get(...args);
+          },
+        };
+      if (sql.includes("FROM source WHERE (? IS NULL OR scope=?)"))
+        return {
+          iterate(...args) {
+            counts.projection++;
+            return statement.iterate(...args);
+          },
+        };
+      return statement;
+    },
+  };
+  const named = bindNamedSources(observed, "public", SCALE_MARKDOWN_COORDINATES);
+  const times = [];
+  function inventory(expectedCounts) {
+    const start = performance.now();
+    const result = named.indexed();
+    times.push((performance.now() - start).toFixed(2));
+    assert.deepEqual(counts, expectedCounts);
+    return result;
+  }
+  const initial = inventory({ ranges: 1, aggregate: 1, projection: 2 });
+  assert.equal(initial.length, 2);
+  assert.deepEqual(inventory({ ranges: 1, aggregate: 1, projection: 3 }), initial);
+  assert.deepEqual(inventory({ ranges: 1, aggregate: 1, projection: 4 }), initial);
+  peer.prepare("UPDATE source SET path_key='peer.md' WHERE id=?").run(OTHER);
+  const changed = inventory({ ranges: 2, aggregate: 2, projection: 6 });
+  assert.equal(changed[1].pathKey, "peer.md");
+  assert.deepEqual(inventory({ ranges: 2, aggregate: 2, projection: 7 }), changed);
+  peer.prepare("UPDATE evidence SET start=0,end=1 WHERE source=? AND unit='h2'").run(ID);
+  assert.throws(() => named.indexed(), /invalid-scale-evidence/u);
+  assert.deepEqual(counts, { ranges: 3, aggregate: 2, projection: 7 });
+  assert.throws(() => named.indexed(), /invalid-scale-evidence/u);
+  assert.deepEqual(counts, { ranges: 4, aggregate: 2, projection: 7 });
+  peer.prepare("UPDATE evidence SET start=2,end=3 WHERE source=? AND unit='h2'").run(ID);
+  assert.deepEqual(inventory({ ranges: 5, aggregate: 3, projection: 9 }), changed);
+  assert.deepEqual(inventory({ ranges: 5, aggregate: 3, projection: 10 }), changed);
+  assert.deepEqual(writer.indexedSources(), changed);
+  t.diagnostic(
+    `32,768 evidence rows; inventory proof counts ${JSON.stringify(counts)}; successful inventory wall ms [first, unchanged, unchanged, peer, unchanged, restored, unchanged]: ${times.join(", ")}`,
+  );
 });

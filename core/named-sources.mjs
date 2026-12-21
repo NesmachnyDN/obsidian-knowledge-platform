@@ -14,6 +14,7 @@ import {
   openScaleLexicalStorage,
   verifyScaleLexicalStorage,
   scaleIdentityRows,
+  projectScaleIdentityRows,
   transaction,
 } from "./storage/lexical-storage.mjs";
 import {
@@ -65,12 +66,10 @@ export function bindNamedSources(db, scope, coordinates) {
         throw Error("invalid-markdown-index");
     }
   }
-  function* checked(query) {
+  function* checked(query, scaleRows = scaleIdentityRows) {
     checkScopeAndBudget();
     let count = 0;
-    for (const row of scale
-      ? scaleIdentityRows(db, scope)
-      : query.iterate(scope, MAX_SOURCES + 1)) {
+    for (const row of scale ? scaleRows(db, scope) : query.iterate(scope, MAX_SOURCES + 1)) {
       checkRow(++count, row.id, row.pathKey, row.revision, row.profile, row.generation);
       yield row;
     }
@@ -138,7 +137,10 @@ export function bindNamedSources(db, scope, coordinates) {
   return {
     verifyWrite,
     readSnapshot,
-    indexed: () => (scale ? readSnapshot(() => [...checked(indexed)]) : [...checked(indexed)]),
+    indexed: () =>
+      scale
+        ? readSnapshot(() => [...checked(indexed, projectScaleIdentityRows)])
+        : [...checked(indexed)],
     coverage: () => [...checked(coverage)],
     eligibleIds,
   };

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   checkedDocxResult,
   checkedPdfResult,
@@ -284,7 +285,8 @@ function bindPersistentView(
           );
     if (revision !== source.rev) throw Error("revision-mismatch");
     return transaction(db, () => {
-      if (!eligible()) return false;
+      const current = eligible();
+      if (!current || (scale && !isDeepStrictEqual(current, source))) return false;
       const nextGeneration = randomUUID();
       storage.reconcileRename(id, target, nextGeneration);
       return { generation: nextGeneration, outcome: source.outcome };

@@ -179,6 +179,11 @@ function verifyScaleMetadataBounds(db) {
 // Bounded identity rows, consumed by the existing named-source proof/inventory.
 export function* scaleIdentityRows(db, scope) {
   verifyScaleMetadataBounds(db);
+  yield* projectScaleIdentityRows(db, scope);
+}
+
+// Only use the projection inside an already validated snapshot.
+export function* projectScaleIdentityRows(db, scope) {
   const query = db.prepare(
     `SELECT ${textColumns(SCALE_IDENTITY_LIMITS)} FROM source WHERE (? IS NULL OR scope=?) ORDER BY id LIMIT ?`,
   );
@@ -209,13 +214,15 @@ function verifyScaleEvidenceMetadata(db) {
   // catches malformed UTF-8, NUL suffixes, noncanonical numbers and aliases.
   const ordinal = "CAST(substr(e.unit,2) AS INTEGER)";
   const bad = db.prepare(`SELECT 1 FROM evidence e LEFT JOIN source s ON s.id=e.source
+    LEFT JOIN evidence p ON p.source=e.source AND p.unit='h'||(${ordinal}-1)
     WHERE s.id IS NULL OR typeof(e.unit)<>'text' OR octet_length(e.unit)>6
     OR ${ordinal} NOT BETWEEN 1 AND ?
     OR CAST(e.unit AS BLOB)<>CAST('h'||${ordinal} AS BLOB)
     OR e.locator IS NOT NULL OR e.label IS NOT NULL OR typeof(e.body)<>'text'
     OR typeof(e.start)<>'integer' OR typeof(e.end)<>'integer' OR typeof(e.line)<>'integer'
     OR e.start<0 OR e.end<=e.start OR e.end>s.bytes OR e.line<${ordinal} OR e.line>e.start+1
-    OR octet_length(e.body)<>e.end-e.start OR s.outcome NOT IN ('complete','partial') LIMIT 1`);
+    OR octet_length(e.body)<>e.end-e.start OR s.outcome NOT IN ('complete','partial')
+    OR (${ordinal}>1 AND (p.rowid IS NULL OR p.rowid>=e.rowid OR e.start<=p.end OR e.line<=p.line)) LIMIT 1`);
   const aggregate = db.prepare(`SELECT 1 FROM evidence e JOIN source s ON s.id=e.source
     GROUP BY e.source HAVING count(*)>? OR sum(octet_length(e.body))>s.bytes
     OR max(${ordinal})<>count(*) LIMIT 1`);
