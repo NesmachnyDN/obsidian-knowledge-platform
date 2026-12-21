@@ -98,8 +98,8 @@ timeout remains five seconds. No native engine or new runtime dependency was
 introduced; XML parsing, page/word checks and line construction reuse
 `worker/pdf_native.py` and Python's standard library.
 
-The candidate is intentionally unreachable from the existing native peer and
-installed entry points. Required follow-up in the current product components:
+The producer candidate initially had no native peer entry point. B2 adds a
+fixed internal peer mode while installed entry points remain unchanged. Required follow-up in the current product components:
 
 1. **Read and corpus authority.** `core/source-primitives.mjs`,
    `core/source-coordinates.mjs`, `tools/internal/fixture-file.mjs` and the
@@ -260,3 +260,29 @@ not real-document outlier rates. The image-bearing source is approximately
 - Existing v1 profile/limits and runtime/package/admission stay unchanged.
   B2 must bind fixed peer admission, outer launch/exit and retirement; later
   storage work must decide schema v6/profile/rebuild and atomic publication.
+
+## Slice B2 candidate peer and supervisor (internal, no activation)
+
+- `worker.native_peer pdf-batched-v2 <lowercase SHA-256>` requires the exact
+  argument count and revision; reuses sandbox, runtime manifest, private scratch,
+  producer and B1 wire. Candidate-only 64 MiB file limit, 45 CPU seconds and
+  90-second supervisor wall cap are provisional. Individual tool captures retain
+  the 4 MiB soft bound. v1 modes and limits are unchanged.
+- `createBatchedPdfExtractor` requires the existing native writer enrollment,
+  pinned bwrap digest and identical isolation arguments. The fixed read-only
+  synthetic authority admits PDF identities of 1–64 MiB only. The trusted caller
+  supplies the canonical fixture path and expected revision. One no-follow regular
+  descriptor is hashed before spawn, streamed with backpressure and independently
+  rehashed, with descriptor and path identity fenced before and after transfer.
+  Only the revision argument and stdin bytes enter the injected peer.
+- The asynchronous supervisor stages through B1, discards on any stream, protocol,
+  diagnostic, cancellation, timeout or child-status failure, and requires actual
+  exit and close plus clean EOF. Completion receipt follows successful descriptor
+  closure and a final cancellation check. It kills only its exact bwrap child; PID namespace
+  and die-with-parent provide inner containment. The enrolled writer must never
+  kill or wait for emptiness of its own writer subgroup. The outer maintenance
+  owner still requires `withNativeRetirement` before releasing ownership.
+- The returned terminal is provisional transport evidence. Atomic SQLite v6
+  publication, final generation/scope/revision fences, operational budgets and
+  installed admission remain separate acceptance work. No IPC callback or result
+  accumulation is introduced.
