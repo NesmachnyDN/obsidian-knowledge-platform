@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from worker import native_peer
+from worker import native_peer, pdf_batched
 from worker.native_runtime import native_inventory
 
 
@@ -143,11 +143,15 @@ class NativePeerTest(unittest.TestCase):
             patch.object(Path, "mkdir") as mkdir,
             patch("worker.native_peer.resource.setrlimit") as limits,
         ):
-            for kind, cpu in (("pdf", 10), ("docx", 5)):
+            for kind, cpu, fsize in (
+                ("pdf", 10, 1048576),
+                ("docx", 5, 1048576),
+                ("pdf-batched-v2", 45, 64 * 1024**2),
+            ):
                 native_peer.prepare(kind)
                 limits.assert_any_call(resource.RLIMIT_CPU, (cpu, cpu))
-                limits.assert_any_call(resource.RLIMIT_FSIZE, (1048576, 1048576))
-            self.assertEqual(mkdir.call_count, 6)
+                limits.assert_any_call(resource.RLIMIT_FSIZE, (fsize, fsize))
+            self.assertEqual(mkdir.call_count, 9)
             mkdir.reset_mock()
             opened.side_effect = lambda *a, **k: io.BytesIO(b"wrong")
             with self.assertRaisesRegex(ValueError, "native-runtime-mismatch"):
@@ -183,3 +187,34 @@ class NativePeerTest(unittest.TestCase):
         ):
             native_peer.main()
         sandbox.assert_not_called()
+
+    def test_candidate_fixed_streaming_dispatch(self) -> None:
+        revision = "a" * 64
+        source, sink = io.BytesIO(b"raw"), io.BytesIO()
+        with (
+            patch("worker.native_peer.sys.argv", ["peer", "pdf-batched-v2", revision]),
+            patch("worker.native_peer.sandbox") as sandbox,
+            patch("worker.native_peer.prepare") as prepare,
+            patch("worker.native_peer.pdf_batched.produce") as produce,
+            patch("worker.native_peer.pdf_batched_wire.write_events") as write,
+            patch("worker.native_peer.sys.stdin", SimpleNamespace(buffer=source)),
+            patch("worker.native_peer.sys.stdout", SimpleNamespace(buffer=sink)),
+        ):
+            native_peer.main()
+            sandbox.assert_called_once_with()
+            prepare.assert_called_once_with("pdf-batched-v2")
+            args = produce.call_args.args
+            self.assertEqual(
+                args[:4],
+                (source, revision, Path("/scratch/tmp"), pdf_batched.run_batched_tool),
+            )
+            self.assertFalse(args[4]())
+            write.assert_called_once_with(produce.return_value, revision, sink)
+        for args in ([], [revision.upper()], [revision + "\n"], [revision, "extra"], ["--limit=9"]):
+            with (
+                patch("worker.native_peer.sys.argv", ["peer", "pdf-batched-v2", *args]),
+                patch("worker.native_peer.sandbox") as sandbox,
+                self.assertRaisesRegex(ValueError, "native-kind"),
+            ):
+                native_peer.main()
+            sandbox.assert_not_called()

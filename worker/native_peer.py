@@ -3,12 +3,13 @@
 import hashlib
 import json
 import os
+import re
 import resource
 import socket
 import sys
 from pathlib import Path
 
-from worker import docx_native, pdf_native
+from worker import docx_native, pdf_batched, pdf_batched_wire, pdf_native
 from worker.native_runtime import native_inventory
 
 
@@ -56,8 +57,9 @@ def sandbox() -> None:
 
 
 def prepare(kind: str) -> None:
-    resource.setrlimit(resource.RLIMIT_FSIZE, (pdf_native.MAX_OUTPUT, pdf_native.MAX_OUTPUT))
-    cpu = 10 if kind == "pdf" else 5
+    fsize = pdf_batched.MAX_SOURCE if kind == "pdf-batched-v2" else pdf_native.MAX_OUTPUT
+    resource.setrlimit(resource.RLIMIT_FSIZE, (fsize, fsize))
+    cpu = {"pdf": 10, "docx": 5, "pdf-batched-v2": 45}[kind]
     resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
     for line in Path("/opt/docx-native.sha256").read_text().splitlines():
         expected, path = line.split(maxsplit=1)
@@ -84,12 +86,24 @@ def convert(kind: str, raw: bytes) -> bytes:
 
 
 def main() -> None:
-    if sys.argv[1:] not in (["pdf"], ["docx"]):
+    args = sys.argv[1:]
+    if args in (["pdf"], ["docx"]):
+        sandbox()
+        prepare(args[0])
+        sys.stdout.buffer.write(convert(args[0], sys.stdin.buffer.read(pdf_native.MAX_INPUT + 1)))
+    elif len(args) == 2 and args[0] == "pdf-batched-v2" and re.fullmatch(r"[0-9a-f]{64}", args[1]):
+        sandbox()
+        prepare(args[0])
+        events = pdf_batched.produce(
+            sys.stdin.buffer,
+            args[1],
+            Path("/scratch/tmp"),
+            pdf_batched.run_batched_tool,
+            lambda: False,
+        )
+        pdf_batched_wire.write_events(events, args[1], sys.stdout.buffer)
+    else:
         raise ValueError("native-kind")
-    kind = sys.argv[1]
-    sandbox()
-    prepare(kind)
-    sys.stdout.buffer.write(convert(kind, sys.stdin.buffer.read(pdf_native.MAX_INPUT + 1)))
 
 
 if __name__ == "__main__":

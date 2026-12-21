@@ -1,9 +1,12 @@
 // Fixed native execution from a trusted public fixture authority. No parser
 // option, executable, source path or host mount is selected by an IPC frame.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { readFileSync, writeSync } from "node:fs";
+import { requireNativeEnrollment } from "./native-host.mjs";
+import { withBatchedPdfSource, MAX_BATCHED_SOURCE } from "./batched-pdf-source.mjs";
+import { superviseBatchedPdf } from "./batched-pdf-supervisor.mjs";
 
 const MAX_INPUT = 65536;
 const MAX_OUTPUT = 1048576;
@@ -84,7 +87,7 @@ function digest(raw) {
   return createHash("sha256").update(raw).digest("hex");
 }
 
-function validIdentity(identity) {
+function validIdentity(identity, maxBytes) {
   return (
     identity !== null &&
     typeof identity === "object" &&
@@ -92,13 +95,13 @@ function validIdentity(identity) {
     Object.keys(identity).length === 2 &&
     Number.isSafeInteger(identity.bytes) &&
     identity.bytes >= 1 &&
-    identity.bytes <= MAX_INPUT &&
+    identity.bytes <= maxBytes &&
     typeof identity.sha256 === "string" &&
     /^[a-f0-9]{64}$/u.test(identity.sha256)
   );
 }
 
-export function nativeAuthority(text) {
+function parseAuthority(text, kinds, maxBytes) {
   const value = JSON.parse(text);
   if (!value || Array.isArray(value) || typeof value !== "object")
     throw Error("NATIVE_AUTHORITY_INVALID");
@@ -107,12 +110,21 @@ export function nativeAuthority(text) {
   const allowed = { pdf: new Map(), docx: new Map() };
   for (const [name, identity] of entries) {
     const kind = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(pdf|docx)$/u.exec(name)?.[1];
-    if (!kind || !validIdentity(identity)) throw Error("NATIVE_AUTHORITY_INVALID");
+    if (!kinds.includes(kind) || !validIdentity(identity, maxBytes))
+      throw Error("NATIVE_AUTHORITY_INVALID");
     if (allowed[kind].has(identity.sha256) && allowed[kind].get(identity.sha256) !== identity.bytes)
       throw Error("NATIVE_AUTHORITY_INVALID");
     allowed[kind].set(identity.sha256, identity.bytes);
   }
   return allowed;
+}
+
+export function nativeAuthority(text) {
+  return parseAuthority(text, ["pdf", "docx"], MAX_INPUT);
+}
+
+export function batchedPdfAuthority(text) {
+  return parseAuthority(text, ["pdf"], MAX_BATCHED_SOURCE).pdf;
 }
 
 // This route is admitted only by a trusted synthetic host. A synchronous
@@ -173,11 +185,64 @@ export function extractNative(kind, raw, allowed, launch = spawnSync, receipt = 
   return reply;
 }
 
-export function createNativeAdapters() {
+function verifyRuntime() {
   if (digest(readFileSync(BWRAP)) !== BWRAP_SHA256) throw Error("NATIVE_RUNTIME_MISMATCH");
+}
+
+export function createNativeAdapters() {
+  verifyRuntime();
   const allowed = nativeAuthority(readFileSync("/native-authority.json", "utf8"));
   return {
     pdfExtractor: (raw) => extractNative("pdf", raw, allowed, spawnSync, nativeReceipt),
     docxExtractor: (raw) => extractNative("docx", raw, allowed, spawnSync, nativeReceipt),
   };
+}
+
+// Candidate-only trusted caller seam. Neither this path nor the sink is IPC data.
+export async function extractBatchedPdf(path, revision, allowed, sink, signal, launch, receipt) {
+  const kind = "pdf-batched-v2";
+  let staged = false;
+  try {
+    const result = await withBatchedPdfSource(
+      path,
+      revision,
+      allowed,
+      signal,
+      async (source, verify) => {
+        receipt("attempt", kind, revision);
+        const terminal = await superviseBatchedPdf(
+          () =>
+            launch(BWRAP, [...args, kind, revision], {
+              env: {},
+              stdio: ["pipe", "pipe", "pipe"],
+            }),
+          source,
+          revision,
+          sink,
+          signal,
+          verify,
+        );
+        staged = true;
+        return terminal;
+      },
+    );
+    // The pinned descriptor has closed successfully before certifying completion.
+    signal?.throwIfAborted();
+    receipt("complete", kind, revision);
+    return result;
+  } catch (error) {
+    // The supervisor discards on its own failures; handle late descriptor,
+    // cancellation or receipt failures after it returned provisional evidence.
+    if (staged) sink.discard();
+    throw error;
+  }
+}
+
+// Only the enrolled synthetic writer may construct this unactivated adapter.
+export function createBatchedPdfExtractor() {
+  requireNativeEnrollment();
+  verifyRuntime();
+  const allowed = batchedPdfAuthority(readFileSync("/native-authority.json", "utf8"));
+  return (path, revision, sink, signal) =>
+    extractBatchedPdf(path, revision, allowed, sink, signal, spawn, nativeReceipt);
 }
