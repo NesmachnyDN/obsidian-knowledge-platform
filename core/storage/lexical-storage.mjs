@@ -1,14 +1,38 @@
-import { readFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { storageLocator } from "../evidence-locator.mjs";
-import { DOCX_PROFILE, MD_PROFILE, PDF_PROFILE } from "../extraction-profile.mjs";
+import {
+  BATCHED_PDF_PROFILE,
+  DOCX_PROFILE,
+  MD_PROFILE,
+  PDF_PROFILE,
+} from "../extraction-profile.mjs";
 
 const FORMAT_ID = 0x4f4b5031;
 const FORMAT_VERSION = 5;
 const CREATE_SQL = readFileSync(new URL("./schema/0005-index.sql", import.meta.url), "utf8");
 
 export function openLexicalStorage(path, create, { readOnly = false } = {}) {
+  return openStorage(path, create, readOnly, FORMAT_VERSION, CREATE_SQL);
+}
+
+// Separate owned candidate file. Never migrate, truncate or replace an existing index.
+export function openCandidateLexicalStorage(path, create, { readOnly = false } = {}) {
+  if (typeof path !== "string" || !path.endsWith(".sqlite")) throw Error("invalid-candidate-path");
+  if (create) {
+    if (readOnly) throw Error("readonly-create");
+    if (["-wal", "-shm", "-journal"].some((suffix) => existsSync(path + suffix)))
+      throw Error("candidate-sidecar-exists");
+    closeSync(openSync(path, "wx", 0o600));
+  } else if (!lstatSync(path).isFile()) throw Error("invalid-candidate-path");
+  const sql = create
+    ? readFileSync(new URL("./schema/0006-index.sql", import.meta.url), "utf8")
+    : undefined;
+  return openStorage(path, create, readOnly, 6, sql);
+}
+
+function openStorage(path, create, readOnly, version, sql) {
   if (create && readOnly) throw Error("readonly-create");
   const db = new DatabaseSync(path, { readOnly });
   try {
@@ -16,11 +40,11 @@ export function openLexicalStorage(path, create, { readOnly = false } = {}) {
     if (create) {
       db.exec("PRAGMA journal_mode=WAL");
       transaction(db, () => {
-        db.exec(CREATE_SQL);
-        db.exec(`PRAGMA application_id=${FORMAT_ID}; PRAGMA user_version=${FORMAT_VERSION};`);
+        db.exec(sql);
+        db.exec(`PRAGMA application_id=${FORMAT_ID}; PRAGMA user_version=${version};`);
       });
       verifyRequiredSchema(db);
-    } else verifyLexicalStorage(db);
+    } else verifyFormat(db, version);
     return db;
   } catch (error) {
     db.close();
@@ -29,9 +53,13 @@ export function openLexicalStorage(path, create, { readOnly = false } = {}) {
 }
 
 export function verifyLexicalStorage(db) {
+  verifyFormat(db, FORMAT_VERSION);
+}
+
+function verifyFormat(db, version) {
   if (
     db.prepare("PRAGMA application_id").get().application_id !== FORMAT_ID ||
-    db.prepare("PRAGMA user_version").get().user_version !== FORMAT_VERSION
+    db.prepare("PRAGMA user_version").get().user_version !== version
   )
     throw Error("unrecognized-index");
   verifyRequiredSchema(db);
@@ -122,6 +150,31 @@ export function bindStorage(db) {
     JOIN source ON source.id=evidence.source
     WHERE lexical MATCH ? AND source.outcome IN ('complete','partial')
     ORDER BY bm25(lexical),source.id,evidence.unit`);
+  function finish(id, rev, scope, generation, bytes, outcome, detail, profile, pathKey) {
+    if (
+      upsert.run(
+        id,
+        pathKey,
+        rev,
+        scope,
+        generation,
+        profile,
+        bytes,
+        outcome,
+        JSON.stringify(detail),
+      ).changes !== 1
+    )
+      throw Error("source-profile-or-revision-mismatch");
+  }
+  function insertUnit(id, profile, unit) {
+    if (
+      [PDF_PROFILE, BATCHED_PDF_PROFILE, DOCX_PROFILE].includes(profile) !==
+        Object.hasOwn(unit, "locator") ||
+      (profile === DOCX_PROFILE) !== Object.hasOwn(unit, "label")
+    )
+      throw Error("profile-locator-mismatch");
+    insert.run(id, unit.id, ...storageLocator(unit, profile), unit.excerpt, unit.label ?? null);
+  }
   return {
     one: (id) => one.get(id),
     byPath: (pathKey) => byPath.get(pathKey),
@@ -130,30 +183,12 @@ export function bindStorage(db) {
         throw Error("source-profile-or-scope-mismatch");
       eraseEvidence.run(id);
     },
+    finish,
+    insertUnit,
     complete(id, rev, scope, generation, bytes, parsed, profile = MD_PROFILE, pathKey = id) {
       const { units, outcome, ...detail } = parsed;
-      if (
-        upsert.run(
-          id,
-          pathKey,
-          rev,
-          scope,
-          generation,
-          profile,
-          bytes,
-          outcome,
-          JSON.stringify(detail),
-        ).changes !== 1
-      )
-        throw Error("source-profile-or-revision-mismatch");
-      for (const unit of units) {
-        if (
-          [PDF_PROFILE, DOCX_PROFILE].includes(profile) !== Object.hasOwn(unit, "locator") ||
-          (profile === DOCX_PROFILE) !== Object.hasOwn(unit, "label")
-        )
-          throw Error("profile-locator-mismatch");
-        insert.run(id, unit.id, ...storageLocator(unit, profile), unit.excerpt, unit.label ?? null);
-      }
+      finish(id, rev, scope, generation, bytes, outcome, detail, profile, pathKey);
+      for (const unit of units) insertUnit(id, profile, unit);
     },
     reconcileRename(id, target, generation) {
       if (movePath.run(target, generation, id).changes !== 1) throw Error("missing-source");

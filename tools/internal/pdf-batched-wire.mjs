@@ -38,7 +38,7 @@ function requireWire(condition) {
   if (!condition) throw Error("invalid-pdf-wire");
 }
 
-function checkedBatch(event, totals) {
+export function checkedBatch(event, totals) {
   requireWire(exact(event, BATCH_FIELDS));
   const { first_page: first, last_page: last, units } = event;
   requireWire(first === totals.pages + 1 && Number.isSafeInteger(last));
@@ -60,7 +60,7 @@ function checkedBatch(event, totals) {
   return { ...event, units: checked };
 }
 
-function checkedTerminal(event, totals) {
+export function checkedTerminal(event, totals) {
   requireWire(exact(event, TERMINAL_FIELDS));
   const { outcome, reason, pages, units, excerpt_bytes: bytes } = event;
   if (outcome === "failed") {
@@ -86,6 +86,12 @@ function trustedSuccess(status) {
     status.diagnostic === false &&
     status.cancelled === false
   );
+}
+
+// A receipt is usable only by the exact synchronous sink certified by this wire.
+const receipts = new WeakMap();
+export function certifiedPdfReceipt(receipt, stage) {
+  return receipts.get(receipt) === stage;
 }
 
 /** Internal transport only. Stage/discard are synchronous provisional sink operations. */
@@ -147,7 +153,9 @@ export function pdfBatchedWire(revision, { stage, discard }) {
       if (!ended || finished || !terminal || !trustedSuccess(status)) reader.fail();
       requireWire(!failed);
       finished = true;
-      return { ...terminal };
+      const receipt = Object.freeze({ ...terminal });
+      receipts.set(receipt, stage);
+      return receipt;
     },
   };
 }

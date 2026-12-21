@@ -30,6 +30,16 @@ by the owner, not silently deleted.
 Profile identifiers in the v5 baseline are frozen format values, checked against
 the admitted profiles by regression tests.
 
+## Candidate v6
+
+[0006-index.sql](0006-index.sql) extends the profile CHECK with the batched PDF
+profile. The explicit internal candidate opener creates only a new exclusive
+file and refuses existing v5, orphan sidecars and mismatched versions. It uses
+the same WAL, format ID and required-schema validation. The default v5 opener
+and installed package still use only their declared v5 resources. Rebuild
+into a new owned candidate file, preserving source identity and originals,
+and verify before any authorized retirement. See the [B3 contract](../../../docs/contracts/pdf-scale-slice-a.md#slice-b3-candidate-canonical-index).
+
 ## Why there is no v1-to-v5 migration runner
 
 | Format | Historical change                           |
