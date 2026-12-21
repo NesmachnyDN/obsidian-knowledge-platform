@@ -204,6 +204,29 @@ class DocxScaleControls(unittest.TestCase):
         struct.pack_into("<H", data, central + 32, len(item.comment) + 1)
         self.assert_failed(bytes(data), "invalid-archive-directory")
 
+    def test_member_extra_field_consumption(self) -> None:
+        raw = metadata_archive()
+        item, _, central = offsets(raw, MAIN)
+        for extra in (central + 46 + len(MAIN), item.header_offset + 30 + len(MAIN)):
+            # Keep record sizes intact and alter only one copy of the extra field.
+            for trailing in (1, 2, 3):
+                with self.subTest(extra=extra, trailing=trailing):
+                    data = bytearray(raw)
+                    struct.pack_into("<H", data, extra + 2, 16 - trailing)
+                    data[extra + 20 - trailing : extra + 20] = b"\x01\x00\x10"[:trailing]
+                    self.assert_failed(bytes(data), "invalid-archive-extra")
+            with self.subTest(extra=extra, payload="truncated"):
+                data = bytearray(raw)
+                struct.pack_into("<H", data, extra + 2, 17)
+                self.assert_failed(bytes(data), "invalid-archive-extra")
+            with self.subTest(extra=extra, payload="two ordinary fields"):
+                data = bytearray(raw)
+                struct.pack_into("<H", data, extra + 2, 12)
+                struct.pack_into("<HH", data, extra + 16, 0xBEEF, 0)
+                result = extract_scale(bytes(data))
+                self.assertEqual(result["outcome"], "complete")
+                self.assertEqual(result["units"], extract(raw)["units"])
+
     def test_crc_and_stream_termination(self) -> None:
         raw = fixture("small")
         item, start, _ = offsets(raw, IMAGE)

@@ -43,6 +43,8 @@ def ordinary_extra(raw: bytes, start: int, end: int) -> None:
         start += 4 + length
         if start > end:
             raise DocxError("invalid-archive-extra")
+    if start != end:
+        raise DocxError("invalid-archive-extra")
 
 
 def validate_directory(raw: bytes, position: int, end: int, count: int) -> None:
