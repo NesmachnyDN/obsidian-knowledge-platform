@@ -37,11 +37,22 @@ export function bindNamedSources(db, scope, coordinates) {
     if (foreign.get(scope)) throw Error("invalid-markdown-index");
     // Eligibility is a set. Scan the source table without UUID ordering;
     // canonical FTS ranking supplies the ordering of disclosed hits.
-    const rows = db.prepare(`SELECT ${columns} FROM source WHERE scope=? LIMIT ?`);
+    // Bound the bytes materialized by the bulk metadata scan even for malformed
+    // rows. The canonical coordinate and digest checks below still validate
+    // every row; oversized metadata is refused (or ineligible for outcome).
+    // Allow twice the UTF-8 byte limit for SQLite databases encoded as UTF-16.
+    const rows = db.prepare(`SELECT
+      CASE WHEN octet_length(id)<=72 THEN id END,
+      CASE WHEN octet_length(path_key)<=2048 THEN path_key END,
+      CASE WHEN octet_length(rev)<=128 THEN rev END,
+      CASE WHEN octet_length(profile)<=128 THEN profile END,
+      CASE WHEN octet_length(outcome)<=16 THEN outcome END,
+      CASE WHEN octet_length(generation)<=72 THEN generation END
+      FROM source WHERE scope=? LIMIT ?`);
     rows.setReturnArrays(true);
     const eligible = new Set();
     let count = 0;
-    for (const [id, pathKey, revision, profile, outcome, generation] of rows.iterate(
+    for (const [id, pathKey, revision, profile, outcome, generation] of rows.all(
       scope,
       MAX_SOURCES + 1,
     )) {
@@ -75,7 +86,7 @@ export function bindNamedSources(db, scope, coordinates) {
 // observation. The only returned evidence has passed the original resolver.
 export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, coordinates) {
   const version = db.prepare("PRAGMA data_version");
-  return (admitted, query, readSource) => {
+  return (admitted, query, readSource, verifyOriginals) => {
     if (
       !(admitted instanceof Map) ||
       admitted.size > MAX_SOURCES ||
@@ -86,13 +97,16 @@ export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, co
     let candidates;
     db.exec("BEGIN");
     try {
-      const eligible = markdown.eligibleIds(admitted);
+      const current = version.get().data_version;
+      if (current !== before) throw Error("evidence-unavailable");
+      const eligible = markdown.eligibleIds(admitted, current);
       const reader = lexicalReader(
         storage,
         (entry) => entry.scope === scope && eligible.has(entry.id),
         coordinates,
       );
       candidates = reader.search(query.term, query.predicate, query.limit);
+      if (version.get().data_version !== current) throw Error("evidence-unavailable");
     } finally {
       db.exec("ROLLBACK");
     }
@@ -113,6 +127,7 @@ export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, co
     }
     // A later candidate read could otherwise invalidate an earlier hit or its
     // ranking/Properties snapshot through a concurrent index commit.
+    verifyOriginals?.();
     if (version.get().data_version !== before) throw Error("evidence-unavailable");
     return { hits, withheld: candidates.length - hits.length };
   };

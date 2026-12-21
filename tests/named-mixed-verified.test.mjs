@@ -1,9 +1,26 @@
 import assert from "node:assert/strict";
-import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  copyFileSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { persistentNamedMixedView, readNamedMixedView } from "../core/fixture-lifecycle.mjs";
+import {
+  persistentNamedMixedView,
+  readAdmittedNamedCandidates,
+  readNamedMixedView,
+} from "../core/fixture-lifecycle.mjs";
 import { DOCX_PROFILE, MD_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
 import { bindNamedSources } from "../core/named-sources.mjs";
@@ -13,11 +30,12 @@ import { startObservedNamedMixedFixture } from "../tools/fixture-current-client.
 import { namedMixedObservedReply } from "../tools/internal/current-fixture-reply.mjs";
 import { loadCatalog, saveCatalog } from "../tools/internal/markdown-catalog.mjs";
 import {
+  bindNamedMixedPilotAuthority,
   resolveNamedMixedPilot,
   searchVerifiedNamedMixedCandidates,
 } from "../tools/markdown-pilot.mjs";
 import { markdownFramedPeer } from "./support/markdown-framed-peer.mjs";
-import { fixture, initial, q } from "./support/markdown-pilot.mjs";
+import { discardDerived, fixture, initial, q } from "./support/markdown-pilot.mjs";
 import {
   setup,
   pdfPath,
@@ -153,6 +171,220 @@ test("verified eligibility rejects same-connection corruption outside the admitt
   }
 });
 
+test("owned verified reader observes peer commits and resolves current originals on every query", (t) => {
+  const f = setup(t);
+  f.refresh();
+  const expected = f.search("REQ-17").hits;
+  const binding = bindNamedMixedPilotAuthority(f.root);
+  const search = (term = "REQ-17") => binding.searchVerified(term, null, 5);
+  try {
+    assert.deepEqual(search(), envelope(expected));
+    assert.deepEqual(search(), envelope(expected));
+    const pdf = expected.find((hit) => hit.profile === PDF_PROFILE);
+    writeFileSync(join(f.sources, pdfPath), editedPdf);
+    assert.deepEqual(
+      search(),
+      envelope(
+        expected.filter((hit) => hit !== pdf),
+        1,
+      ),
+    );
+    assert.deepEqual(search("EDIT-42"), envelope([]));
+
+    // Same physical index and admitted catalogue, a new committed revision.
+    f.refresh();
+    assert.deepEqual(search(), envelope(f.search("REQ-17").hits));
+    const next = search("EDIT-42");
+    assert.deepEqual(next, envelope(f.search("EDIT-42").hits));
+    assert.equal(next.hits[0].sourceId, pdf.sourceId);
+    assert.notEqual(next.hits[0].revision, pdf.revision);
+    assert.deepEqual(binding.search("EDIT-42", null, 5), f.search("EDIT-42"));
+    assert.deepEqual(search("EDIT-42"), next);
+  } finally {
+    binding.close();
+  }
+});
+
+test("owned eligibility invalidates on malformed unadmitted rows and schema changes", (t) => {
+  const f = setup(t);
+  f.refresh();
+  const binding = bindNamedMixedPilotAuthority(f.root);
+  const peer = new DatabaseSync(f.db);
+  const search = () => binding.searchVerified("REQ-17", null, 5);
+  try {
+    const expected = search();
+    const selected = expected.hits[0];
+    const outcome = peer
+      .prepare("SELECT outcome FROM source WHERE id=?")
+      .get(selected.sourceId).outcome;
+    const setOutcome = peer.prepare("UPDATE source SET outcome=? WHERE id=?");
+    setOutcome.run("pending", selected.sourceId);
+    assert.deepEqual(search(), envelope(expected.hits.filter((hit) => hit !== selected)));
+    setOutcome.run(outcome, selected.sourceId);
+    assert.deepEqual(search(), expected);
+    const id = "00000000-0000-4000-8000-000000000001";
+    const digest = "a".repeat(64);
+    peer
+      .prepare(
+        "INSERT INTO source(id,path_key,rev,scope,generation,profile,bytes,outcome,detail) VALUES(?,?,?,'public',?,?,0,'empty','{}')",
+      )
+      .run(id, "Unadmitted.md", digest, id, MD_PROFILE);
+    assert.deepEqual(search(), expected);
+    const revision = peer.prepare("UPDATE source SET rev=? WHERE id=?");
+    revision.run("invalid", id);
+    assert.throws(search, /invalid-markdown-index/u);
+    revision.run(digest, id);
+    assert.deepEqual(search(), expected);
+
+    const trigger = peer
+      .prepare("SELECT sql FROM sqlite_schema WHERE name='evidence_delete'")
+      .get().sql;
+    const app = peer.prepare("PRAGMA application_id").get().application_id;
+    for (const [invalid, repair, error] of [
+      ["PRAGMA user_version=1", "PRAGMA user_version=5", /unrecognized-index/u],
+      ["PRAGMA application_id=0", `PRAGMA application_id=${app}`, /unrecognized-index/u],
+      ["DROP TRIGGER evidence_delete", trigger, /incomplete-index-schema/u],
+      ["CREATE TABLE fixture_binding(singleton)", "DROP TABLE fixture_binding", /invalid-binding/u],
+    ]) {
+      peer.exec(invalid);
+      assert.throws(search, error);
+      peer.exec(repair);
+      assert.deepEqual(search(), expected);
+    }
+  } finally {
+    binding.close();
+    peer.close();
+  }
+});
+
+test("private read-only eligibility refuses a peer commit even after resolving originals", (t) => {
+  const f = setup(t);
+  f.refresh();
+  const binding = bindNamedMixedPilotAuthority(f.root);
+  const view = readAdmittedNamedCandidates(f.db, "public", MIXED_COORDINATES, binding.sources);
+  const peer = new DatabaseSync(f.db);
+  const read = (path) => readFileSync(join(f.sources, path));
+  try {
+    const expected = view.search(query, read, () => {});
+    assert.equal(expected.hits.length, 3);
+    assert.throws(
+      () =>
+        view.search(query, read, () => {
+          peer
+            .prepare("UPDATE source SET generation=? WHERE id=?")
+            .run("00000000-0000-4000-8000-000000000001", expected.hits[0].sourceId);
+        }),
+      /evidence-unavailable/u,
+    );
+    assert.throws(() => view.search(query, read, () => {}), /REVOKED/u);
+  } finally {
+    view.close();
+    peer.close();
+    binding.close();
+  }
+});
+
+test("owned proof is reused only while physical sidecar stamps remain unchanged", (t) => {
+  const f = setup(t);
+  f.refresh();
+  const binding = bindNamedMixedPilotAuthority(f.root);
+  const search = () => binding.searchVerified("REQ-17", null, 5);
+  let scans = 0;
+  const prepare = DatabaseSync.prototype.prepare;
+  const probe = t.mock.method(DatabaseSync.prototype, "prepare", function (sql) {
+    if (sql.includes("octet_length(id)")) scans++;
+    return prepare.call(this, sql);
+  });
+  try {
+    const expected = search();
+    assert.deepEqual(search(), expected);
+    assert.equal(scans, 1);
+    // Raw sidecar writes with unchanged inodes must discard the proof. SQLite
+    // can reopen this quiescent index and ignore the incomplete WAL tail.
+    for (const [i, suffix] of ["-shm", "-wal"].entries()) {
+      appendFileSync(f.db + suffix, Buffer.from([1]));
+      assert.deepEqual(search(), expected);
+      assert.equal(scans, i + 2);
+    }
+  } finally {
+    binding.close();
+    probe.mock.restore();
+  }
+});
+
+function indexDescriptors(f) {
+  return readdirSync("/proc/self/fd").filter((number) => {
+    try {
+      return readlinkSync(join("/proc/self/fd", number)).startsWith(f.db);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      return false;
+    }
+  });
+}
+
+for (const suffix of ["", "-wal", "-shm"]) {
+  test(`owned reader retires and releases files when index${suffix} is replaced`, (t) => {
+    const f = setup(t);
+    f.refresh();
+    const binding = bindNamedMixedPilotAuthority(f.root);
+    try {
+      const expected = binding.searchVerified("REQ-17", null, 5);
+      assert(indexDescriptors(f).length > 0);
+      assert.deepEqual(binding.searchVerified("REQ-17", null, 5), expected);
+      const previous = f.db + suffix + ".previous";
+      renameSync(f.db + suffix, previous);
+      copyFileSync(previous, f.db + suffix);
+      assert.throws(binding.verify, /REVOKED/u);
+      assert.throws(() => binding.searchVerified("REQ-17", null, 5), /REVOKED/u);
+      assert.deepEqual(indexDescriptors(f), []);
+      // The authorized recovery owns the now-closed derived files.
+      discardDerived(f);
+      f.refresh();
+      const rebuilt = bindNamedMixedPilotAuthority(f.root);
+      try {
+        assert.deepEqual(rebuilt.searchVerified("REQ-17", null, 5), expected);
+      } finally {
+        rebuilt.close();
+      }
+      assert.deepEqual(indexDescriptors(f), []);
+    } finally {
+      binding.close();
+    }
+  });
+}
+
+test("owned reader closes on catalogue revocation and raw DB mutation invalidates eligibility", async (t) => {
+  const f = setup(t);
+  f.refresh();
+  const binding = bindNamedMixedPilotAuthority(f.root);
+  const search = () => binding.searchVerified("REQ-17", null, 5);
+  try {
+    const expected = search();
+    const revision = expected.hits.find((hit) => hit.profile === PDF_PROFILE).revision;
+    const main = readFileSync(f.db);
+    const offset = main.indexOf(revision);
+    assert(offset >= 0);
+    // Bypass SQLite's change counter without replacing the main inode.
+    const fd = openSync(f.db, "r+");
+    try {
+      writeSync(fd, Buffer.from("g"), 0, 1, offset);
+    } finally {
+      closeSync(fd);
+    }
+    assert.throws(search, /invalid-markdown-index/u);
+    assert.deepEqual(indexDescriptors(f), []);
+    writeFileSync(f.db, main);
+    assert.deepEqual(search(), expected);
+    saveCatalog(f.catalog, loadCatalog(f.catalog, MIXED_COORDINATES), MIXED_COORDINATES);
+    await assert.rejects(binding.verifyAsync, /REVOKED/u);
+    assert.deepEqual(indexDescriptors(f), []);
+    assert.throws(search, /REVOKED/u);
+  } finally {
+    binding.close();
+  }
+});
+
 test(
   "pinned operational CLI and 100 warm owned searches match strict evidence",
   { skip: !supportedRuntime() },
@@ -216,6 +448,14 @@ test("mixed selected reads admit only bounded canonical coordinates and refuse i
     selected,
     expected.slice(0, 2).map((hit) => hit.sourcePath),
   );
+  // The generic reader must observe changes even to the same caller Map.
+  const [firstId, firstPath] = admitted.entries().next().value;
+  admitted.delete(firstId);
+  assert.deepEqual(
+    view.verifiedCandidates(admitted, query, read).hits,
+    expected.filter((hit) => hit.sourceId !== firstId),
+  );
+  admitted.set(firstId, firstPath);
   assert.deepEqual(
     view.verifiedCandidates(new Map([[expected[0].sourceId, "Wrong.pdf"]]), query, () =>
       assert.fail("unadmitted read"),

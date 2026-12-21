@@ -64,3 +64,55 @@ test("coverage refuses an early malformed row before reading oversized trailing 
     db.close();
   }
 });
+
+test("verified eligibility bounds bulk metadata and retains valid multibyte coordinates", () => {
+  for (const encoding of ["UTF-8", "UTF-16le"]) {
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec(`PRAGMA encoding='${encoding}'`);
+      db.exec(
+        readFileSync(new URL("../core/storage/schema/0005-index.sql", import.meta.url), "utf8"),
+      );
+      const path = [
+        "é".repeat(127),
+        "b".repeat(255),
+        "c".repeat(255),
+        "d".repeat(252),
+        "x.md",
+      ].join("/");
+      assert.equal(Buffer.byteLength(path), 1024);
+      const selected = "00000000-0000-4000-8000-000000000001";
+      const other = "00000000-0000-4000-8000-000000000002";
+      const revision = "a".repeat(64);
+      const generation = selected;
+      const insert = db.prepare(
+        "INSERT INTO source(id,path_key,rev,scope,generation,profile,bytes,outcome,detail) VALUES(?,?,?,'public',?,?,0,'complete','{}')",
+      );
+      insert.run(selected, path, revision, generation, MD_PROFILE);
+      insert.run(other, "Other.md", revision, generation, MD_PROFILE);
+      const named = bindNamedSources(db, "public", MIXED_COORDINATES);
+      const admitted = new Map([[selected, path]]);
+      assert.deepEqual(named.eligibleIds(admitted), new Set([selected]));
+
+      // Even outside the admitted subset, malformed metadata must refuse the
+      // query. Restoring it must make the next scan usable on the same connection.
+      const oversized = "x".repeat(256 * 1024);
+      for (const [column, value] of [
+        ["id", other],
+        ["path_key", "Other.md"],
+        ["rev", revision],
+        ["generation", generation],
+      ]) {
+        const update = db.prepare(`UPDATE source SET ${column}=? WHERE rowid=2`);
+        update.run(oversized);
+        assert.throws(() => named.eligibleIds(admitted), /invalid-markdown-index/u);
+        update.run(value);
+        assert.deepEqual(named.eligibleIds(admitted), new Set([selected]));
+      }
+      db.prepare("UPDATE source SET outcome=? WHERE id=?").run(oversized, selected);
+      assert.deepEqual(named.eligibleIds(admitted), new Set());
+    } finally {
+      db.close();
+    }
+  }
+});

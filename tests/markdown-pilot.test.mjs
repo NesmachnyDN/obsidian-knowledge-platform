@@ -505,12 +505,12 @@ test("Markdown pilot read capability is SQLite read-only and preserves canonical
   const prepare = DatabaseSync.prototype.prepare;
   const probe = t.mock.method(DatabaseSync.prototype, "prepare", function (sql) {
     if (sql === "PRAGMA journal_mode") {
-      this.exec("BEGIN");
+      this.exec("SAVEPOINT readonly_probe");
       try {
         assert.throws(() => this.exec("CREATE TABLE readonly_probe(x)"), /readonly|read-only/u);
         attempts++;
       } finally {
-        this.exec("ROLLBACK");
+        this.exec("ROLLBACK TO readonly_probe; RELEASE readonly_probe");
       }
     }
     return prepare.call(this, sql);
@@ -550,7 +550,8 @@ test("Markdown pilot read capability is SQLite read-only and preserves canonical
     assert.deepEqual(search(f, "REQ-17"), result);
     assert.deepEqual(resolveMarkdownPilot(f.root, evidenceReference(hit)).hit, hit);
     assert.deepEqual(searchVerifiedMarkdownCandidates(f.root, q("REQ-17")).hits, result.hits);
-    assert.equal(attempts, 4);
+    // The private verified reader also validates storage in its first snapshot.
+    assert.equal(attempts, 5);
   } finally {
     view.close();
     probe.mock.restore();

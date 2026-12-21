@@ -20,6 +20,7 @@ import {
   bindStorage,
   openLexicalStorage,
   transaction,
+  verifyLexicalStorage,
 } from "./storage/lexical-storage.mjs";
 import { bindCurrentCoverage } from "./current-coverage.mjs";
 import { bindFixtureMaintenance } from "./storage/fixture-repair.mjs";
@@ -124,13 +125,55 @@ export function readNamedMixedView(path, scope) {
   return readNamedView(path, scope, MIXED_COORDINATES);
 }
 
-function readNamedView(path, scope, coordinates) {
+// The physical authority owns this read-only connection and private admission.
+export function readAdmittedNamedCandidates(path, scope, coordinates, sources) {
+  if (!Array.isArray(sources) || sources.length > MAX_SOURCES)
+    throw Error("invalid-candidate-request");
+  const admission = new Map(sources.map(({ id, pathKey }) => [id, pathKey]));
+  let view = readNamedView(path, scope, coordinates, admission);
+  function close() {
+    view?.close();
+    view = undefined;
+  }
+  return {
+    search(query, read, verify) {
+      if (!view) throw Error("REVOKED");
+      try {
+        return view.verifiedCandidates(admission, query, read, () => verify());
+      } catch (error) {
+        close();
+        throw error;
+      }
+    },
+    close,
+  };
+}
+
+function verifiedEligibility(db, scope, markdown, admission) {
+  let proof;
+  return {
+    eligibleIds(_admitted, version) {
+      if (proof?.version !== version) {
+        verifyLexicalStorage(db);
+        verifyNamedReadStorage(db, scope);
+        proof = { version, ids: markdown.eligibleIds(admission) };
+      }
+      return proof.ids;
+    },
+  };
+}
+
+function verifyNamedReadStorage(db, scope) {
+  bindFixtureWriter(db, scope, false, undefined);
+  if (db.prepare("PRAGMA journal_mode").get().journal_mode !== "wal")
+    throw Error("invalid-markdown-index");
+}
+
+function readNamedView(path, scope, coordinates, admission) {
   preparePath(path, scope, false);
   const db = openLexicalStorage(path, false, { readOnly: true });
   try {
-    bindFixtureWriter(db, scope, false, undefined);
-    if (db.prepare("PRAGMA journal_mode").get().journal_mode !== "wal")
-      throw Error("invalid-markdown-index");
+    verifyNamedReadStorage(db, scope);
     const markdown = bindNamedSources(db, scope, coordinates);
     const mdOnly = coordinates === MARKDOWN_COORDINATES;
     const storage = bindStorage(db);
@@ -148,7 +191,7 @@ function readNamedView(path, scope, coordinates) {
         db,
         storage,
         scope,
-        markdown,
+        admission ? verifiedEligibility(db, scope, markdown, admission) : markdown,
         resolve,
         coordinates,
       ),
