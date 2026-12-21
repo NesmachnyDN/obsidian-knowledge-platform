@@ -4,12 +4,12 @@ import hashlib
 import struct
 import xml.etree.ElementTree as ET
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from zipfile import BadZipFile
 
-from worker.docx_package import MAIN, OFFICE, package
+from worker.docx_package import MAIN, OFFICE, DocxError, W, package
 
-W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 PROFILE = "docx-zip-xml-structural-v1"
 MAX_UNITS = 128
@@ -19,6 +19,10 @@ MAX_UNITS = 128
 class Evidence:
     units: list[dict[str, object]] = field(default_factory=list)
     reasons: set[str] = field(default_factory=set)
+    max_units: int = MAX_UNITS
+    max_excerpt_bytes: int | None = None
+    excerpt_bytes: int = 0
+    nested_tables: bool = False
 
     def paragraph(
         self, node: ET.Element, part: str, path: list[int], cell: list[int] | None = None
@@ -29,8 +33,12 @@ class Evidence:
             return
         if not text.strip():
             return
-        if len(self.units) >= MAX_UNITS:
-            raise ValueError("unit-limit")
+        if len(self.units) >= self.max_units:
+            raise DocxError("unit-limit")
+        if self.max_excerpt_bytes is not None:
+            self.excerpt_bytes += len(text.encode("utf-8"))
+            if self.excerpt_bytes > self.max_excerpt_bytes:
+                raise DocxError("excerpt-limit")
         self.units.append(
             {
                 "id": part + ":" + ".".join(map(str, path)),
@@ -163,6 +171,8 @@ def table_text(out: Evidence, table: ET.Element, part: str, path: list[int]) -> 
         for i, child in enumerate(cell):
             if child.tag == W + "p":
                 out.paragraph(child, part, [*path, *indices, i], bounds)
+            elif child.tag == W + "tbl" and out.nested_tables:
+                table_text(out, child, part, [*path, *indices, i])
             elif child.tag != W + "tcPr":
                 out.reasons.add("unsupported-cell-content")
 
@@ -200,7 +210,7 @@ def furniture(out: Evidence, xml: dict[str, ET.Element], rels: dict[str, tuple[s
         kind, part = rels[element.attrib[R + "id"]]
         root = xml[part]
         if kind != OFFICE + label or root.tag != W + ("hdr" if label == "header" else "ftr"):
-            raise ValueError("invalid-furniture-reference")
+            raise DocxError("invalid-furniture-reference")
         out.reasons.add("furniture-placement-unqualified")
         if part not in seen:
             blocks(out, root, part, [])
@@ -210,22 +220,31 @@ def furniture(out: Evidence, xml: dict[str, ET.Element], rels: dict[str, tuple[s
 
 
 def extract(raw: bytes) -> dict[str, object]:
+    return _extract_profile(raw, PROFILE, package, Evidence())
+
+
+def _extract_profile(
+    raw: bytes,
+    profile: str,
+    admit: Callable[[bytes], tuple[dict[str, ET.Element], dict[str, tuple[str, str]], bool]],
+    out: Evidence,
+    detailed: bool = False,
+) -> dict[str, object]:
     result: dict[str, object] = {
         "revision": hashlib.sha256(raw).hexdigest(),
-        "profile": PROFILE,
+        "profile": profile,
         "properties": [],
         "units": [],
         "outcome": "failed",
         "reasons": ["invalid-or-unsafe-docx"],
     }
     try:
-        xml, rels, unknown = package(raw)
+        xml, rels, unknown = admit(raw)
         doc = xml[MAIN]
         bodies = [(i, child) for i, child in enumerate(doc) if child.tag == W + "body"]
         if doc.tag != W + "document" or len(bodies) != 1:
-            raise ValueError("invalid-document")
+            raise DocxError("invalid-document")
         i, body = bodies[0]
-        out = Evidence()
         if unknown or len(doc) != 1:
             out.reasons.add("unsupported-package-content")
         blocks(out, body, MAIN, [i])
@@ -241,7 +260,9 @@ def extract(raw: bytes) -> dict[str, object]:
         BadZipFile,
         ET.ParseError,
         zlib.error,
-    ):
+    ) as error:
+        if detailed:
+            result["reasons"] = [refusal_reason(error)]
         return result
     if not out.units:
         out.reasons.add("empty-content-unverified")
@@ -251,3 +272,17 @@ def extract(raw: bytes) -> dict[str, object]:
         units=out.units,
     )
     return result
+
+
+def refusal_reason(error: Exception) -> str:
+    if isinstance(error, DocxError):
+        return str(error)
+    if isinstance(error, ET.ParseError):
+        return "malformed-xml"
+    if isinstance(error, UnicodeError):
+        return "invalid-encoding"
+    if isinstance(error, (BadZipFile, struct.error, EOFError, zlib.error)):
+        return "malformed-archive"
+    if isinstance(error, KeyError):
+        return "missing-package-reference"
+    return "invalid-or-unsafe-docx"
