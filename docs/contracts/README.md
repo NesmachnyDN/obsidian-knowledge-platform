@@ -5,6 +5,7 @@ metamodel language. Specify actual interfaces with the first consumer scenario.
 
 - [P1 Basic Search](p1-basic-search.md): accepted product execution/acceptance contract.
 - [PDF-SCALE-01 slice A](pdf-scale-slice-a.md): provisional bounded native PDF producer and remaining product wiring.
+- [MD-SCALE-01 slice A](md-scale-slice-a.md): inactive bounded Markdown extraction candidate and integration constraints.
 - [KMM integration](kmm-integration.md): pinned cross-project boundary.
 - P1a contracts: bounded fixture CLI, lifecycle, pre-extraction admission and
   child interface. Their stated approval/status applies to the specific slice,
