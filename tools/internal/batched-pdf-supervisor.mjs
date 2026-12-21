@@ -5,6 +5,10 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { pdfBatchedWire } from "./pdf-batched-wire.mjs";
 
+function cleanClosure(exited, closedStatus, stdoutEOF, stderrEOF, signal) {
+  return isDeepStrictEqual(exited, closedStatus) && stdoutEOF && stderrEOF && !signal?.aborted;
+}
+
 export async function superviseBatchedPdf(
   launch,
   source,
@@ -13,29 +17,35 @@ export async function superviseBatchedPdf(
   signal,
   verify,
   timeoutMs = 90000,
+  candidateFailure = false,
 ) {
   if (typeof sink.discard !== "function") throw Error("invalid-pdf-sink");
   let child,
     exited,
     stdoutEOF = false,
-    stderrEOF = false;
-  const wire = pdfBatchedWire(revision, {
-    stage: sink.stage,
-    discard() {
-      if (child) {
-        if (!exited) child.kill("SIGKILL");
-        child.stdin.destroy();
-        child.stdout.destroy();
-        child.stderr.destroy();
-      }
-      // A broken sink cannot certify success or interrupt child retirement.
-      try {
-        sink.discard();
-      } catch {
-        // The wire has latched failure; finish will reject.
-      }
+    stderrEOF = false,
+    discardFailed = false;
+  const wire = pdfBatchedWire(
+    revision,
+    {
+      stage: sink.stage,
+      discard() {
+        if (child) {
+          if (!exited) child.kill("SIGKILL");
+          child.stdin.destroy();
+          child.stdout.destroy();
+          child.stderr.destroy();
+        }
+        // A broken sink cannot certify success or interrupt child retirement.
+        try {
+          sink.discard();
+        } catch {
+          discardFailed = true;
+        }
+      },
     },
-  });
+    candidateFailure,
+  );
   const abort = () => wire.abort();
   let timer;
   try {
@@ -66,15 +76,16 @@ export async function superviseBatchedPdf(
     const sent = pipeline(Readable.from(source, { objectMode: false }), child.stdin).catch(abort);
     const [closedStatus] = await Promise.all([closed, sent]);
     await verify();
-    if (!isDeepStrictEqual(exited, closedStatus) || !stdoutEOF || !stderrEOF || signal?.aborted)
-      abort();
-    return wire.finish({
+    if (!cleanClosure(exited, closedStatus, stdoutEOF, stderrEOF, signal)) abort();
+    const result = wire.finish({
       admitted: true,
       code: closedStatus.code,
       signal: closedStatus.signal,
       diagnostic: false,
       cancelled: false,
     });
+    if (discardFailed) throw Error("invalid-pdf-sink");
+    return result;
   } catch (error) {
     abort();
     throw error;

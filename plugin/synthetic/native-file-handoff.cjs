@@ -1,7 +1,14 @@
-const { PDF_PROFILE, DOCX_PROFILE } = require("../../core/extraction-profile.mjs");
+const {
+  BATCHED_PDF_PROFILE,
+  PDF_PROFILE,
+  DOCX_PROFILE,
+} = require("../../core/extraction-profile.mjs");
 const { docxLocator } = require("../../core/docx-evidence.mjs");
-const { MIXED_COORDINATES } = require("../../core/source-coordinates.mjs");
-const { pdfLocator } = require("../../core/evidence-locator.mjs");
+const {
+  CANDIDATE_MIXED_COORDINATES,
+  MIXED_COORDINATES,
+} = require("../../core/source-coordinates.mjs");
+const { batchedPdfLocator, pdfLocator } = require("../../core/evidence-locator.mjs");
 
 function samePosition(actual, expected) {
   return actual?.line === expected.line && actual.ch === expected.ch;
@@ -53,14 +60,20 @@ function selectMarkdownOriginal(leaf, original, excerpt, current) {
 
 function nativeLink(app, original, expectedProfile, format) {
   const { path, profile, locator } = original;
+  const coordinates =
+    expectedProfile === BATCHED_PDF_PROFILE ? CANDIDATE_MIXED_COORDINATES : MIXED_COORDINATES;
   if (
     profile !== expectedProfile ||
-    !MIXED_COORDINATES.path(path) ||
-    MIXED_COORDINATES.profile(path) !== expectedProfile ||
+    !coordinates.path(path) ||
+    coordinates.profile(path) !== expectedProfile ||
     /[#%|[\]?]/u.test(path)
   )
     throw Error("AMBIGUOUS_" + format.toUpperCase() + "_LINK");
-  const fragment = format === "pdf" ? "#page=" + pdfLocator(locator).page : "";
+  const fragment =
+    format === "pdf"
+      ? "#page=" +
+        (profile === BATCHED_PDF_PROFILE ? batchedPdfLocator(locator) : pdfLocator(locator)).page
+      : "";
   if (format === "docx") docxLocator(locator);
   const file = app.vault.getFileByPath(path);
   if (
@@ -129,11 +142,34 @@ async function nativeFileHandoff(app, original, current, verify, signal, profile
 }
 
 function nativePdfHandoff(app, original, current, verify, signal) {
-  return nativeFileHandoff(app, original, current, verify, signal, PDF_PROFILE, "pdf");
+  return nativeFileHandoff(
+    app,
+    original,
+    current,
+    verify,
+    signal,
+    original.profile === BATCHED_PDF_PROFILE ? BATCHED_PDF_PROFILE : PDF_PROFILE,
+    "pdf",
+  );
 }
 
 function nativeDocxHandoff(app, original, current, verify, signal) {
   return nativeFileHandoff(app, original, current, verify, signal, DOCX_PROFILE, "docx");
 }
 
-module.exports = { selectMarkdownOriginal, nativePdfHandoff, nativeDocxHandoff };
+function nativeMixedHandoff(app, original, current, verify, signal) {
+  const handoff = [PDF_PROFILE, BATCHED_PDF_PROFILE].includes(original.profile)
+    ? nativePdfHandoff
+    : original.profile === DOCX_PROFILE
+      ? nativeDocxHandoff
+      : null;
+  if (!handoff) throw Error("MISMATCH");
+  return handoff(app, original, current, verify, signal);
+}
+
+module.exports = {
+  selectMarkdownOriginal,
+  nativePdfHandoff,
+  nativeDocxHandoff,
+  nativeMixedHandoff,
+};

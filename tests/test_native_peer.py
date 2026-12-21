@@ -19,7 +19,7 @@ from worker.native_runtime import native_inventory
 
 
 class NativePeerTest(unittest.TestCase):
-    def test_sealed_payload_import_without_candidate_modules(self) -> None:
+    def test_sealed_payload_imports_both_profiles_and_v1_is_independent(self) -> None:
         root = Path(__file__).resolve().parents[1]
         members = (root / "tools/pilot-payload.files").read_text().splitlines()
         with tempfile.TemporaryDirectory() as directory:
@@ -29,8 +29,23 @@ class NativePeerTest(unittest.TestCase):
                     target = payload / name
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(root / name, target)
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    "-E",
+                    "-S",
+                    "-c",
+                    "import worker.native_peer, worker.pdf_batched, worker.pdf_batched_wire",
+                ],
+                cwd=payload,
+                env={},
+                check=True,
+            )
             for name in ("pdf_batched.py", "pdf_batched_wire.py"):
-                self.assertFalse((payload / "worker" / name).exists())
+                candidate = payload / "worker" / name
+                self.assertTrue(candidate.is_file())
+                candidate.unlink()
             subprocess.run(
                 [sys.executable, "-B", "-E", "-S", "-c", "import worker.native_peer"],
                 cwd=payload,
@@ -232,6 +247,7 @@ class NativePeerTest(unittest.TestCase):
                 (source, revision, Path("/scratch/tmp"), pdf_batched.run_batched_tool),
             )
             self.assertFalse(args[4]())
+            self.assertEqual(produce.call_args.kwargs, {"certify_failures": True})
             write.assert_called_once_with(produce.return_value, revision, sink)
         for args in ([], [revision.upper()], [revision + "\n"], [revision, "extra"], ["--limit=9"]):
             with (

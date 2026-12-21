@@ -2,14 +2,19 @@ import { randomUUID } from "node:crypto";
 import { BATCHED_PDF_PROFILE } from "../../core/extraction-profile.mjs";
 import { bindFixtureAdmission } from "../../core/fixture-admission.mjs";
 import { lexicalReader, MAX_SOURCES } from "../../core/lexical.mjs";
-import { MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
+import { CANDIDATE_MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
 import {
   bindStorage,
   openCandidateLexicalStorage,
   transaction,
 } from "../../core/storage/lexical-storage.mjs";
 import { MAX_BATCHED_SOURCE } from "./native-converter.mjs";
-import { certifiedPdfReceipt, checkedBatch, checkedTerminal } from "./pdf-batched-wire.mjs";
+import {
+  certifiedPdfFailureReceipt,
+  certifiedPdfReceipt,
+  checkedBatch,
+  checkedTerminal,
+} from "./pdf-batched-wire.mjs";
 
 const PROFILE = BATCHED_PDF_PROFILE;
 
@@ -19,7 +24,7 @@ function sameIdentity(event, revision, kind) {
 }
 
 // A separate WAL reader uses the ordinary lexical engine and typed locators.
-export function readBatchedPdfIndex(path, scope, coordinates = MIXED_COORDINATES) {
+export function readBatchedPdfIndex(path, scope, coordinates = CANDIDATE_MIXED_COORDINATES) {
   const db = openCandidateLexicalStorage(path, false, { readOnly: true });
   try {
     return {
@@ -37,7 +42,13 @@ export function readBatchedPdfIndex(path, scope, coordinates = MIXED_COORDINATES
 export function openBatchedPdfIndex(
   path,
   scope,
-  { create = false, corpusBytes, coordinates = MIXED_COORDINATES, fence = () => {} } = {},
+  {
+    create = false,
+    corpusBytes,
+    coordinates = CANDIDATE_MIXED_COORDINATES,
+    fence = () => {},
+    candidateFailure = false,
+  } = {},
 ) {
   if (
     !["public", "restricted"].includes(scope) ||
@@ -47,14 +58,14 @@ export function openBatchedPdfIndex(
     throw Error("invalid-candidate-authority");
   const db = openCandidateLexicalStorage(path, create);
   try {
-    return bindWriter(db, scope, corpusBytes, coordinates, fence);
+    return bindWriter(db, scope, corpusBytes, coordinates, fence, candidateFailure);
   } catch (error) {
     db.close();
     throw error;
   }
 }
 
-function bindWriter(db, scope, corpusBytes, coordinates, fence) {
+function bindWriter(db, scope, corpusBytes, coordinates, fence, candidateFailure) {
   const storage = bindStorage(db);
   const count = db.prepare("SELECT count(*) AS total FROM source");
   const sum = db.prepare("SELECT coalesce(sum(bytes),0) AS total FROM source");
@@ -71,7 +82,8 @@ function bindWriter(db, scope, corpusBytes, coordinates, fence) {
     return row?.scope === scope &&
       row.generation === generation &&
       row.profile === PROFILE &&
-      coordinates.path(row.path_key)
+      coordinates.path(row.path_key) &&
+      (!coordinates.profile || coordinates.profile(row.path_key) === PROFILE)
       ? row
       : null;
   }
@@ -129,7 +141,17 @@ function bindWriter(db, scope, corpusBytes, coordinates, fence) {
           checkBudget(bytes);
         };
         eligible();
-        const receipt = await stageExtraction(storage, id, claim.revision, extract, signal);
+        db.exec("SAVEPOINT provisional_pdf");
+        const receipt = await stageExtraction(
+          storage,
+          id,
+          claim.revision,
+          extract,
+          signal,
+          candidateFailure,
+        );
+        if (receipt.outcome === "failed") db.exec("ROLLBACK TO provisional_pdf");
+        db.exec("RELEASE provisional_pdf");
         eligible();
         storage.finish(
           id,
@@ -179,14 +201,15 @@ function bindWriter(db, scope, corpusBytes, coordinates, fence) {
   };
 }
 
-async function stageExtraction(storage, id, revision, extract, signal) {
+async function stageExtraction(storage, id, revision, extract, signal, candidateFailure) {
   const totals = { pages: 0, units: 0, excerpt_bytes: 0 };
   let batches = 0;
-  let discarded = false;
+  let discarded = 0;
+  let stageFailed = false;
   let ended = false;
   const sink = {
     stage(event) {
-      if (ended || discarded) throw Error("discarded-pdf-sink");
+      if (ended || discarded || stageFailed) throw Error("discarded-pdf-sink");
       try {
         signal?.throwIfAborted();
         sameIdentity(event, revision, "batch");
@@ -194,17 +217,26 @@ async function stageExtraction(storage, id, revision, extract, signal) {
         const checked = checkedBatch(event, totals);
         for (const unit of checked.units) storage.insertUnit(id, PROFILE, unit);
       } catch (error) {
-        discarded = true;
+        stageFailed = true;
         throw error;
       }
     },
     discard() {
-      discarded = true;
+      discarded++;
     },
   };
   try {
     const receipt = await extract(revision, sink, signal);
-    if (discarded || !certifiedPdfReceipt(receipt, sink.stage))
+    if (
+      candidateFailure &&
+      !stageFailed &&
+      discarded === 1 &&
+      certifiedPdfFailureReceipt(receipt, sink.stage)
+    ) {
+      sameIdentity(receipt, revision, "terminal");
+      return checkedTerminal(receipt, totals, true);
+    }
+    if (stageFailed || discarded || !certifiedPdfReceipt(receipt, sink.stage))
       throw Error("invalid-pdf-publication-receipt");
     sameIdentity(receipt, revision, "terminal");
     return checkedTerminal(receipt, totals);

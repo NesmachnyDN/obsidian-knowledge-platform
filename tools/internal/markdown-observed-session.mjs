@@ -1,13 +1,18 @@
 // Consumer of an already-owned framed channel and separately checked synthetic
 // Markdown authority. The caller remains responsible for runtime admission.
 import { bindFramedFixtureChild } from "./fixture-stdio-session.mjs";
-import { markdownObservedReply, namedMixedObservedReply } from "./current-fixture-reply.mjs";
+import {
+  markdownObservedReply,
+  namedMixedObservedReply,
+  candidateMixedObservedReply,
+} from "./current-fixture-reply.mjs";
 import {
   markdownOriginalProtocol,
   markdownReference,
   originalTarget,
   mixedOriginalTarget,
   namedMixedOriginalProtocol,
+  candidateMixedOriginalProtocol,
 } from "./markdown-original-protocol.mjs";
 import { bindObservedSession } from "./observed-session.mjs";
 import { evidenceReference } from "../../core/original-reference.mjs";
@@ -64,11 +69,15 @@ export function bindNamedMixedObservedChild(
   options,
   asyncAuthority = false,
   mode = "strict",
+  candidate = false,
 ) {
   const session = bindFramedFixtureChild(child, binding.scope, {
     ...options,
-    markdownOriginal: namedMixedOriginalProtocol,
-    validateReply: namedMixedObservedReply(binding.sources, mode),
+    markdownOriginal: candidate ? candidateMixedOriginalProtocol : namedMixedOriginalProtocol,
+    validateReply: (candidate ? candidateMixedObservedReply : namedMixedObservedReply)(
+      binding.sources,
+      mode,
+    ),
     resultOf: (message) => message.result,
   });
   return {
@@ -82,6 +91,12 @@ export function bindNamedMixedObservedChild(
       asyncAuthority,
     ),
     mixed: true,
-    searchMode: mode === "verified" ? "named-mixed-verified" : "named-mixed",
+    searchMode: candidate
+      ? mode === "verified"
+        ? "candidate-mixed-verified"
+        : "candidate-mixed"
+      : mode === "verified"
+        ? "named-mixed-verified"
+        : "named-mixed",
   };
 }

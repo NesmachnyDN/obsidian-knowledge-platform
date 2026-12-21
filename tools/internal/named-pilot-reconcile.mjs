@@ -1,4 +1,15 @@
-import { MD_PROFILE } from "../../core/extraction-profile.mjs";
+import { pilotPaths } from "./named-pilot-paths.mjs";
+import { loadCatalog, reconcileCatalog, saveCatalog } from "./markdown-catalog.mjs";
+import {
+  observeCandidateMixed,
+  observeMarkdown,
+  observeNamedMixed,
+} from "../markdown-inventory.mjs";
+import {
+  CANDIDATE_MIXED_COORDINATES,
+  MARKDOWN_COORDINATES,
+} from "../../core/source-coordinates.mjs";
+import { BATCHED_PDF_PROFILE, MD_PROFILE } from "../../core/extraction-profile.mjs";
 import { MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
 
 export function currentPlan(sources, observed, coordinates) {
@@ -57,7 +68,7 @@ export function stageTargets(indexed, sources, moved, changes) {
   });
 }
 
-export function stageAndReplace(view, targets, read, changes) {
+function stagePending(view, targets, changes) {
   const pending = [];
   for (let offset = 0; offset < targets.length; offset += MAX_MARKDOWN_BATCH) {
     const group = targets.slice(offset, offset + MAX_MARKDOWN_BATCH);
@@ -76,6 +87,11 @@ export function stageAndReplace(view, targets, read, changes) {
       else changes.unchanged++;
     });
   }
+  return pending;
+}
+
+export function stageAndReplace(view, targets, read, changes) {
+  const pending = stagePending(view, targets, changes);
   // Retire changed revisions before applying any new content, so obsolete
   // indexed bytes cannot prevent an otherwise within-budget refresh.
   for (let offset = 0; offset < pending.length; offset += MAX_MARKDOWN_BATCH) {
@@ -100,11 +116,70 @@ function replaceGroup(view, group, read) {
   });
 }
 
-export function reconcileIndex(view, indexed, plan, read) {
+function reconcileTargets(view, indexed, plan, read, changes) {
   const desired = new Map(plan.sources.map((entry) => [entry.id, entry]));
-  const changes = { processed: 0, unchanged: 0, removed: 0, moved: 0 };
   const moved = retireAndMove(view, indexed, desired, read, changes);
-  const targets = stageTargets(indexed, plan.sources, moved, changes);
-  stageAndReplace(view, targets, read, changes);
+  return stageTargets(indexed, plan.sources, moved, changes);
+}
+
+export function reconcileIndex(view, indexed, plan, read) {
+  const changes = { processed: 0, unchanged: 0, removed: 0, moved: 0 };
+  stageAndReplace(view, reconcileTargets(view, indexed, plan, read, changes), read, changes);
   return changes;
+}
+
+// The only asynchronous reconciliation path belongs to the candidate writer.
+export async function reconcileCandidateIndex(view, indexed, plan, read, replacePdf, signal) {
+  const changes = { processed: 0, unchanged: 0, removed: 0, moved: 0 };
+  signal?.throwIfAborted();
+  const targets = reconcileTargets(view, indexed, plan, read, changes);
+  // Exclusive maintenance ownership has retired the previous writer. A pending
+  // generation has no published evidence; replace its interrupted claim.
+  const previous = new Map(indexed.map((row) => [row.id, row]));
+  for (const target of targets) {
+    const row = previous.get(target.id);
+    if (
+      row?.outcome === "pending" &&
+      row.pathKey === target.pathKey &&
+      row.revision === target.revision &&
+      !view.remove(row.id, row.generation)
+    )
+      throw Error("refresh-not-ready");
+  }
+  const pending = stagePending(view, targets, changes);
+  for (let offset = 0; offset < pending.length; offset += MAX_MARKDOWN_BATCH) {
+    const group = pending.slice(offset, offset + MAX_MARKDOWN_BATCH);
+    const ordinary = group.filter(({ profile }) => profile !== BATCHED_PDF_PROFILE);
+    signal?.throwIfAborted();
+    if (!replaceGroup(view, ordinary, read)) throw Error("refresh-not-ready");
+    for (const claim of group.filter(({ profile }) => profile === BATCHED_PDF_PROFILE)) {
+      signal?.throwIfAborted();
+      if (!(await replacePdf(claim))) throw Error("refresh-not-ready");
+    }
+    changes.processed += group.length;
+  }
+  return changes;
+}
+
+export function prepareNamedRefresh(root, move, coordinates) {
+  const paths = pilotPaths(root);
+  const mixed = coordinates !== MARKDOWN_COORDINATES;
+  const previous = loadCatalog(paths.catalog, coordinates);
+  const observed =
+    coordinates === CANDIDATE_MIXED_COORDINATES
+      ? observeCandidateMixed(paths.sources)
+      : mixed
+        ? observeNamedMixed(paths.sources)
+        : observeMarkdown(paths.sources);
+  const next = reconcileCatalog(previous, observed.files, move, coordinates);
+  const plan = currentPlan(next.sources, observed, coordinates);
+  return { paths, previous, observed, next, plan, mixed };
+}
+
+export function publishNamedPlan({ paths, previous, observed, next }, indexed, move, coordinates) {
+  const before = new Map(previous.map((entry) => [entry.id, entry.pathKey]));
+  if (move !== undefined && indexed.some((row) => before.get(row.id) !== row.pathKey))
+    throw Error("refresh-before-move");
+  observed.verify();
+  if (next.changed) saveCatalog(paths.catalog, next.sources, coordinates);
 }

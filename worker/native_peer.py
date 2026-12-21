@@ -106,6 +106,7 @@ def main() -> None:
             Path("/scratch/tmp"),
             pdf_batched.run_batched_tool,
             lambda: False,
+            certify_failures=True,
         )
         pdf_batched_wire.write_events(events, args[1], sys.stdout.buffer)
     else:

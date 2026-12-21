@@ -17,6 +17,7 @@ import { bindMarkdownReadChannel } from "../../tools/internal/markdown-read-chan
 import { bindSerializedPortablePilot } from "../../tools/internal/portable-markdown-pilot.mjs";
 import {
   bindMarkdownPilotAuthority,
+  bindCandidateMixedPilotAuthority,
   bindNamedMixedPilotAuthority,
   refreshChangedMarkdown,
 } from "../../tools/markdown-pilot.mjs";
@@ -32,7 +33,8 @@ function assertSingleFrame(chunk) {
 // executable, runtime qualification or Obsidian registration is implied.
 export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = false) {
   const child = new EventEmitter();
-  const mixed = mode === "named-mixed" || mode === "named-mixed-verified";
+  const candidate = mode === "candidate-mixed" || mode === "candidate-mixed-verified";
+  const mixed = candidate || mode === "named-mixed" || mode === "named-mixed-verified";
   const ownedOriginal = mixed || asyncAuthority;
   const replyLimit = ownedOriginal ? MAX_ORIGINAL_REPLY_BYTES : MAX_RESPONSE_BYTES;
   let beforeReply = () => {};
@@ -80,7 +82,11 @@ export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = fals
   const onDisconnect = () => setImmediate(close);
   worker.on("disconnect", onDisconnect);
   t.after(close);
-  const binding = mixed ? bindNamedMixedPilotAuthority(f.root) : bindMarkdownPilotAuthority(f.root);
+  const binding = candidate
+    ? bindCandidateMixedPilotAuthority(f.root)
+    : mixed
+      ? bindNamedMixedPilotAuthority(f.root)
+      : bindMarkdownPilotAuthority(f.root);
   const options = { expectedRuntime: actualRuntime() };
   const session = mixed
     ? bindNamedMixedObservedChild(
@@ -88,11 +94,18 @@ export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = fals
         binding,
         options,
         asyncAuthority,
-        mode === "named-mixed-verified" ? "verified" : "strict",
+        mode.endsWith("-verified") ? "verified" : "strict",
+        candidate,
       )
     : bindMarkdownObservedChild(child, binding, options, mode, ownedOriginal, asyncAuthority);
   t.after(binding.close);
-  bindMarkdownReadChannel(worker, f.root, workerMode, undefined, ownedOriginal);
+  bindMarkdownReadChannel(
+    worker,
+    f.root,
+    workerMode,
+    candidate ? binding.token : undefined,
+    ownedOriginal,
+  );
   return {
     session,
     binding,

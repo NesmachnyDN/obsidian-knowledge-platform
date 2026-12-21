@@ -1,6 +1,11 @@
 // Plan-relative freshness, not physical discovery or a second canonical store.
 import { exact } from "./evidence-shape.mjs";
-import { MD_PROFILE, PDF_PROFILE, DOCX_PROFILE } from "./extraction-profile.mjs";
+import {
+  BATCHED_PDF_PROFILE,
+  MD_PROFILE,
+  PDF_PROFILE,
+  DOCX_PROFILE,
+} from "./extraction-profile.mjs";
 import { lexicalReader } from "./lexical.mjs";
 import {
   CURRENT_OUTCOMES,
@@ -17,6 +22,15 @@ export {
 import { FIXTURE_COORDINATES } from "./source-coordinates.mjs";
 
 const profiles = new Set([MD_PROFILE, PDF_PROFILE, DOCX_PROFILE, null]);
+function validPlanProfile(entry, coordinates) {
+  const expected = coordinates.profile?.(entry.pathKey);
+  return (
+    (profiles.has(entry.profile) ||
+      (entry.profile === BATCHED_PDF_PROFILE && expected === entry.profile)) &&
+    (!coordinates.profile || expected === entry.profile)
+  );
+}
+
 function checkedPlan(plan, coordinates) {
   const named = coordinates !== FIXTURE_COORDINATES;
   if (
@@ -40,8 +54,7 @@ function checkedPlan(plan, coordinates) {
       !coordinates.path(entry.pathKey) ||
       (entry.revision !== null &&
         (typeof entry.revision !== "string" || !/^[0-9a-f]{64}$/u.test(entry.revision))) ||
-      !profiles.has(entry.profile) ||
-      (coordinates.profile && coordinates.profile(entry.pathKey) !== entry.profile) ||
+      !validPlanProfile(entry, coordinates) ||
       ids.has(entry.id) ||
       paths.has(entry.pathKey)
     )

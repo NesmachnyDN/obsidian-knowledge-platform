@@ -246,7 +246,7 @@ test("native converter uses fixed stdin-only isolation and rejects bad replies",
   }
 });
 
-test("sealed payload declares the fixed launcher, peer and both existing adapters", (t) => {
+test("sealed payload declares the fixed launcher, peer and explicit v6 candidate resources", (t) => {
   const members = new Set(
     readFileSync(new URL("../tools/pilot-payload.files", import.meta.url), "utf8")
       .trim()
@@ -280,8 +280,13 @@ test("sealed payload declares the fixed launcher, peer and both existing adapter
     "tools/internal/batched-pdf-source.mjs",
     "tools/internal/batched-pdf-supervisor.mjs",
     "tools/internal/pdf-batched-wire.mjs",
+    "tools/internal/candidate-named-mixed.mjs",
+    "tools/internal/batched-pdf-index.mjs",
+    "core/storage/schema/0006-index.sql",
+    "worker/pdf_batched.py",
+    "worker/pdf_batched_wire.py",
   ])
-    assert.equal(fs.existsSync(join(payload, name)), false, name);
+    assert.equal(fs.existsSync(join(payload, name)), true, name);
   const imported = spawnSync(
     process.execPath,
     [

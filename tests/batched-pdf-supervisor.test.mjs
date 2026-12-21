@@ -13,6 +13,10 @@ import {
   extractNative,
 } from "../tools/internal/native-converter.mjs";
 import { superviseBatchedPdf } from "../tools/internal/batched-pdf-supervisor.mjs";
+import {
+  certifiedPdfFailureReceipt,
+  certifiedPdfReceipt,
+} from "../tools/internal/pdf-batched-wire.mjs";
 import { encodeFrame } from "../tools/internal/fixture-stdio-frames.mjs";
 import { BATCHED_PDF_PROFILE } from "../core/extraction-profile.mjs";
 
@@ -50,9 +54,9 @@ function receiver() {
 function peer(body) {
   return spawn(process.execPath, ["-e", body], { env: {}, stdio: ["pipe", "pipe", "pipe"] });
 }
-function script(tail = "") {
+function script(tail = "", payload = frames) {
   // Read stdin to EOF, then send fragmented frames through actual pipes.
-  return `let n=0; process.stdin.on('data', c=>n+=c.length); process.stdin.on('end',()=>{if(n!==${raw.length})process.exit(8);const b=Buffer.from('${frames.toString("base64")}','base64');process.stdout.write(b.subarray(0,3));setImmediate(()=>{process.stdout.write(b.subarray(3));${tail}});});`;
+  return `let n=0; process.stdin.on('data', c=>n+=c.length); process.stdin.on('end',()=>{if(n!==${raw.length})process.exit(8);const b=Buffer.from('${payload.toString("base64")}','base64');process.stdout.write(b.subarray(0,3));setImmediate(()=>{process.stdout.write(b.subarray(3));${tail}});});`;
 }
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), "okp-batched-"));
@@ -277,4 +281,79 @@ test("actual diagnostic on otherwise valid wire discards evidence", async () => 
   assert.equal(diagnostic, "warning");
   assert.equal(sink.discarded(), 1);
   assert.deepEqual(sink.staged, []);
+});
+
+test("deterministic candidate failure requires clean actual process and discards all batches", async (t) => {
+  const path = await fixture(t);
+  const failed = { ...terminal, outcome: "failed", reason: "page-count", pages: 0 };
+  const payload = (event) => Buffer.concat([batch, event].map((value) => encodeFrame(value, 4096)));
+  const sink = receiver();
+  const receipts = [];
+  const receipt = await extractBatchedPdf(
+    path,
+    revision,
+    authority,
+    sink,
+    undefined,
+    () => peer(script("", payload(failed))),
+    (...args) => receipts.push(args),
+    true,
+  );
+  assert.deepEqual(receipt, failed);
+  assert(certifiedPdfFailureReceipt(receipt, sink.stage));
+  assert(!certifiedPdfReceipt(receipt, sink.stage));
+  assert(!certifiedPdfFailureReceipt({ ...receipt }, sink.stage));
+  assert.equal(sink.discarded(), 1);
+  assert.deepEqual(sink.staged, []);
+  assert.deepEqual(
+    receipts.map(([event]) => event),
+    ["attempt", "complete"],
+  );
+  for (const [event, tail, candidateFailure] of [
+    [failed, "", false],
+    [failed, "process.exitCode=9;", true],
+    [failed, "process.stdout.write('x');", true],
+    [failed, "process.stderr.write('warning');", true],
+    [{ ...failed, reason: "cancelled" }, "", true],
+    [{ ...failed, reason: "source-changed" }, "", true],
+    [{ ...failed, units: 1 }, "", true],
+    [{ ...failed, revision: "b".repeat(64) }, "", true],
+  ]) {
+    const denied = receiver();
+    await assert.rejects(
+      extractBatchedPdf(
+        path,
+        revision,
+        authority,
+        denied,
+        undefined,
+        () => peer(script(tail, payload(event))),
+        () => {},
+        candidateFailure,
+      ),
+    );
+    assert.deepEqual(denied.staged, []);
+    assert.equal(denied.discarded(), 1);
+  }
+  const cancelled = new AbortController();
+  const denied = receiver();
+  await assert.rejects(
+    extractBatchedPdf(
+      path,
+      revision,
+      authority,
+      {
+        ...denied,
+        stage(event) {
+          denied.stage(event);
+          cancelled.abort();
+        },
+      },
+      cancelled.signal,
+      () => peer(script("", payload(failed))),
+      () => {},
+      true,
+    ),
+  );
+  assert.deepEqual(denied.staged, []);
 });

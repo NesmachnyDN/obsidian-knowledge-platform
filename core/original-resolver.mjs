@@ -2,7 +2,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { checkedRead, sourceDigest } from "./source-primitives.mjs";
 import { FIXTURE_COORDINATES } from "./source-coordinates.mjs";
-import { MD_PROFILE } from "./extraction-profile.mjs";
+import { BATCHED_PDF_PROFILE, MD_PROFILE } from "./extraction-profile.mjs";
 import { checkedReference, matchesMarkdown } from "./original-reference.mjs";
 export {
   markdownReference,
@@ -20,7 +20,10 @@ function sameLocator(unit, ref) {
 }
 
 function current(view, ref) {
-  const source = view.describe(ref.sourceId);
+  const source =
+    ref.profile === BATCHED_PDF_PROFILE
+      ? view.selected(ref.sourceId, ref.id)
+      : view.describe(ref.sourceId);
   if (
     !source ||
     source.profile !== ref.profile ||
@@ -63,6 +66,14 @@ export function bindOriginalResolver(
     const ref = checkedReference(reference, coordinates);
     const first = snapshot(ref);
     const { hit } = first;
+    if (ref.profile === BATCHED_PDF_PROFILE) {
+      if (
+        readSource.digest(hit.sourcePath) !== ref.revision ||
+        !isDeepStrictEqual(snapshot(ref), first)
+      )
+        throw Error("evidence-unavailable");
+      return hit;
+    }
     const raw = Buffer.from(
       checkedRead(
         (id, max) => readSource(id, max, hit.profile ?? MD_PROFILE),

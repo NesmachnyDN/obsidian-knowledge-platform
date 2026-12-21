@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.pdf_scale_fixtures import marker
+from tests.pdf_scale_fixtures import document, marker
 from worker import pdf_batched as pdf
 from worker.pdf_native import Executor
 
@@ -380,6 +380,63 @@ class BatchedTests(unittest.TestCase):
             return peer(name, args, scratch)
 
         self.assert_failure(self.events(failed), "native-extraction-failed")
+
+    def test_candidate_deterministic_failure_and_execution_denial(self) -> None:
+        raw = document(1001)
+        revision = hashlib.sha256(raw).hexdigest()
+
+        def events(peer: Executor) -> list[pdf.PdfBatch | pdf.PdfTerminal]:
+            return list(
+                pdf.produce(
+                    io.BytesIO(raw), revision, self.root, peer, lambda: False, certify_failures=True
+                )
+            )
+
+        for count, info, reason in (
+            (1001, b"Pages: 1001\nEncrypted: no\n", "page-count"),
+            (1, b"Pages: 1\nEncrypted: yes\n", "encrypted-or-unknown"),
+        ):
+            peer = Peer(count)
+            peer.info = info
+            self.assertEqual(events(peer), [pdf.PdfTerminal(revision, "failed", reason)])
+
+        peer = Peer(17)
+
+        def native_failure(name: str, args: list[str], scratch: Path) -> tuple[int, bytes]:
+            if name == "pdftotext" and args[1] == "9":
+                return 1, b""
+            return peer(name, args, scratch)
+
+        result = events(native_failure)
+        self.assertIsInstance(result[0], pdf.PdfBatch)
+        self.assertEqual(
+            result[-1], pdf.PdfTerminal(revision, "failed", "native-extraction-failed")
+        )
+
+        for failure in (
+            subprocess.TimeoutExpired("pdftotext", 5),
+            OSError("I/O"),
+            ValueError("unexpected"),
+        ):
+
+            def unavailable(
+                name: str, args: list[str], scratch: Path, failure: Exception = failure
+            ) -> tuple[int, bytes]:
+                if name == "pdftotext" and args[1] == "9":
+                    raise failure
+                return peer(name, args, scratch)
+
+            with self.assertRaises(pdf.NativeExecutionError):
+                events(unavailable)
+
+        def failed_process(name: str, args: list[str], scratch: Path) -> tuple[int, bytes]:
+            if name == "pdftotext" and args[1] == "9":
+                return -9, b""
+            return peer(name, args, scratch)
+
+        with self.assertRaises(pdf.NativeExecutionError):
+            events(failed_process)
+        self.assertEqual(list(self.root.iterdir()), [])
 
     def test_cancel_and_abandon(self) -> None:
         peer = Peer(9)

@@ -131,7 +131,18 @@ export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES)
       units: rows.filter((row) => row.id !== null).map(readUnit),
     };
   }
-  return { search, describe };
+  function selected(id, unit) {
+    const row = storage.unit(id, unit);
+    if (!row || !admit({ id, scope: row.scope })) return null;
+    return {
+      revision: row.rev,
+      ...pathFields(id, row.path_key, coordinates),
+      outcome: row.outcome,
+      ...profileFields(row.profile),
+      units: [readUnit(row)],
+    };
+  }
+  return { search, describe, selected };
 }
 
 export function buildLexicalView(entries, read, admit) {

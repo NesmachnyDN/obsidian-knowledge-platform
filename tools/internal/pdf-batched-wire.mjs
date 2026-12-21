@@ -18,11 +18,7 @@ const TERMINAL_FIELDS = [
   "units",
   "excerpt_bytes",
 ];
-const FAILURE_REASONS = new Set([
-  "cancelled",
-  "source-limit",
-  "revision-mismatch",
-  "source-changed",
+const DETERMINISTIC_FAILURE_REASONS = new Set([
   "page-count",
   "page-order",
   "encrypted-or-unknown",
@@ -32,6 +28,13 @@ const FAILURE_REASONS = new Set([
   "excerpt-limit",
   "tool-output-limit",
   "native-extraction-failed",
+]);
+const FAILURE_REASONS = new Set([
+  ...DETERMINISTIC_FAILURE_REASONS,
+  "cancelled",
+  "source-limit",
+  "revision-mismatch",
+  "source-changed",
 ]);
 
 function requireWire(condition) {
@@ -60,12 +63,14 @@ export function checkedBatch(event, totals) {
   return { ...event, units: checked };
 }
 
-export function checkedTerminal(event, totals) {
+export function checkedTerminal(event, totals, candidateFailure = false) {
   requireWire(exact(event, TERMINAL_FIELDS));
   const { outcome, reason, pages, units, excerpt_bytes: bytes } = event;
   if (outcome === "failed") {
     requireWire(pages === 0 && units === 0 && bytes === 0 && FAILURE_REASONS.has(reason));
-    throw Error("failed-pdf-terminal");
+    if (!candidateFailure || !DETERMINISTIC_FAILURE_REASONS.has(reason))
+      throw Error("failed-pdf-terminal");
+    return event;
   }
   requireWire(outcome === "partial" && totals.pages > 0);
   requireWire(pages === totals.pages && units === totals.units && bytes === totals.excerpt_bytes);
@@ -90,12 +95,16 @@ function trustedSuccess(status) {
 
 // A receipt is usable only by the exact synchronous sink certified by this wire.
 const receipts = new WeakMap();
+const failureReceipts = new WeakMap();
+export function certifiedPdfFailureReceipt(receipt, stage) {
+  return failureReceipts.get(receipt) === stage;
+}
 export function certifiedPdfReceipt(receipt, stage) {
   return receipts.get(receipt) === stage;
 }
 
 /** Internal transport only. Stage/discard are synchronous provisional sink operations. */
-export function pdfBatchedWire(revision, { stage, discard }) {
+export function pdfBatchedWire(revision, { stage, discard }, candidateFailure = false) {
   requireWire(
     typeof revision === "string" && /^[0-9a-f]{64}$/.test(revision) && revision.length === 64,
   );
@@ -125,7 +134,7 @@ export function pdfBatchedWire(revision, { stage, discard }) {
         stage(checkedBatch(event, totals));
       } else {
         requireWire(event.kind === "terminal");
-        terminal = checkedTerminal(event, totals);
+        terminal = checkedTerminal(event, totals, candidateFailure);
       }
     },
     fail,
@@ -154,7 +163,11 @@ export function pdfBatchedWire(revision, { stage, discard }) {
       requireWire(!failed);
       finished = true;
       const receipt = Object.freeze({ ...terminal });
-      receipts.set(receipt, stage);
+      if (receipt.outcome === "failed") {
+        // Only after clean EOF and the exact supervised child retirement.
+        discard();
+        failureReceipts.set(receipt, stage);
+      } else receipts.set(receipt, stage);
       return receipt;
     },
   };
