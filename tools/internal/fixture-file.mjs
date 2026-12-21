@@ -5,6 +5,17 @@ import { open } from "node:fs/promises";
 
 const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const CHUNK_BYTES = 64 * 1024;
+// One idle full-chunk buffer for digest-only reads. Taking it removes it
+// from circulation until the read finishes; overlapping reads allocate their own.
+let digestScratch;
+
+function takeDigestScratch(max) {
+  const size = Math.min(max + 1, CHUNK_BYTES);
+  if (size !== CHUNK_BYTES || !digestScratch) return Buffer.allocUnsafe(size);
+  const buffer = digestScratch;
+  digestScratch = undefined;
+  return buffer;
+}
 
 export function collect(fd, maxBytes) {
   const buffer = Buffer.allocUnsafe(maxBytes + 1);
@@ -65,12 +76,13 @@ export function digestFixtureFile(path, maxBytes, verify) {
 // same bounded growth sentinel and identity checks as the synchronous path.
 export async function digestFixtureFileAsync(path, max, verify, collectBytes = false) {
   const fd = await open(path, READ_FLAGS);
+  let buffer;
   try {
     const stat = await fd.stat({ bigint: true });
     if (!stat.isFile() || stat.size > max) throw Error("invalid-fixture-file");
     verify(stat);
     const digest = createHash("sha256");
-    const buffer = Buffer.allocUnsafe(collectBytes ? max + 1 : Math.min(max + 1, CHUNK_BYTES));
+    buffer = collectBytes ? Buffer.allocUnsafe(max + 1) : takeDigestScratch(max);
     let length = 0;
     for (;;) {
       const offset = collectBytes ? length : 0;
@@ -92,6 +104,7 @@ export async function digestFixtureFileAsync(path, max, verify, collectBytes = f
       ...(collectBytes ? { bytes: buffer.subarray(0, length) } : {}),
     };
   } finally {
+    if (!collectBytes && buffer?.length === CHUNK_BYTES) digestScratch ??= buffer;
     await fd.close();
   }
 }

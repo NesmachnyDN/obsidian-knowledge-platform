@@ -63,6 +63,45 @@ test("async inventory preserves exact bounded digest and physical file admission
   }
 });
 
+test("overlapping async digests keep scratch and collected bytes exclusively owned", async (t) => {
+  const root = mkdtempSync("/tmp/okp-async-inventory-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const device = lstatSync(root, { bigint: true }).dev;
+  const files = [
+    Buffer.alloc(65536 * 8 + 13, 37),
+    Buffer.alloc(65536 * 7 + 1, 91),
+    Buffer.alloc(65535, 123),
+  ].map((bytes, i) => {
+    const path = join(root, String(i));
+    writeFileSync(path, bytes);
+    return { path, bytes };
+  });
+  const read = ({ path, bytes }, collect = false) =>
+    digestInventoryFileAsync(path, device, bytes.length, collect);
+  // The byte-collecting read has exactly the same allocation size as scratch.
+  // It must retain its own bytes even after subsequent digest-only reads.
+  const [first, second, collected] = await Promise.all([
+    read(files[0]),
+    read(files[1]),
+    read(files[2], true),
+  ]);
+  for (const [i, result] of [first, second, collected].entries())
+    assert.equal(result.digest, sourceDigest(files[i].bytes));
+  assert.equal(first.bytes, undefined);
+  assert.equal(second.bytes, undefined);
+
+  const { path, bytes } = files[0];
+  let checks = 0;
+  await assert.rejects(
+    digestFixtureFileAsync(path, bytes.length, () => {
+      if (++checks === 2) throw Error("final-verification-failed");
+    }),
+    /final-verification-failed/u,
+  );
+  for (const file of files) assert.equal((await read(file)).digest, sourceDigest(file.bytes));
+  assert.deepEqual(collected.bytes, files[2].bytes);
+});
+
 for (const read of [readInventoryFile, digestInventoryFile, digestInventoryFileAsync]) {
   for (const phase of ["open", "final"]) {
     for (const mutation of ["missing", "replacement", "unrelated"]) {
