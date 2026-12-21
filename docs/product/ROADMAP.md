@@ -159,3 +159,40 @@ These are open backlog items, not implementation or operational permissions.
 ## Coordinated delivery with KMM
 
 Follow [the pinned KMM integration contract](../contracts/kmm-integration.md). P1 aligns source identity, revisions, original locators and evidence interfaces without a KMM runtime dependency. Before P2 semantic implementation, consume the actual minimal KMM P1/P2 package, qualify local structure/graph validation and supported Markdown mapping, and prove a bounded read-only compatibility/migration preview (IAC-03/04/05). KMM P4 qualification semantics precede OKP P4 evolution. Full migration apply/recovery remains P5. Do not defer integration to release or maintain a parallel normative schema.
+
+## Deferred architecture knowledge discovery (AACT)
+
+Owner-directed product discovery ([#147](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/147))
+for architects using knowledge in Obsidian, distinct from the engineering
+architecture checks in #145. Revisit the
+[pinned AACT source](https://github.com/Byndyusoft/aact/tree/850042085157273689cfefe7ddb2c2d47e2ba897)
+at the following phases while preserving practical post-P1 usability,
+PDF scale and other scheduled work.
+
+- P2 (CAP/AC-02/03/05/08): after pinned KMM IAC-03/04/05 prerequisites,
+  revisit actual format adapters and model code for evidence-grounded,
+  reviewable typed architecture knowledge and exact original locators.
+  Coordinate #125/#138/#123 and reuse canonical evidence and existing KMM
+  semantic structures with KMM stable identity; a name-based C4 model is
+  reference-only and cannot define the authoritative schema.
+- P3 (CAP/AC-04/08): revisit actual graph query and analysis code for bounded,
+  evidence-grounded entity and dependency-path retrieval with scope,
+  freshness and locator navigation through the existing shared retrieval API.
+  Coordinate #123/#124 and compare against existing lexical/hybrid retrieval.
+- P4 (CAP/AC-06/07/08): revisit actual diff and rule code for stable-ID
+  revision semantics, actionable change, impact and conformance candidates
+  with old/new evidence, and scoped reviewed evolution preserving accepted
+  history and unaffected aspects. Coordinate #129 and
+  [KMM #37](https://github.com/NesmachnyDN/knowledge-metamodel/issues/37)
+  under IAC-06.
+
+At each phase, record the source pin and inspected code paths, fit and negative
+cases, existing baseline comparison, quality and resource measurements, and
+Adopt/Adapt/Reference/Reject/Defer disposition or justified deferral with a
+revisit trigger in the open #147 tracking issue. AACT (GPL-3.0) is a source
+reference only; no donor code, dependency or license change. Use only
+public/synthetic inputs for discovery; any external PoC requires separate
+approval and isolation.
+This discovery creates no new requirements, phase gates, storage, index or
+writer, and preserves offline lexical search without KMM or AI dependencies.
+No implementation or adoption commitment is made here.
