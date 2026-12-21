@@ -319,3 +319,39 @@ acknowledging completion or releasing ownership. B4 must integrate this
 candidate with installed authority, original navigation, coverage and
 resource qualification. The active v1 package, default profile and limits
 remain as before.
+
+## Slice B4 candidate mixed integration
+
+The synthetic native opt-in value `OKP_SYNTHETIC_NATIVE_MIXED=2` selects
+candidate mixed coordinates and the v6 canonical index; value `1` retains
+the v1 mixed route. Candidate creation is explicit, in a fresh owned
+derived index. Existing v5 storage is not silently migrated or deleted.
+The candidate retains Markdown and DOCX admission limits; PDF uses the B2
+batched profile, up to 64 MiB and 1,000 pages. The 256 MiB original corpus
+bound is a synthetic qualification limit, not a production Vault limit.
+
+The candidate uses the same named catalog, source authority, canonical FTS
+and exact current revision verification for the three formats. PDF evidence
+is committed only following the certified B1/B2/B3 path. Searches and
+selected original resolution use candidate coordinates and the native PDF
+handoff to the exact page; DOCX structural navigation remains unchanged.
+The framed maintenance owner awaits candidate completion and retains native
+writer retirement before acknowledging or relinquishing ownership.
+
+Component tests and the synthetic mixed witness are distinct from admission
+of an exact installed artifact. Installed host qualification, resource
+measurements and independent acceptance remain required before candidate
+activation; the working Vault is not admitted.
+
+Candidate CLI uses explicit `--search-candidate-mixed` (strict audit),
+`--search-candidate-mixed-verified` (verified index candidates) and
+`--resolve-candidate-mixed` (exact original target). Existing CLI flags
+retain v1 semantics. A deterministic, admitted native PDF failure may
+produce typed failure coverage only in candidate mode: the worker verifies
+the staged source even on failure, the wire requires complete EOF and clean
+child exit/close, and the certified failure receipt is bound to the exact
+sink. Provisional evidence and FTS writes are rolled back to the source
+savepoint before publishing the failed outcome, with final claim, revision,
+scope, cancellation and byte-budget fences. Other sources can continue.
+Protocol/transport/diagnostic, source identity or cancellation failures do
+not establish deterministic coverage and still fail closed.

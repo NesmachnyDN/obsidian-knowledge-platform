@@ -1,10 +1,14 @@
 // Canonical original references and byte/locator checks, independent of storage.
 import { exact } from "./evidence-shape.mjs";
 import { MAX_SOURCE_BYTES } from "./source-primitives.mjs";
-import { FIXTURE_COORDINATES, MIXED_COORDINATES } from "./source-coordinates.mjs";
-import { DOCX_PROFILE, PDF_PROFILE } from "./extraction-profile.mjs";
+import {
+  FIXTURE_COORDINATES,
+  MIXED_COORDINATES,
+  CANDIDATE_MIXED_COORDINATES,
+} from "./source-coordinates.mjs";
+import { BATCHED_PDF_PROFILE, DOCX_PROFILE, PDF_PROFILE } from "./extraction-profile.mjs";
 import { docxLocator } from "./docx-evidence.mjs";
-import { pdfLocator } from "./evidence-locator.mjs";
+import { batchedPdfLocator, pdfLocator } from "./evidence-locator.mjs";
 
 export const markdownReference = ({ sourceId, revision, id, start, end }) => ({
   sourceId,
@@ -22,6 +26,15 @@ export function evidenceReference(hit) {
 export function validNamedMixedReference(ref) {
   try {
     checkedReference(ref, MIXED_COORDINATES);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function validCandidateMixedReference(ref) {
+  try {
+    checkedReference(ref, CANDIDATE_MIXED_COORDINATES);
     return true;
   } catch {
     return false;
@@ -55,8 +68,11 @@ export function checkedReference(ref, coordinates) {
     throw Error("invalid-evidence-reference");
   try {
     let locator, id;
-    if (ref.profile === PDF_PROFILE) {
+    if (ref.profile === PDF_PROFILE && coordinates !== CANDIDATE_MIXED_COORDINATES) {
       locator = pdfLocator(ref.locator);
+      id = `p${locator.page}l${locator.line}`;
+    } else if (ref.profile === BATCHED_PDF_PROFILE && coordinates === CANDIDATE_MIXED_COORDINATES) {
+      locator = batchedPdfLocator(ref.locator);
       id = `p${locator.page}l${locator.line}`;
     } else if (ref.profile === DOCX_PROFILE) {
       locator = docxLocator(ref.locator);

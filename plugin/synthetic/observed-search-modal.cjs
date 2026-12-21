@@ -168,9 +168,15 @@ function createObservedSearchModal(Modal, app, session, navigate, dismissed, pre
   const plugin = {
     app,
     mixed: session.mixed === true,
-    namedMixed:
-      session.searchMode === "named-mixed" || session.searchMode === "named-mixed-verified",
-    verified: session.searchMode === "verified" || session.searchMode === "named-mixed-verified",
+    namedMixed: [
+      "named-mixed",
+      "named-mixed-verified",
+      "candidate-mixed",
+      "candidate-mixed-verified",
+    ].includes(session.searchMode),
+    verified: ["verified", "named-mixed-verified", "candidate-mixed-verified"].includes(
+      session.searchMode,
+    ),
     waitForIdle: session.waitForIdle === true,
     presentDocx,
     coverageText(response) {

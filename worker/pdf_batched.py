@@ -4,6 +4,7 @@ import hashlib
 import os
 import re
 import resource
+import signal
 import stat
 import subprocess
 import tempfile
@@ -54,7 +55,10 @@ def run_batched_tool(name: str, args: list[str], scratch: Path) -> tuple[int, by
     cap = MAX_OUTPUT if soft == resource.RLIM_INFINITY else min(soft, MAX_OUTPUT)
     resource.setrlimit(resource.RLIMIT_FSIZE, (cap, hard))
     try:
-        return pdf_native.run_tool(name, args, scratch, max_output=MAX_OUTPUT)
+        result = pdf_native.run_tool(name, args, scratch, max_output=MAX_OUTPUT)
+        if result[0] == -signal.SIGXFSZ:
+            raise ValueError("tool-output-limit")
+        return result
     finally:
         resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
 
@@ -169,6 +173,10 @@ def batch_units(raw: bytes, first: int, last: int) -> tuple[dict[str, object], .
     return tuple(result)
 
 
+class NativeExecutionError(ValueError):
+    """An execution failure cannot establish deterministic source coverage."""
+
+
 def checked_tool(
     execute: pdf_native.Executor,
     path: Path,
@@ -179,7 +187,15 @@ def checked_tool(
 ) -> bytes:
     check_cancelled(cancelled)
     require_identity(path, stamp)
-    raw = pdf_native.positive(execute(name, args, path.parent))
+    try:
+        result = execute(name, args, path.parent)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        if isinstance(error, ValueError) and str(error) in {"tool-warning", "tool-output-limit"}:
+            raise
+        raise NativeExecutionError("native-execution-unavailable") from error
+    if result[0] not in (0, 1, 3):
+        raise NativeExecutionError("native-execution-unavailable")
+    raw = pdf_native.positive(result)
     require_identity(path, stamp)
     check_cancelled(cancelled)
     if len(raw) > MAX_OUTPUT:
@@ -209,6 +225,8 @@ def produce(
     scratch: Path,
     execute: pdf_native.Executor,
     cancelled: Callable[[], bool],
+    *,
+    certify_failures: bool = False,
 ) -> Generator[PdfBatch | PdfTerminal, None, None]:
     """Yield provisional ordered evidence and a single terminal after source verification.
 
@@ -225,9 +243,30 @@ def produce(
             # Keep the original inode alive across subprocesses, even if its name
             # is replaced. A later name lookup cannot silently reuse that inode.
             with path.open("rb") as staged:
-                terminal = yield from staged_batches(path, staged, revision, execute, cancelled)
+                stamp = identity(os.fstat(staged.fileno()))
+                try:
+                    terminal = yield from staged_batches(path, staged, revision, execute, cancelled)
+                except (ValueError, KeyError, ET.ParseError) as error:
+                    if not certify_failures or isinstance(error, NativeExecutionError):
+                        raise
+                    # Even a failed conversion must authenticate the staged bytes.
+                    staged.seek(0)
+                    if (
+                        identity(os.fstat(staged.fileno())) != stamp
+                        or hashlib.file_digest(staged, "sha256").hexdigest() != revision
+                    ):
+                        raise ValueError("source-changed") from error
+                    require_identity(path, stamp)
+                    reason = (
+                        str(error) if str(error) in FAILURE_REASONS else "native-extraction-failed"
+                    )
+                    terminal = PdfTerminal(revision, "failed", reason)
         check_cancelled(cancelled)
     except (OSError, ValueError, KeyError, ET.ParseError, subprocess.TimeoutExpired) as error:
+        if certify_failures and (
+            not isinstance(error, ValueError) or str(error) not in FAILURE_REASONS
+        ):
+            raise
         reason = str(error) if str(error) in FAILURE_REASONS else "native-extraction-failed"
         terminal = PdfTerminal(revision, "failed", reason)
     yield terminal

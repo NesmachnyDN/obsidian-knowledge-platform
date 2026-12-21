@@ -46,11 +46,12 @@ export function serveMaintenance(root, execute) {
     process.stdin.on("error", () => {
       failed = true;
     });
-    process.stdin.on("end", () => {
+    process.stdin.on("end", async () => {
       reader.end();
       if (failed || request === undefined) return finish({ error: "BAD_REQUEST" });
       try {
-        finish(execute(root, request));
+        const result = execute(root, request);
+        finish(result instanceof Promise ? await result : result);
       } catch {
         finish({ error: "MAINTENANCE_FAILED" });
       }

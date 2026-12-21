@@ -11,7 +11,7 @@ const ENTRY = fileURLToPath(new URL("../native-mixed-worker-entry.sh", import.me
 // Exclusive trusted host subgroup, even across different root reservations.
 let active = false;
 
-export function nativeMixedFactory(root) {
+export function nativeMixedFactory(root, candidate = false) {
   if (!validMarkdownPilotRoot(root)) throw Error("BAD_REQUEST");
   if (active || !admitNativeHost().empty()) throw Error("NATIVE_WRITER_BUSY");
   return (executable, ownedRoot) => {
@@ -21,7 +21,7 @@ export function nativeMixedFactory(root) {
     active = true;
     let child;
     try {
-      child = spawn("/usr/bin/bash", [ENTRY, root], {
+      child = spawn("/usr/bin/bash", [ENTRY, root, ...(candidate ? ["candidate-v6"] : [])], {
         cwd: root,
         env: { LANG: "C.UTF-8" },
         stdio: ["pipe", "pipe", "inherit"],
@@ -42,4 +42,8 @@ export function nativeMixedFactory(root) {
 
 export function bindPortableNativeMixedPilot(root) {
   return bindPortableNamedMixedPilot(root, nativeMixedFactory(root));
+}
+
+export function bindPortableNativeCandidateMixedPilot(root) {
+  return bindPortableNamedMixedPilot(root, nativeMixedFactory(root, true), true);
 }

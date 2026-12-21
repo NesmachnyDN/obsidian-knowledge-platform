@@ -1,15 +1,20 @@
 // Capability for the fixed owned Markdown route; frozen clients never install it.
 import { isDeepStrictEqual } from "node:util";
 import { MAX_SOURCE_BYTES, sourceDigest } from "../../core/source-primitives.mjs";
-import { PDF_PROFILE, DOCX_PROFILE } from "../../core/extraction-profile.mjs";
+import { BATCHED_PDF_PROFILE, PDF_PROFILE, DOCX_PROFILE } from "../../core/extraction-profile.mjs";
 import {
   evidenceReference,
   markdownReference,
   matchesMarkdown,
   validMarkdownReference,
   validNamedMixedReference,
+  validCandidateMixedReference,
 } from "../../core/original-reference.mjs";
-import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
+import {
+  MARKDOWN_COORDINATES,
+  MIXED_COORDINATES,
+  CANDIDATE_MIXED_COORDINATES,
+} from "../../core/source-coordinates.mjs";
 import {
   exact,
   sizeWithin,
@@ -57,26 +62,38 @@ export const markdownOriginalProtocol = Object.freeze({
 
 // Only the explicitly owned mixed route may return a typed navigation target.
 // Binary bytes never cross this channel; Markdown retains its raw proof.
-export const namedMixedOriginalProtocol = Object.freeze({
-  limit: MAX_ORIGINAL_REPLY_BYTES,
-  validRequest(message) {
-    return validOriginalRequest(message, validNamedMixedReference);
-  },
-  validReply(message, id) {
-    if (markdownOriginalProtocol.validReply(message, id)) return true;
-    return (
-      exact(message, ["v", "id", "ok", "target"]) &&
-      message.v === VERSION &&
-      message.id === id &&
-      message.ok === true &&
-      exact(message.target, ["path", "profile", "locator"]) &&
-      [PDF_PROFILE, DOCX_PROFILE].includes(message.target.profile) &&
-      MIXED_COORDINATES.path(message.target.path) &&
-      MIXED_COORDINATES.profile(message.target.path) === message.target.profile &&
-      sizeWithin(message, MAX_RESPONSE_BYTES)
-    );
-  },
-});
+export const namedMixedOriginalProtocol = mixedProtocol(
+  MIXED_COORDINATES,
+  validNamedMixedReference,
+  PDF_PROFILE,
+);
+export const candidateMixedOriginalProtocol = mixedProtocol(
+  CANDIDATE_MIXED_COORDINATES,
+  validCandidateMixedReference,
+  BATCHED_PDF_PROFILE,
+);
+function mixedProtocol(coordinates, validateReference, pdfProfile) {
+  return Object.freeze({
+    limit: MAX_ORIGINAL_REPLY_BYTES,
+    validRequest(message) {
+      return validOriginalRequest(message, validateReference);
+    },
+    validReply(message, id) {
+      if (markdownOriginalProtocol.validReply(message, id)) return true;
+      return (
+        exact(message, ["v", "id", "ok", "target"]) &&
+        message.v === VERSION &&
+        message.id === id &&
+        message.ok === true &&
+        exact(message.target, ["path", "profile", "locator"]) &&
+        [pdfProfile, DOCX_PROFILE].includes(message.target.profile) &&
+        coordinates.path(message.target.path) &&
+        coordinates.profile(message.target.path) === message.target.profile &&
+        sizeWithin(message, MAX_RESPONSE_BYTES)
+      );
+    },
+  });
+}
 
 export function originalTarget(raw, hit) {
   if (typeof raw !== "string" || raw.length > 4 * Math.ceil(MAX_SOURCE_BYTES / 3))
@@ -108,8 +125,12 @@ export function bindMarkdownOriginal(binding, mode) {
   );
 }
 
-export function bindNamedMixedOriginal(binding) {
-  return bindLatestOriginal(namedMixedOriginalProtocol, evidenceReference, binding.originalPayload);
+export function bindNamedMixedOriginal(binding, candidate = false) {
+  return bindLatestOriginal(
+    candidate ? candidateMixedOriginalProtocol : namedMixedOriginalProtocol,
+    evidenceReference,
+    binding.originalPayload,
+  );
 }
 
 function bindLatestOriginal(protocol, referenceOf, original) {

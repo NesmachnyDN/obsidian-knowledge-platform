@@ -1,6 +1,25 @@
 import { isDeepStrictEqual } from "node:util";
 import { MAX_SOURCES, lexicalReader } from "./lexical.mjs";
 import { evidenceReference } from "./original-reference.mjs";
+import { lstatSync } from "node:fs";
+import { bindCurrentCoverage } from "./current-coverage.mjs";
+import { bindOriginalResolver, validMarkdownReference } from "./original-resolver.mjs";
+import { bindFixtureWriter } from "./storage/shared-fixture-binding.mjs";
+import {
+  bindStorage,
+  openLexicalStorage,
+  openCandidateLexicalStorage,
+  verifyLexicalStorage,
+  verifyCandidateLexicalStorage,
+} from "./storage/lexical-storage.mjs";
+import {
+  MARKDOWN_COORDINATES,
+  CANDIDATE_MIXED_COORDINATES,
+  CANDIDATE_CORPUS_BYTES,
+  BATCHED_PDF_SOURCE_BYTES,
+} from "./source-coordinates.mjs";
+import { MAX_SOURCE_BYTES } from "./source-primitives.mjs";
+import { BATCHED_PDF_PROFILE } from "./extraction-profile.mjs";
 import { exact } from "./evidence-shape.mjs";
 
 const DIGEST = /^[0-9a-f]{64}$/u;
@@ -25,8 +44,23 @@ export function bindNamedSources(db, scope, coordinates) {
     )
       throw Error("invalid-markdown-index");
   }
-  function* checked(query) {
+  function checkScopeAndBudget() {
     if (foreign.get(scope)) throw Error("invalid-markdown-index");
+    if (coordinates === CANDIDATE_MIXED_COORDINATES) {
+      const bad = db.prepare(
+        "SELECT 1 FROM source WHERE typeof(bytes)<>'integer' OR bytes<0 OR bytes>CASE WHEN profile=? THEN ? ELSE ? END OR (outcome='pending' AND bytes<>0) LIMIT 1",
+      );
+      const total = db.prepare("SELECT coalesce(sum(bytes),0) AS total FROM source").get().total;
+      if (
+        bad.get(BATCHED_PDF_PROFILE, BATCHED_PDF_SOURCE_BYTES, MAX_SOURCE_BYTES) ||
+        !Number.isSafeInteger(total) ||
+        total > CANDIDATE_CORPUS_BYTES
+      )
+        throw Error("invalid-markdown-index");
+    }
+  }
+  function* checked(query) {
+    checkScopeAndBudget();
     let count = 0;
     for (const row of query.iterate(scope, MAX_SOURCES + 1)) {
       checkRow(++count, row.id, row.pathKey, row.revision, row.profile, row.generation);
@@ -34,7 +68,7 @@ export function bindNamedSources(db, scope, coordinates) {
     }
   }
   function eligibleIds(admitted) {
-    if (foreign.get(scope)) throw Error("invalid-markdown-index");
+    checkScopeAndBudget();
     // Eligibility is a set. Scan the source table without UUID ordering;
     // canonical FTS ranking supplies the ordering of disclosed hits.
     // Bound the bytes materialized by the bulk metadata scan even for malformed
@@ -115,10 +149,15 @@ export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, co
       const { sourceId, sourcePath } = candidate;
       if (admitted.get(sourceId) !== sourcePath) throw Error("invalid-markdown-index");
       try {
-        const hit = resolve(evidenceReference(candidate), (path, max) => {
+        const selected = (path, max) => {
           if (path !== sourcePath) throw Error("invalid-markdown-index");
           return readSource(path, max);
-        });
+        };
+        selected.digest = (path) => {
+          if (path !== sourcePath) throw Error("invalid-markdown-index");
+          return readSource.digest(path);
+        };
+        const hit = resolve(evidenceReference(candidate), selected);
         if (!isDeepStrictEqual(hit, candidate)) throw Error("invalid-markdown-index");
         hits.push(hit);
       } catch (error) {
@@ -130,5 +169,79 @@ export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, co
     verifyOriginals?.();
     if (version.get().data_version !== before) throw Error("evidence-unavailable");
     return { hits, withheld: candidates.length - hits.length };
+  };
+}
+
+function verifiedEligibility(db, scope, markdown, admission, candidate) {
+  let proof;
+  return {
+    eligibleIds(_admitted, version) {
+      if (proof?.version !== version) {
+        (candidate ? verifyCandidateLexicalStorage : verifyLexicalStorage)(db);
+        verifyNamedReadStorage(db, scope);
+        proof = { version, ids: markdown.eligibleIds(admission) };
+      }
+      return proof.ids;
+    },
+  };
+}
+
+function verifyNamedReadStorage(db, scope) {
+  bindFixtureWriter(db, scope, false, undefined);
+  if (db.prepare("PRAGMA journal_mode").get().journal_mode !== "wal")
+    throw Error("invalid-markdown-index");
+}
+
+export function readNamedView(path, scope, coordinates, admission) {
+  if (!["public", "restricted"].includes(scope)) throw Error("invalid-scope");
+  if (typeof path !== "string" || !path.endsWith(".sqlite") || !lstatSync(path).isFile())
+    throw Error("invalid-fixture-db-path");
+  const candidate = coordinates === CANDIDATE_MIXED_COORDINATES;
+  const db = (candidate ? openCandidateLexicalStorage : openLexicalStorage)(path, false, {
+    readOnly: true,
+  });
+  try {
+    verifyNamedReadStorage(db, scope);
+    const markdown = bindNamedSources(db, scope, coordinates);
+    const mdOnly = coordinates === MARKDOWN_COORDINATES;
+    const storage = bindStorage(db);
+    const { current, resolve } = bindReadOperations(
+      db,
+      storage,
+      scope,
+      undefined,
+      coordinates,
+      markdown,
+    );
+    return {
+      current,
+      verifiedCandidates: bindVerifiedCandidates(
+        db,
+        storage,
+        scope,
+        admission ? verifiedEligibility(db, scope, markdown, admission, candidate) : markdown,
+        resolve,
+        coordinates,
+      ),
+      resolve(reference, readSource) {
+        if (mdOnly && !validMarkdownReference(reference, coordinates))
+          throw Error("invalid-evidence-reference");
+        markdown.indexed();
+        return resolve(reference, readSource);
+      },
+      close: () => db.close(),
+    };
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+export function bindReadOperations(db, storage, scope, boundWriter, coordinates, markdown) {
+  const read = lexicalReader(storage, (entry) => entry.scope === scope, coordinates);
+  return {
+    ...read,
+    resolve: bindOriginalResolver(db, storage, read, boundWriter, coordinates),
+    current: bindCurrentCoverage(db, storage, scope, boundWriter, coordinates, markdown?.coverage),
   };
 }
