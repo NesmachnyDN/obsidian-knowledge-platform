@@ -28,7 +28,9 @@ class Layout(NamedTuple):
     image: bool
 
 
-def run_tool(name: str, args: list[str], scratch: Path) -> tuple[int, bytes]:
+def run_tool(
+    name: str, args: list[str], scratch: Path, *, max_output: int = MAX_OUTPUT
+) -> tuple[int, bytes]:
     if name not in TOOLS:
         raise ValueError("tool-not-admitted")
     with (
@@ -45,8 +47,8 @@ def run_tool(name: str, args: list[str], scratch: Path) -> tuple[int, bytes]:
         )
         out.seek(0)
         err.seek(0)
-        raw, diagnostic = out.read(MAX_OUTPUT + 1), err.read(MAX_OUTPUT + 1)
-    if len(raw) > MAX_OUTPUT or len(diagnostic) > MAX_OUTPUT:
+        raw, diagnostic = out.read(max_output + 1), err.read(max_output + 1)
+    if len(raw) > max_output or len(diagnostic) > max_output:
         raise ValueError("tool-output-limit")
     if result.returncode:
         return result.returncode, b""
@@ -75,26 +77,32 @@ def geometry(node: ET.Element, width: float, height: float) -> Word:
     return Word(value, (x0, y0, x1, y1))
 
 
-def pages(raw: bytes, count: int) -> list[list[list[Word]]]:
-    if len(raw) > MAX_OUTPUT:
+def parse_xml(raw: bytes, max_output: int) -> ET.Element:
+    if len(raw) > max_output:
         raise ValueError("xml-limit")
     text = raw.decode("utf-8", "strict")
     if "<!ENTITY" in text.upper() or re.search(r"<!DOCTYPE[^>]*\[", text, re.I):
         raise ValueError("xml-limit")
-    doc = ET.fromstring(text)
+    return ET.fromstring(text)
+
+
+def page_geometry(node: ET.Element) -> tuple[float, float]:
+    width, height = float(node.attrib["width"]), float(node.attrib["height"])
+    if not (
+        math.isfinite(width) and math.isfinite(height) and 0 < width <= 2000 and 0 < height <= 2000
+    ):
+        raise ValueError("page-geometry")
+    return width, height
+
+
+def pages(raw: bytes, count: int) -> list[list[list[Word]]]:
+    doc = parse_xml(raw, MAX_OUTPUT)
     nodes = doc.findall(".//{*}page")
     if len(nodes) != count or not 1 <= count <= 2:
         raise ValueError("page-count")
     output = []
     for node in nodes:
-        width, height = float(node.attrib["width"]), float(node.attrib["height"])
-        if not (
-            math.isfinite(width)
-            and math.isfinite(height)
-            and 0 < width <= 2000
-            and 0 < height <= 2000
-        ):
-            raise ValueError("page-geometry")
+        width, height = page_geometry(node)
         lines = [
             [geometry(word, width, height) for word in line.findall("{*}word")]
             for line in node.findall(".//{*}line")
@@ -103,10 +111,10 @@ def pages(raw: bytes, count: int) -> list[list[list[Word]]]:
     return output
 
 
-def page_count(raw: bytes) -> int:
+def page_count(raw: bytes, max_pages: int = 2) -> int:
     text = raw.decode("utf-8", "strict")
     counts = re.findall(r"^Pages:\s+(\d+)$", text, re.M)
-    if len(counts) != 1 or not 1 <= int(counts[0]) <= 2:
+    if len(counts) != 1 or not 1 <= int(counts[0]) <= max_pages:
         raise ValueError("page-count")
     if not re.search(r"^Encrypted:\s+no\s*$", text, re.M):
         raise ValueError("encrypted-or-unknown")

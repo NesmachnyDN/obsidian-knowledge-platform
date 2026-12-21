@@ -3,7 +3,14 @@
 from pathlib import Path
 
 
-def pdf(pages: tuple[bytes, ...]) -> bytes:
+def pdf(
+    pages: tuple[bytes, ...],
+    images: dict[int, tuple[int, int, bytes]] | None = None,
+    *,
+    page_width: int = 595,
+) -> bytes:
+    images = images or {}
+    image_objects = {page: 4 + 2 * len(pages) + i for i, page in enumerate(images)}
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         f"<< /Type /Pages /Count {len(pages)} /Kids [".encode()
@@ -12,13 +19,24 @@ def pdf(pages: tuple[bytes, ...]) -> bytes:
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     ]
     for n, content in enumerate(pages):
+        xobject = f" /XObject << /Im0 {image_objects[n]} 0 R >>".encode() if n in images else b""
         objects.extend(
             [
-                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
-                b"/Resources << /Font << /F1 3 0 R >> >> /Contents "
+                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_width} 842] ".encode()
+                + b"/Resources << /Font << /F1 3 0 R >>"
+                + xobject
+                + b" >> /Contents "
                 + f"{5 + 2 * n} 0 R >>".encode(),
                 f"<< /Length {len(content)} >>\nstream\n".encode() + content + b"\nendstream",
             ]
+        )
+    for width, height, pixels in images.values():
+        assert len(pixels) == width * height * 3
+        objects.append(
+            f"<< /Type /XObject /Subtype /Image /Width {width} /Height {height} "
+            f"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Length {len(pixels)} >>\nstream\n".encode()
+            + pixels
+            + b"\nendstream"
         )
     raw = bytearray(b"%PDF-1.4\n")
     offsets = []
