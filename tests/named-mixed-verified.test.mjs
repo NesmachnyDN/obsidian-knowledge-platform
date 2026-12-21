@@ -168,6 +168,18 @@ test("mixed selected reads admit only bounded canonical coordinates and refuse i
     /evidence-unavailable/u,
   );
   const pdf = expected.find((hit) => hit.profile === PDF_PROFILE);
+  const markdown = expected.find((hit) => !hit.profile);
+  const selectedOnly = new Map([[markdown.sourceId, markdown.sourcePath]]);
+  assert.deepEqual(view.verifiedCandidates(selectedOnly, query, read).hits, [markdown]);
+  const revision = sql.prepare("SELECT rev FROM source WHERE id=?").get(pdf.sourceId).rev;
+  sql.prepare("UPDATE source SET rev='invalid' WHERE id=?").run(pdf.sourceId);
+  // A malformed index row must be refused even outside the admitted subset.
+  assert.throws(
+    () => view.verifiedCandidates(selectedOnly, query, () => assert.fail("selected read")),
+    /invalid-markdown-index/u,
+  );
+  sql.prepare("UPDATE source SET rev=? WHERE id=?").run(revision, pdf.sourceId);
+  assert.deepEqual(view.verifiedCandidates(selectedOnly, query, read).hits, [markdown]);
   sql.prepare("UPDATE source SET profile=? WHERE id=?").run(DOCX_PROFILE, pdf.sourceId);
   assert.throws(() => view.verifiedCandidates(admitted, query, read), /invalid-markdown-index/u);
   sql

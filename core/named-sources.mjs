@@ -10,24 +10,44 @@ const GENERATION = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 // coverage. The latter runs in the same read transaction as eligible search.
 export function bindNamedSources(db, scope, coordinates) {
   const columns = "id,path_key AS pathKey,rev AS revision,profile,outcome,generation";
-  const indexed = db.prepare(`SELECT ${columns} FROM source WHERE scope=? ORDER BY id LIMIT ?`);
+  const indexedSql = `SELECT ${columns} FROM source WHERE scope=? ORDER BY id LIMIT ?`;
+  const indexed = db.prepare(indexedSql);
   const coverage = db.prepare(`SELECT ${columns},detail FROM source WHERE scope=? LIMIT ?`);
   const foreign = db.prepare("SELECT 1 FROM source WHERE scope<>? LIMIT 1");
+  function checkRow(count, id, pathKey, revision, profile, generation) {
+    if (
+      count > MAX_SOURCES ||
+      !coordinates.id(id) ||
+      !coordinates.path(pathKey) ||
+      profile !== coordinates.profile(pathKey) ||
+      !DIGEST.test(revision) ||
+      !GENERATION.test(generation)
+    )
+      throw Error("invalid-markdown-index");
+  }
   function* checked(query) {
     if (foreign.get(scope)) throw Error("invalid-markdown-index");
     let count = 0;
     for (const row of query.iterate(scope, MAX_SOURCES + 1)) {
-      if (
-        ++count > MAX_SOURCES ||
-        !coordinates.id(row.id) ||
-        !coordinates.path(row.pathKey) ||
-        row.profile !== coordinates.profile(row.pathKey) ||
-        !DIGEST.test(row.revision) ||
-        !GENERATION.test(row.generation)
-      )
-        throw Error("invalid-markdown-index");
+      checkRow(++count, row.id, row.pathKey, row.revision, row.profile, row.generation);
       yield row;
     }
+  }
+  function eligibleIds(admitted) {
+    if (foreign.get(scope)) throw Error("invalid-markdown-index");
+    const rows = db.prepare(indexedSql);
+    rows.setReturnArrays(true);
+    const eligible = new Set();
+    let count = 0;
+    for (const [id, pathKey, revision, profile, outcome, generation] of rows.iterate(
+      scope,
+      MAX_SOURCES + 1,
+    )) {
+      checkRow(++count, id, pathKey, revision, profile, generation);
+      if (admitted.get(id) === pathKey && (outcome === "complete" || outcome === "partial"))
+        eligible.add(id);
+    }
+    return eligible;
   }
   // Same-connection writes preserve the validated invariant. Other connections
   // invalidate this proof, including peers opened while the index was empty.
@@ -45,7 +65,7 @@ export function bindNamedSources(db, scope, coordinates) {
     verifyWrite,
     indexed: () => [...checked(indexed)],
     coverage: () => [...checked(coverage)],
-    indexedRows: () => checked(indexed),
+    eligibleIds,
   };
 }
 
@@ -64,10 +84,7 @@ export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, co
     let candidates;
     db.exec("BEGIN");
     try {
-      const eligible = new Set();
-      for (const row of markdown.indexedRows())
-        if (admitted.get(row.id) === row.pathKey && ["complete", "partial"].includes(row.outcome))
-          eligible.add(row.id);
+      const eligible = markdown.eligibleIds(admitted);
       const reader = lexicalReader(
         storage,
         (entry) => entry.scope === scope && eligible.has(entry.id),
