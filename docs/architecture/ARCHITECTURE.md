@@ -64,3 +64,19 @@ Owner-directed clarification (2026-12-21), CAP-01/02/03/04/08; elaborates
   compression/deduplication or changing engines. A text-fixture storage ratio
   is not a prediction for PDF. See [PERF-STORAGE-01 (#134)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/134)
   and the [scheduled follow-ups](../product/ROADMAP.md#canonical-evidence-and-search-quality-follow-ups).
+
+## Format-independent extraction boundary
+
+Owner-approved direction (2026-12-21):
+[ADR-0002](../adr/0002-format-independent-document-extraction.md).
+Use explicit registered, versioned format adapters and typed locator/
+navigation capabilities over a common canonical extraction/evidence
+contract. The shared lifecycle, storage and retrieval core must remain
+independent of concrete file formats. Preserve ordinary and bounded batched
+processing, provenance, authority, coverage, resource controls and one
+coordinated writer; retain lexical independence from KMM/AI.
+
+[ADAPTER-EXTENSIBILITY-01 (#153)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/153)
+is the implementation and qualification prerequisite for XLSX in #144,
+not a new P1 gate. Follow the ADR and ROADMAP; format registration is not
+automatic product or host activation.

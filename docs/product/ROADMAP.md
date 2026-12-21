@@ -163,9 +163,19 @@ The practical corpus follow-ups remain explicit open work, not P1 reopening:
   candidate 1 MiB notes, properties and exact line evidence; qualify mixed-corpus
   source admission separately from derived index/WAL/scratch budgets. Do not remove
   bounds globally or reread the corpus for ordinary search.
+- [ADAPTER-EXTENSIBILITY-01 (#153)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/153):
+  early P2, mandatory prerequisite to XLSX product implementation in #144.
+  Apply the [accepted adapter boundary](../adr/0002-format-independent-document-extraction.md);
+  reuse MD/PDF/DOCX, shared admission, canonical evidence/FTS, typed locators
+  and qualified ordinary/batched extraction. Prove extension-only registration
+  with a synthetic fourth-format adapter, including lifecycle, denial, locator,
+  UI/CLI and resource regression and independent acceptance. Do not interrupt
+  practical PDF scale (#135) or reopen P1. Reassess the merged base before dispatch.
 - [FORMAT-COVERAGE-01 (#144)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/144):
-  prioritize XLSX next in P2, then assess TXT/PPTX by measured value, provenance,
-  locators, bounded processing and canonical search reuse. Not an activation decision.
+  after #153 is independently accepted, prioritize XLSX in P2 as the first
+  actual extension-only product proof; then assess TXT/PPTX and candidate VSDX
+  by measured value, provenance, locators, bounded processing and canonical
+  search reuse. Not an activation decision.
 
 These are open backlog items, not implementation or operational permissions.
 
