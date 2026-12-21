@@ -2,7 +2,12 @@
 // No link traversal, hidden subtree traversal, or arbitrary path admission.
 import { lstatSync, opendirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../core/source-coordinates.mjs";
+import {
+  MARKDOWN_COORDINATES,
+  MIXED_COORDINATES,
+  CANDIDATE_MIXED_COORDINATES,
+  CANDIDATE_CORPUS_BYTES,
+} from "../core/source-coordinates.mjs";
 import {
   MAX_CORPUS_BYTES,
   MAX_NAMED_ENTRIES,
@@ -16,6 +21,21 @@ function directoryStat(path, device) {
   if (!stat.isDirectory() || stat.dev !== device || realpathSync(path) !== path)
     throw Error("invalid-markdown-directory");
   return stat;
+}
+
+function observeFile(entry, key, state) {
+  if (!entry.isFile() || !state.coordinates.path(key)) throw Error("invalid-markdown-entry");
+  if (state.files.size >= MAX_SOURCES) throw Error("source-count-limit");
+  const { digest, stat } = digestInventoryFile(
+    state.prefix + key,
+    state.device,
+    Math.min(
+      state.coordinates.maxBytes?.(key) ?? MAX_SOURCE_BYTES,
+      state.corpusBytes - state.bytes,
+    ),
+  );
+  state.bytes += Number(stat.size);
+  state.files.set(key, { stat, revision: digest });
 }
 
 function observeDirectory(root, relative, depth, state) {
@@ -37,15 +57,7 @@ function observeDirectory(root, relative, depth, state) {
         if (!state.coordinates.path(key + "/x.md")) throw Error("invalid-markdown-directory");
         observeDirectory(root, key, depth + 1, state);
       } else if (state.coordinates.profile(key) !== null) {
-        if (!entry.isFile() || !state.coordinates.path(key)) throw Error("invalid-markdown-entry");
-        if (state.files.size >= MAX_SOURCES) throw Error("source-count-limit");
-        const { digest, stat } = digestInventoryFile(
-          state.prefix + key,
-          state.device,
-          Math.min(MAX_SOURCE_BYTES, MAX_CORPUS_BYTES - state.bytes),
-        );
-        state.bytes += Number(stat.size);
-        state.files.set(key, { stat, revision: digest });
+        observeFile(entry, key, state);
       } else {
         state.excluded++;
       }
@@ -63,6 +75,10 @@ export function observeNamedMixed(root) {
   return observeNamed(root, MIXED_COORDINATES);
 }
 
+export function observeCandidateMixed(root) {
+  return observeNamed(root, CANDIDATE_MIXED_COORDINATES);
+}
+
 function observeNamed(root, coordinates) {
   const state = {
     device: lstatSync(root, { bigint: true }).dev,
@@ -73,6 +89,8 @@ function observeNamed(root, coordinates) {
     count: 0,
     excluded: 0,
     bytes: 0,
+    corpusBytes:
+      coordinates === CANDIDATE_MIXED_COORDINATES ? CANDIDATE_CORPUS_BYTES : MAX_CORPUS_BYTES,
   };
   observeDirectory(root, "", 0, state);
   function verify() {
@@ -90,6 +108,12 @@ function observeNamed(root, coordinates) {
     unchanged(expected.stat, stat);
     return bytes;
   }
+  read.digest = (key) => {
+    verify();
+    const expected = state.files.get(key);
+    if (!expected) throw Error("unadmitted-markdown-path");
+    return expected.revision;
+  };
   verify();
   return { files: state.files, excluded: state.excluded, read, verify };
 }
@@ -101,7 +125,8 @@ export function bindSelectedNamedReads(root, coordinates = MARKDOWN_COORDINATES)
   const device = lstatSync(root, { bigint: true }).dev;
   const directories = new Map([[root, directoryStat(root, device)]]);
   const files = new Map();
-  function read(key, max) {
+  const digests = new Map();
+  function access(key, max, consume) {
     if (!coordinates.path(key)) throw Error("invalid-markdown-entry");
     let parent = root;
     const parents = key.split("/").slice(0, -1);
@@ -115,14 +140,30 @@ export function bindSelectedNamedReads(root, coordinates = MARKDOWN_COORDINATES)
     const path = join(root, key);
     if (!lstatSync(path).isFile() || realpathSync(path) !== path)
       throw Error("invalid-markdown-entry");
-    const { bytes, stat } = readInventoryFile(path, device, max);
+    const { stat, ...result } = consume(path, device, max);
     if (files.has(path)) unchanged(files.get(path), stat);
     else files.set(path, stat);
-    return bytes;
+    return result;
   }
+  function read(key, max) {
+    return access(key, max, readInventoryFile).bytes;
+  }
+  read.digest = (key) => {
+    if (digests.has(key)) {
+      unchanged(files.get(join(root, key)), lstatSync(join(root, key), { bigint: true }));
+      return digests.get(key);
+    }
+    const digest = access(
+      key,
+      coordinates.maxBytes?.(key) ?? MAX_SOURCE_BYTES,
+      digestInventoryFile,
+    ).digest;
+    digests.set(key, digest);
+    return digest;
+  };
   function verify() {
     for (const [path, stat] of directories) unchanged(stat, directoryStat(path, device));
     for (const [path, stat] of files) unchanged(stat, lstatSync(path, { bigint: true }));
   }
-  return { read, verify };
+  return { read, verify, stat: (key) => files.get(join(root, key)) };
 }

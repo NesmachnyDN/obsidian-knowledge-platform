@@ -1,7 +1,13 @@
 // Named synthetic parent: authority and owned transport only, no storage.
 import { fileURLToPath } from "node:url";
 import { supportedRuntime } from "../fixture-child-protocol.mjs";
-import { checkedMarkdownSearchMode, isNamedMixedSearchMode } from "./current-fixture-reply.mjs";
+import {
+  checkedMarkdownSearchMode,
+  isNamedMixedSearchMode,
+  isCandidateMixedSearchMode,
+  mixedSearchCoordinates,
+  isVerifiedSearchMode,
+} from "./current-fixture-reply.mjs";
 import {
   bindMarkdownObservedChild,
   bindNamedMixedObservedChild,
@@ -64,13 +70,20 @@ export async function startPortableNamedMixedFixture(
   expected,
   current = () => true,
   mode = "strict",
+  candidate = false,
 ) {
   checkMode(mode);
   return startPortableNamedReader(
     root,
     ticket,
     expected,
-    mode === "verified" ? "named-mixed-verified" : "named-mixed",
+    candidate
+      ? mode === "verified"
+        ? "candidate-mixed-verified"
+        : "candidate-mixed"
+      : mode === "verified"
+        ? "named-mixed-verified"
+        : "named-mixed",
     current,
   );
 }
@@ -81,7 +94,7 @@ async function startPortableNamedReader(root, ticket, expected, mode, current) {
   const mixed = isNamedMixedSearchMode(mode);
   let binding;
   try {
-    binding = await bindNamedPilotAuthorityAsync(root, expected, mixed);
+    binding = await bindNamedPilotAuthorityAsync(root, expected, mixedSearchCoordinates(mode));
   } catch (error) {
     if (error?.message === "REVOKED") throw error;
     throw Error("BAD_REQUEST");
@@ -106,10 +119,9 @@ async function startPortableNamedReader(root, ticket, expected, mode, current) {
 }
 
 function startNamedReader(root, mode, launch) {
-  const mixed = isNamedMixedSearchMode(mode);
   let binding;
   try {
-    binding = bindNamedPilotAuthority(root, undefined, mixed);
+    binding = bindNamedPilotAuthority(root, undefined, mixedSearchCoordinates(mode));
   } catch {
     throw Error("BAD_REQUEST");
   }
@@ -132,7 +144,8 @@ function launchNamedReader(root, mode, launch, binding, asyncAuthority = false) 
           binding,
           undefined,
           asyncAuthority,
-          mode === "named-mixed-verified" ? "verified" : "strict",
+          isVerifiedSearchMode(mode) ? "verified" : "strict",
+          isCandidateMixedSearchMode(mode),
         )
       : bindMarkdownObservedChild(child, binding, undefined, mode, true, asyncAuthority);
     void session.exited.then(binding.close);

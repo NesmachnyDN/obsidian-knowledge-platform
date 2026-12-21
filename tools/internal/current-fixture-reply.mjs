@@ -7,7 +7,14 @@ import {
   MAX_RESPONSE_BYTES,
 } from "../fixture-child-protocol.mjs";
 import { MAX_SOURCE_BYTES, MAX_SOURCES } from "../../core/source-primitives.mjs";
-import { checkedPdfUnit, MD_PROFILE, PDF_PROFILE } from "../../core/extraction-profile.mjs";
+import {
+  checkedPdfUnit,
+  checkedBatchedPdfUnit,
+  BATCHED_PDF_PROFILE,
+  DOCX_PROFILE,
+  MD_PROFILE,
+  PDF_PROFILE,
+} from "../../core/extraction-profile.mjs";
 import { checkedDocxUnit } from "../../core/docx-evidence.mjs";
 import { fixtureProfile } from "../fixture-inventory.mjs";
 import { extname } from "node:path";
@@ -15,6 +22,7 @@ import {
   FIXTURE_COORDINATES,
   MARKDOWN_COORDINATES,
   MIXED_COORDINATES,
+  CANDIDATE_MIXED_COORDINATES,
 } from "../../core/source-coordinates.mjs";
 import { validateMarkdownCatalog } from "./markdown-catalog.mjs";
 
@@ -68,7 +76,10 @@ function validSummary(s, planned, basis) {
 export function hitValid(hit, byId, mixed = false) {
   const entry = byId.get(hit?.sourceId);
   if (!entry) return false;
-  const profile = fixtureProfile(entry.extension, mixed);
+  const profile =
+    mixed === CANDIDATE_MIXED_COORDINATES
+      ? mixed.profile(entry.pathKey)
+      : fixtureProfile(entry.extension, mixed);
   const moved = entry.pathKey !== entry.id;
   const base = ["sourceId", "revision", "id", "excerpt", ...(moved ? ["sourcePath"] : [])];
   if (
@@ -84,7 +95,7 @@ export function hitValid(hit, byId, mixed = false) {
 }
 
 function typedHitValid(hit, profile, base) {
-  const pdf = profile === PDF_PROFILE;
+  const pdf = profile === PDF_PROFILE || profile === BATCHED_PDF_PROFILE;
   if (
     hit.profile !== profile ||
     !exact(hit, [...base, "profile", "locator", ...(pdf ? [] : ["label"])])
@@ -92,8 +103,10 @@ function typedHitValid(hit, profile, base) {
     return false;
   try {
     const { id, locator, excerpt, label } = hit;
-    if (pdf) checkedPdfUnit({ id, locator, excerpt });
-    else checkedDocxUnit({ id, locator, excerpt, label });
+    if (profile === BATCHED_PDF_PROFILE) checkedBatchedPdfUnit({ id, locator, excerpt });
+    else if (profile === PDF_PROFILE) checkedPdfUnit({ id, locator, excerpt });
+    else if (profile === DOCX_PROFILE) checkedDocxUnit({ id, locator, excerpt, label });
+    else return false;
     return true;
   } catch {
     return false;
@@ -167,14 +180,38 @@ export function namedMixedObservedReply(sources, mode = "strict") {
 }
 
 export function isNamedMixedSearchMode(mode) {
-  return mode === "named-mixed" || mode === "named-mixed-verified";
+  return (
+    mode === "named-mixed" || mode === "named-mixed-verified" || isCandidateMixedSearchMode(mode)
+  );
+}
+export function isCandidateMixedSearchMode(mode) {
+  return mode === "candidate-mixed" || mode === "candidate-mixed-verified";
+}
+export function mixedSearchCoordinates(mode) {
+  return isCandidateMixedSearchMode(mode)
+    ? CANDIDATE_MIXED_COORDINATES
+    : isNamedMixedSearchMode(mode);
+}
+export function isVerifiedSearchMode(mode) {
+  return (
+    mode === "verified" || mode === "named-mixed-verified" || mode === "candidate-mixed-verified"
+  );
+}
+export function candidateMixedObservedReply(sources, mode = "strict") {
+  checkedMarkdownSearchMode(mode);
+  return namedObservedReply(sources, CANDIDATE_MIXED_COORDINATES, mode);
 }
 function namedObservedReply(sources, coordinates, mode) {
   const rows = validateMarkdownCatalog({ version: 1, sources }, coordinates);
   const byId = new Map(
     rows.map(({ id, pathKey }) => [id, { id, pathKey, extension: extname(pathKey) }]),
   );
-  const validate = bindReply(byId, coordinates.basis, mode, coordinates === MIXED_COORDINATES);
+  const validate = bindReply(
+    byId,
+    coordinates.basis,
+    mode,
+    coordinates === CANDIDATE_MIXED_COORDINATES ? coordinates : coordinates === MIXED_COORDINATES,
+  );
   return (message, op, id, scope, limit) =>
     scope === "public" &&
     ["search", "close"].includes(op) &&

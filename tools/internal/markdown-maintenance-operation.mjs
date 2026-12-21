@@ -4,7 +4,15 @@ import {
   refreshMarkdownPilot,
   refreshNamedMixedPilot,
 } from "../markdown-pilot.mjs";
-import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
+import {
+  MARKDOWN_COORDINATES,
+  MIXED_COORDINATES,
+  CANDIDATE_MIXED_COORDINATES,
+} from "../../core/source-coordinates.mjs";
+import {
+  refreshCandidateNamedMixed,
+  refreshSelectedCandidateMixed,
+} from "./candidate-named-mixed.mjs";
 import { validMaintenanceRequest } from "./markdown-maintenance-protocol.mjs";
 import { bindNamedPilotAuthority } from "./named-pilot-authority.mjs";
 
@@ -39,6 +47,29 @@ function executeNamedMaintenance(root, request, coordinates, adapters) {
     else refreshMarkdownPilot(root);
     authority.verifyCoordinates();
     next = bind(root);
+    authority.verifyCoordinates();
+    return { token: next.token, result: null };
+  } finally {
+    next?.close();
+    authority.close();
+  }
+}
+
+export async function executeCandidateMixedMaintenance(root, request, adapters) {
+  const coordinates = CANDIDATE_MIXED_COORDINATES;
+  if (!validMaintenanceRequest(request, coordinates)) throw Error("BAD_REQUEST");
+  const authority = bindNamedPilotAuthority(root, request.token, coordinates);
+  let next;
+  try {
+    authority.verify();
+    if (request.op === "selected") {
+      const result = await refreshSelectedCandidateMixed(root, request.paths, adapters);
+      authority.verify();
+      return { token: authority.token, result };
+    }
+    await refreshCandidateNamedMixed(root, adapters);
+    authority.verifyCoordinates();
+    next = bindNamedPilotAuthority(root, undefined, coordinates);
     authority.verifyCoordinates();
     return { token: next.token, result: null };
   } finally {

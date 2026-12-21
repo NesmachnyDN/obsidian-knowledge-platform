@@ -1,5 +1,9 @@
 const { validSearch } = require("../fixture-child-protocol.mjs");
-const { PDF_PROFILE, DOCX_PROFILE } = require("../../core/extraction-profile.mjs");
+const {
+  BATCHED_PDF_PROFILE,
+  PDF_PROFILE,
+  DOCX_PROFILE,
+} = require("../../core/extraction-profile.mjs");
 
 const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/u;
 const RESULT_BUTTON_STYLE =
@@ -53,7 +57,7 @@ function propertyInputs(form) {
 
 function mixedLocation(hit, named) {
   const path = hit.sourcePath ?? hit.sourceId;
-  if (hit.profile === PDF_PROFILE)
+  if ([PDF_PROFILE, BATCHED_PDF_PROFILE].includes(hit.profile))
     return (
       path + (named ? ": page " : ".pdf: page ") + hit.locator.page + ", line " + hit.locator.line
     );

@@ -109,7 +109,10 @@ function parseAuthority(text, kinds, maxBytes) {
   const allowed = { pdf: new Map(), docx: new Map() };
   for (const [name, identity] of entries) {
     const kind = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(pdf|docx)$/u.exec(name)?.[1];
-    if (!kinds.includes(kind) || !validIdentity(identity, maxBytes))
+    if (
+      !kinds.includes(kind) ||
+      !validIdentity(identity, typeof maxBytes === "number" ? maxBytes : maxBytes[kind])
+    )
       throw Error("NATIVE_AUTHORITY_INVALID");
     if (allowed[kind].has(identity.sha256) && allowed[kind].get(identity.sha256) !== identity.bytes)
       throw Error("NATIVE_AUTHORITY_INVALID");
@@ -246,4 +249,19 @@ export function createBatchedPdfExtractor() {
   const allowed = batchedPdfAuthority(readFileSync("/native-authority.json", "utf8"));
   return (path, revision, sink, signal) =>
     extractBatchedPdf(path, revision, allowed, sink, signal, spawn, nativeReceipt);
+}
+
+// The same immutable native authority admits separate bounded binary profiles.
+export function createCandidateNativeAdapters() {
+  requireNativeEnrollment();
+  verifyRuntime();
+  const allowed = parseAuthority(readFileSync("/native-authority.json", "utf8"), ["pdf", "docx"], {
+    pdf: MAX_BATCHED_SOURCE,
+    docx: MAX_INPUT,
+  });
+  return {
+    docxExtractor: (raw) => extractNative("docx", raw, allowed, spawnSync, nativeReceipt),
+    batchedPdfExtractor: (path, revision, sink, signal) =>
+      extractBatchedPdf(path, revision, allowed.pdf, sink, signal, spawn, nativeReceipt),
+  };
 }

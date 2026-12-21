@@ -18,6 +18,7 @@ core/storage/fixture-repair.mjs
 core/storage/lexical-storage.mjs
 core/storage/schema/0005-fixture-binding.sql
 core/storage/schema/0005-index.sql
+core/storage/schema/0006-index.sql
 core/storage/shared-fixture-binding.mjs
 package-lock.json
 package.json
@@ -30,6 +31,10 @@ tools/fixture-current-client.mjs
 tools/fixture-current-worker.mjs
 tools/fixture-inventory.mjs
 tools/fixture-search.mjs
+tools/internal/batched-pdf-index.mjs
+tools/internal/batched-pdf-source.mjs
+tools/internal/batched-pdf-supervisor.mjs
+tools/internal/candidate-named-mixed.mjs
 tools/internal/current-fixture-binding.mjs
 tools/internal/current-fixture-reply.mjs
 tools/internal/current-original.mjs
@@ -62,9 +67,11 @@ tools/internal/native-mixed-launcher.mjs
 tools/internal/native-writer-retirement.mjs
 tools/internal/observed-session.mjs
 tools/internal/owned-reader-launch.mjs
+tools/internal/pdf-batched-wire.mjs
 tools/internal/portable-executable.mjs
 tools/internal/portable-markdown-pilot.mjs
 tools/internal/portable-worker.mjs
+tools/internal/prepare-pilot-fixture.mjs
 tools/markdown-inventory.mjs
 tools/markdown-maintenance-worker.mjs
 tools/markdown-pilot.mjs
@@ -76,4 +83,6 @@ worker/docx_native.py
 worker/docx_package.py
 worker/native_peer.py
 worker/native_runtime.py
+worker/pdf_batched.py
+worker/pdf_batched_wire.py
 worker/pdf_native.py

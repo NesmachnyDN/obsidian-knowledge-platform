@@ -5,12 +5,7 @@ const {
   validMarkdownPilotRoot,
 } = require("../../tools/fixture-child-protocol.mjs");
 const observedModal = require("./observed-search-modal.cjs");
-const {
-  selectMarkdownOriginal,
-  nativePdfHandoff,
-  nativeDocxHandoff,
-} = require("./native-file-handoff.cjs");
-const { PDF_PROFILE } = require("../../core/extraction-profile.mjs");
+const { selectMarkdownOriginal, nativeMixedHandoff } = require("./native-file-handoff.cjs");
 
 const BINARY_OPEN_MS = 1000;
 
@@ -112,10 +107,8 @@ async function navigateOriginal(app, session, hit, current, recheck, binary) {
   };
   if (original.profile) {
     if (!binary) throw Error("MISMATCH");
-    if (binary.nativeHandoff) {
-      const handoff = original.profile === PDF_PROFILE ? nativePdfHandoff : nativeDocxHandoff;
-      return handoff(app, original, current, verify, binary.signal);
-    }
+    if (binary.nativeHandoff)
+      return nativeMixedHandoff(app, original, current, verify, binary.signal);
     await navigateBinary(
       original,
       hit,
@@ -237,8 +230,12 @@ function registerPilotCallbacks(plugin, { mixed, managed, callback }, notify, di
 }
 
 function validateOwnedSession(session, vaultRoot, mixed, maintenance) {
-  const namedMixed =
-    session.searchMode === "named-mixed" || session.searchMode === "named-mixed-verified";
+  const namedMixed = [
+    "named-mixed",
+    "named-mixed-verified",
+    "candidate-mixed",
+    "candidate-mixed-verified",
+  ].includes(session.searchMode);
   if (
     session.sourceRoot !== vaultRoot ||
     session.scope !== "public" ||
@@ -253,7 +250,8 @@ function guardedPilotSession(session, vaultRoot, context) {
   validateOwnedSession(session, vaultRoot, mixed, maintenance);
   // Only verified replies carry query-local candidate counts.
   const project =
-    status && (session.searchMode === "verified" || session.searchMode === "named-mixed-verified");
+    status &&
+    ["verified", "named-mixed-verified", "candidate-mixed-verified"].includes(session.searchMode);
   let stopping = false;
   const unavailable = () => status.state("unavailable");
   if (status) {

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { BATCHED_PDF_PROFILE } from "../../core/extraction-profile.mjs";
 import { bindFixtureAdmission } from "../../core/fixture-admission.mjs";
 import { lexicalReader, MAX_SOURCES } from "../../core/lexical.mjs";
-import { MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
+import { CANDIDATE_MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
 import {
   bindStorage,
   openCandidateLexicalStorage,
@@ -19,7 +19,7 @@ function sameIdentity(event, revision, kind) {
 }
 
 // A separate WAL reader uses the ordinary lexical engine and typed locators.
-export function readBatchedPdfIndex(path, scope, coordinates = MIXED_COORDINATES) {
+export function readBatchedPdfIndex(path, scope, coordinates = CANDIDATE_MIXED_COORDINATES) {
   const db = openCandidateLexicalStorage(path, false, { readOnly: true });
   try {
     return {
@@ -37,7 +37,7 @@ export function readBatchedPdfIndex(path, scope, coordinates = MIXED_COORDINATES
 export function openBatchedPdfIndex(
   path,
   scope,
-  { create = false, corpusBytes, coordinates = MIXED_COORDINATES, fence = () => {} } = {},
+  { create = false, corpusBytes, coordinates = CANDIDATE_MIXED_COORDINATES, fence = () => {} } = {},
 ) {
   if (
     !["public", "restricted"].includes(scope) ||
@@ -71,7 +71,8 @@ function bindWriter(db, scope, corpusBytes, coordinates, fence) {
     return row?.scope === scope &&
       row.generation === generation &&
       row.profile === PROFILE &&
-      coordinates.path(row.path_key)
+      coordinates.path(row.path_key) &&
+      (!coordinates.profile || coordinates.profile(row.path_key) === PROFILE)
       ? row
       : null;
   }

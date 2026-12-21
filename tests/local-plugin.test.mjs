@@ -54,7 +54,7 @@ test("installed loader selects native mixed only on explicit synthetic host requ
   );
   writeFileSync(
     join(tools, "native-mixed-launcher.mjs"),
-    'export async function bindPortableNativeMixedPilot(){ throw Error("NATIVE_HOST_NOT_ADMITTED"); }',
+    'export async function bindPortableNativeMixedPilot(){ throw Error("NATIVE_HOST_NOT_ADMITTED"); } export const bindPortableNativeCandidateMixedPilot = () => "candidate";',
   );
   writeFileSync(
     join(plugin, "index-status.cjs"),
@@ -68,7 +68,10 @@ test("installed loader selects native mixed only on explicit synthetic host requ
   const mixed = loadPayload(directory, ItemView, { OKP_SYNTHETIC_NATIVE_MIXED: "1" }, Notice);
   assert.deepEqual(mixed.register(), [ItemView, true, Notice]);
   await assert.rejects(mixed.bind(), /NATIVE_HOST_NOT_ADMITTED/u);
-  for (const flag of ["0", "", "true"])
+  const candidate = loadPayload(directory, ItemView, { OKP_SYNTHETIC_NATIVE_MIXED: "2" }, Notice);
+  assert.equal(candidate.bind(), "candidate");
+  assert.deepEqual(candidate.register(), [ItemView, true, Notice]);
+  for (const flag of ["0", "", "true", "3"])
     assert.throws(
       () => loadPayload(directory, ItemView, { OKP_SYNTHETIC_NATIVE_MIXED: flag }),
       /INVALID_SYNTHETIC_MODE/u,

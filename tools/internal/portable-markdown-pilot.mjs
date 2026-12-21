@@ -246,17 +246,17 @@ export async function bindPortableMarkdownPilot(root) {
 
 // Preparation only. The caller must own an admitted fixed mixed child and
 // independently admit the host; binding does not qualify viewer navigation.
-export async function bindPortableNamedMixedPilot(root, start) {
-  const prepared = await preparePortableNamedMixedMaintenance(root, start);
-  return bindPortablePilot(root, prepared, true);
+export async function bindPortableNamedMixedPilot(root, start, candidate = false) {
+  const prepared = await preparePortableNamedMixedMaintenance(root, start, candidate);
+  return bindPortablePilot(root, prepared, true, candidate);
 }
 
-function bindPortablePilot(root, { ticket, operations }, mixed) {
+function bindPortablePilot(root, { ticket, operations }, mixed, candidate = false) {
   return bindSerializedPortablePilot(operations, async (current) => {
     const expected = await operations.verifyAsync();
     if (current() !== true) throw Error("REVOKED");
     return mixed
-      ? startPortableNamedMixedFixture(root, ticket, expected, current, "verified")
+      ? startPortableNamedMixedFixture(root, ticket, expected, current, "verified", candidate)
       : startPortableMarkdownFixture(root, ticket, expected, "verified", current);
   });
 }

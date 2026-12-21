@@ -1,5 +1,6 @@
 // Coordinate shape only; the owning application supplies admission and exact paths.
-import { sourceProfile } from "./extraction-profile.mjs";
+import { BATCHED_PDF_PROFILE, PDF_PROFILE, sourceProfile } from "./extraction-profile.mjs";
+import { MAX_SOURCE_BYTES } from "./source-primitives.mjs";
 const FIXTURE_ID = /^(?:g\d{2}|b\d{6})$/u;
 const SOURCE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
@@ -28,6 +29,8 @@ function isNamedPath(path, mixed) {
     .every((part) => part && !part.startsWith(".") && Buffer.byteLength(part) <= 255);
 }
 
+export const BATCHED_PDF_SOURCE_BYTES = 64 * 1024 ** 2;
+export const CANDIDATE_CORPUS_BYTES = 256 * 1024 ** 2;
 export const MAX_MARKDOWN_BATCH = 16;
 
 export const FIXTURE_COORDINATES = Object.freeze({
@@ -47,5 +50,16 @@ export const MIXED_COORDINATES = Object.freeze({
   id: isNamedSourceId,
   path: (path) => isNamedPath(path, true),
   profile: (path) => sourceProfile(path, true),
+  basis: "trusted-named-mixed-plan",
+});
+
+// Explicitly selected by the trusted candidate owner; no default mapping changes.
+export const CANDIDATE_MIXED_COORDINATES = Object.freeze({
+  ...MIXED_COORDINATES,
+  profile(path) {
+    const profile = sourceProfile(path, true);
+    return profile === PDF_PROFILE ? BATCHED_PDF_PROFILE : profile;
+  },
+  maxBytes: (path) => (path.endsWith(".pdf") ? BATCHED_PDF_SOURCE_BYTES : MAX_SOURCE_BYTES),
   basis: "trusted-named-mixed-plan",
 });

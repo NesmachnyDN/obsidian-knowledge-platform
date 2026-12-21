@@ -3,7 +3,11 @@
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { sourceDigest } from "../../core/source-primitives.mjs";
-import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../../core/source-coordinates.mjs";
+import {
+  MARKDOWN_COORDINATES,
+  MIXED_COORDINATES,
+  CANDIDATE_MIXED_COORDINATES,
+} from "../../core/source-coordinates.mjs";
 import { unchanged } from "../fixture-inventory.mjs";
 import { pilotPaths } from "./named-pilot-paths.mjs";
 import {
@@ -23,7 +27,11 @@ function coordinates(root) {
 }
 
 function catalogProfile(mixed) {
-  return mixed ? MIXED_COORDINATES : MARKDOWN_COORDINATES;
+  return mixed === CANDIDATE_MIXED_COORDINATES
+    ? mixed
+    : mixed
+      ? MIXED_COORDINATES
+      : MARKDOWN_COORDINATES;
 }
 
 export function bindNamedPilotAuthority(root, expected, mixed) {
@@ -54,7 +62,11 @@ function bindObservedAuthority(root, expected, mixed, before, initial) {
       before,
       stamp,
       initial.digest,
-      ...(mixed ? ["named-mixed"] : []),
+      ...(mixed === CANDIDATE_MIXED_COORDINATES
+        ? ["named-mixed-v6"]
+        : mixed
+          ? ["named-mixed"]
+          : []),
     ]),
   );
   if (expected !== undefined && token !== expected) throw Error("REVOKED");

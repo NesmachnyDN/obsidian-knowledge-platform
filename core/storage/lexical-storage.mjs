@@ -63,6 +63,10 @@ export function verifyLexicalStorage(db) {
   verifyFormat(db, FORMAT_VERSION);
 }
 
+export function verifyCandidateLexicalStorage(db) {
+  verifyFormat(db, 6);
+}
+
 function verifyFormat(db, version) {
   if (
     db.prepare("PRAGMA application_id").get().application_id !== FORMAT_ID ||
@@ -148,6 +152,10 @@ export function bindStorage(db) {
     db.prepare(`SELECT source.rev,source.scope,source.outcome,source.detail,source.profile,source.path_key,
     evidence.unit AS id,evidence.start,evidence.end,evidence.line,evidence.locator,evidence.label,CAST(evidence.body AS BLOB) AS excerpt
     FROM source LEFT JOIN evidence ON evidence.source=source.id WHERE source.id=? ORDER BY evidence.rowid`);
+  const selectedUnit =
+    db.prepare(`SELECT source.rev,source.scope,source.outcome,source.profile,source.path_key,
+    evidence.unit AS id,evidence.start,evidence.end,evidence.line,evidence.locator,evidence.label,CAST(evidence.body AS BLOB) AS excerpt
+    FROM source JOIN evidence ON evidence.source=source.id WHERE source.id=? AND evidence.unit=?`);
   const remove = db.prepare("DELETE FROM source WHERE id=?");
   const movePath = db.prepare("UPDATE source SET path_key=?,generation=? WHERE id=?");
   const search = db.prepare(`
@@ -201,6 +209,7 @@ export function bindStorage(db) {
       if (movePath.run(target, generation, id).changes !== 1) throw Error("missing-source");
     },
     describe: (id) => describe.all(id),
+    unit: (id, unit) => selectedUnit.get(id, unit),
     remove: (id) => remove.run(id),
     search: (term) => search.iterate(term),
   };

@@ -1,6 +1,5 @@
 // Dedicated public synthetic pilot. The host and the real Vault are not admitted.
-import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -14,7 +13,11 @@ import { DOCX_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
 import { exact } from "../core/evidence-shape.mjs";
 import { sourceDigest, MAX_SOURCE_BYTES } from "../core/source-primitives.mjs";
 import { evidenceReference, validMarkdownReference } from "../core/original-resolver.mjs";
-import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../core/source-coordinates.mjs";
+import {
+  MARKDOWN_COORDINATES,
+  MIXED_COORDINATES,
+  CANDIDATE_MIXED_COORDINATES,
+} from "../core/source-coordinates.mjs";
 import { unchanged } from "./fixture-inventory.mjs";
 import {
   pilotPaths,
@@ -33,7 +36,8 @@ import {
 import { collect } from "./internal/fixture-file.mjs";
 import { bindNamedPilotAuthority } from "./internal/named-pilot-authority.mjs";
 import { validPaths, reconciliationRequired } from "./internal/markdown-maintenance-protocol.mjs";
-import { loadCatalog, reconcileCatalog, saveCatalog } from "./internal/markdown-catalog.mjs";
+import { loadCatalog } from "./internal/markdown-catalog.mjs";
+import { preparePilotFixture } from "./internal/prepare-pilot-fixture.mjs";
 import {
   bindSelectedNamedReads,
   observeMarkdown,
@@ -41,11 +45,21 @@ import {
 } from "./markdown-inventory.mjs";
 import {
   currentPlan,
+  prepareNamedRefresh,
+  publishNamedPlan,
   reconcileIndex,
   stageAndReplace,
   stageTargets,
 } from "./internal/named-pilot-reconcile.mjs";
 
+import {
+  searchCandidateNamedMixed,
+  resolveCandidateOriginal,
+} from "./internal/candidate-named-mixed.mjs";
+
+export function bindCandidateMixedPilotAuthority(root, expected) {
+  return bindPilotView(root, expected, CANDIDATE_MIXED_COORDINATES);
+}
 export function bindMarkdownPilotAuthority(root, expected) {
   return bindPilotView(root, expected, false);
 }
@@ -92,7 +106,11 @@ function bindPilotView(root, expected, mixed) {
       reader ??= bindVerifiedNamedCandidates(
         root,
         authority.sources,
-        mixed ? MIXED_COORDINATES : MARKDOWN_COORDINATES,
+        mixed === CANDIDATE_MIXED_COORDINATES
+          ? mixed
+          : mixed
+            ? MIXED_COORDINATES
+            : MARKDOWN_COORDINATES,
       );
       const result = reader.search(query, verify);
       return mixed ? checkedMixedResult(result) : result;
@@ -132,6 +150,14 @@ function bindPilotView(root, expected, mixed) {
     },
     close: retire,
   };
+  if (mixed === CANDIDATE_MIXED_COORDINATES)
+    return {
+      ...bound,
+      search: guardedSearch((query) => checkedMixedResult(searchCandidateNamedMixed(root, query))),
+      originalPayload: guardedOriginal((reference) =>
+        resolveCandidateOriginal(root, reference, rawOriginal),
+      ),
+    };
   if (mixed)
     return {
       ...bound,
@@ -166,12 +192,11 @@ export function refreshNamedMixedPilot(root, adapters, move) {
 }
 
 function refreshNamedPilot(root, move, coordinates, adapters) {
-  const paths = pilotPaths(root);
-  const mixed = coordinates === MIXED_COORDINATES;
-  const previous = loadCatalog(paths.catalog, coordinates);
-  const observed = mixed ? observeNamedMixed(paths.sources) : observeMarkdown(paths.sources);
-  const next = reconcileCatalog(previous, observed.files, move, coordinates);
-  const plan = currentPlan(next.sources, observed, coordinates);
+  const { paths, previous, observed, next, plan, mixed } = prepareNamedRefresh(
+    root,
+    move,
+    coordinates,
+  );
   if (mixed) requireAdapters(plan.sources, adapters);
   const options = { create: !paths.exists };
   const view = mixed
@@ -179,11 +204,7 @@ function refreshNamedPilot(root, move, coordinates, adapters) {
     : persistentMarkdownView(paths.db, "public", options);
   try {
     const indexed = view.indexedSources();
-    const before = new Map(previous.map((entry) => [entry.id, entry.pathKey]));
-    if (move !== undefined && indexed.some((row) => before.get(row.id) !== row.pathKey))
-      throw Error("refresh-before-move");
-    observed.verify();
-    if (next.changed) saveCatalog(paths.catalog, next.sources, coordinates);
+    publishNamedPlan({ paths, previous, observed, next }, indexed, move, coordinates);
     const changes = reconcileIndex(view, indexed, plan, observed.read);
     const summary = view.current(plan).summary;
     observed.verify();
@@ -425,29 +446,7 @@ export function resolveMarkdownPilot(root, reference, project = markdownEditorTa
 }
 
 export function prepareMarkdownPilot() {
-  const root = mkdtempSync("/tmp/okp-markdown-pilot-");
-  try {
-    const sources = join(root, "sources");
-    mkdirSync(sources, { mode: 0o700 });
-    mkdirSync(join(sources, ".obsidian"), { mode: 0o700 });
-    writeFileSync(join(sources, ".obsidian", "community-plugins.json"), "[]\n", {
-      flag: "wx",
-      mode: 0o600,
-    });
-    mkdirSync(join(sources, "Архитектура"), { mode: 0o700 });
-    writeFileSync(
-      join(sources, "Архитектура", "Решение 17.md"),
-      "---\nkind: adr\n---\nРешение REQ-17\n",
-      { flag: "wx", mode: 0o600 },
-    );
-    saveCatalog(join(root, "identity.json"), []);
-    refreshMarkdownPilot(root);
-    return { root, sources, catalog: join(root, "identity.json"), db: join(root, "index.sqlite") };
-  } catch (error) {
-    // Only the fresh owned scratch, before disclosure.
-    rmSync(root, { recursive: true, force: true });
-    throw error;
-  }
+  return preparePilotFixture(refreshMarkdownPilot);
 }
 
 // Only a navigation target crosses the CLI boundary, not the original text.

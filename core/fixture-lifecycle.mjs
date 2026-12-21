@@ -5,38 +5,33 @@ import {
   DOCX_PROFILE,
   MD_PROFILE,
   PDF_PROFILE,
+  BATCHED_PDF_PROFILE,
 } from "./extraction-profile.mjs";
 import { closeSync, lstatSync, openSync, unlinkSync } from "node:fs";
 
-import {
-  MAX_CORPUS_BYTES,
-  MAX_SOURCES,
-  checkedRead,
-  lexicalReader,
-  sourceDigest,
-} from "./lexical.mjs";
+import { MAX_CORPUS_BYTES, MAX_SOURCES, checkedRead, sourceDigest } from "./lexical.mjs";
 import {
   bindCorpusCommit,
   bindStorage,
+  openCandidateLexicalStorage,
   openLexicalStorage,
   transaction,
-  verifyLexicalStorage,
 } from "./storage/lexical-storage.mjs";
-import { bindCurrentCoverage } from "./current-coverage.mjs";
 import { bindFixtureMaintenance } from "./storage/fixture-repair.mjs";
 import { bindFixtureAdmission } from "./fixture-admission.mjs";
 import { bindFixtureWriter } from "./storage/shared-fixture-binding.mjs";
-import { bindOriginalResolver, validMarkdownReference } from "./original-resolver.mjs";
 import { parseMarkdown } from "./markdown.mjs";
 import {
   FIXTURE_COORDINATES,
   MARKDOWN_COORDINATES,
   MIXED_COORDINATES,
+  CANDIDATE_MIXED_COORDINATES,
+  CANDIDATE_CORPUS_BYTES,
   MAX_MARKDOWN_BATCH,
   isNamedSourceId,
 } from "./source-coordinates.mjs";
 import { exact } from "./evidence-shape.mjs";
-import { bindNamedSources, bindVerifiedCandidates } from "./named-sources.mjs";
+import { bindNamedSources, bindReadOperations, readNamedView } from "./named-sources.mjs";
 
 export { MAX_MARKDOWN_BATCH } from "./source-coordinates.mjs";
 
@@ -117,6 +112,14 @@ export function persistentNamedMixedView(
 // A trusted, read-only current-evidence capability, not a discovery adapter.
 // Do not expose raw search/describe or any mutation/maintenance operations.
 // Verified candidates deliberately make no corpus-completeness claim.
+export function persistentCandidateMixedView(path, scope, { create = false, docxExtractor } = {}) {
+  return persistentView(path, scope, CANDIDATE_MIXED_COORDINATES, { create, docxExtractor });
+}
+
+export function readCandidateMixedView(path, scope) {
+  return readNamedView(path, scope, CANDIDATE_MIXED_COORDINATES);
+}
+
 export function readMarkdownView(path, scope) {
   return readNamedView(path, scope, MARKDOWN_COORDINATES);
 }
@@ -149,66 +152,6 @@ export function readAdmittedNamedCandidates(path, scope, coordinates, sources) {
   };
 }
 
-function verifiedEligibility(db, scope, markdown, admission) {
-  let proof;
-  return {
-    eligibleIds(_admitted, version) {
-      if (proof?.version !== version) {
-        verifyLexicalStorage(db);
-        verifyNamedReadStorage(db, scope);
-        proof = { version, ids: markdown.eligibleIds(admission) };
-      }
-      return proof.ids;
-    },
-  };
-}
-
-function verifyNamedReadStorage(db, scope) {
-  bindFixtureWriter(db, scope, false, undefined);
-  if (db.prepare("PRAGMA journal_mode").get().journal_mode !== "wal")
-    throw Error("invalid-markdown-index");
-}
-
-function readNamedView(path, scope, coordinates, admission) {
-  preparePath(path, scope, false);
-  const db = openLexicalStorage(path, false, { readOnly: true });
-  try {
-    verifyNamedReadStorage(db, scope);
-    const markdown = bindNamedSources(db, scope, coordinates);
-    const mdOnly = coordinates === MARKDOWN_COORDINATES;
-    const storage = bindStorage(db);
-    const { current, resolve } = bindReadOperations(
-      db,
-      storage,
-      scope,
-      undefined,
-      coordinates,
-      markdown,
-    );
-    return {
-      current,
-      verifiedCandidates: bindVerifiedCandidates(
-        db,
-        storage,
-        scope,
-        admission ? verifiedEligibility(db, scope, markdown, admission) : markdown,
-        resolve,
-        coordinates,
-      ),
-      resolve(reference, readSource) {
-        if (mdOnly && !validMarkdownReference(reference, coordinates))
-          throw Error("invalid-evidence-reference");
-        markdown.indexed();
-        return resolve(reference, readSource);
-      },
-      close: () => db.close(),
-    };
-  } catch (error) {
-    db.close();
-    throw error;
-  }
-}
-
 function persistentView(
   path,
   scope,
@@ -217,11 +160,13 @@ function persistentView(
 ) {
   checkExtractor(pdfExtractor, boundWriter, "pdf");
   checkExtractor(docxExtractor, boundWriter, "docx");
-  preparePath(path, scope, create);
+  const candidate = coordinates === CANDIDATE_MIXED_COORDINATES;
+  if (!["public", "restricted"].includes(scope)) throw Error("invalid-scope");
+  if (!candidate) preparePath(path, scope, create);
 
   let db;
   try {
-    db = openLexicalStorage(path, create);
+    db = (candidate ? openCandidateLexicalStorage : openLexicalStorage)(path, create);
     const view = bindPersistentView(db, scope, coordinates, {
       create,
       boundWriter,
@@ -231,18 +176,9 @@ function persistentView(
     return view;
   } catch (error) {
     db?.close();
-    if (create) unlinkSync(path);
+    if (create && !candidate) unlinkSync(path);
     throw error;
   }
-}
-
-function bindReadOperations(db, storage, scope, boundWriter, coordinates, markdown) {
-  const read = lexicalReader(storage, (entry) => entry.scope === scope, coordinates);
-  return {
-    ...read,
-    resolve: bindOriginalResolver(db, storage, read, boundWriter, coordinates),
-    current: bindCurrentCoverage(db, storage, scope, boundWriter, coordinates, markdown?.coverage),
-  };
 }
 
 // The open/close boundary owns the connection; this binder owns its operations.
@@ -255,7 +191,7 @@ function bindPersistentView(
   const bindingFence = bindFixtureWriter(db, scope, create, boundWriter);
   const storage = bindStorage(db);
   const markdown = coordinates.profile ? bindNamedSources(db, scope, coordinates) : null;
-  if (coordinates === MIXED_COORDINATES) markdown.verifyWrite();
+  if (coordinates !== MARKDOWN_COORDINATES) markdown?.verifyWrite();
   function fence() {
     bindingFence();
     markdown?.verifyWrite();
@@ -286,7 +222,13 @@ function bindPersistentView(
     pdfExtractor,
     docxExtractor,
   });
-  const extraction = bindExtraction(db, storage, admission, { scope, pdfExtractor, docxExtractor });
+  const extraction = bindExtraction(db, storage, admission, {
+    scope,
+    pdfExtractor,
+    docxExtractor,
+    corpusBytes:
+      coordinates === CANDIDATE_MIXED_COORDINATES ? CANDIDATE_CORPUS_BYTES : MAX_CORPUS_BYTES,
+  });
   function remove(id, generation) {
     return transaction(db, () => {
       fence();
@@ -308,8 +250,11 @@ function bindPersistentView(
     }
     const source = eligible();
     if (!source) return false;
-    const raw = checkedRead((id, max) => readSource(id, max, source.profile), target);
-    if (sourceDigest(raw) !== source.rev) throw Error("revision-mismatch");
+    const revision =
+      source.profile === BATCHED_PDF_PROFILE
+        ? readSource.digest(target)
+        : sourceDigest(checkedRead((id, max) => readSource(id, max, source.profile), target));
+    if (revision !== source.rev) throw Error("revision-mismatch");
     return transaction(db, () => {
       if (!eligible()) return false;
       const nextGeneration = randomUUID();
@@ -335,7 +280,7 @@ function bindPersistentView(
     close: () => db.close(),
   };
   if (markdown) {
-    const mixed = coordinates === MIXED_COORDINATES;
+    const mixed = coordinates !== MARKDOWN_COORDINATES;
     view.indexedSources = markdown.indexed;
     view[mixed ? "stageMixedMany" : "stageMany"] = staging.stageMany;
     view[mixed ? "replaceMarkdownMany" : "replaceMany"] = extraction.replaceMany;
@@ -365,7 +310,10 @@ function bindStaging(
   function validate(id, revision, profile, pathKey) {
     if (pathKey !== undefined) checkPath(pathKey, coordinates);
     checkSourceId(id, coordinates);
-    if (!available(profile, pdfExtractor, docxExtractor))
+    if (
+      !(coordinates === CANDIDATE_MIXED_COORDINATES && profile === BATCHED_PDF_PROFILE) &&
+      !available(profile, pdfExtractor, docxExtractor)
+    )
       throw Error("unavailable-extraction-profile");
     if (typeof revision !== "string" || !DIGEST.test(revision)) throw Error("invalid-revision");
     if (
@@ -400,7 +348,7 @@ function bindStaging(
       return transaction(db, () => stageOne(id, revision, profile, pathKey));
     },
     stageMany(entries) {
-      const mixed = coordinates === MIXED_COORDINATES;
+      const mixed = coordinates !== MARKDOWN_COORDINATES;
       checkedBatch(
         entries,
         mixed ? ["id", "revision", "pathKey", "profile"] : ["id", "revision", "pathKey"],
@@ -419,8 +367,13 @@ function bindStaging(
   };
 }
 
-function bindExtraction(db, storage, admission, { scope, pdfExtractor, docxExtractor }) {
-  const commitWithinBudget = bindCorpusCommit(db, MAX_CORPUS_BYTES);
+function bindExtraction(
+  db,
+  storage,
+  admission,
+  { scope, pdfExtractor, docxExtractor, corpusBytes },
+) {
+  const commitWithinBudget = bindCorpusCommit(db, corpusBytes);
   function prepare(entry, readSource) {
     const { id, generation, claim } = entry;
     if (!admission.active(id, generation, claim)) return null;
