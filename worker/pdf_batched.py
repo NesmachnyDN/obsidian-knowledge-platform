@@ -119,13 +119,23 @@ def batch_layout(raw: bytes, first: int, last: int) -> list[list[list[pdf_native
         or len(nodes) > BATCH_PAGES
     ):
         raise ValueError("page-count")
+    for container in (doc, bodies[0], document):
+        require_layout_whitespace(container)
     return [page_layout(node, page) for page, node in enumerate(nodes, first)]
+
+
+def require_layout_whitespace(node: ET.Element) -> None:
+    if (node.text or "").strip(" \t\r\n") or any(
+        (child.tail or "").strip(" \t\r\n") for child in node
+    ):
+        raise ValueError("xml-layout")
 
 
 def children(node: ET.Element, tag: str) -> list[ET.Element]:
     matches = node.findall("{*}" + tag)
     if len(matches) != len(node):
         raise ValueError("xml-layout")
+    require_layout_whitespace(node)
     return matches
 
 

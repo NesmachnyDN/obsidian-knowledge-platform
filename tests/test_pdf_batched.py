@@ -208,6 +208,11 @@ class BatchedTests(unittest.TestCase):
             (b'<!DOCTYPE html [<!ENTITY x "x">]>' + base, "native-extraction-failed"),
             (base.replace(b'number="1"', b'number="2"'), "page-order"),
             (layout(1, 2), "page-count"),
+            (
+                b'<html><body><doc><page width="595" height="842">unexpected</page>'
+                b"</doc></body></html>",
+                "native-extraction-failed",
+            ),
             (base.replace(b'width="595"', b'width="2001"'), "page-geometry"),
             (base.replace(b'xMin="50"', b'xMin="nan"'), "word-geometry"),
             (base.replace(b'xMax="110"', b'xMax="596"'), "word-geometry"),
@@ -252,6 +257,56 @@ class BatchedTests(unittest.TestCase):
                 self.assertEqual(len(events), 2)
                 self.assert_failure(events, reason)
         self.assertEqual((pdf.MAX_UNITS, pdf.MAX_EXCERPT), (128000, 32 * 1024**2))
+
+    def test_mixed_layout_content_fails_even_after_provisional_batch(self) -> None:
+        for boundary in (
+            b"<html>",
+            b"</head>",
+            b"<body>",
+            b"<doc>",
+            b"><flow>",
+            b"<flow>",
+            b"<block>",
+            b"<line>",
+            b"</word>",
+            b"</line>",
+            b"</block>",
+            b"</flow>",
+            b"</page>",
+            b"</doc>",
+            b"</body>",
+        ):
+            for bad_first in (1, 9):
+                with self.subTest(boundary=boundary, bad_first=bad_first):
+                    peer = Peer(bad_first)
+
+                    def mixed(
+                        first: int, last: int, tag: bytes = boundary, bad_page: int = bad_first
+                    ) -> bytes:
+                        raw = layout(first, last).replace(
+                            b"<html>", b"<html><head><title>Metadata</title></head>"
+                        )
+                        if first == bad_page:
+                            replacement = (
+                                b">unexpected<flow>" if tag == b"><flow>" else tag + b"unexpected"
+                            )
+                            return raw.replace(tag, replacement, 1)
+                        return raw
+
+                    peer.xml = mixed
+                    events = self.events(peer)
+                    self.assertEqual(len(events), 1 if bad_first == 1 else 2)
+                    self.assert_failure(events, "native-extraction-failed")
+                    self.assertEqual(peer.calls, ["pdfinfo"] + ["pdftotext"] * len(events))
+
+    def test_layout_whitespace_and_head_metadata_preserved(self) -> None:
+        peer = Peer(1)
+        peer.xml = lambda first, last: (
+            layout(first, last)
+            .replace(b"<html>", b"<html><head><title>Metadata</title><meta name='Creator'/></head>")
+            .replace(b"><", b"> \t\r\n<")
+        )
+        self.assertEqual(self.events(peer), self.events(Peer(1)))
 
     def test_real_cumulative_unit_ceiling(self) -> None:
         peer = Peer(1000)
