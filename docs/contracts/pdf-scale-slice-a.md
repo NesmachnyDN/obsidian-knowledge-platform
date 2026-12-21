@@ -225,3 +225,38 @@ small deterministic middle-batch controls. These are bounded-validation proofs,
 not real-document outlier rates. The image-bearing source is approximately
 63.47 MiB, from real raster data. Its native conversion and the joint practical
 64 MiB/1000-page envelope remain unqualified.
+
+## Slice B1 candidate wire (internal, no activation)
+
+- Fixed 4-byte unsigned big-endian payload length followed by UTF-8 JSON.
+  Payload 1 byte–16 MiB, total including prefixes ≤128 MiB,
+  ≤125 batch frames and exactly one terminal (≤126 frames in total).
+  These provisional serialization caps do not qualify operational resources.
+- Both event kinds contain `kind`, `revision` (expected lowercase SHA-256),
+  and `profile` (`pdf-poppler-24.02.0-noble.11-native-lines-batched-v2`).
+  Batch (`kind="batch"`) has exactly the additional fields `first_page`,
+  `last_page` (inclusive), `units` (array). Ranges start at 1, contiguous,
+  each 1–8 pages, ending at ≤1000; empty units are valid.
+- Units retain exactly `id`, `locator`, `excerpt`, absolute strictly ordered
+  unique `p{page}l{line}`, and canonical `pdf-page` locator (page within range,
+  line/word indices ≤65536, zero start word, exclusive end word matching
+  single-space joined words, finite nondegenerate top-left box ≤2000 pt).
+  Excerpt ≤4 MiB UTF-8 per unit, cumulative ≤32 MiB and ≤128000 units.
+- Terminal (`kind="terminal"`) has exactly the additional fields `outcome`,
+  `reason`, `pages`, `units`, `excerpt_bytes`. Partial counts must equal all
+  observed ranges and evidence; reason is `native-text-only` for nonempty
+  evidence, otherwise `image-without-native-text` or `no-native-text-unverified`.
+  Failed terminal has all three counts zero and a producer failure reason
+  (`FAILURE_REASONS` or `native-extraction-failed`); it invalidates all batches.
+- `worker/pdf_batched_wire.py` writes events incrementally, delaying the
+  terminal until producer exhaustion. Serialization, limit or IO failure
+  aborts; consumer requires clean EOF and trusted outer success certification.
+  `tools/internal/pdf-batched-wire.mjs` stages synchronously and discards on
+  malformed, missing, duplicate, trailing or truncated frames, identity,
+  range/count/limit errors, failed terminal, sink error or abort. `finish`
+  requires `end` (EOF) and explicit admitted=true, code=0, signal=null,
+  diagnostic=false, cancelled=false from the trusted process supervisor.
+  The receipt authorizes no publication by itself; no full-result buffer.
+- Existing v1 profile/limits and runtime/package/admission stay unchanged.
+  B2 must bind fixed peer admission, outer launch/exit and retirement; later
+  storage work must decide schema v6/profile/rebuild and atomic publication.
