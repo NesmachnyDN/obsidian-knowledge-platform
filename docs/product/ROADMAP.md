@@ -10,14 +10,60 @@
 | P5 Adoption              | CAP-08                                       | Representative operational acceptance, migration and recovery                                               |
 | P6 Release               | Public distribution                          | Reproducible install, synthetic examples and documentation                                                  |
 
-P0 discovery is complete (see [accepted ADR](../adr/0001-embedded-lexical-core.md)); P1 is the current delivery phase. The original qualification sequence remains applicable: first qualify SQLite/FTS5 inside the actual Obsidian runtime with a representative bounded corpus and CLI parity; compare quality and resources, not just speed. Qualify structural document extraction and chunking separately. Coordinate exact KMM package contract without making offline search dependent on it. Use first sufficient existing technology; no speculative infrastructure. Early operational use after P1/P2. No permanent parallel index. Issues/PRs are execution history.
+P0 discovery is complete (see [accepted ADR](../adr/0001-embedded-lexical-core.md)); P1 Basic Search is complete within the accepted bounded synthetic scope; P2 Document-to-Knowledge is the next delivery phase. The original qualification sequence remains applicable: first qualify SQLite/FTS5 inside the actual Obsidian runtime with a representative bounded corpus and CLI parity; compare quality and resources, not just speed. Qualify structural document extraction and chunking separately. Coordinate exact KMM package contract without making offline search dependent on it. Use first sufficient existing technology; no speculative infrastructure. Early operational use after P1/P2. No permanent parallel index. Issues/PRs are execution history.
+
+## P1 synthetic acceptance and next delivery
+
+PHASE_CLOSE P1 (2026-12-21), [PR #131](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/131). The functional candidate
+`6eaa90d` has accepted C2 evidence
+([7905484375](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/131#issuecomment-7905484375),
+[7905701280](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/131#issuecomment-7905701280)).
+Independent exact carry-forward review accepted the documentation-only base sync
+`b80a85c4785b234ea079df2ee7596972413404f5`
+([review](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/131#issuecomment-7905783386)). Required CI passed, protected merge to
+`develop` at `015db4e2ff111f764a41cce141f5821412d79107` preserved the exact reviewed tree, and
+[post-merge CI](https://github.com/NesmachnyDN/obsidian-knowledge-platform/actions/runs/50757823154) succeeded.
+
+The accepted scope is the bounded synthetic installed Basic Search pilot
+on ZenBook: offline Markdown/Properties and supported native PDF/DOCX
+search, original navigation, incremental index and operational UI/CLI
+parity. The installed mixed default and equivalent operational CLI use
+verified candidates with explicit incomplete-corpus disclosure.
+The independent strict mixed audit retains its full correctness and coverage
+obligations. PDF support retains the bounded native adapter profile
+(64 KiB, two pages and 128 units).
+
+- Operational acceptance: 9/9 trials across all prescribed corpus sizes.
+  Worst 10k values: warm p95 42.24 ms, 51.948 CPU-s, additional idle RSS
+  127.02 MiB, inclusive peak RSS 277.96 MiB, derived index 52.84 MiB,
+  zero attributable swap and normal-note update 533.819 ms.
+- The prior independent strict audit (66+66 cases) and prior recovery
+  evidence remain applicable within the accepted scope, confirmed by exact
+  impact review. No new installed active-writer interruption was performed.
+- C3: 8/8. Pinned checks: 610 JS and 57 Python tests. The actual focused
+  evidence is [7905586690](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/131#issuecomment-7905586690).
+
+The acceptance uses the existing budgets, including the approved 60 CPU-s
+maximum; the 30 CPU-s follow-up remains open
+([#133](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/133)).
+Public release, real Vault admission and production qualification remain
+outside this acceptance.
+
+P2 delivery requires the actual KMM package and IAC-03/04/05 prerequisites
+below. Schedule the approved post-P1 minor usability work, retain separate
+host, privacy and security gates for actual-data admission
+([#104](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/104))
+and qualify practical native PDF scale
+([#135](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/135)).
+Automatic DOCX positioning, XLSX search and OCR require separate scoped
+decisions and qualification.
 
 ## Immediate delivery sequence
 
 [Owner-approved reset](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7646389185):
 the primary near-term outcome is a working Markdown/Properties search with
 original navigation in desktop Obsidian on ZenBook. KMM is independent and
-does not block this slice. Deliver in observable steps:
+does not block this slice. The historical P1 reset established these observable steps:
 
 1. Run the existing lexical/lifecycle oracle on a supported patched portable runtime.
 2. Bind that runtime through the existing child admission and prove CLI/worker parity.
@@ -25,16 +71,18 @@ does not block this slice. Deliver in observable steps:
    package a reproducible local pilot and qualify install/remove/rollback.
    [Source payload preparation](../implementation/obsidian-pilot.md#standalone-synthetic-pilot-payload-preparation)
    may precede host qualification; it does not authorize activation.
-4. Proceed to explicitly scoped user-Vault pilot only after applicable host,
-   privacy, security, lifecycle and resource checks.
+4. Separately, proceed to an explicitly scoped user-Vault pilot only after
+   applicable host, privacy, security, lifecycle and resource checks.
+   This operational pilot is outside synthetic P1 phase acceptance.
 5. Add one qualified extraction route per PDF/DOCX format. Use new predeclared
    reproducible public fixtures when old bytes are unavailable. Preserve the
    historic evidence, and never label a replacement as a reproduction.
 
-These are interim deliverables, not revised P1 exit criteria. Complete all
-remaining representative corpus, extraction, UI, recovery, resource and IAC
-checks before phase close. Pause nonblocking KMM expansions until the basic
-OKP pilot is usable; preserve independent repositories and the P2 prerequisites.
+These were interim deliverables within the original P1 exit criteria.
+The synthetic phase-close evidence above covers the applicable corpus,
+extraction, UI, recovery, resource and IAC checks. The reset paused
+nonblocking KMM expansions until the basic OKP pilot was usable; preserve
+independent repositories and the P2 prerequisites.
 
 The [owner-approved DOCX navigation contract](../contracts/p1-basic-search.md#native-docx-handoff)
 defines P1 opening of the canonical original in a compatible Obsidian viewer
@@ -59,9 +107,7 @@ full-corpus correctness, freshness, coverage, negative cases and navigation
 remain mandatory with separately reported raw resource costs, without the
 operational warm-p95 or CPU ceilings. Earlier failures and diagnostics retain
 their original status and historical qualification retains its scope.
-Acceptance of an exact candidate under the revised budget remains pending;
-complete exact-candidate review and impact-based installed acceptance before
-phase close.
+The functional candidate acceptance under the revised budget, exact carry-forward and merge verification are recorded above.
 
 ## Native Obsidian status and platform sidebar
 

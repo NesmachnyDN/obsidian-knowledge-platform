@@ -502,7 +502,10 @@ channel against the actual synthetic index. It does not launch a child,
 qualify a runtime, establish cross-process authority, register a host adapter
 or provide filesystem containment. A future admitted host/worker connection
 must establish both ends' authority and recheck it before delivering results;
-no real Vault is admitted. No new cache, store or transport is introduced.
+no real Vault is admitted. At this source-level increment no new cache,
+store or transport was introduced. The later private reader-session
+eligibility proof is described under
+[default installed mixed verified candidates](#default-installed-mixed-verified-candidates-130).
 
 The internal `bindMarkdownObservedChild` consumer binds an already-owned
 framed child to a separately checked Markdown authority. It reuses the
@@ -571,13 +574,22 @@ revocation continue to fence delivery and navigation.
 This adapts the repository's Apache-2.0 verified Markdown candidate path at
 `8c968a739757ec5a3f604847e8ebe8587ef7d7ca`, the existing mixed original
 resolver, selected reads and fixed portable transport. No added dependency,
-service, cache or index. Candidate ranking reads indexed metadata; only
-selected source bytes are read per ordinary query. See the
+service, persistent cache or index. The owned verified reader retains a
+private in-memory eligibility proof for its admitted catalogue and SQLite
+connection, fenced by the database data version. A version change requires
+renewed storage validation and eligibility calculation. The proof is scoped
+to that reader session and discarded on retirement. Each query still
+revalidates current catalogue/index identity and the exact selected original
+bytes against the indexed revision before disclosing hits. Candidate ranking
+reads indexed metadata; only selected source bytes are read per ordinary
+query. See the
 [prospective P1 resource and audit contract](../contracts/p1-basic-search.md#operational-verified-mixed-search-and-mandatory-strict-audit).
 The bounded synthetic tests cover typed mixed parity, stale and deleted
 candidates, unsafe/unmapped paths, malformed IPC, and guarded navigation.
-Actual installed host, native viewer and representative trials require
-separate evidence; earlier results retain their original scope.
+The bounded installed synthetic host, native viewer and representative
+trials are covered by the [P1 acceptance record](../product/ROADMAP.md#p1-synthetic-acceptance-and-next-delivery),
+including exact carry-forward and merge verification. Earlier results retain
+their original scope; actual-data admission remains separate.
 
 ### Bounded known-path actualization
 
