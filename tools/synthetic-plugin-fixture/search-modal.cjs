@@ -63,6 +63,7 @@ function displayedExcerpt(hit) {
   const label = {
     "fts-match": "FTS match",
     "span-too-wide": "First window (FTS span exceeds window)",
+    "span-resource-limit": "First window (FTS preview resource limit)",
     "span-unavailable": "First window (FTS span unverified)",
   }[p.kind];
   if (hit.excerpt.length === p.length) return label + " — " + hit.excerpt;

@@ -14,8 +14,15 @@ import observed from "../plugin/synthetic/observed-pilot.cjs";
 import { maintenance, hostHarness } from "./support/pilot-host-harness.mjs";
 import handoff from "../plugin/synthetic/native-file-handoff.cjs";
 import { evidenceReference } from "../core/original-reference.mjs";
-import { BATCHED_PDF_PROFILE } from "../core/extraction-profile.mjs";
-import { DOCX_SCALE_PROFILE } from "../core/docx-scale-evidence.mjs";
+import { practicalMixedObservedReply } from "../tools/internal/current-fixture-reply.mjs";
+import { bindScaleReads } from "../core/storage/scale-reads.mjs";
+import {
+  MD_SCALE_PROFILE,
+  BATCHED_PDF_PROFILE,
+  checkedBatchedPdfUnit,
+  checkedScaleUnit,
+} from "../core/extraction-profile.mjs";
+import { DOCX_SCALE_PROFILE, checkedDocxScaleUnitBytes } from "../core/docx-scale-evidence.mjs";
 import { createSearchModal } from "../tools/synthetic-plugin-fixture/search-modal.cjs";
 import { Modal } from "./support/modal-test-double.mjs";
 import { sourceDigest } from "../core/source-primitives.mjs";
@@ -263,12 +270,8 @@ test("ranked phrase windows follow the indexed occurrence", async (t) => {
   await peer.session.close();
 });
 
-function docPreview(excerpt, endChar) {
-  const hit = {
-    sourceId: "00000000-0000-4000-8000-000000000001",
-    sourcePath: "test.docx",
-    revision,
-    profile: DOCX_SCALE_PROFILE,
+function docUnit(excerpt, endChar) {
+  return {
     id: "word/document.xml:0.1",
     label: "text",
     excerpt,
@@ -281,7 +284,18 @@ function docPreview(excerpt, endChar) {
       cellRange: null,
     },
   };
-  return presentPractical({ hits: [{ ...hit, matchSpan: [0, 1] }] }).hits[0];
+}
+
+function docPreview(excerpt, endChar) {
+  const hit = {
+    sourceId: "00000000-0000-4000-8000-000000000001",
+    sourcePath: "test.docx",
+    revision,
+    profile: DOCX_SCALE_PROFILE,
+    ...docUnit(excerpt, endChar),
+    matchSpan: [0, 1],
+  };
+  return presentPractical({ hits: [hit] }).hits[0];
 }
 
 test("complete DOCX previews require canonical character coordinates", () => {
@@ -337,4 +351,168 @@ test("short windows always prove the entire excerpt; only long slices can lose a
   const hit = docPreview("a".repeat(511) + "😀", 512);
   assert.equal(hit.excerpt.length, 511);
   assert.ok(validPracticalHit(hit, hit.sourcePath));
+});
+
+function accepts(hit) {
+  const validate = practicalMixedObservedReply(
+    [{ id: hit.sourceId, pathKey: hit.sourcePath }],
+    "verified",
+  );
+  const result = {
+    basis: "verified-index-candidates",
+    corpusFreshness: "unverified",
+    completeWithinPlan: false,
+    hits: [hit],
+    withheld: 0,
+  };
+  return validate({ v: 1, id: 1, ok: true, result }, "search", 1, "public", 5);
+}
+
+// Start from an admitted full unit, then exercise the public receiver on the projection.
+function project(profile, excerpt, matchSpan = [0, 1]) {
+  const common = { sourceId: "00000000-0000-4000-8000-000000000001", revision, profile, matchSpan };
+  let unit;
+  if (profile === MD_SCALE_PROFILE) {
+    const end = Buffer.byteLength(excerpt);
+    unit = checkedScaleUnit({ id: "h1", start: 0, end, line: 1, excerpt }, end);
+    common.sourcePath = "test.md";
+  } else if (profile === BATCHED_PDF_PROFILE) {
+    const locator = { ...pdfUnits[0].locator, endWord: excerpt.split(" ").length };
+    unit = checkedBatchedPdfUnit({ id: pdfUnits[0].id, locator, excerpt });
+    common.sourcePath = "test.pdf";
+  } else {
+    unit = docUnit(excerpt, [...excerpt].length);
+    checkedDocxScaleUnitBytes(unit);
+    common.sourcePath = "test.docx";
+  }
+  const hit = presentPractical({ hits: [{ ...common, ...unit }] }).hits[0];
+  assert.ok(accepts(hit));
+  return hit;
+}
+
+test("verified Markdown byte extent accounts for both bounds and forced pairs", () => {
+  const hit = project(MD_SCALE_PROFILE, "a".repeat(513));
+  for (const end of [1048576, 512, 516]) assert.equal(accepts({ ...hit, end }), false);
+  for (const end of [513, 514, 515]) assert.ok(accepts({ ...hit, end }));
+  const cut = project(MD_SCALE_PROFILE, "a".repeat(511) + "😀");
+  for (const end of [514, 516, 517]) assert.equal(accepts({ ...cut, end }), false);
+});
+
+test("verified PDF word extent respects visible and possible hidden separators", () => {
+  const hit = project(BATCHED_PDF_PROFILE, "a".repeat(517));
+  const valid = (row, endWord) => accepts({ ...row, locator: { ...row.locator, endWord } });
+  assert.equal(valid(hit, 65536), false);
+  assert.equal(valid(hit, 4), false);
+  assert.ok(valid(hit, 3));
+  const cut = project(BATCHED_PDF_PROFILE, "a".repeat(511) + "😀 b");
+  assert.equal(valid(cut, 3), false);
+  const space = project(BATCHED_PDF_PROFILE, "a".repeat(511) + " b");
+  assert.equal(valid(space, 1), false);
+  assert.equal(valid(space, 3), false);
+  assert.equal(accepts({ ...space, excerpt: " " + "a".repeat(511) }), false);
+  const split = project(BATCHED_PDF_PROFILE, "a".repeat(514), [65, 66]);
+  assert.equal(split.preview.offset, 1);
+  assert.equal(valid(split, 2), false);
+  const wide = project(BATCHED_PDF_PROFILE, "猫".repeat(513));
+  assert.equal(accepts({ ...wide, preview: { ...wide.preview, length: 4194304 } }), false);
+});
+
+test("verified DOCX byte ceiling includes visible bytes and pairs implied by endChar", () => {
+  const hit = project(DOCX_SCALE_PROFILE, "猫".repeat(513));
+  const valid = (length, endChar) =>
+    accepts({ ...hit, preview: { ...hit.preview, length }, locator: { ...hit.locator, endChar } });
+  assert.equal(valid(4194304, 4194304), false);
+  const limit = 4194304 - 1024;
+  assert.ok(valid(limit, limit));
+  assert.equal(valid(limit, limit - 1), false);
+  assert.ok(valid(limit - 2, limit - 3));
+  assert.equal(valid(515, 513), false);
+  assert.equal(valid(515, 516), false);
+  const split = project(DOCX_SCALE_PROFILE, "a".repeat(514), [65, 66]);
+  assert.equal(accepts({ ...split, locator: { ...split.locator, endChar: 513 } }), false);
+});
+
+test("valid partial windows survive both cut directions, split gaps and PDF space edges", () => {
+  for (const profile of [MD_SCALE_PROFILE, BATCHED_PDF_PROFILE, DOCX_SCALE_PROFILE]) {
+    for (const left of ["", "a", "😀", "a ", "猫 😀", "a b "]) {
+      for (const right of ["a", " b", "😀", "😀 b", "a b", "猫 😀"]) {
+        const text = left + "a".repeat(511) + right;
+        for (const pos of [left.length, 65, 66, 67, left.length + 510])
+          project(profile, text, [pos, pos + 1]);
+      }
+    }
+  }
+});
+
+test("dense canonical hits retain five verified results and disclose a resource fallback", async (t) => {
+  const f = fixture(t);
+  discardDerived(f);
+  const lines = ["a ", "A. ", "Á ", "a,", "a a "].map((s) => s.repeat(16384));
+  writeFileSync(join(f.sources, initial), lines.join("\n"));
+  await refreshPracticalNamedMixed(f.root);
+  const mode = "practical-mixed-verified";
+  const { session } = markdownFramedPeer(t, f, mode, mode, true);
+  await session.ready;
+  const { hits, withheld } = await session.search(q("a"));
+  assert.equal(hits.length, 5);
+  assert.equal(withheld, 0);
+  for (const hit of hits) {
+    assert.equal(hit.preview.kind, "span-resource-limit");
+    assert.equal(hit.preview.offset, 0);
+    assert.equal(hit.excerpt, lines[hit.line - 1].slice(0, 512));
+    assert.equal(hit.preview.digest, sourceDigest(lines[hit.line - 1]));
+    assert.equal(accepts({ ...hit, preview: { ...hit.preview, offset: 1 } }), false);
+  }
+  const original = await session.original(hits[0]);
+  assert.equal(original.to.ch, hits[0].preview.length);
+  const modal = createSearchModal(
+    Modal,
+    { mixed: true, namedMixed: true, coverageText: () => "" },
+    () => {},
+    true,
+  );
+  modal.open();
+  modal.render({ hits });
+  assert.match(
+    modal.results.children[0].children[0].textContent,
+    /First window \(FTS preview resource limit\) \[0, 512\)/u,
+  );
+  const phrase = await session.search(q("a a"));
+  assert.ok(phrase.hits.length > 0);
+  assert.ok(phrase.hits.every((h) => h.preview.kind === "span-resource-limit"));
+  await session.close();
+});
+
+test("span budget precedes SQL and admitted malformed markers still fail closed", () => {
+  let lookups = 0;
+  let marked;
+  const reads = bindScaleReads(
+    {
+      prepare: () => ({
+        get() {
+          lookups++;
+          return { marked };
+        },
+      }),
+    },
+    true,
+  );
+  const span = (text) => reads.matchSpan(1, '"a"', Buffer.from(text));
+  const dense = "a ".repeat(8192);
+  marked = Buffer.concat([Buffer.from([255, 97, 254]), Buffer.from(dense.slice(1))]);
+  assert.deepEqual(span(dense), [0, 1]);
+  assert.equal(lookups, 1);
+  for (const text of [dense + "a", "a ".repeat(262144), "Á ".repeat(65536), "- ".repeat(16384)])
+    assert.equal(span(text), "span-resource-limit");
+  assert.equal(lookups, 1);
+  for (const invalid of [
+    [255, 97],
+    [254, 97],
+    [255, 255, 97, 254],
+    [255, 254, 97],
+    [255, 98, 254],
+  ]) {
+    marked = Buffer.from(invalid);
+    assert.equal(span("a"), null);
+  }
 });

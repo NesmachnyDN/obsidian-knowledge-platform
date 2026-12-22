@@ -40,9 +40,10 @@ The owner ranks and verifies complete canonical units. The display replaces
 only the excerpt with an exact slice up to 512 UTF-16 code units, respecting
 surrogate pairs. Each row has `preview.offset` (zero-based UTF-16),
 `preview.length` (full excerpt UTF-16 length) and `preview.digest` (SHA-256
-of the full UTF-8 excerpt). For display only, the guarded ranker requests
-FTS5 highlight on the same integer rowid and bound MATCH expression for each
-of at most five retained candidates. The owner checks the entire marked BLOB
+of the full UTF-8 excerpt). For display only, the guarded ranker checks
+the work budget below for each of at most five retained candidates. Admitted
+rows use FTS5 highlight on the same integer rowid and bound MATCH expression
+inside the ranking snapshot. The owner checks the entire marked BLOB
 against the canonical UTF-8 body, using two delimiter bytes impossible in
 valid UTF-8. It measures the shortest marked span in UTF-16 (first on a tie).
 A fitting span, including intervening punctuation in a phrase, produces
@@ -50,20 +51,52 @@ A fitting span, including intervening punctuation in a phrase, produces
 marked spans exceed 512 units, `span-too-wide` identifies a first window.
 If the highlight cannot be reconciled, `span-unavailable` identifies a first
 window with an unverified FTS span. In particular SQLite can truncate segments
-of highlight output at embedded NUL. The UI discloses the reason and interval
+of highlight output at embedded NUL. If the work budget would be exceeded,
+`span-resource-limit` identifies the first window without claiming that the
+window contains the match. The UI discloses the reason and interval
 for a partial window. Complete windows start at zero and verify the full digest.
 Complete DOCX windows use the canonical unit check including code-point count.
 
-Each requested highlight adds one row-constrained FTS lookup, tokenization
-and a linear byte comparison inside the existing ranking snapshot. For a body
-of B bytes the temporary marked BLOB has at most B + 2B bytes (two markers
-per nonempty disjoint span), at most 12 MiB for a 4 MiB binary unit.
-This bounds the BLOB, not SQLite scratch space or process RSS. The comparison
-retains one span across the row scan. The full BLOB stays inside the reader.
+Partial windows must fit the canonical coordinates. A hidden UTF-16 unit
+costs one to three UTF-8 bytes and a hidden surrogate pair costs exactly
+four. A 511-unit slice requires an adjacent hidden pair on the right or,
+at EOF, on the left. Markdown checks both byte bounds against the line
+range. DOCX uses the code-point count to determine the hidden pair count,
+checks the available units separately on each side and enforces the 4 MiB
+excerpt limit. PDF enforces its 4 MiB line limit and requires exactly one
+space per word boundary. Hidden separators must fit on their respective
+sides with nonempty words, accounting for visible edge spaces and the cut
+pair. These are feasibility checks. The owner retains the exact proof.
+
+### Highlight work budget
+
+Before calling synchronous highlight, bound the number of possible token
+positions P in the B canonical UTF-8 bytes. Count each run of an identical
+ASCII byte once, including runs of separators. Charge every non-ASCII byte
+separately. The fixed unicode61 tokenizer cannot start a second token within
+one such ASCII run. This conservative count needs no query normalization,
+second tokenizer or stored statistics. It may decline a long row with few
+actual matches. A long repeated filler with a short late term can still fit.
+
+Admit only B × P ≤ 2²⁸ per row. Rows up to 16 KiB always fit since P ≤ B.
+At 4 MiB at most 64 charged positions fit. Across five rows the admission
+scan reads at most 20 MiB and the sum of admitted products is at most
+1,342,177,280. The existing bounded query produces one quoted phrase or
+two alternatives, so there are at most 2P phrase instances even with
+overlap. The product limits repeated processing of a growing marked body
+as well as P². Each admitted row adds one row-constrained lookup and a
+linear comparison. Disjoint nonempty spans add at most two markers per
+body byte, giving a conservative 3B BLOB ceiling (12 MiB at 4 MiB).
+Only span coordinates survive the lookup. These input and work limits
+do not establish a wall-clock, SQLite scratch space or process RSS bound.
+The 30-second operation deadline remains in force.
+
 The original-source verification and its read counts are unchanged.
 The canonical unit ID, source range, profile, ranking, counts and typed
 locators carry through. Verified search remains incomplete even at zero
 withheld. Strict summary counts retain their original meaning.
+
+### Transport and original proof
 
 Search and original frames use the existing 65,536-byte payload ceiling.
 At most five projected rows are serialized. A window costs at most 3,072 JSON
@@ -96,6 +129,19 @@ Its returned hit labels the first window `reference-first` because the reference
 carries no query or match proof. The navigation target is the same as the worker's.
 
 ## Evidence and qualification boundary
+
+On pinned Node 22.24.0 / SQLite 3.54.1 a synthetic in-memory probe used
+five separately indexed 512 KiB Markdown lines of repeated `a ` and query
+`a`. It timed verified search with in-memory originals, first without
+spans, then with preview projection. R1 took 29.674 ms and 47,577.134 ms
+respectively. R2 took 31.911 ms and 37.598 ms. All five R2 rows kept
+their order, with zero withheld, zero highlight calls and 4,563 result
+JSON bytes. Five 16 KiB dense rows at the admission boundary took 32.306 ms
+with highlights. Adding a byte per row triggered the resource fallback.
+Separate five-row 32 KiB cases exercised sentence-final periods, diacritics,
+identifier punctuation and overlapping phrases. All skipped highlight.
+These are single source-level observations excluding indexing, IPC and UI.
+They do not qualify installed performance or aggregate scale.
 
 The source-tree framed test uses controlled binary producers, original byte
 verification, a 1 MiB Markdown source and 4 MiB PDF and DOCX units. Its three

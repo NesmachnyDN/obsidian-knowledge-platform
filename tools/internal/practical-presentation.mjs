@@ -5,11 +5,13 @@ import { checkedReference, evidenceReference } from "../../core/original-referen
 import { sourceDigest } from "../../core/source-primitives.mjs";
 import { PRACTICAL_COORDINATES } from "../../core/source-coordinates.mjs";
 import {
+  BATCHED_PDF_UNIT_BYTES,
   MD_SCALE_PROFILE,
   checkedBatchedPdfUnit,
   checkedScaleUnit,
 } from "../../core/extraction-profile.mjs";
 import {
+  DOCX_STORAGE_BYTES,
   DOCX_SCALE_PROFILE,
   checkedDocxScaleUnitBytes,
   exactRevision,
@@ -35,6 +37,7 @@ function windowAt(hit, offset, kind) {
 }
 
 function projectPracticalHit({ matchSpan, ...hit }) {
+  if (matchSpan === "span-resource-limit") return windowAt(hit, 0, matchSpan);
   if (matchSpan === null) return windowAt(hit, 0, "span-unavailable");
   const [start, end] = matchSpan;
   if (end - start > WINDOW) return windowAt(hit, 0, "span-too-wide");
@@ -84,7 +87,6 @@ function validPreview(hit) {
     ![offset, length].every(Number.isSafeInteger) ||
     offset < 0 ||
     Object.is(offset, -0) ||
-    length > 4 * 1024 ** 2 ||
     !validWindowLength(excerpt, preview) ||
     !exactRevision(digest)
   )
@@ -95,55 +97,88 @@ function validPreview(hit) {
 function validSearchWindowKind({ kind, offset, length }) {
   if (kind === "fts-match") return true;
   if (offset !== 0) return false;
-  return kind === "span-unavailable" || (kind === "span-too-wide" && length > WINDOW);
+  return (
+    kind === "span-unavailable" ||
+    (length > WINDOW && (kind === "span-too-wide" || kind === "span-resource-limit"))
+  );
 }
 
-function validPdfPreview(hit) {
-  const { id, locator, excerpt, preview } = hit;
-  if (preview.length === excerpt.length) {
-    checkedBatchedPdfUnit({ id, locator, excerpt });
-    return true;
-  }
+// Each omitted UTF-16 unit costs 1..3 bytes except a surrogate pair,
+// which costs exactly four. A 511-unit partial slice forces one adjacent
+// pair on the right, or on the left when the slice reaches EOF.
+function omittedExtent({ excerpt, preview }) {
+  const before = preview.offset;
+  const omitted = preview.length - excerpt.length;
+  const cut = excerpt.length < WINDOW ? 1 : 0;
+  const bytes = Buffer.byteLength(excerpt);
+  return {
+    before,
+    after: omitted - before,
+    cut,
+    minBytes: bytes + omitted + 2 * cut,
+    maxBytes: bytes + 3 * omitted - 2 * cut,
+  };
+}
+
+// A hidden separator needs a nonspace toward the outer end of the line.
+// Reserve the inner neighbor too if the visible edge is a space or a cut
+// fixes a supplementary character immediately outside the slice.
+function separatorCapacity(units, space, pair) {
+  return Math.floor((units - (pair ? 2 : Number(space))) / 2);
+}
+
+function validPartialPdf({ locator, excerpt }, { before, after, cut, minBytes }) {
+  const left = excerpt.startsWith(" ");
+  const right = excerpt.endsWith(" ");
+  if (
+    minBytes > BATCHED_PDF_UNIT_BYTES ||
+    locator.startWord !== 0 ||
+    /[^\S ]|\u0085| {2}/u.test(excerpt) ||
+    [...excerpt].some((char) => char.charCodeAt(0) < 32) ||
+    (left && !before) ||
+    (right && !after)
+  )
+    return false;
+  const hidden = locator.endWord - excerpt.split(" ").length;
+  const capacity =
+    separatorCapacity(before, left, cut && !after) + separatorCapacity(after, right, cut && after);
+  return hidden >= 0 && hidden <= capacity;
+}
+
+function validPartialDocx({ locator, excerpt, label }, { before, after, cut, minBytes }) {
+  const { part, endChar } = locator;
+  const visible = [...excerpt];
+  // endChar counts code points, so it fixes the exact number of hidden pairs.
+  const pairs = before + after - (endChar - visible.length);
   return (
-    locator.startWord === 0 &&
-    !/[^\S ]|\u0085| {2}/u.test(excerpt) &&
-    ![...excerpt].some((char) => char.charCodeAt(0) < 32) &&
-    locator.endWord >= excerpt.trim().split(" ").length
+    pairs >= cut &&
+    pairs <= Math.floor(before / 2) + Math.floor(after / 2) &&
+    minBytes + 2 * (pairs - cut) <= DOCX_STORAGE_BYTES.body &&
+    !/[\ufffe\uffff]/u.test(excerpt) &&
+    !visible.some((char) => char.charCodeAt(0) < 32 && !["\t", "\r", "\n"].includes(char)) &&
+    (part === "word/document.xml" ? ["heading", "list_item", "text"] : ["furniture"]).includes(
+      label,
+    )
   );
 }
 
 function validUnit(hit) {
-  if (hit.profile === MD_SCALE_PROFILE && hit.preview.length === hit.excerpt.length) {
-    const { id, start, end, line, excerpt } = hit;
-    checkedScaleUnit({ id, start, end, line, excerpt }, end);
+  const { profile, id, start, end, line, excerpt, locator, label } = hit;
+  if (hit.preview.length === excerpt.length) {
+    if (profile === MD_SCALE_PROFILE) checkedScaleUnit({ id, start, end, line, excerpt }, end);
+    else if (profile === DOCX_SCALE_PROFILE)
+      checkedDocxScaleUnitBytes({ id, locator, label, excerpt });
+    else checkedBatchedPdfUnit({ id, locator, excerpt });
     return true;
   }
-  if (hit.profile === MD_SCALE_PROFILE) {
-    const omitted = hit.preview.length - hit.excerpt.length;
-    const minBytes =
-      Buffer.byteLength(hit.excerpt) + omitted + (hit.excerpt.length < WINDOW ? 2 : 0);
-    return minBytes <= hit.end - hit.start && !/[\r\n]/u.test(hit.excerpt);
+  const extent = omittedExtent(hit);
+  if (profile === MD_SCALE_PROFILE) {
+    const bytes = end - start;
+    return extent.minBytes <= bytes && bytes <= extent.maxBytes && !/[\r\n]/u.test(excerpt);
   }
-  if (hit.profile !== DOCX_SCALE_PROFILE) return validPdfPreview(hit);
-  if (hit.preview.length === hit.excerpt.length) {
-    const { id, locator, label, excerpt } = hit;
-    checkedDocxScaleUnitBytes({ id, locator, label, excerpt });
-    return true;
-  }
-  const { part, endChar } = hit.locator;
-  const visible = [...hit.excerpt];
-  const before = hit.preview.offset;
-  const after = hit.preview.length - before - hit.excerpt.length;
-  const cutPair = hit.excerpt.length < WINDOW ? 1 : 0;
-  return (
-    !/[\ufffe\uffff]/u.test(hit.excerpt) &&
-    !visible.some((char) => char.charCodeAt(0) < 32 && !["\t", "\r", "\n"].includes(char)) &&
-    endChar >= visible.length + Math.ceil(before / 2) + Math.ceil(after / 2) &&
-    endChar <= visible.length + before + after - cutPair &&
-    (part === "word/document.xml" ? ["heading", "list_item", "text"] : ["furniture"]).includes(
-      hit.label,
-    )
-  );
+  return profile === DOCX_SCALE_PROFILE
+    ? validPartialDocx(hit, extent)
+    : validPartialPdf(hit, extent);
 }
 
 export function validPracticalHit(hit, path) {
