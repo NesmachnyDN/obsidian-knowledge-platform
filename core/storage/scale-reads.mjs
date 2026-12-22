@@ -1,3 +1,4 @@
+import { DOCX_STORAGE_BYTES } from "../docx-scale-evidence.mjs";
 import { MAX_SOURCES, MAX_CORPUS_BYTES } from "../source-primitives.mjs";
 import { CANDIDATE_CORPUS_BYTES } from "../source-coordinates.mjs";
 import { MD_SCALE_DESCRIPTOR, SCALE_DETAIL_BYTES } from "../extraction-profile.mjs";
@@ -59,9 +60,12 @@ function verifyScaleMetadataBounds(db, mixed) {
   const compatible = profiles
     .map(() => "(profile=? AND substr(path_key,-length(?))=? AND bytes<=?)")
     .join(" OR ");
+  const binaryDetailLimit = mixed
+    ? `OR (profile<>'${MD_SCALE_DESCRIPTOR.profile}' AND octet_length(detail)>${DOCX_STORAGE_BYTES.detail})`
+    : "";
   const bad = db.prepare(`SELECT 1 FROM source WHERE ${invalidText}
     OR NOT (${compatible})
-    ${mixed ? "OR (profile<>'" + MD_SCALE_DESCRIPTOR.profile + "' AND octet_length(detail)>1024)" : ""}
+    ${binaryDetailLimit}
     OR typeof(bytes)<>'integer' OR bytes<0 OR (outcome='pending' AND bytes<>0)
     OR outcome NOT IN ('pending','complete','partial','empty','failed')
     OR scope NOT IN ('public','restricted') LIMIT 1`);
@@ -158,7 +162,7 @@ export function bindScaleReads(db, mixed = false) {
     `SELECT ${boundedText("id", SCALE_IDENTITY_LIMITS.id)} FROM source WHERE path_key=?`,
   );
   const fields = mixed
-    ? `${boundedText("unit", 640)},start,end,line,${boundedText("locator", 2048)},${boundedText("label", 16)},CASE WHEN typeof(body)='text' AND octet_length(body)<=4194304 THEN CAST(body AS BLOB) END AS excerpt`
+    ? `${boundedText("unit", DOCX_STORAGE_BYTES.unit)},start,end,line,${boundedText("locator", DOCX_STORAGE_BYTES.locator)},${boundedText("label", DOCX_STORAGE_BYTES.label)},CASE WHEN typeof(body)='text' AND octet_length(body)<=${DOCX_STORAGE_BYTES.body} THEN CAST(body AS BLOB) END AS excerpt`
     : `${boundedText("unit", 6)},start,end,line,CASE WHEN locator IS NULL AND label IS NULL AND typeof(body)='text' AND octet_length(body)<=${MD_SCALE_DESCRIPTOR.maxBytes} AND octet_length(body)=end-start THEN CAST(body AS BLOB) END AS excerpt`;
   const all = db.prepare(`SELECT ${fields} FROM evidence WHERE source=? ORDER BY rowid LIMIT ?`);
   const selected = db.prepare(`SELECT ${fields} FROM evidence WHERE source=? AND unit=?`);

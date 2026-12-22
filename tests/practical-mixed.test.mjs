@@ -15,6 +15,7 @@ import {
   persistentMarkdownView,
 } from "../core/fixture-lifecycle.mjs";
 import { MD_SCALE_PROFILE, BATCHED_PDF_PROFILE } from "../core/extraction-profile.mjs";
+import { DOCX_PARTIAL_REASONS } from "../core/docx-evidence.mjs";
 import { sourceDigest } from "../core/source-primitives.mjs";
 import { pdfBatchedWire } from "../tools/internal/pdf-batched-wire.mjs";
 import { encodeFrame } from "../tools/internal/fixture-stdio-frames.mjs";
@@ -23,7 +24,12 @@ import {
   checkedDocxScaleFrame,
   DOCX_SCALE_PROFILE,
 } from "../core/docx-scale-evidence.mjs";
-import { generateScaleFixture, frozen, localScalePeer } from "./check_docx_scale_peer.mjs";
+import {
+  generateScaleFixture,
+  frozen,
+  localScalePeer,
+  malformedDocxResults,
+} from "./check_docx_scale_peer.mjs";
 
 import { bindNamedSources } from "../core/named-sources.mjs";
 import { PRACTICAL_COORDINATES } from "../core/source-coordinates.mjs";
@@ -454,9 +460,20 @@ function completeDocx(revision) {
   };
 }
 
-test("v8 rejects missing and inherited DOCX slots before publishing and permits retry", async (t) => {
+test("v8 refuses malformed DOCX adapter records and arrays, releases and retries each claim", async (t) => {
   const revision = "a".repeat(64);
   const gold = completeDocx(revision);
+  const table = structuredClone(gold);
+  const [cell] = table.units;
+  cell.locator.path = [0, 1, 0, 0, 0];
+  cell.id = cell.locator.part + ":" + cell.locator.path.join(".");
+  cell.locator.cellRange = [0, 1, 0, 1];
+  table.outcome = "partial";
+  table.reasons = ["unsupported-block-content", "unsupported-table-structure"];
+  assert.equal(checkedDocxScaleExcerptBytes(table, revision), 6);
+  const missingPathSlot = structuredClone(gold);
+  delete missingPathSlot.units[0].locator.path[1];
+  missingPathSlot.units[0].id = "word/document.xml:0.";
   let reply,
     calls = 0;
   const { file, writer, reader, peer } = setup(t, {
@@ -465,25 +482,19 @@ test("v8 rejects missing and inherited DOCX slots before publishing and permits 
       return reply;
     },
   });
-  const gen = stage(writer, docId, "one.docx", revision);
-  const replace = () => writer.replace(docId, gen, { observe: () => ({ revision, bytes: 1024 }) });
-  async function rejectSlot(valid, field, slot, inherited) {
-    reply = structuredClone(valid);
-    const unit = reply.units[0];
-    const array = unit.locator[field] ?? reply[field];
-    const original = array[slot];
-    delete array[slot];
-    if (inherited)
-      Object.setPrototypeOf(
-        array,
-        Object.assign(Object.create(Array.prototype), { [slot]: original }),
-      );
-    unit.id = unit.locator.part + ":" + unit.locator.path.join(".");
+  const read = { observe: () => ({ revision, bytes: 1024 }) };
+  const invalidResults = [missingPathSlot, ...malformedDocxResults(table)];
+  t.diagnostic(
+    `${invalidResults.length} adapter shapes, each with a same-generation retry and fresh read`,
+  );
+  for (const invalid of invalidResults) {
+    const gen = stage(writer, docId, "one.docx", revision);
+    reply = invalid;
     assert.throws(
       () => checkedDocxScaleExcerptBytes(reply, revision),
       /INVALID_DOCX_SCALE_EVIDENCE/,
     );
-    await assert.rejects(replace(), /INVALID_DOCX_SCALE_EVIDENCE/);
+    await assert.rejects(writer.replace(docId, gen, read), /INVALID_DOCX_SCALE_EVIDENCE/);
     assert.deepEqual(
       { ...peer.prepare("SELECT outcome,detail,bytes FROM source").get() },
       { outcome: "pending", detail: "{}", bytes: 0 },
@@ -494,32 +505,69 @@ test("v8 rejects missing and inherited DOCX slots before publishing and permits 
       0,
     );
     assert.deepEqual(reader.search("anchor"), []);
-  }
-  await rejectSlot(gold, "path", 1, false);
-  const table = structuredClone(gold);
-  const [cell] = table.units;
-  cell.locator.path = [0, 1, 0, 0, 0];
-  cell.id = cell.locator.part + ":" + cell.locator.path.join(".");
-  cell.locator.cellRange = [0, 1, 0, 1];
-  table.outcome = "partial";
-  table.reasons = ["unsupported-block-content", "unsupported-table-structure"];
-  assert.equal(checkedDocxScaleExcerptBytes(table, revision), 6);
-  for (const field of ["path", "cellRange", "reasons", "units"]) {
-    const array = cell.locator[field] ?? table[field];
-    for (let slot = 0; slot < array.length; slot++) {
-      await rejectSlot(table, field, slot, false);
-      await rejectSlot(table, field, slot, true);
+    reply = table;
+    const before = calls;
+    assert(await writer.replace(docId, gen, read));
+    assert.equal(await writer.replace(docId, gen, read), false);
+    assert.equal(calls, before + 1);
+    const fresh = readPracticalView(file, "public");
+    try {
+      assert.deepEqual(fresh.describe(docId).units, table.units);
+      assert.equal(fresh.search("anchor").length, 1);
+    } finally {
+      fresh.close();
     }
+    assert(writer.remove(docId, gen));
   }
-  reply = gold;
-  const before = calls;
-  assert(await replace());
-  assert.equal(await replace(), false);
-  assert.equal(calls, before + 1);
+});
+
+test("v8 round-trips maximum DOCX path, escaped part and Unicode excerpt through a fresh proof", async (t) => {
+  const revision = "a".repeat(64);
+  const value = completeDocx(revision);
+  const [unit] = value.units;
+  const part = '"'.repeat(251) + ".xml",
+    path = Array(61).fill(99999);
+  const prefix = '\ufeffanchor 😀я"\\\t\n\r ';
+  const bytes = 4 * 1024 ** 2;
+  unit.excerpt = prefix + " ".repeat(bytes - Buffer.byteLength(prefix));
+  unit.locator = {
+    ...unit.locator,
+    part,
+    path,
+    cellRange: [99999, 100000, 127, 128],
+    endChar: [...prefix].length + bytes - Buffer.byteLength(prefix),
+  };
+  unit.id = part + ":" + path.join(".");
+  unit.label = "furniture";
+  value.outcome = "partial";
+  value.reasons = DOCX_PARTIAL_REASONS.filter(
+    (reason) => reason !== "empty-content-unverified",
+  ).sort();
+  const { file, writer, peer } = setup(t, { docxExtractor: () => value });
+  assert(
+    await writer.replace(docId, stage(writer, docId, "max.docx", revision), {
+      observe: () => ({ revision, bytes: 32 * 1024 ** 2 }),
+    }),
+  );
+  assert.deepEqual(
+    {
+      ...peer
+        .prepare(
+          "SELECT octet_length(unit) AS id, octet_length(locator) AS locator, octet_length(body) AS body FROM evidence",
+        )
+        .get(),
+    },
+    {
+      id: Buffer.byteLength(unit.id),
+      locator: Buffer.byteLength(JSON.stringify(unit.locator)),
+      body: bytes,
+    },
+  );
   const fresh = readPracticalView(file, "public");
   try {
-    assert.deepEqual(fresh.describe(docId).units, gold.units);
-    assert.equal(fresh.search("anchor").length, 1);
+    assert.deepEqual(fresh.describe(docId).reasons, value.reasons);
+    assert.deepEqual(fresh.selected(docId, unit.id).units, value.units);
+    assert.equal(fresh.search("anchor")[0].excerpt, unit.excerpt);
   } finally {
     fresh.close();
   }

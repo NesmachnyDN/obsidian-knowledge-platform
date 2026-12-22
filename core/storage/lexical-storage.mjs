@@ -2,7 +2,7 @@ import { closeSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { storageLocator } from "../evidence-locator.mjs";
-import { DOCX_SCALE_PROFILE } from "../docx-scale-evidence.mjs";
+import { DOCX_SCALE_PROFILE, DOCX_STORAGE_BYTES } from "../docx-scale-evidence.mjs";
 import { V8_PROFILES } from "../practical-profiles.mjs";
 import {
   bindScaleReads,
@@ -306,18 +306,11 @@ export function bindStorage(
   const remove = db.prepare("DELETE FROM source WHERE id=?");
   const movePath = db.prepare("UPDATE source SET path_key=?,generation=? WHERE id=?");
   function finish(id, rev, scope, generation, bytes, outcome, detail, profile, pathKey) {
+    const json = JSON.stringify(detail);
+    if (profile === DOCX_SCALE_PROFILE && Buffer.byteLength(json) > DOCX_STORAGE_BYTES.detail)
+      throw Error("INVALID_DOCX_SCALE_EVIDENCE");
     if (
-      upsert.run(
-        id,
-        pathKey,
-        rev,
-        scope,
-        generation,
-        profile,
-        bytes,
-        outcome,
-        JSON.stringify(detail),
-      ).changes !== 1
+      upsert.run(id, pathKey, rev, scope, generation, profile, bytes, outcome, json).changes !== 1
     )
       throw Error("source-profile-or-revision-mismatch");
   }

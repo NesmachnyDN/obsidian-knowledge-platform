@@ -59,8 +59,15 @@ export function bindPracticalPublication(
         budget(bytes);
         if (profile !== MD_SCALE_PROFILE) {
           const excerpt_bytes = checkedDocxScaleExcerptBytes(result, revision);
-          const { outcome, properties, reasons, units } = result;
-          result = { outcome, properties, reasons, units, unitCount: units.length, excerpt_bytes };
+          const { outcome, reasons, units } = result;
+          result = {
+            outcome,
+            properties: [],
+            reasons: [...reasons],
+            units,
+            unitCount: units.length,
+            excerpt_bytes,
+          };
         }
         storage.complete(id, revision, scope, generation, bytes, result, profile, pathKey);
         return true;

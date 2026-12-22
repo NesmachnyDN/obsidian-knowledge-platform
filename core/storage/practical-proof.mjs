@@ -1,4 +1,8 @@
-import { checkedDocxScaleExcerptBytes, DOCX_SCALE_PROFILE } from "../docx-scale-evidence.mjs";
+import {
+  checkedDocxScaleExcerptBytes,
+  DOCX_SCALE_PROFILE,
+  DOCX_STORAGE_BYTES,
+} from "../docx-scale-evidence.mjs";
 import {
   checkedBatchedPdfUnit,
   checkScaleDetail,
@@ -85,11 +89,11 @@ export function verifyPracticalRows(db, reads) {
   // Validate physical column types and lengths before projecting even one binary row.
   const bad = db.prepare(`SELECT 1 FROM evidence e JOIN source s ON s.id=e.source
     WHERE s.profile<>? AND (s.outcome NOT IN ('partial','complete') OR typeof(e.unit)<>'text'
-    OR typeof(e.body)<>'text' OR octet_length(e.body)>4194304 OR typeof(e.locator)<>'text'
-    OR octet_length(e.locator)>CASE WHEN s.profile=? THEN 2048 ELSE 512 END
-    OR octet_length(e.unit)>CASE WHEN s.profile=? THEN 640 ELSE 12 END
+    OR typeof(e.body)<>'text' OR octet_length(e.body)>${DOCX_STORAGE_BYTES.body} OR typeof(e.locator)<>'text'
+    OR octet_length(e.locator)>CASE WHEN s.profile=? THEN ${DOCX_STORAGE_BYTES.locator} ELSE 512 END
+    OR octet_length(e.unit)>CASE WHEN s.profile=? THEN ${DOCX_STORAGE_BYTES.unit} ELSE 12 END
     OR e.start IS NOT NULL OR e.end IS NOT NULL OR e.line IS NOT NULL
-    OR CASE WHEN s.profile=? THEN typeof(e.label)<>'text' OR octet_length(e.label)>16 ELSE e.label IS NOT NULL END) LIMIT 1`);
+    OR CASE WHEN s.profile=? THEN typeof(e.label)<>'text' OR octet_length(e.label)>${DOCX_STORAGE_BYTES.label} ELSE e.label IS NOT NULL END) LIMIT 1`);
   if (bad.get(MD_SCALE_PROFILE, DOCX_SCALE_PROFILE, DOCX_SCALE_PROFILE, DOCX_SCALE_PROFILE))
     invalid();
   if (

@@ -1,9 +1,16 @@
 import { DOCX_PARTIAL_REASONS } from "./docx-evidence.mjs";
-import { exact } from "./evidence-shape.mjs";
+import { enumerableData, exactJsonRecord } from "./evidence-shape.mjs";
 
 export const DOCX_SCALE_PROFILE = "docx-zip-xml-structural-scale-v2";
 export const MAX_DOCX_SCALE_REPLY = 24 * 1024 ** 2;
 const MAX_EXCERPTS = 4 * 1024 ** 2;
+export const DOCX_STORAGE_BYTES = Object.freeze({
+  unit: 640,
+  locator: 2048,
+  label: 16,
+  body: MAX_EXCERPTS,
+  detail: 1024,
+});
 const MAX_UNITS = 8192;
 export const DOCX_SCALE_DESCRIPTOR = Object.freeze({
   profile: DOCX_SCALE_PROFILE,
@@ -92,7 +99,7 @@ export function exactRevision(value) {
 }
 
 function index(value, max) {
-  return Number.isSafeInteger(value) && value >= 0 && value <= max;
+  return Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0) && value <= max;
 }
 
 // The producer supports referenced hdr/ftr roots even in nonconventional OPC
@@ -113,9 +120,15 @@ function validPart(part) {
 // Adapter results have not necessarily passed through JSON. A hole must not
 // skip validation or borrow its value from the prototype.
 function denseArray(value, maxLength, validSlot) {
-  if (!Array.isArray(value) || value.length > maxLength) return false;
+  if (
+    !Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Array.prototype ||
+    value.length > maxLength ||
+    Reflect.ownKeys(value).length !== value.length + 1
+  )
+    return false;
   for (let i = 0; i < value.length; i++) {
-    if (!Object.hasOwn(value, i) || (validSlot && !validSlot(value[i], i))) return false;
+    if (!enumerableData(value, i) || (validSlot && !validSlot(value[i], i))) return false;
   }
   return true;
 }
@@ -133,11 +146,11 @@ function validCell(range, path) {
 
 export function checkDocxScaleLocator(locator) {
   if (
-    !exact(locator, ["kind", "part", "path", "startChar", "endChar", "cellRange"]) ||
+    !exactJsonRecord(locator, ["kind", "part", "path", "startChar", "endChar", "cellRange"]) ||
     locator.kind !== "docx-structure" ||
     !validPart(locator.part) ||
     !denseArray(locator.path, 61, (n) => index(n, 99999)) ||
-    locator.startChar !== 0 ||
+    !Object.is(locator.startChar, 0) ||
     !index(locator.endChar, MAX_EXCERPTS) ||
     locator.endChar === 0
   )
@@ -173,11 +186,17 @@ function checkExcerpt(excerpt, endChar) {
 }
 
 function checkUnit(unit) {
-  if (!exact(unit, ["id", "locator", "label", "excerpt"])) invalid();
+  if (!exactJsonRecord(unit, ["id", "locator", "label", "excerpt"])) invalid();
   checkDocxScaleLocator(unit.locator);
   const { part, path, endChar } = unit.locator;
   const labels = part === MAIN ? ["text", "heading", "list_item"] : ["furniture"];
-  if (unit.id !== part + ":" + path.join(".") || !labels.includes(unit.label)) invalid();
+  if (
+    unit.id !== part + ":" + path.join(".") ||
+    !labels.includes(unit.label) ||
+    Buffer.byteLength(unit.id) > DOCX_STORAGE_BYTES.unit ||
+    Buffer.byteLength(unit.label) > DOCX_STORAGE_BYTES.label
+  )
+    invalid();
   return checkExcerpt(unit.excerpt, endChar);
 }
 
@@ -337,12 +356,11 @@ export function checkedDocxScaleFrame(frame, revision) {
 
 export function checkedDocxScaleExcerptBytes(value, revision) {
   if (
-    !exact(value, ["revision", "profile", "outcome", "reasons", "properties", "units"]) ||
+    !exactJsonRecord(value, ["revision", "profile", "outcome", "reasons", "properties", "units"]) ||
     !exactRevision(revision) ||
     value.revision !== revision ||
     value.profile !== DOCX_SCALE_PROFILE ||
-    !Array.isArray(value.properties) ||
-    value.properties.length ||
+    !denseArray(value.properties, 0) ||
     !denseArray(value.units, MAX_UNITS) ||
     !denseArray(value.reasons, PARTIAL.size)
   )
