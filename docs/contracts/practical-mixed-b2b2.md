@@ -68,6 +68,20 @@ space per word boundary. Hidden separators must fit on their respective
 sides with nonempty words, accounting for visible edge spaces and the cut
 pair. These are feasibility checks. The owner retains the exact proof.
 
+The receiver applies the same work admission rule to feasible bounds on
+the canonical UTF-8 bytes and charged positions. The visible slice's
+charged runs are present in the full unit even if its first ASCII run
+starts before the window. Known hidden supplementary characters and PDF
+separators also contribute charges. At most one charge per remaining
+hidden byte is possible. A highlight-derived kind (including unavailable
+and over-wide spans) is refused if the minimum work exceeds the budget.
+A resource fallback is refused if the maximum work fits. Complete
+windows have exact work inputs; partial windows can leave admission
+uncertain, in which case the receiver accepts either feasible kind.
+These checks detect impossible work claims from the supplied coordinates
+and slice. The fresh selected proof still compares the exact producer
+projection, including its kind and full-unit digest.
+
 ### Highlight work budget
 
 Before calling synchronous highlight, bound the number of possible token

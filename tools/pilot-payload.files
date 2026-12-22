@@ -10,6 +10,7 @@ core/extraction-profile.mjs
 core/fixture-admission.mjs
 core/fixture-lifecycle.mjs
 core/fixture-staging.mjs
+core/highlight-work.mjs
 core/lexical.mjs
 core/markdown.mjs
 core/named-sources.mjs

@@ -16,6 +16,7 @@ import handoff from "../plugin/synthetic/native-file-handoff.cjs";
 import { evidenceReference } from "../core/original-reference.mjs";
 import { practicalMixedObservedReply } from "../tools/internal/current-fixture-reply.mjs";
 import { bindScaleReads } from "../core/storage/scale-reads.mjs";
+import { admitsHighlight } from "../core/highlight-work.mjs";
 import {
   MD_SCALE_PROFILE,
   BATCHED_PDF_PROFILE,
@@ -204,6 +205,95 @@ test("five escaped ranked windows fit the complete frame and duplicate units ref
   assert.throws(() => presentPractical({ hits: [hits[0], hits[0]] }), /BAD_RESPONSE/);
   await peer.session.close();
 });
+
+for (const mode of ["practical-mixed", "practical-mixed-verified"]) {
+  for (const [name, text, genuine, rejectedKinds, label] of [
+    [
+      "dense late match",
+      "b ".repeat(524286) + " cat",
+      "span-resource-limit",
+      ["fts-match", "span-too-wide", "span-unavailable"],
+      /First window \(FTS preview resource limit\) \[0, 512\)/u,
+    ],
+    [
+      "short admitted match",
+      "cat " + "b".repeat(509),
+      "fts-match",
+      ["span-resource-limit"],
+      /FTS match \[0, 512\)/u,
+    ],
+  ]) {
+    test(`${mode} refuses impossible kind-only mutations before rendering: ${name}`, async (t) => {
+      const f = fixture(t);
+      discardDerived(f);
+      writeFileSync(join(f.sources, initial), text);
+      await refreshPracticalNamedMixed(f.root);
+      const peer = markdownFramedPeer(t, f, mode, mode, true);
+      await peer.session.ready;
+      const verified = mode.endsWith("-verified");
+      const validate = practicalMixedObservedReply(
+        peer.binding.sources,
+        verified ? "verified" : "strict",
+      );
+      let packet;
+      peer.mapReply((message) => {
+        if (message.result) packet = structuredClone(message);
+        return message;
+      });
+      const modal = createSearchModal(
+        Modal,
+        {
+          mixed: true,
+          namedMixed: true,
+          verified,
+          coverageText: () => "",
+          search: () => peer.session.search(q("cat")),
+        },
+        () => {},
+        true,
+      );
+      modal.open();
+      modal.input.value = "cat";
+      await modal.search();
+      assert.equal(modal.hits.length, 1);
+      const [hit] = modal.hits;
+      assert.equal(hit.preview.kind, genuine);
+      assert.equal(hit.preview.offset, 0);
+      assert.equal(hit.preview.length, text.length);
+      assert.equal(hit.excerpt, text.slice(0, 512));
+      assert.match(modal.results.children[0].children[0].textContent, label);
+      assert.equal((await peer.session.original(hit)).to.ch, text.length);
+      const accepted = (message) => validate(message, "search", message.id, "public", 5);
+      assert.ok(accepted(packet));
+      const contradictions = rejectedKinds.map((kind) => {
+        const forged = structuredClone(packet);
+        forged.result.hits[0].preview.kind = kind;
+        return { kind, accepted: accepted(forged) };
+      });
+      peer.mapReply((message) => {
+        if (message.result) message.result.hits[0].preview.kind = rejectedKinds[0];
+        return message;
+      });
+      await modal.search();
+      if (modal.hits.length)
+        await assert.rejects(peer.session.original(modal.hits[0]), /BAD_RESPONSE|REVOKED/);
+      assert.deepEqual(
+        {
+          contradictions,
+          rows: modal.results.children.length,
+          status: modal.status.textContent,
+        },
+        {
+          contradictions: rejectedKinds.map((kind) => ({ kind, accepted: false })),
+          rows: 0,
+          status: "Search unavailable.",
+        },
+      );
+      assert.deepEqual(modal.hits, []);
+      assert.equal(peer.session.failed(), true);
+    });
+  }
+}
 
 test("ranked phrase windows follow the indexed occurrence", async (t) => {
   const f = fixture(t);
@@ -419,13 +509,19 @@ test("verified PDF word extent respects visible and possible hidden separators",
 
 test("verified DOCX byte ceiling includes visible bytes and pairs implied by endChar", () => {
   const hit = project(DOCX_SCALE_PROFILE, "猫".repeat(513));
-  const valid = (length, endChar) =>
-    accepts({ ...hit, preview: { ...hit.preview, length }, locator: { ...hit.locator, endChar } });
-  assert.equal(valid(4194304, 4194304), false);
+  const valid = (length, endChar, kind = "fts-match") =>
+    accepts({
+      ...hit,
+      preview: { ...hit.preview, length, kind },
+      locator: { ...hit.locator, endChar },
+    });
+  const resource = "span-resource-limit";
+  assert.equal(valid(4194304, 4194304, resource), false);
   const limit = 4194304 - 1024;
-  assert.ok(valid(limit, limit));
-  assert.equal(valid(limit, limit - 1), false);
-  assert.ok(valid(limit - 2, limit - 3));
+  assert.ok(valid(limit, limit, resource));
+  assert.equal(valid(limit, limit - 1, resource), false);
+  assert.ok(valid(limit - 2, limit - 3, resource));
+  assert.equal(valid(limit, limit), false);
   assert.equal(valid(515, 513), false);
   assert.equal(valid(515, 516), false);
   const split = project(DOCX_SCALE_PROFILE, "a".repeat(514), [65, 66]);
@@ -441,6 +537,135 @@ test("valid partial windows survive both cut directions, split gaps and PDF spac
           project(profile, text, [pos, pos + 1]);
       }
     }
+  }
+});
+
+test("real mixed producer and framed receivers agree on both sides of the work cutoff", async (t) => {
+  const f = fixture(t);
+  discardDerived(f);
+  const dense = "b ".repeat(8189) + "bx";
+  const cases = [
+    ["cat", "cat " + dense, "fts-match"],
+    ["dog", "dog " + dense + "z", "span-resource-limit"],
+    ["red blue", "red" + ",".repeat(600) + " blue", "span-too-wide"],
+    ["fox", "fox " + "b".repeat(507) + "😀", "fts-match"],
+  ];
+  assert.equal(Buffer.byteLength(cases[0][1]), 16384);
+  assert.equal(Buffer.byteLength(cases[1][1]), 16385);
+  writeFileSync(join(f.sources, initial), cases.map(([, text]) => text).join("\n"));
+  for (const file of ["original.pdf", "original.docx"])
+    writeFileSync(join(f.sources, file), "synthetic");
+  await refreshPracticalNamedMixed(f.root, {
+    batchedPdfExtractor: (_path, rev, sink) =>
+      publishWire(
+        rev,
+        sink,
+        cases.map(([, excerpt], i) => ({
+          id: "p1l" + (i + 1),
+          excerpt,
+          locator: { ...pdfUnits[0].locator, line: i + 1, endWord: excerpt.split(" ").length },
+        })),
+      ),
+    docxExtractor: (_path, rev) => ({
+      revision: rev,
+      profile: DOCX_SCALE_PROFILE,
+      outcome: "complete",
+      properties: [],
+      reasons: [],
+      units: cases.map(([, excerpt], i) => {
+        const unit = docUnit(excerpt, [...excerpt].length);
+        unit.locator.path[1] = i + 1;
+        unit.id = unit.locator.part + ":" + unit.locator.path.join(".");
+        return unit;
+      }),
+    }),
+  });
+  for (const mode of ["practical-mixed", "practical-mixed-verified"]) {
+    const { session } = markdownFramedPeer(t, f, mode, mode, true);
+    await session.ready;
+    for (const [term, text, kind] of cases) {
+      const { hits } = await session.search(q(term));
+      assert.equal(hits.length, 3);
+      assert.equal(new Set(hits.map((hit) => hit.profile)).size, 3);
+      for (const hit of hits) {
+        assert.equal(hit.preview.kind, kind);
+        assert.equal(hit.preview.offset, 0);
+        assert.equal(hit.excerpt, text.slice(0, term === "fox" ? 511 : 512));
+        assert.equal(hit.preview.digest, sourceDigest(text));
+        assert.equal((await session.original(hit)).path, hit.sourcePath);
+      }
+    }
+    await session.close();
+  }
+});
+
+function acceptsKind(hit, kind) {
+  return accepts({ ...hit, preview: { ...hit.preview, kind } });
+}
+
+test("partial work bounds retain uncertainty and admit equality for every profile", () => {
+  const resource = "span-resource-limit";
+  const derived = ["fts-match", "span-too-wide", "span-unavailable"];
+  for (const profile of [MD_SCALE_PROFILE, BATCHED_PDF_PROFILE, DOCX_SCALE_PROFILE]) {
+    const short = project(profile, "cat " + "b".repeat(509));
+    assert.equal(acceptsKind(short, resource), false);
+    // Every visible byte is charged; the feasible upper endpoint is 16 KiB.
+    const upperEdge = "猫" + "ab".repeat(255) + "x" + "猫".repeat(5290);
+    assert.equal(Buffer.byteLength(upperEdge), 16384);
+    assert.ok(admitsHighlight(Buffer.from(upperEdge)));
+    assert.equal(acceptsKind(project(profile, upperEdge), resource), false);
+    const overUpper = upperEdge + "a";
+    assert.equal(admitsHighlight(Buffer.from(overUpper)), false);
+    const uncertain = project(profile, overUpper, resource);
+    for (const kind of derived) assert.ok(acceptsKind(uncertain, kind));
+
+    // All 256 visible charges fit exactly at 1 MiB. An additional charge
+    // can be hidden beyond the window, or visible and therefore impossible.
+    const bytes = 1024 ** 2;
+    const prefix = "cat " + "ab".repeat(126);
+    const sparse = prefix + "b".repeat(bytes - prefix.length);
+    assert.ok(admitsHighlight(Buffer.from(sparse)));
+    const edge = project(profile, sparse, [0, 3]);
+    assert.ok(acceptsKind(edge, resource));
+    const hidden = sparse.slice(0, -1) + "z";
+    assert.equal(admitsHighlight(Buffer.from(hidden)), false);
+    const hiddenCharge = project(profile, hidden, resource);
+    assert.deepEqual(hiddenCharge.excerpt, edge.excerpt);
+    for (const kind of derived) assert.ok(acceptsKind(hiddenCharge, kind));
+    const visible = prefix + "c".repeat(bytes - prefix.length);
+    assert.equal(admitsHighlight(Buffer.from(visible)), false);
+    const visibleCharge = project(profile, visible, resource);
+    for (const kind of derived) assert.equal(acceptsKind(visibleCharge, kind), false);
+
+    // A cut forces a hidden supplementary character with four charged bytes.
+    const cut = prefix + "b".repeat(511 - prefix.length) + "😀" + "b".repeat(bytes - 515);
+    assert.equal(admitsHighlight(Buffer.from(cut)), false);
+    const cutHit = project(profile, cut, resource);
+    assert.equal(cutHit.excerpt.length, 511);
+    for (const kind of derived) assert.equal(acceptsKind(cutHit, kind), false);
+  }
+});
+
+test("binary work bounds account for known hidden separators and code points", () => {
+  const resource = "span-resource-limit";
+  const visible = "é" + "ab".repeat(255) + "x";
+  const prefix = "cat " + "ab".repeat(126);
+  const bytes = 1024 ** 2;
+  for (const [profile, upperTail, lowerTail] of [
+    [BATCHED_PDF_PROFILE, " " + "猫".repeat(5290), " c"],
+    [DOCX_SCALE_PROFILE, "😀" + "猫".repeat(5289), "😀"],
+  ]) {
+    const upperEdge = visible + upperTail;
+    assert.equal(Buffer.byteLength(upperEdge), 16384);
+    assert.ok(admitsHighlight(Buffer.from(upperEdge)));
+    assert.equal(acceptsKind(project(profile, upperEdge), resource), false);
+    const body =
+      prefix + "b".repeat(bytes - prefix.length - Buffer.byteLength(lowerTail)) + lowerTail;
+    assert.equal(admitsHighlight(Buffer.from(body)), false);
+    const hit = project(profile, body, resource);
+    assert.equal(hit.excerpt.length, 512);
+    for (const kind of ["fts-match", "span-too-wide", "span-unavailable"])
+      assert.equal(acceptsKind(hit, kind), false);
   }
 });
 

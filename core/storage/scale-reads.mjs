@@ -3,6 +3,7 @@ import { MAX_SOURCES, MAX_CORPUS_BYTES } from "../source-primitives.mjs";
 import { CANDIDATE_CORPUS_BYTES } from "../source-coordinates.mjs";
 import { MD_SCALE_DESCRIPTOR, SCALE_DETAIL_BYTES } from "../extraction-profile.mjs";
 import { V8_PROFILES } from "../practical-profiles.mjs";
+import { admitsHighlight } from "../highlight-work.mjs";
 import { verifyPracticalRows } from "./practical-proof.mjs";
 const SCALE_IDENTITY_LIMITS = Object.freeze({
   id: 36,
@@ -153,21 +154,6 @@ export const MATCH_ROWS = `FROM lexical JOIN evidence ON evidence.rowid=lexical.
     JOIN source ON source.id=evidence.source
     WHERE lexical MATCH ? AND source.outcome IN ('complete','partial')
     ORDER BY bm25(lexical),source.id,evidence.unit`;
-
-// FTS5 highlight can repeatedly copy the growing output. Bound body bytes
-// times possible token positions *before* running synchronous SQL. unicode61
-// cannot start another token within a run of one identical ASCII byte.
-// Charge every other byte, independent of query spelling or phrase overlap.
-function admitsHighlight(body) {
-  const maxPositions = Math.floor(2 ** 28 / body.length);
-  if (body.length <= maxPositions) return true;
-  let positions = 0;
-  for (let i = 0; i < body.length; i++) {
-    if (body[i] < 128 && body[i] === body[i - 1]) continue;
-    if (++positions > maxPositions) return false;
-  }
-  return true;
-}
 
 // Invalid UTF-8 bytes are unambiguous delimiters in a BLOB containing
 // canonical UTF-8. Reconcile *all* bytes: FTS5 highlight can omit text

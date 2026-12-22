@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { checkedReference, evidenceReference } from "../../core/original-reference.mjs";
 import { sourceDigest } from "../../core/source-primitives.mjs";
 import { PRACTICAL_COORDINATES } from "../../core/source-coordinates.mjs";
+import { admitsHighlight } from "../../core/highlight-work.mjs";
 import {
   BATCHED_PDF_UNIT_BYTES,
   MD_SCALE_PROFILE,
@@ -120,6 +121,16 @@ function omittedExtent({ excerpt, preview }) {
   };
 }
 
+// A slice cannot charge more runs than the full body, even if its first
+// ASCII run starts in the omitted prefix. Each hidden byte can add at most
+// one charge. Known hidden supplementary characters charge all four bytes.
+function validWorkKind(hit, minBytes, maxBytes, minHiddenPositions = 0) {
+  const visible = Buffer.from(hit.excerpt);
+  return hit.preview.kind === "span-resource-limit"
+    ? !admitsHighlight(visible, maxBytes, maxBytes - visible.length)
+    : admitsHighlight(visible, minBytes, minHiddenPositions);
+}
+
 // A hidden separator needs a nonspace toward the outer end of the line.
 // Reserve the inner neighbor too if the visible edge is a space or a cut
 // fixes a supplementary character immediately outside the slice.
@@ -127,7 +138,8 @@ function separatorCapacity(units, space, pair) {
   return Math.floor((units - (pair ? 2 : Number(space))) / 2);
 }
 
-function validPartialPdf({ locator, excerpt }, { before, after, cut, minBytes }) {
+function validPartialPdf(hit, { before, after, cut, minBytes, maxBytes }) {
+  const { locator, excerpt } = hit;
   const left = excerpt.startsWith(" ");
   const right = excerpt.endsWith(" ");
   if (
@@ -142,10 +154,20 @@ function validPartialPdf({ locator, excerpt }, { before, after, cut, minBytes })
   const hidden = locator.endWord - excerpt.split(" ").length;
   const capacity =
     separatorCapacity(before, left, cut && !after) + separatorCapacity(after, right, cut && after);
-  return hidden >= 0 && hidden <= capacity;
+  return (
+    hidden >= 0 &&
+    hidden <= capacity &&
+    validWorkKind(
+      hit,
+      minBytes,
+      Math.min(maxBytes - 2 * hidden, BATCHED_PDF_UNIT_BYTES),
+      4 * cut + hidden,
+    )
+  );
 }
 
-function validPartialDocx({ locator, excerpt, label }, { before, after, cut, minBytes }) {
+function validPartialDocx(hit, { before, after, cut, minBytes, maxBytes }) {
+  const { locator, excerpt, label } = hit;
   const { part, endChar } = locator;
   const visible = [...excerpt];
   // endChar counts code points, so it fixes the exact number of hidden pairs.
@@ -158,6 +180,12 @@ function validPartialDocx({ locator, excerpt, label }, { before, after, cut, min
     !visible.some((char) => char.charCodeAt(0) < 32 && !["\t", "\r", "\n"].includes(char)) &&
     (part === "word/document.xml" ? ["heading", "list_item", "text"] : ["furniture"]).includes(
       label,
+    ) &&
+    validWorkKind(
+      hit,
+      minBytes + 2 * (pairs - cut),
+      Math.min(maxBytes - 2 * (pairs - cut), DOCX_STORAGE_BYTES.body),
+      4 * pairs,
     )
   );
 }
@@ -169,12 +197,18 @@ function validUnit(hit) {
     else if (profile === DOCX_SCALE_PROFILE)
       checkedDocxScaleUnitBytes({ id, locator, label, excerpt });
     else checkedBatchedPdfUnit({ id, locator, excerpt });
-    return true;
+    const bytes = Buffer.byteLength(excerpt);
+    return validWorkKind(hit, bytes, bytes);
   }
   const extent = omittedExtent(hit);
   if (profile === MD_SCALE_PROFILE) {
     const bytes = end - start;
-    return extent.minBytes <= bytes && bytes <= extent.maxBytes && !/[\r\n]/u.test(excerpt);
+    return (
+      extent.minBytes <= bytes &&
+      bytes <= extent.maxBytes &&
+      !/[\r\n]/u.test(excerpt) &&
+      validWorkKind(hit, bytes, bytes, 4 * extent.cut)
+    );
   }
   return profile === DOCX_SCALE_PROFILE
     ? validPartialDocx(hit, extent)
