@@ -67,6 +67,20 @@ function scratch(t) {
   return dir;
 }
 
+async function assertSourceDenied(path, revision, allowed) {
+  let launches = 0,
+    receipts = 0;
+  const launch = () => {
+    launches++;
+    throw Error("unexpected launch");
+  };
+  const receipt = () => receipts++;
+  await assert.rejects(extractDocxScale(path, revision, allowed, undefined, launch, receipt), {
+    message: "NATIVE_INPUT_NOT_ADMITTED",
+  });
+  assert.deepEqual({ launches, receipts }, { launches: 0, receipts: 0 });
+}
+
 for (const shape of ["large", "text-heavy"]) {
   test(
     "frozen " + shape + " exact native peer and independent gold parity",
@@ -88,18 +102,10 @@ test(
     const dir = scratch(t);
     await generateScaleFixture(dir, "overflow");
     const { bytes, sha256 } = frozen.overflow;
-    assert.throws(() => docxScaleAuthority(authority(bytes, sha256)));
-    await assert.rejects(
-      extractDocxScale(
-        join(dir, "overflow.docx"),
-        sha256,
-        new Map([[sha256, bytes]]),
-        undefined,
-        () => assert.fail(),
-        () => assert.fail(),
-      ),
-      /NATIVE_INPUT_NOT_ADMITTED/u,
-    );
+    assert.throws(() => docxScaleAuthority(authority(bytes, sha256)), {
+      message: "NATIVE_AUTHORITY_INVALID",
+    });
+    await assertSourceDenied(join(dir, "overflow.docx"), sha256, new Map([[sha256, bytes]]));
   },
 );
 
@@ -170,24 +176,25 @@ test("sealed manifest resolves the inactive JS dependency closure", async (t) =>
   }
 });
 
-test("scale source admission is exact, private to the candidate and snapshot-stable", async (t) => {
+test("scale source denials reject exact identities before receipt or launch", async (t) => {
   const dir = scratch(t),
     path = join(dir, "fixture.docx");
   writeFileSync(path, raw);
   const allowed = docxScaleAuthority(authority());
   assert(docxScaleAuthority(authority(MAX_DOCX_SCALE_SOURCE)));
-  assert.throws(() => nativeAuthority(authority(65537)));
-  assert.throws(() => batchedPdfAuthority(authority()));
+  assert.throws(() => nativeAuthority(authority(65537)), { message: "NATIVE_AUTHORITY_INVALID" });
+  assert.throws(() => batchedPdfAuthority(authority()), { message: "NATIVE_AUTHORITY_INVALID" });
   for (const bad of [
     authority(MAX_DOCX_SCALE_SOURCE + 1),
     authority(0),
     authority(1, revision.toUpperCase()),
     authority(1, revision + "\n"),
   ])
-    assert.throws(() => docxScaleAuthority(bad));
+    assert.throws(() => docxScaleAuthority(bad), { message: "NATIVE_AUTHORITY_INVALID" });
   const alias = join(dir, "alias.docx");
   symlinkSync(path, alias);
-  const noLaunch = () => assert.fail("unauthorized launch");
+  const parentAlias = join(dir, "parent-alias");
+  symlinkSync(dir, parentAlias);
   for (const [file, rev, map] of [
     [path, revision.toUpperCase(), allowed],
     [path, revision + "\n", allowed],
@@ -195,15 +202,22 @@ test("scale source admission is exact, private to the candidate and snapshot-sta
     [path, revision, new Map([[revision, raw.length + 1]])],
     [path, revision, new Map([[revision, MAX_DOCX_SCALE_SOURCE + 1]])],
     [alias, revision, allowed],
+    [join(parentAlias, "fixture.docx"), revision, allowed],
   ])
-    await assert.rejects(extractDocxScale(file, rev, map, undefined, noLaunch, noLaunch));
+    await assertSourceDenied(file, rev, map);
   const hard = join(dir, "hard.docx");
   linkSync(path, hard);
-  await assert.rejects(extractDocxScale(path, revision, allowed, undefined, noLaunch, noLaunch));
+  await assertSourceDenied(path, revision, allowed);
+  await assertSourceDenied(hard, revision, allowed);
   rmSync(hard);
   writeFileSync(path, Buffer.alloc(raw.length, 1));
-  await assert.rejects(extractDocxScale(path, revision, allowed, undefined, noLaunch, noLaunch));
+  await assertSourceDenied(path, revision, allowed);
+});
+
+test("scale source snapshot remains stable after admission", async (t) => {
+  const path = join(scratch(t), "fixture.docx");
   writeFileSync(path, raw);
+  const allowed = docxScaleAuthority(authority());
   const events = [];
   const reply = await extractDocxScale(
     path,
@@ -286,7 +300,7 @@ test("nested physical geometry, part groups and bounded locator addresses", () =
   const outer = unit([0, 2, 1, 0, 1], "outer", [0, 1, 0, 2]);
   assert.deepEqual(checked(result([outer, nested])), result([outer, nested]));
   const furniture = unit([0], "header", null, 'word/odd "header".xml');
-  const reasons = ["furniture-placement-unqualified"];
+  const reasons = ["furniture-placement-unqualified", "unsupported-package-content"];
   assert.deepEqual(
     checked(result([outer, nested, furniture], reasons, "partial")).units.at(-1),
     furniture,
@@ -326,6 +340,114 @@ test("nested physical geometry, part groups and bounded locator addresses", () =
     ),
   );
 });
+
+function outerCell(row, cell, range, block = 0) {
+  return unit([0, 2, row, cell, block], "outer", range);
+}
+
+function nestedCell(row, cell, block = 0) {
+  return unit([0, 2, row, cell, block, 1, 0, 0], "inner", [0, 1, 0, 1]);
+}
+
+for (const [name, units] of [
+  ["full grid before nested sibling", [outerCell(1, 0, [0, 1, 0, 128]), nestedCell(1, 1)]],
+  ["nested sibling before full grid", [nestedCell(1, 0), outerCell(1, 1, [0, 1, 0, 128])]],
+  [
+    "nested sibling between adjacent rectangles",
+    [outerCell(1, 0, [0, 1, 0, 127]), nestedCell(1, 1), outerCell(1, 2, [0, 1, 127, 128])],
+  ],
+  [
+    "two nested cells in one available column",
+    [
+      outerCell(1, 0, [0, 1, 0, 125]),
+      nestedCell(1, 2),
+      nestedCell(1, 4),
+      outerCell(1, 6, [0, 1, 126, 128]),
+    ],
+  ],
+  [
+    "nested cell later given an impossible rectangle",
+    [outerCell(1, 0, [0, 1, 0, 127]), nestedCell(1, 1), outerCell(1, 1, [0, 1, 126, 128], 1)],
+  ],
+  [
+    "grandchild implies an outer sibling",
+    [
+      outerCell(1, 0, [0, 1, 0, 128]),
+      unit([0, 2, 1, 1, 0, 1, 0, 0, 1, 0, 0], "deep", [0, 1, 0, 1]),
+    ],
+  ],
+  [
+    "129 nested-only cells exceed width",
+    Array.from({ length: 129 }, (_, cell) => nestedCell(1, cell)),
+  ],
+  ["nested-only row before ordinal zero", [nestedCell(1, 0), outerCell(2, 0, [0, 1, 0, 1])]],
+  [
+    "nested-only row between consecutive ordinals",
+    [outerCell(1, 0, [0, 1, 0, 1]), nestedCell(2, 0), outerCell(3, 0, [1, 2, 0, 1])],
+  ],
+  [
+    "nested-only row later given a contradictory ordinal",
+    [outerCell(1, 0, [0, 1, 0, 1]), nestedCell(2, 0), outerCell(2, 0, [0, 1, 0, 1], 1)],
+  ],
+])
+  test("ancestor geometry rejects " + name, () => {
+    assert.throws(() => checked(result(units)), { message: "INVALID_DOCX_SCALE_EVIDENCE" });
+  });
+
+test("ancestor geometry admits feasible nested-only and mixed cells, rows and gaps", () => {
+  for (const units of [
+    [outerCell(1, 0, [0, 1, 0, 127]), nestedCell(1, 1)],
+    [nestedCell(1, 0), outerCell(1, 1, [0, 1, 1, 128])],
+    [nestedCell(1, 0), nestedCell(1, 0, 1), outerCell(1, 0, [0, 1, 0, 128], 2)],
+    [outerCell(1, 0, [0, 1, 0, 1]), nestedCell(1, 2), outerCell(1, 4, [0, 1, 3, 4])],
+    [outerCell(1, 0, [0, 1, 0, 1]), outerCell(1, 3, [0, 1, 1, 2])],
+    [outerCell(1, 0, [0, 1, 0, 1]), outerCell(1, 3, [0, 1, 3, 4])],
+    Array.from({ length: 128 }, (_, cell) => nestedCell(1, cell * 2)),
+    [nestedCell(1, 0), outerCell(3, 0, [1, 2, 0, 1])],
+    [outerCell(1, 0, [0, 1, 0, 1]), nestedCell(2, 0), outerCell(4, 0, [2, 3, 0, 1])],
+    [outerCell(1, 0, [0, 1, 0, 1]), nestedCell(2, 0), outerCell(2, 0, [1, 2, 0, 1], 1)],
+  ]) {
+    const value = result(units);
+    assert.deepEqual(checked(value), value);
+  }
+});
+
+test("conventional furniture needs only placement coverage", () => {
+  for (const part of [
+    "word/header1.xml",
+    "word/footer23.xml",
+    "word/styles.xml",
+    "word/theme/theme1.xml",
+  ]) {
+    const value = result(
+      [unit([0], "furniture", null, part)],
+      ["furniture-placement-unqualified"],
+      "partial",
+    );
+    assert.deepEqual(checked(value), value);
+  }
+});
+
+for (const part of [
+  "word/odd-header.xml",
+  'word/odd "header".xml',
+  "word/header0.xml",
+  "word/footer01.xml",
+  "Word/header1.xml",
+  "word/header1.XML",
+]) {
+  test("unknown furniture part requires package coverage: " + part, () => {
+    const units = [unit([0], "furniture", null, part)];
+    const placement = "furniture-placement-unqualified";
+    const unknown = "unsupported-package-content";
+    const value = result(units, [placement, unknown], "partial");
+    assert.deepEqual(checked(value), value);
+    for (const reason of [placement, unknown])
+      assert.throws(() => checked(result(units, [reason], "partial")), {
+        message: "INVALID_DOCX_SCALE_EVIDENCE",
+      });
+  });
+}
 
 test("unit count, aggregate UTF-8 bytes and conservative serialized upper bound", () => {
   const units = Array.from({ length: 8192 }, (_, i) => unit([0, i], "x"));

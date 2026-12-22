@@ -5,8 +5,22 @@ export const DOCX_SCALE_PROFILE = "docx-zip-xml-structural-scale-v2";
 export const MAX_DOCX_SCALE_REPLY = 24 * 1024 ** 2;
 const MAX_EXCERPTS = 4 * 1024 ** 2;
 const MAX_UNITS = 8192;
+const MAX_GRID_WIDTH = 128;
 const MAIN = "word/document.xml";
 const PARTIAL = new Set(DOCX_PARTIAL_REASONS);
+// Exact known_part XML names in worker/docx_package.py that can contain
+// referenced furniture. MAIN and [Content_Types].xml cannot be furniture.
+const KNOWN_XML_PARTS = new Set([
+  "word/styles.xml",
+  "word/stylesWithEffects.xml",
+  "word/settings.xml",
+  "word/webSettings.xml",
+  "word/fontTable.xml",
+  "word/numbering.xml",
+  "docProps/core.xml",
+  "docProps/app.xml",
+  "word/theme/theme1.xml",
+]);
 // Exact DocxError/refusal_reason codes in the scale producer and shared admission.
 const FAILED = new Set([
   "active-content-type",
@@ -92,7 +106,7 @@ function validCell(range, path) {
   return (
     Array.isArray(range) &&
     range.length === 4 &&
-    range.every((n, i) => index(n, i < 2 ? 100000 : 128)) &&
+    range.every((n, i) => index(n, i < 2 ? 100000 : MAX_GRID_WIDTH)) &&
     range[1] === range[0] + 1 &&
     range[0] <= path.at(-3) &&
     range[2] < range[3] &&
@@ -175,23 +189,58 @@ function strictlyAfter(path, previous) {
   return false;
 }
 
-function checkTable(tables, { path, cellRange: range }) {
+function tableRow(table, index) {
+  const prior = table.row;
+  if (prior?.index === index) return prior;
+  // Every observed physical row consumes an ordinal. Unobserved elements
+  // between rows may be omitted rows or table properties.
+  table.row = {
+    index,
+    minOrdinal: prior ? prior.minOrdinal + 1 : 0,
+    maxOrdinal: prior ? prior.maxOrdinal + index - prior.index : index,
+  };
+  return table.row;
+}
+
+function tableCell(row, index) {
+  const prior = row.cell;
+  if (prior?.index === index) return prior;
+  // Each observed cell consumes at least one column, even if all its
+  // evidence belongs to nested tables. Physical gaps may be properties
+  // or cells without evidence; only adjacent known cells force continuity.
+  const minStart = prior ? (prior.range?.[3] ?? prior.minStart + 1) : 0;
+  if (minStart >= MAX_GRID_WIDTH) invalid();
+  const exactStart =
+    index === 0 || (prior?.range && index === prior.index + 1) ? minStart : undefined;
+  row.cell = { index, minStart, exactStart };
+  return row.cell;
+}
+
+function checkTableCell(row, index, range) {
+  const cell = tableCell(row, index);
   if (range === null) return;
-  const table = path.slice(0, -3).join(".");
-  const row = path.at(-3),
-    cell = path.at(-2);
-  const prior = tables.get(table);
-  if (prior) {
-    if (row === prior.row) {
-      if (range[0] !== prior.range[0]) invalid();
-      if (
-        cell === prior.cell ? range.some((n, i) => n !== prior.range[i]) : range[2] < prior.range[3]
-      )
-        invalid();
-      if (cell === prior.cell + 1 && range[2] !== prior.range[3]) invalid();
-    } else if (range[0] <= prior.range[0] || range[0] - prior.range[0] > row - prior.row) invalid();
+  if (
+    range[0] < row.minOrdinal ||
+    range[0] > row.maxOrdinal ||
+    range[2] < cell.minStart ||
+    (cell.exactStart !== undefined && range[2] !== cell.exactStart) ||
+    (cell.range && range.some((n, i) => n !== cell.range[i]))
+  )
+    invalid();
+  row.minOrdinal = row.maxOrdinal = range[0];
+  cell.range = range;
+}
+
+function checkTable(tables, { part, path, cellRange: range }) {
+  if (range === null) return;
+  // Paths arrive in original XML order. Keep only the current table at
+  // each nesting depth, and account for every enclosing row and cell.
+  for (let offset = part === MAIN ? 2 : 1, level = 0; offset < path.length; offset += 3, level++) {
+    const key = path.slice(0, offset).join(".");
+    if (tables[level]?.key !== key) tables[level] = { key };
+    const row = tableRow(tables[level], path[offset]);
+    checkTableCell(row, path[offset + 1], offset === path.length - 3 ? range : null);
   }
-  tables.set(table, { row, cell, range });
 }
 
 function checkPart(parts, part, path, reasons) {
@@ -199,7 +248,13 @@ function checkPart(parts, part, path, reasons) {
   if (part === MAIN) {
     if (parts.size || (path[0] !== 0 && !reasons.includes("unsupported-package-content")))
       invalid();
-  } else if (!reasons.includes("furniture-placement-unqualified")) invalid();
+  } else if (
+    !reasons.includes("furniture-placement-unqualified") ||
+    (!KNOWN_XML_PARTS.has(part) &&
+      !/^word\/(header|footer)[1-9][0-9]*\.xml$/u.test(part) &&
+      !reasons.includes("unsupported-package-content"))
+  )
+    invalid();
   parts.add(part.toLowerCase());
 }
 
@@ -207,7 +262,7 @@ function checkUnits(units, reasons) {
   let bytes = 0,
     previous;
   const parts = new Set();
-  const tables = new Map();
+  const tables = [];
   for (const unit of units) {
     bytes += checkUnit(unit);
     if (bytes > MAX_EXCERPTS) invalid();
@@ -217,7 +272,7 @@ function checkUnits(units, reasons) {
         invalid();
     } else {
       checkPart(parts, part, path, reasons);
-      tables.clear();
+      tables.length = 0;
     }
     checkTable(tables, unit.locator);
     previous = unit.locator;
