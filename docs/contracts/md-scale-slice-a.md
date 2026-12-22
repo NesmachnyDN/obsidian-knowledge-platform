@@ -31,8 +31,11 @@ so their summed excerpt bytes cannot exceed the input. A single line may
 consume the full source allowance. No splitting, normalization or truncation
 of excerpts. The candidate counts CRLF, CR and LF inside the consumed header
 as well, including malformed headers; v1 retains its historical LF-only
-header count for compatibility. BOM handling and frontmatter recognition
-retain the existing parser rules.
+header count for compatibility. The opener retains the existing optional BOM
+and required LF or CRLF after `---`. The scale closing `---` must occupy an
+entire physical line, preceded by CR or LF and followed by CRLF, CR, LF or
+true end of input. U+2028 and U+2029 are content within physical lines.
+The legacy v1 frontmatter recognition retains its historical behavior.
 
 Input beyond either source/evidence bound fails with `source-limit` or
 `unit-limit`, with empty Properties and evidence. Invalid UTF-8 fails with

@@ -19,11 +19,12 @@ export {
   currentCountsWithinBounds,
   completeWithinPlan,
 } from "./coverage-contract.mjs";
-import { FIXTURE_COORDINATES } from "./source-coordinates.mjs";
+import { PRACTICAL_COORDINATES, FIXTURE_COORDINATES } from "./source-coordinates.mjs";
 
 const profiles = new Set([MD_PROFILE, PDF_PROFILE, DOCX_PROFILE, null]);
 function validPlanProfile(entry, coordinates) {
   const expected = coordinates.profile?.(entry.pathKey);
+  if (coordinates === PRACTICAL_COORDINATES) return expected === entry.profile;
   return (
     (profiles.has(entry.profile) ||
       (entry.profile === BATCHED_PDF_PROFILE && expected === entry.profile)) &&
@@ -155,6 +156,7 @@ export function bindCurrentCoverage(
   boundWriter,
   coordinates = FIXTURE_COORDINATES,
   readRows,
+  readSnapshot,
 ) {
   if (!readRows) {
     const rows = db.prepare(
@@ -167,8 +169,7 @@ export function bindCurrentCoverage(
     const plan = checkedPlan(input, coordinates);
     if (query !== null && !exact(query, ["term", "predicate", "limit"]))
       throw Error("invalid-current-query");
-    db.exec("BEGIN");
-    try {
+    const work = () => {
       const { sources, eligible, summary } = summarize(
         plan,
         readRows(),
@@ -182,6 +183,11 @@ export function bindCurrentCoverage(
         coordinates,
       );
       return { summary, hits: read.search(query.term, query.predicate, query.limit) };
+    };
+    if (readSnapshot) return readSnapshot(work);
+    db.exec("BEGIN");
+    try {
+      return work();
     } finally {
       db.exec("ROLLBACK");
     }

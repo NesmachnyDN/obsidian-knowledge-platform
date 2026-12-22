@@ -6,6 +6,7 @@ import { sourceDigest } from "../../core/source-primitives.mjs";
 import {
   MARKDOWN_COORDINATES,
   MIXED_COORDINATES,
+  PRACTICAL_COORDINATES,
   CANDIDATE_MIXED_COORDINATES,
 } from "../../core/source-coordinates.mjs";
 import { unchanged } from "../fixture-inventory.mjs";
@@ -27,7 +28,7 @@ function coordinates(root) {
 }
 
 function catalogProfile(mixed) {
-  return mixed === CANDIDATE_MIXED_COORDINATES
+  return mixed === PRACTICAL_COORDINATES || mixed === CANDIDATE_MIXED_COORDINATES
     ? mixed
     : mixed
       ? MIXED_COORDINATES
@@ -62,11 +63,13 @@ function bindObservedAuthority(root, expected, mixed, before, initial) {
       before,
       stamp,
       initial.digest,
-      ...(mixed === CANDIDATE_MIXED_COORDINATES
-        ? ["named-mixed-v6"]
-        : mixed
-          ? ["named-mixed"]
-          : []),
+      ...(mixed === PRACTICAL_COORDINATES
+        ? ["named-mixed-v8"]
+        : mixed === CANDIDATE_MIXED_COORDINATES
+          ? ["named-mixed-v6"]
+          : mixed
+            ? ["named-mixed"]
+            : []),
     ]),
   );
   if (expected !== undefined && token !== expected) throw Error("REVOKED");
@@ -120,6 +123,7 @@ function bindObservedAuthority(root, expected, mixed, before, initial) {
     scope: "public",
     token,
     verifyCoordinates,
+    checkCoordinates,
     sources: Object.freeze(initial.sources.map((row) => Object.freeze(row))),
     verify,
     verifyAsync,

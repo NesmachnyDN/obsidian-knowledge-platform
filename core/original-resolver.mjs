@@ -1,8 +1,9 @@
 // Current-only evidence resolution over the existing scoped derived view.
 import { isDeepStrictEqual } from "node:util";
-import { checkedRead, sourceDigest } from "./source-primitives.mjs";
+import { checkedRead, checkedScaleRead, sourceDigest } from "./source-primitives.mjs";
 import { FIXTURE_COORDINATES } from "./source-coordinates.mjs";
-import { BATCHED_PDF_PROFILE, MD_PROFILE } from "./extraction-profile.mjs";
+import { DOCX_SCALE_PROFILE } from "./docx-scale-evidence.mjs";
+import { MD_SCALE_PROFILE, BATCHED_PDF_PROFILE, MD_PROFILE } from "./extraction-profile.mjs";
 import { checkedReference, matchesMarkdown } from "./original-reference.mjs";
 export {
   markdownReference,
@@ -14,16 +15,17 @@ export {
 
 function sameLocator(unit, ref) {
   if (!unit) return false;
+  if (ref.profile === MD_SCALE_PROFILE)
+    return unit.start === ref.start && unit.end === ref.end && unit.line === ref.line;
   return ref.profile
     ? isDeepStrictEqual(unit.locator, ref.locator)
     : unit.start === ref.start && unit.end === ref.end;
 }
 
 function current(view, ref) {
-  const source =
-    ref.profile === BATCHED_PDF_PROFILE
-      ? view.selected(ref.sourceId, ref.id)
-      : view.describe(ref.sourceId);
+  const source = [MD_SCALE_PROFILE, BATCHED_PDF_PROFILE, DOCX_SCALE_PROFILE].includes(ref.profile)
+    ? view.selected(ref.sourceId, ref.id)
+    : view.describe(ref.sourceId);
   if (
     !source ||
     source.profile !== ref.profile ||
@@ -50,11 +52,18 @@ export function bindOriginalResolver(
   view,
   boundWriter,
   coordinates = FIXTURE_COORDINATES,
+  guardedSnapshot,
 ) {
+  const version = guardedSnapshot && db.prepare("PRAGMA data_version");
   function snapshot(ref) {
+    const take = () => ({
+      hit: current(view, ref),
+      generation: storage.one(ref.sourceId).generation,
+    });
+    if (guardedSnapshot) return guardedSnapshot(take);
     db.exec("BEGIN");
     try {
-      return { hit: current(view, ref), generation: storage.one(ref.sourceId).generation };
+      return take();
     } finally {
       db.exec("ROLLBACK");
     }
@@ -64,25 +73,28 @@ export function bindOriginalResolver(
     // The existing fixed-bound worker has its own admission protocol.
     if (boundWriter) throw Error("invalid-binding");
     const ref = checkedReference(reference, coordinates);
+    const before = version?.get().data_version;
     const first = snapshot(ref);
     const { hit } = first;
-    if (ref.profile === BATCHED_PDF_PROFILE) {
-      if (
-        readSource.digest(hit.sourcePath) !== ref.revision ||
-        !isDeepStrictEqual(snapshot(ref), first)
-      )
-        throw Error("evidence-unavailable");
-      return hit;
-    }
-    const raw = Buffer.from(
-      checkedRead(
-        (id, max) => readSource(id, max, hit.profile ?? MD_PROFILE),
-        hit.sourcePath ?? hit.sourceId,
-      ),
-    );
-    if (sourceDigest(raw) !== ref.revision) throw Error("evidence-unavailable");
-    if (!ref.profile && !matchesMarkdown(raw, hit)) throw Error("evidence-unavailable");
-    if (!isDeepStrictEqual(snapshot(ref), first)) throw Error("evidence-unavailable");
+    const raw = verifyOriginal(hit, readSource);
+    if ((!hit.profile || hit.profile === MD_SCALE_PROFILE) && !matchesMarkdown(raw, hit))
+      throw Error("evidence-unavailable");
+    if (!isDeepStrictEqual(snapshot(ref), first) || version?.get().data_version !== before)
+      throw Error("evidence-unavailable");
     return hit;
   };
+}
+
+// Binary originals need only a bounded streaming digest. Markdown additionally
+// proves the selected byte interval against the admitted original.
+export function verifyOriginal(hit, readSource) {
+  const path = hit.sourcePath ?? hit.sourceId;
+  if ([BATCHED_PDF_PROFILE, DOCX_SCALE_PROFILE].includes(hit.profile)) {
+    if (readSource.digest(path) !== hit.revision) throw Error("evidence-unavailable");
+    return;
+  }
+  const check = hit.profile === MD_SCALE_PROFILE ? checkedScaleRead : checkedRead;
+  const raw = Buffer.from(check((id, max) => readSource(id, max, hit.profile ?? MD_PROFILE), path));
+  if (sourceDigest(raw) !== hit.revision) throw Error("evidence-unavailable");
+  return raw;
 }

@@ -3,7 +3,12 @@ import { MAX_SOURCES, lexicalReader } from "./lexical.mjs";
 import { evidenceReference } from "./original-reference.mjs";
 import { lstatSync } from "node:fs";
 import { bindCurrentCoverage } from "./current-coverage.mjs";
-import { bindOriginalResolver, validMarkdownReference } from "./original-resolver.mjs";
+import {
+  bindOriginalResolver,
+  validMarkdownReference,
+  verifyOriginal,
+  matchesMarkdown,
+} from "./original-resolver.mjs";
 import { bindFixtureWriter } from "./storage/shared-fixture-binding.mjs";
 import {
   bindStorage,
@@ -30,7 +35,7 @@ import {
   BATCHED_PDF_SOURCE_BYTES,
 } from "./source-coordinates.mjs";
 import { MAX_SOURCE_BYTES } from "./source-primitives.mjs";
-import { BATCHED_PDF_PROFILE } from "./extraction-profile.mjs";
+import { MD_SCALE_PROFILE, BATCHED_PDF_PROFILE } from "./extraction-profile.mjs";
 import { exact } from "./evidence-shape.mjs";
 
 const DIGEST = /^[0-9a-f]{64}$/u;
@@ -42,7 +47,11 @@ export function bindNamedSources(db, scope, coordinates) {
   const columns = "id,path_key AS pathKey,rev AS revision,profile,outcome,generation";
   const indexedSql = `SELECT ${columns} FROM source WHERE scope=? ORDER BY id LIMIT ?`;
   const indexed = db.prepare(indexedSql);
-  const coverage = db.prepare(`SELECT ${columns},detail FROM source WHERE scope=? LIMIT ?`);
+  const detail =
+    coordinates === PRACTICAL_COORDINATES
+      ? "CASE WHEN outcome IN ('failed','partial') THEN detail END AS detail"
+      : "detail";
+  const coverage = db.prepare(`SELECT ${columns},${detail} FROM source WHERE scope=? LIMIT ?`);
   const foreign = db.prepare("SELECT 1 FROM source WHERE scope<>? LIMIT 1");
   function checkRow(count, id, pathKey, revision, profile, generation) {
     if (
@@ -150,7 +159,7 @@ export function bindNamedSources(db, scope, coordinates) {
       scale
         ? readSnapshot(() => [...checked(indexed, projectScaleIdentityRows)])
         : [...checked(indexed)],
-    coverage: () => [...checked(coverage)],
+    coverage: () => (scale ? coverage.all(scope, MAX_SOURCES + 1) : [...checked(coverage)]),
     eligibleIds,
   };
 }
@@ -167,48 +176,70 @@ export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, co
     )
       throw Error("invalid-candidate-request");
     const before = version.get().data_version;
-    let candidates;
-    db.exec("BEGIN");
-    try {
+    const practical = coordinates === PRACTICAL_COORDINATES;
+    const rank = () => {
       const current = version.get().data_version;
       if (current !== before) throw Error("evidence-unavailable");
-      const eligible = markdown.eligibleIds(admitted, current);
+      const eligible = practical ? undefined : markdown.eligibleIds(admitted, current);
       const reader = lexicalReader(
         storage,
-        (entry) => entry.scope === scope && eligible.has(entry.id),
+        (entry) =>
+          entry.scope === scope &&
+          (practical ? admitted.get(entry.id) === entry.pathKey : eligible.has(entry.id)),
         coordinates,
       );
-      candidates = reader.search(query.term, query.predicate, query.limit);
+      const candidates = reader.search(query.term, query.predicate, query.limit);
       if (version.get().data_version !== current) throw Error("evidence-unavailable");
-    } finally {
-      db.exec("ROLLBACK");
-    }
-    const hits = [];
-    for (const candidate of candidates) {
-      const { sourceId, sourcePath } = candidate;
-      if (admitted.get(sourceId) !== sourcePath) throw Error("invalid-markdown-index");
-      try {
-        const selected = (path, max) => {
-          if (path !== sourcePath) throw Error("invalid-markdown-index");
-          return readSource(path, max);
-        };
-        selected.digest = (path) => {
-          if (path !== sourcePath) throw Error("invalid-markdown-index");
-          return readSource.digest(path);
-        };
-        const hit = resolve(evidenceReference(candidate), selected);
-        if (!isDeepStrictEqual(hit, candidate)) throw Error("invalid-markdown-index");
-        hits.push(hit);
-      } catch (error) {
-        if (error.message !== "evidence-unavailable" && error.code !== "ENOENT") throw error;
-      }
-    }
-    // A later candidate read could otherwise invalidate an earlier hit or its
-    // ranking/Properties snapshot through a concurrent index commit.
+      return candidates;
+    };
+    const candidates = practical ? markdown.readSnapshot(rank) : transaction(db, rank, true);
+    const hits = practical
+      ? verifyPracticalCandidates(candidates, readSource)
+      : resolveCandidates(candidates, admitted, readSource, resolve);
     verifyOriginals?.();
     if (version.get().data_version !== before) throw Error("evidence-unavailable");
     return { hits, withheld: candidates.length - hits.length };
   };
+}
+
+function verifyPracticalCandidates(candidates, readSource) {
+  const sources = Map.groupBy(candidates, (hit) => hit.sourceId);
+  const accepted = new Set();
+  for (const group of sources.values()) {
+    try {
+      const raw = verifyOriginal(group[0], readSource);
+      for (const hit of group) {
+        if (hit.profile !== MD_SCALE_PROFILE || matchesMarkdown(raw, hit)) accepted.add(hit);
+      }
+    } catch (error) {
+      if (error.message !== "evidence-unavailable" && error.code !== "ENOENT") throw error;
+    }
+  }
+  return candidates.filter((hit) => accepted.has(hit));
+}
+
+function resolveCandidates(candidates, admitted, readSource, resolve) {
+  const hits = [];
+  for (const candidate of candidates) {
+    const { sourceId, sourcePath } = candidate;
+    if (admitted.get(sourceId) !== sourcePath) throw Error("invalid-markdown-index");
+    try {
+      const selected = (path, max) => {
+        if (path !== sourcePath) throw Error("invalid-markdown-index");
+        return readSource(path, max);
+      };
+      selected.digest = (path) => {
+        if (path !== sourcePath) throw Error("invalid-markdown-index");
+        return readSource.digest(path);
+      };
+      const hit = resolve(evidenceReference(candidate), selected);
+      if (!isDeepStrictEqual(hit, candidate)) throw Error("invalid-markdown-index");
+      hits.push(hit);
+    } catch (error) {
+      if (error.message !== "evidence-unavailable" && error.code !== "ENOENT") throw error;
+    }
+  }
+  return hits;
 }
 
 function verifiedEligibility(db, scope, markdown, admission, candidate) {
@@ -238,7 +269,7 @@ export function namedStorageOpener(coordinates) {
   return openLexicalStorage;
 }
 
-export function readNamedView(path, scope, coordinates, admission) {
+export function readNamedView(path, scope, coordinates, admission, practicalOwner = false) {
   if (!["public", "restricted"].includes(scope)) throw Error("invalid-scope");
   if (typeof path !== "string" || !path.endsWith(".sqlite") || !lstatSync(path).isFile())
     throw Error("invalid-fixture-db-path");
@@ -255,10 +286,11 @@ export function readNamedView(path, scope, coordinates, admission) {
     const storage = bindStorage(db, scale);
     if (scale) {
       markdown.readSnapshot(() => {});
-      return {
-        ...bindReadOperations(db, storage, scope, undefined, coordinates, markdown),
-        close: () => db.close(),
-      };
+      const operations =
+        coordinates === PRACTICAL_COORDINATES && (practicalOwner || admission)
+          ? bindPracticalNamedReads(db, storage, scope, coordinates, markdown)
+          : bindReadOperations(db, storage, scope, undefined, coordinates, markdown);
+      return { ...operations, close: () => db.close() };
     }
     const { current, resolve } = bindReadOperations(
       db,
@@ -305,5 +337,33 @@ export function bindReadOperations(db, storage, scope, boundWriter, coordinates,
     ...read,
     resolve: bindOriginalResolver(db, storage, read, boundWriter, coordinates),
     current: bindCurrentCoverage(db, storage, scope, boundWriter, coordinates, markdown?.coverage),
+  };
+}
+
+export function bindPracticalCoverage(db, storage, scope, coordinates, markdown) {
+  return bindCurrentCoverage(
+    db,
+    storage,
+    scope,
+    undefined,
+    coordinates,
+    markdown.coverage,
+    markdown.readSnapshot,
+  );
+}
+
+function bindPracticalNamedReads(db, storage, scope, coordinates, markdown) {
+  const read = lexicalReader(storage, (entry) => entry.scope === scope, coordinates);
+  return {
+    current: bindPracticalCoverage(db, storage, scope, coordinates, markdown),
+    resolve: bindOriginalResolver(db, storage, read, undefined, coordinates, markdown.readSnapshot),
+    verifiedCandidates: bindVerifiedCandidates(
+      db,
+      storage,
+      scope,
+      markdown,
+      undefined,
+      coordinates,
+    ),
   };
 }

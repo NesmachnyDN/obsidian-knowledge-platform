@@ -194,20 +194,27 @@ function checkScaleOutcome(outcome, { reason, properties }, count) {
   throw Error("invalid-scale-outcome");
 }
 
+export function validScaleAddress({ id, start, end, line }, bytes = MD_SCALE_DESCRIPTOR.maxBytes) {
+  const ordinal =
+    typeof id === "string" && /^h[1-9][0-9]{0,4}$/u.test(id) ? Number(id.slice(1)) : 0;
+  return (
+    ordinal > 0 &&
+    ordinal <= MD_SCALE_DESCRIPTOR.maxUnits &&
+    [bytes, start, end, line].every(Number.isSafeInteger) &&
+    bytes <= MD_SCALE_DESCRIPTOR.maxBytes &&
+    start >= 0 &&
+    end > start &&
+    end <= bytes &&
+    line >= ordinal &&
+    line <= start + 1
+  );
+}
+
 export function checkedScaleUnit(unit, bytes) {
-  const { maxBytes, maxUnits } = MD_SCALE_DESCRIPTOR;
   if (
     !exact(unit, ["id", "start", "end", "line", "excerpt"]) ||
-    typeof unit.id !== "string" ||
-    !/^h[1-9][0-9]{0,4}$/u.test(unit.id) ||
-    Number(unit.id.slice(1)) > maxUnits ||
-    ![bytes, unit.start, unit.end, unit.line].every(Number.isSafeInteger) ||
-    bytes > maxBytes ||
-    unit.start < 0 ||
-    unit.end <= unit.start ||
-    unit.end > bytes ||
-    unit.line < Number(unit.id.slice(1)) ||
-    unit.line > unit.start + 1
+    !Number.isSafeInteger(bytes) ||
+    !validScaleAddress(unit, bytes)
   )
     throw Error("invalid-scale-evidence");
   checkScaleExcerpt(unit);

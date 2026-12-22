@@ -1,14 +1,7 @@
 import { pilotPaths } from "./named-pilot-paths.mjs";
 import { loadCatalog, reconcileCatalog, saveCatalog } from "./markdown-catalog.mjs";
-import {
-  observeCandidateMixed,
-  observeMarkdown,
-  observeNamedMixed,
-} from "../markdown-inventory.mjs";
-import {
-  CANDIDATE_MIXED_COORDINATES,
-  MARKDOWN_COORDINATES,
-} from "../../core/source-coordinates.mjs";
+import { observeNamed } from "../markdown-inventory.mjs";
+import { MARKDOWN_COORDINATES } from "../../core/source-coordinates.mjs";
 import { BATCHED_PDF_PROFILE, MD_PROFILE } from "../../core/extraction-profile.mjs";
 import { MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
 
@@ -147,6 +140,17 @@ export async function reconcileCandidateIndex(view, indexed, plan, read, replace
       throw Error("refresh-not-ready");
   }
   const pending = stagePending(view, targets, changes);
+  if (!replacePdf) {
+    for (const { id, generation } of pending) {
+      if (!(await view.replace(id, generation, read, signal))) throw Error("refresh-not-ready");
+      changes.processed++;
+    }
+    return changes;
+  }
+  return replaceCandidateGroups(view, pending, read, replacePdf, signal, changes);
+}
+
+async function replaceCandidateGroups(view, pending, read, replacePdf, signal, changes) {
   for (let offset = 0; offset < pending.length; offset += MAX_MARKDOWN_BATCH) {
     const group = pending.slice(offset, offset + MAX_MARKDOWN_BATCH);
     const ordinary = group.filter(({ profile }) => profile !== BATCHED_PDF_PROFILE);
@@ -165,12 +169,7 @@ export function prepareNamedRefresh(root, move, coordinates) {
   const paths = pilotPaths(root);
   const mixed = coordinates !== MARKDOWN_COORDINATES;
   const previous = loadCatalog(paths.catalog, coordinates);
-  const observed =
-    coordinates === CANDIDATE_MIXED_COORDINATES
-      ? observeCandidateMixed(paths.sources)
-      : mixed
-        ? observeNamedMixed(paths.sources)
-        : observeMarkdown(paths.sources);
+  const observed = observeNamed(paths.sources, coordinates);
   const next = reconcileCatalog(previous, observed.files, move, coordinates);
   const plan = currentPlan(next.sources, observed, coordinates);
   return { paths, previous, observed, next, plan, mixed };
