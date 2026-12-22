@@ -69,9 +69,12 @@ export async function checkPracticalInstall(payload, execute) {
     assert.deepEqual(strict.hits, verified.hits);
     assert.equal(verified.hits.length, 3);
     const { evidenceReference } = await import(url("core/original-reference.mjs"));
-    const targets = verified.hits.map(
-      (hit) => search("--resolve-practical-mixed", evidenceReference(hit)).target,
-    );
+    const targets = verified.hits.map((hit) => {
+      const resolved = search("--resolve-practical-mixed", evidenceReference(hit));
+      assert.equal(resolved.hit.preview.kind, "reference-first");
+      assert.equal(resolved.hit.preview.offset, 0);
+      return resolved.target;
+    });
     const session = await pilot.start();
     await session.ready;
     assert.equal(session.searchMode, "practical-mixed-verified");

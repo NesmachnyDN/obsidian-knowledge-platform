@@ -27,7 +27,7 @@ function runInput(action, root, input, handlers) {
       if (action === "--resolve-practical-mixed")
         return checkedMixedResult(resolvePracticalTarget(reader, input));
       const mode = action === "--search-practical-mixed-verified" ? "verified" : "strict";
-      return presentPractical(reader.search(input, mode), input.term);
+      return presentPractical(reader.search(input, mode, true));
     } finally {
       reader.close();
     }

@@ -40,9 +40,27 @@ The owner ranks and verifies complete canonical units. The display replaces
 only the excerpt with an exact slice up to 512 UTF-16 code units, respecting
 surrogate pairs. Each row has `preview.offset` (zero-based UTF-16),
 `preview.length` (full excerpt UTF-16 length) and `preview.digest` (SHA-256
-of the full UTF-8 excerpt). A case-insensitive literal match selects a window
-near the term. When FTS matches without a contiguous literal match, the first
-window is displayed. The UI labels omitted text with the interval and total.
+of the full UTF-8 excerpt). For display only, the guarded ranker requests
+FTS5 highlight on the same integer rowid and bound MATCH expression for each
+of at most five retained candidates. The owner checks the entire marked BLOB
+against the canonical UTF-8 body, using two delimiter bytes impossible in
+valid UTF-8. It measures the shortest marked span in UTF-16 (first on a tie).
+A fitting span, including intervening punctuation in a phrase, produces
+`preview.kind = "fts-match"`. The UI identifies the FTS match. When all
+marked spans exceed 512 units, `span-too-wide` identifies a first window.
+If the highlight cannot be reconciled, `span-unavailable` identifies a first
+window with an unverified FTS span. In particular SQLite can truncate segments
+of highlight output at embedded NUL. The UI discloses the reason and interval
+for a partial window. Complete windows start at zero and verify the full digest.
+Complete DOCX windows use the canonical unit check including code-point count.
+
+Each requested highlight adds one row-constrained FTS lookup, tokenization
+and a linear byte comparison inside the existing ranking snapshot. For a body
+of B bytes the temporary marked BLOB has at most B + 2B bytes (two markers
+per nonempty disjoint span), at most 12 MiB for a 4 MiB binary unit.
+This bounds the BLOB, not SQLite scratch space or process RSS. The comparison
+retains one span across the row scan. The full BLOB stays inside the reader.
+The original-source verification and its read counts are unchanged.
 The canonical unit ID, source range, profile, ranking, counts and typed
 locators carry through. Verified search remains incomplete even at zero
 withheld. Strict summary counts retain their original meaning.
@@ -74,15 +92,15 @@ The native request receipt leaves viewer display and positioning unverified.
 The CLI actions are `--search-practical-mixed`, `--search-practical-mixed-verified`
 and `--resolve-practical-mixed`, each with the exact synthetic root and bounded
 JSON stdin. Resolve performs a new canonical proof from the reference alone.
-Its returned hit uses the first window because the reference has no search
-term or preview. The navigation target is the same as the worker's.
+Its returned hit labels the first window `reference-first` because the reference
+carries no query or match proof. The navigation target is the same as the worker's.
 
 ## Evidence and qualification boundary
 
 The source-tree framed test uses controlled binary producers, original byte
 verification, a 1 MiB Markdown source and 4 MiB PDF and DOCX units. Its three
-mixed rows occupied 4,560 JSON result bytes. A separate five-window escaping
-stress case occupied 16,050 bytes. The modal double exercises full Markdown
+mixed rows occupied 4,617 JSON result bytes. Five Markdown windows with six-byte JSON
+escapes occupied 17,534 bytes in the verified envelope with a maximum request ID. The modal double exercises full Markdown
 selection, native PDF link dispatch and the DOCX receipt. Neither measurement
 includes the four-byte framing header or establishes host latency or capacity.
 

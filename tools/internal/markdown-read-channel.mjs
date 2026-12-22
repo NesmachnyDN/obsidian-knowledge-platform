@@ -44,7 +44,7 @@ export function bindMarkdownReadChannel(
         undefined,
         {
           search: (term, predicate, limit) =>
-            presentPractical(reader.search({ term, predicate, limit }, semantics), term),
+            presentPractical(reader.search({ term, predicate, limit }, semantics, true)),
           close: reader.close,
         },
         (result) => ({ result }),

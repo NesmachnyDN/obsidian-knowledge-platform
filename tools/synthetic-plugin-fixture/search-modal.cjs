@@ -59,9 +59,16 @@ function propertyInputs(form) {
 const { DOCX_SCALE_PROFILE } = require("../../core/docx-scale-evidence.mjs");
 function displayedExcerpt(hit) {
   const p = hit.preview;
-  if (!p || hit.excerpt.length === p.length) return hit.excerpt;
+  if (!p) return hit.excerpt;
+  const label = {
+    "fts-match": "FTS match",
+    "span-too-wide": "First window (FTS span exceeds window)",
+    "span-unavailable": "First window (FTS span unverified)",
+  }[p.kind];
+  if (hit.excerpt.length === p.length) return label + " — " + hit.excerpt;
   return (
-    "Preview [" +
+    label +
+    " [" +
     p.offset +
     ", " +
     (p.offset + hit.excerpt.length) +

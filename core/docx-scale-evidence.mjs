@@ -185,7 +185,7 @@ function checkExcerpt(excerpt, endChar) {
   return bytes;
 }
 
-function checkUnit(unit) {
+export function checkedDocxScaleUnitBytes(unit) {
   if (!exactJsonRecord(unit, ["id", "locator", "label", "excerpt"])) invalid();
   checkDocxScaleLocator(unit.locator);
   const { part, path, endChar } = unit.locator;
@@ -298,7 +298,7 @@ function checkUnits(units, reasons) {
   const parts = new Set();
   const tables = [];
   for (const unit of units) {
-    bytes += checkUnit(unit);
+    bytes += checkedDocxScaleUnitBytes(unit);
     if (bytes > MAX_EXCERPTS) invalid();
     const { part, path } = unit.locator;
     if (part === previous?.part) {
