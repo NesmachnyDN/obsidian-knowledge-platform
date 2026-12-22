@@ -30,7 +30,11 @@ import {
 } from "./check_docx_scale_peer.mjs";
 
 import { bindNamedSources } from "../core/named-sources.mjs";
-import { PRACTICAL_COORDINATES } from "../core/source-coordinates.mjs";
+import {
+  PRACTICAL_COORDINATES,
+  PERF_STORAGE_ENVELOPE,
+  bindPracticalEnvelope,
+} from "../core/source-coordinates.mjs";
 import { bindStorage } from "../core/storage/lexical-storage.mjs";
 import { lexicalReader } from "../core/lexical.mjs";
 import { publishWire, pdfUnits, pdfAuthority } from "./support/practical-pdf.mjs";
@@ -362,40 +366,80 @@ for (const [version, openWriter, openReader] of [
   });
 }
 
-test("binary original and aggregate admission refuse before publication and release the owned claim", async (t) => {
-  let launches = 0;
-  const { writer, reader, peer } = setup(t, {
-    pdfExtractor: (_, rev, sink) => {
-      launches++;
-      return publishWire(rev, sink, pdfUnits, "failed");
-    },
+for (const [envelope, mib] of [
+  [undefined, 256],
+  [PERF_STORAGE_ENVELOPE, 2304],
+]) {
+  test(`v8 ${mib} MiB publication, reopen and peer limits include failed results`, async (t) => {
+    let launches = 0,
+      cancel;
+    const adapters = {
+      pdfExtractor: (_, rev, sink) => {
+        launches++;
+        cancel?.abort();
+        cancel?.signal.throwIfAborted();
+        return publishWire(rev, sink, pdfUnits, "failed");
+      },
+    };
+    const grant = (path, scope) => bindPracticalEnvelope(path, scope, envelope);
+    const openWriter = (path, scope, options) =>
+      persistentPracticalView(path, scope, { ...options, envelope: grant(path, scope) });
+    const openReader = (path, scope) => readPracticalView(path, scope, grant(path, scope));
+    const { writer, reader, peer, file } = setup(t, adapters, openWriter, openReader);
+    const max = 64 * 1024 ** 2,
+      revision = pdfAuthority.sha256;
+    const observed = (bytes, rev = revision) => ({ observe: () => ({ bytes, revision: rev }) });
+    const generations = Array.from({ length: mib / 64 + 2 }, (_, i) => {
+      const id = randomUUID();
+      return [id, stage(writer, id, i + ".pdf", revision)];
+    });
+    const [first] = generations,
+      extra = generations.at(-1),
+      last = generations.at(-2);
+    await assert.rejects(writer.replace(...first, observed(max + 1)), /source-limit/);
+    await assert.rejects(
+      writer.replace(...first, observed(max, "a".repeat(64))),
+      /revision-mismatch/,
+    );
+    assert.equal(launches, 0);
+    cancel = new AbortController();
+    await assert.rejects(writer.replace(...first, observed(max), cancel.signal), /abort/i);
+    cancel = undefined;
+    for (const args of generations.slice(0, -3))
+      assert(await writer.replace(...args, observed(max)));
+    assert(await writer.replace(...generations.at(-3), observed(max - 1)));
+    assert(await writer.replace(...last, observed(1)));
+    assert.equal(
+      peer.prepare("SELECT sum(bytes) AS total FROM source").get().total,
+      mib * 1024 ** 2,
+    );
+    assert.equal(reader.describe(last[0]).outcome, "failed");
+    assert.equal(launches, generations.length);
+    await assert.rejects(writer.replace(...extra, observed(1)), /corpus-byte-limit/);
+    assert.equal(reader.describe(extra[0]).outcome, "pending");
+    const reopened = openReader(file, "public");
+    const reopenedWriter = openWriter(file, "public", adapters);
+    try {
+      assert.equal(reopened.describe(last[0]).outcome, "failed");
+      await assert.rejects(reopenedWriter.replace(...extra, observed(1)), /corpus-byte-limit/);
+      if (envelope) {
+        assert.throws(() => readPracticalView(file, "public"), /invalid-scale-index/);
+        assert.throws(() => persistentPracticalView(file, "public"), /invalid-scale-index/);
+      }
+      peer.prepare("UPDATE source SET bytes=bytes+1 WHERE id=?").run(last[0]);
+      assert.throws(() => reader.search("absent"), /invalid-scale-index/);
+      assert.throws(() => reopened.search("absent"), /invalid-scale-index/);
+      assert.throws(() => reopenedWriter.indexedSources(), /invalid-scale-index/);
+      assert.throws(() => openReader(file, "public"), /invalid-scale-index/);
+      peer.prepare("UPDATE source SET bytes=bytes-1 WHERE id=?").run(last[0]);
+      assert(writer.remove(...first));
+      assert(await reopenedWriter.replace(...extra, observed(1)));
+    } finally {
+      reopened.close();
+      reopenedWriter.close();
+    }
   });
-  const max = 64 * 1024 ** 2,
-    revision = pdfAuthority.sha256;
-  const observed = (bytes, rev = revision) => ({ observe: () => ({ bytes, revision: rev }) });
-  const generations = [];
-  for (let i = 0; i < 5; i++) {
-    const id = randomUUID();
-    generations.push([id, stage(writer, id, i + ".pdf", revision)]);
-  }
-  const [first, ...rest] = generations;
-  await assert.rejects(writer.replace(...first, observed(max + 1)), /source-limit/);
-  await assert.rejects(
-    writer.replace(...first, observed(max, "a".repeat(64))),
-    /revision-mismatch/,
-  );
-  assert.equal(launches, 0);
-  for (const args of [first, ...rest.slice(0, 3)])
-    assert(await writer.replace(...args, observed(max)));
-  await assert.rejects(writer.replace(...rest[3], observed(1)), /corpus-byte-limit/);
-  assert.equal(launches, 4);
-  assert.equal(reader.describe(rest[3][0]).outcome, "pending");
-  peer.prepare("UPDATE source SET bytes=bytes+1 WHERE id=?").run(first[0]);
-  assert.throws(() => reader.search("absent"), /invalid-scale-index/);
-  peer.prepare("UPDATE source SET bytes=bytes-1 WHERE id=?").run(first[0]);
-  assert(writer.remove(...first));
-  assert(await writer.replace(...rest[3], observed(1)));
-});
+}
 
 function completeDocx(revision) {
   const item = {
@@ -727,18 +771,27 @@ test("v8 refuses noncanonical schema objects on reopen and after a warm peer sch
   assert.equal(reader.search("text").length, 2);
 });
 
-test("the mixed inventory refuses source 10001 in staging and in a peer snapshot", (t) => {
-  const { peer, writer, reader } = setup(t);
-  const revision = "f".repeat(64),
-    generation = randomUUID();
-  const insert = peer.prepare(
-    "INSERT INTO source(id,path_key,rev,scope,generation,profile,bytes,outcome,detail) VALUES(?,?,?,'public',?,?,0,'pending','{}')",
-  );
-  peer.exec("BEGIN IMMEDIATE");
-  for (let i = 0; i < 10000; i++)
-    insert.run(randomUUID(), i + ".md", revision, generation, MD_SCALE_PROFILE);
-  peer.exec("COMMIT");
-  assert.throws(() => stage(writer, mdId, "extra.md", revision), /source-count-limit/);
-  insert.run(mdId, "extra.md", revision, generation, MD_SCALE_PROFILE);
-  assert.throws(() => reader.search("absent"), /invalid-scale-index/);
-});
+for (const envelope of [undefined, PERF_STORAGE_ENVELOPE]) {
+  test(`v8 ${envelope ?? "default"} refuses source 10001 in staging and peer proof`, (t) => {
+    const grant = (file, scope) => bindPracticalEnvelope(file, scope, envelope);
+    const { peer, writer, reader } = setup(
+      t,
+      {},
+      (file, scope, options) =>
+        persistentPracticalView(file, scope, { ...options, envelope: grant(file, scope) }),
+      (file, scope) => readPracticalView(file, scope, grant(file, scope)),
+    );
+    const revision = "f".repeat(64),
+      generation = randomUUID();
+    const insert = peer.prepare(
+      "INSERT INTO source(id,path_key,rev,scope,generation,profile,bytes,outcome,detail) VALUES(?,?,?,'public',?,?,0,'pending','{}')",
+    );
+    peer.exec("BEGIN IMMEDIATE");
+    for (let i = 0; i < 10000; i++)
+      insert.run(randomUUID(), i + ".md", revision, generation, MD_SCALE_PROFILE);
+    peer.exec("COMMIT");
+    assert.throws(() => stage(writer, mdId, "extra.md", revision), /source-count-limit/);
+    insert.run(mdId, "extra.md", revision, generation, MD_SCALE_PROFILE);
+    assert.throws(() => reader.search("absent"), /invalid-scale-index/);
+  });
+}

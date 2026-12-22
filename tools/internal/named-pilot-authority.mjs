@@ -35,23 +35,27 @@ function catalogProfile(mixed) {
       : MARKDOWN_COORDINATES;
 }
 
-export function bindNamedPilotAuthority(root, expected, mixed) {
+export function bindNamedPilotAuthority(root, expected, mixed, envelope) {
   const before = coordinates(root);
-  const initial = observeCatalog(join(root, "identity.json"), catalogProfile(mixed));
-  const authority = bindObservedAuthority(root, expected, mixed, before, initial);
+  const initial = observeCatalog(join(root, "identity.json"), catalogProfile(mixed), envelope);
+  const authority = bindObservedAuthority(root, expected, mixed, before, initial, envelope);
   authority.verify();
   return authority;
 }
 
-export async function bindNamedPilotAuthorityAsync(root, expected, mixed) {
+export async function bindNamedPilotAuthorityAsync(root, expected, mixed, envelope) {
   const before = coordinates(root);
-  const initial = await observeCatalogAsync(join(root, "identity.json"), catalogProfile(mixed));
-  const authority = bindObservedAuthority(root, expected, mixed, before, initial);
+  const initial = await observeCatalogAsync(
+    join(root, "identity.json"),
+    catalogProfile(mixed),
+    envelope,
+  );
+  const authority = bindObservedAuthority(root, expected, mixed, before, initial, envelope);
   await authority.verifyAsync();
   return authority;
 }
 
-function bindObservedAuthority(root, expected, mixed, before, initial) {
+function bindObservedAuthority(root, expected, mixed, before, initial, envelope) {
   const catalog = join(root, "identity.json");
   const stamp = ["dev", "ino", "size", "mtimeNs", "ctimeNs"].map((key) =>
     String(initial.stat[key]),
@@ -63,6 +67,7 @@ function bindObservedAuthority(root, expected, mixed, before, initial) {
       before,
       stamp,
       initial.digest,
+      ...(envelope === undefined ? [] : [envelope]),
       ...(mixed === PRACTICAL_COORDINATES
         ? ["named-mixed-v8"]
         : mixed === CANDIDATE_MIXED_COORDINATES
@@ -122,6 +127,7 @@ function bindObservedAuthority(root, expected, mixed, before, initial) {
     sourceRoot: join(root, "sources"),
     scope: "public",
     token,
+    envelope,
     verifyCoordinates,
     checkCoordinates,
     sources: Object.freeze(initial.sources.map((row) => Object.freeze(row))),

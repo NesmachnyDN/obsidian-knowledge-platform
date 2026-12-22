@@ -5,6 +5,7 @@ import {
   CANDIDATE_MIXED_COORDINATES,
   PRACTICAL_COORDINATES,
   CANDIDATE_CORPUS_BYTES,
+  bindPracticalEnvelope,
 } from "../../core/source-coordinates.mjs";
 import {
   BATCHED_PDF_PROFILE,
@@ -59,7 +60,7 @@ export const refreshSelectedPracticalMixed = (...args) => practicalWrite(refresh
 export const refreshCandidateNamedMixed = (...args) => refreshNamed(coordinates, ...args);
 export const refreshSelectedCandidateMixed = (...args) => refreshSelected(coordinates, ...args);
 
-function openNamedWriter(paths, coordinates, adapters, observed, create = false) {
+function openNamedWriter(paths, coordinates, adapters, observed, create = false, envelope) {
   if (coordinates !== PRACTICAL_COORDINATES)
     return persistentCandidateMixedView(paths.db, "public", {
       create,
@@ -76,6 +77,7 @@ function openNamedWriter(paths, coordinates, adapters, observed, create = false)
   }
   return persistentPracticalView(paths.db, "public", {
     create,
+    envelope: bindPracticalEnvelope(paths.db, "public", envelope),
     pdfExtractor: bind(adapters?.batchedPdfExtractor),
     docxExtractor: bind(adapters?.docxExtractor),
   });
@@ -93,17 +95,25 @@ function requireAdapters(sources, adapters) {
     throw Error("unavailable-extraction-profile");
 }
 
-async function refreshNamed(coordinates, root, adapters, move, signal) {
+function bindRefreshAuthority(root, coordinates, envelope, expected) {
+  if (expected !== undefined) return bindNamedPilotAuthority(root, expected, coordinates, envelope);
+  if (envelope !== undefined && pilotPaths(root).exists) throw Error("REVOKED");
+}
+
+async function refreshNamed(coordinates, root, adapters, move, signal, envelope, expected) {
   signal?.throwIfAborted();
-  const refresh = prepareNamedRefresh(root, move, coordinates);
-  const { paths, plan, observed } = refresh;
-  requireAdapters(plan.sources, adapters);
-  const view = openNamedWriter(paths, coordinates, adapters, observed, !paths.exists);
-  let authority;
+  const prior = bindRefreshAuthority(root, coordinates, envelope, expected);
+  let view, authority;
   try {
+    const refresh = prepareNamedRefresh(root, move, coordinates, envelope);
+    const { paths, plan, observed } = refresh;
+    requireAdapters(plan.sources, adapters);
+    prior?.verify();
+    view = openNamedWriter(paths, coordinates, adapters, observed, !paths.exists, envelope);
     const indexed = view.indexedSources();
+    prior?.verify();
     publishNamedPlan(refresh, indexed, move, coordinates);
-    authority = bindNamedPilotAuthority(root, undefined, coordinates);
+    authority = bindNamedPilotAuthority(root, undefined, coordinates, envelope);
     if (!isDeepStrictEqual(authority.sources, refresh.next.sources)) throw Error("REVOKED");
     const changes = await writeCandidatePlan(
       coordinates,
@@ -121,8 +131,9 @@ async function refreshNamed(coordinates, root, adapters, move, signal) {
     authority.verify();
     return { changes, summary };
   } finally {
+    prior?.close();
     authority?.close();
-    view.close();
+    view?.close();
   }
 }
 
@@ -189,18 +200,44 @@ async function writeCandidatePlan(
   }
 }
 
-async function refreshSelected(coordinates, root, pathsRequested, adapters, signal) {
+function bindOwnerAuthority(root, coordinates, envelope, expected) {
+  if (envelope !== undefined && expected === undefined) throw Error("REVOKED");
+  return bindNamedPilotAuthority(root, expected, coordinates, envelope);
+}
+
+function selectedRefreshReads(root, coordinates, authority, requested) {
+  if (authority.envelope === undefined) return bindSelectedNamedReads(root, coordinates);
+  const observed = observeNamed(
+    root,
+    coordinates,
+    bindPracticalEnvelope(root, authority.scope, authority.envelope),
+  );
+  authority.verify();
+  if (requested.some((path) => !observed.files.has(path))) return null;
+  return { ...observed, stat: (path) => observed.files.get(path)?.stat };
+}
+
+async function refreshSelected(
+  coordinates,
+  root,
+  pathsRequested,
+  adapters,
+  signal,
+  envelope,
+  expected,
+) {
   signal?.throwIfAborted();
   if (!validPaths(pathsRequested, coordinates)) throw Error("invalid-refresh-hints");
   const required = reconciliationRequired();
-  const authority = bindNamedPilotAuthority(root, undefined, coordinates);
+  const authority = bindOwnerAuthority(root, coordinates, envelope, expected);
   let view;
   try {
     const paths = pilotPaths(root);
     const byPath = new Map(authority.sources.map(({ id, pathKey }) => [pathKey, id]));
     if (pathsRequested.some((path) => !byPath.has(path))) return required;
-    const selected = bindSelectedNamedReads(paths.sources, coordinates);
-    view = openNamedWriter(paths, coordinates, adapters, selected);
+    const selected = selectedRefreshReads(paths.sources, coordinates, authority, pathsRequested);
+    if (!selected) return required;
+    view = openNamedWriter(paths, coordinates, adapters, selected, false, envelope);
     const indexed = view.indexedSources();
     if (
       indexed.length !== byPath.size ||
@@ -263,8 +300,8 @@ async function refreshSelected(coordinates, root, pathsRequested, adapters, sign
 }
 
 // A retained reader amortizes the committed proof until its physical authority retires.
-function openOwnerReader(root, coordinates, verified, expected) {
-  const authority = bindNamedPilotAuthority(root, expected, coordinates);
+function openOwnerReader(root, coordinates, verified, expected, envelope) {
+  const authority = bindOwnerAuthority(root, coordinates, envelope, expected);
   let view;
   function close() {
     view?.close();
@@ -275,7 +312,12 @@ function openOwnerReader(root, coordinates, verified, expected) {
     const before = pilotIndexStamp(root);
     const { db, sources } = pilotPaths(root);
     const practical = coordinates === PRACTICAL_COORDINATES;
-    if (practical) view = readPracticalNamedView(db, authority.scope);
+    if (practical)
+      view = readPracticalNamedView(
+        db,
+        authority.scope,
+        bindPracticalEnvelope(db, authority.scope, authority.envelope),
+      );
     else
       view = verified
         ? readAdmittedNamedCandidates(db, authority.scope, coordinates, authority.sources)
@@ -315,7 +357,11 @@ function openOwnerReader(root, coordinates, verified, expected) {
             ...result,
           };
         }
-        const observed = observeNamed(sources, coordinates);
+        const observed = observeNamed(
+          sources,
+          coordinates,
+          bindPracticalEnvelope(sources, authority.scope, authority.envelope),
+        );
         const result = view.current(currentPlan(catalog, observed, coordinates), query, withSpan);
         observed.verify();
         return result;
@@ -333,8 +379,8 @@ function openOwnerReader(root, coordinates, verified, expected) {
   }
 }
 
-export const openPracticalNamedReader = (root, expected) =>
-  openOwnerReader(root, PRACTICAL_COORDINATES, false, expected);
+export const openPracticalNamedReader = (root, expected, envelope) =>
+  openOwnerReader(root, PRACTICAL_COORDINATES, false, expected, envelope);
 
 export function searchCandidateNamedMixed(root, query, mode = "strict") {
   const reader = openOwnerReader(root, coordinates, mode === "verified");

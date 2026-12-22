@@ -6,7 +6,7 @@ import {
   sourceProfile,
 } from "./extraction-profile.mjs";
 import { BATCHED_PDF_DESCRIPTOR } from "./evidence-locator.mjs";
-import { MAX_SOURCE_BYTES } from "./source-primitives.mjs";
+import { MAX_CORPUS_BYTES, MAX_SOURCE_BYTES } from "./source-primitives.mjs";
 import { descriptorForPath } from "./practical-profiles.mjs";
 const FIXTURE_ID = /^(?:g\d{2}|b\d{6})$/u;
 const SOURCE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
@@ -88,6 +88,40 @@ export const PRACTICAL_COORDINATES = Object.freeze({
   path: (path) => isNamedPath(path, descriptorForPath(path)),
   basis: "trusted-practical-mixed-plan",
 });
+export const PERF_STORAGE_ENVELOPE = "perf-storage-01";
+export function corpusByteLimit(coordinates, scope, envelope) {
+  if (envelope !== undefined) {
+    if (
+      envelope !== PERF_STORAGE_ENVELOPE ||
+      coordinates !== PRACTICAL_COORDINATES ||
+      scope !== "public"
+    )
+      throw Error("invalid-corpus-envelope");
+    return 2304 * 1024 ** 2;
+  }
+  return coordinates === PRACTICAL_COORDINATES || coordinates === CANDIDATE_MIXED_COORDINATES
+    ? CANDIDATE_CORPUS_BYTES
+    : MAX_CORPUS_BYTES;
+}
+
+// Only trusted owners issue grants after admitting their synthetic fixture.
+// The entry points check the opaque grant against their exact owned coordinate.
+const practicalGrants = new WeakMap();
+export function bindPracticalEnvelope(path, scope, envelope) {
+  corpusByteLimit(PRACTICAL_COORDINATES, scope, envelope);
+  if (envelope === undefined) return undefined;
+  const grant = Object.freeze({});
+  practicalGrants.set(grant, { path, scope, envelope });
+  return grant;
+}
+export function checkedPracticalEnvelope(path, scope, grant) {
+  if (grant === undefined) return undefined;
+  const binding = practicalGrants.get(grant);
+  if (!binding || binding.path !== path || binding.scope !== scope)
+    throw Error("invalid-corpus-envelope");
+  return binding.envelope;
+}
+
 export function guardedCoordinates(coordinates) {
   return coordinates === PRACTICAL_COORDINATES || coordinates === SCALE_MARKDOWN_COORDINATES;
 }
