@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { readFileSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { fixture, initial, discardDerived, q } from "./support/markdown-pilot.mjs";
+import { fixture, initial, discardDerived, identities, q } from "./support/markdown-pilot.mjs";
 import { pdfAuthority, pdfUnits, publishWire } from "./support/practical-pdf.mjs";
 import { frozen } from "./check_docx_scale_peer.mjs";
 import {
@@ -13,7 +13,7 @@ import {
   DOCX_STORAGE_BYTES,
 } from "../core/docx-scale-evidence.mjs";
 import { DOCX_PARTIAL_REASONS } from "../core/docx-evidence.mjs";
-import { readAdmittedNamedCandidates } from "../core/fixture-lifecycle.mjs";
+import { readAdmittedNamedCandidates, readPracticalView } from "../core/fixture-lifecycle.mjs";
 import { bindSelectedNamedReads } from "../tools/markdown-inventory.mjs";
 import {
   evidenceReference,
@@ -188,6 +188,117 @@ test("named v8 owner publishes and resolves exact late lines, page and structura
   moved.close();
   assert.equal((await refresh()).changes.removed, 1);
   assert.equal(conversions, 2);
+});
+
+test("named v8 frontmatter and unchanged-original disclosure agree on physical lines", async (t) => {
+  const flag = { key: "flag", type: "boolean", value: true };
+  const control = "---\nflag: true\n---";
+  const cases = [
+    ["LF control", control + "\n", "Search marker", 4, [flag]],
+    ["true EOF", control, "", 0, [flag]],
+    ["empty header", "---\n---\r", "Body marker", 3, []],
+    [
+      "CR and Unicode body",
+      "\uFEFF---\r\nflag: true\r\n# comment\r---\r",
+      "Body 😀\u2028---\u2029marker",
+      5,
+      [flag],
+    ],
+    ["malformed header", "---\nflag: [\n---\r\n", "Body marker", 4, [], "malformed-frontmatter"],
+  ];
+  for (const [first, second, name] of [
+    ["\u2028", "\u2029", "LS"],
+    ["\u2029", "\u2028", "PS"],
+  ]) {
+    cases.push([
+      name + " false EOF",
+      control + first + "Search marker",
+      "",
+      0,
+      [],
+      "unclosed-frontmatter",
+    ]);
+    const value = `a${first}---${second}Search marker\n`;
+    cases.push([
+      name + " inside scalar",
+      `---\nnote: |\n  ${value}flag: true\n---\n`,
+      "Body marker",
+      6,
+      [{ key: "note", type: "string", value }, flag],
+    ]);
+  }
+  for (const [name, prefix, excerpt, line, properties, reason] of cases) {
+    await t.test(name, async (t) => {
+      const f = fixture(t);
+      discardDerived(f);
+      const path = join(f.sources, initial);
+      const raw = Buffer.from(prefix + excerpt);
+      writeFileSync(path, raw);
+      assert.equal((await refreshPracticalNamedMixed(f.root)).changes.processed, 1);
+      assert.equal((await refreshPracticalNamedMixed(f.root)).changes.unchanged, 1);
+      const sourceId = identities(f).get(initial);
+      const revision = sourceDigest(raw);
+      const outcome = reason ? "partial" : "complete";
+      const unit = excerpt
+        ? { id: "h1", start: Buffer.byteLength(prefix), end: raw.length, line, excerpt }
+        : null;
+      const view = readPracticalView(f.db, "public");
+      try {
+        const detail = view.describe(sourceId);
+        assert.equal(detail.revision, revision);
+        assert.equal(detail.outcome, outcome);
+        assert.equal(detail.reason, reason);
+        assert.deepEqual(detail.properties, properties);
+        assert.deepEqual(detail.units, unit ? [unit] : []);
+      } finally {
+        view.close();
+      }
+
+      const reader = openPracticalNamedReader(f.root);
+      t.after(reader.close);
+      const hit = unit && {
+        sourceId,
+        sourcePath: initial,
+        revision,
+        profile: MD_SCALE_PROFILE,
+        ...unit,
+      };
+      const references = [];
+      for (const term of ["Search", "Body", "flag"]) {
+        for (const predicate of [null, flag, { ...flag, value: false }]) {
+          const eligible =
+            excerpt.startsWith(term) && (!predicate || properties.includes(predicate));
+          const expected = eligible ? [hit] : [];
+          const request = q(term, predicate);
+          const strict = reader.search(request);
+          assert.equal(strict.summary.freshness.current, 1);
+          assert.equal(strict.summary.outcomes[outcome], 1);
+          assert.equal(strict.summary.completeWithinPlan, !reason);
+          assert.deepEqual(strict.hits, expected);
+          const verified = reader.search(request, "verified");
+          assert.deepEqual(verified.hits, expected);
+          assert.equal(verified.withheld, 0);
+          references.push(...verified.hits.map(evidenceReference));
+        }
+      }
+      reader.close();
+      const fresh = openPracticalNamedReader(f.root);
+      t.after(fresh.close);
+      for (const ref of references) {
+        const resolved = fresh.resolve(ref);
+        assert.deepEqual(resolved.hit, hit);
+        assert.equal(raw.subarray(ref.start, ref.end).toString(), excerpt);
+        assert.deepEqual(resolved.original, {
+          path: initial,
+          profile: MD_SCALE_PROFILE,
+          text: raw.toString().replace(/\r\n|\r/gu, "\n"),
+          from: { line: line - 1, ch: 0 },
+          to: { line: line - 1, ch: excerpt.length },
+        });
+      }
+      assert.deepEqual(readFileSync(path), raw);
+    });
+  }
 });
 
 test("maximum-shape DOCX references stay compact and a fresh owner resolves canonical text", async (t) => {

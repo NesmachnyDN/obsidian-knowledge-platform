@@ -67,6 +67,17 @@ SQLite peer-version fence.
   Binary selection streams a digest of the original. The initial committed
   proof has a cold-open cost even when the first operation is a selection.
 
+## Markdown physical-line correction (R2)
+
+Scale Markdown publication and coverage use the shared [slice A span](md-scale-slice-a.md#extraction-contract)
+with physical CR/LF boundaries and true EOF, matching original verification.
+This corrects the intended semantics of the inactive v7/v8 candidates;
+their existing profile and contract identities remain in use. Any pre-fix
+derived candidate affected by the delimiter defect requires a separately
+owner-authorized rebuild from the retained original revisions and catalogue
+into a new owned file under the existing rebuild policy. No in-place migration
+or product activation is authorized by this correction.
+
 ## Evidence and limits
 
 The named SQLite tests use the frozen two-page PDF anchors, a controlled

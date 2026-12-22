@@ -162,6 +162,99 @@ test("candidate counts a lone CR inside malformed frontmatter without changing v
   assert.equal(parseMarkdown(raw).units[0].line, 4);
 });
 
+test("scale frontmatter recognizes physical boundaries while v1 retains Unicode anchors", () => {
+  const flag = { key: "flag", type: "boolean", value: true };
+  for (const [first, second] of [
+    ["\u2028", "\u2029"],
+    ["\u2029", "\u2028"],
+  ]) {
+    const raw = Buffer.from("---\nflag: true\n---" + first + "Search marker");
+    assert.deepEqual(parseMarkdownScale(raw), {
+      profile: MD_SCALE_PROFILE,
+      outcome: "partial",
+      reason: "unclosed-frontmatter",
+      properties: [],
+      units: [],
+    });
+    assert.deepEqual(parseMarkdown(raw), {
+      outcome: "complete",
+      properties: [flag],
+      units: [{ id: "h1", start: 18, end: 34, line: 3, excerpt: first + "Search marker" }],
+    });
+
+    const value = `a${first}---${second}Search marker\n`;
+    const scalar = Buffer.from(`---\nnote: |\n  ${value}flag: true\n---\nBody marker`);
+    assert.deepEqual(parseMarkdownScale(scalar), {
+      profile: MD_SCALE_PROFILE,
+      outcome: "complete",
+      properties: [{ key: "note", type: "string", value }, flag],
+      units: [{ id: "h1", start: 53, end: 64, line: 6, excerpt: "Body marker" }],
+    });
+    assert.deepEqual(parseMarkdown(scalar), {
+      outcome: "complete",
+      properties: [{ key: "note", type: "string", value: `a${first}\n` }],
+      units: [
+        { id: "h1", start: 21, end: 37, line: 3, excerpt: second + "Search marker" },
+        { id: "h2", start: 38, end: 48, line: 4, excerpt: "flag: true" },
+        { id: "h3", start: 49, end: 52, line: 5, excerpt: "---" },
+        { id: "h4", start: 53, end: 64, line: 6, excerpt: "Body marker" },
+      ],
+    });
+
+    // Isolate the leading boundary: a real LF after the embedded dashes
+    // cannot make the Unicode separator before them a physical line start.
+    const header = `---\nnote: |\n  a${first}---\nflag: true\n---\n`;
+    const closed = Buffer.from(header + "Body marker");
+    assert.deepEqual(parseMarkdownScale(closed), {
+      profile: MD_SCALE_PROFILE,
+      outcome: "complete",
+      properties: [{ key: "note", type: "string", value: `a${first}---\n` }, flag],
+      units: [{ id: "h1", start: 37, end: 48, line: 6, excerpt: "Body marker" }],
+    });
+  }
+});
+
+test("scale closing lines accept CR, LF, CRLF and true EOF, with the historical opener", () => {
+  const excerpt = "Поиск\u2028---\u2029Body 😀";
+  const flag = { key: "flag", type: "boolean", value: true };
+  for (const opener of ["---\n", "\uFEFF---\r\n"]) {
+    for (const before of ["\r", "\n", "\r\n"]) {
+      for (const after of ["\r", "\n", "\r\n", ""]) {
+        const header = opener + "flag: true\n# comment" + before + "---" + after;
+        const raw = Buffer.from(header + (after ? excerpt : ""));
+        assert.deepEqual(parseMarkdownScale(raw), {
+          profile: MD_SCALE_PROFILE,
+          outcome: "complete",
+          properties: [flag],
+          units: after
+            ? [{ id: "h1", start: Buffer.byteLength(header), end: raw.length, line: 5, excerpt }]
+            : [],
+        });
+      }
+    }
+    for (const after of ["\r", "\n", "\r\n", ""]) {
+      const header = opener + "---" + after;
+      const raw = Buffer.from(header + (after ? excerpt : ""));
+      assert.deepEqual(parseMarkdownScale(raw), {
+        profile: MD_SCALE_PROFILE,
+        outcome: after ? "complete" : "empty",
+        properties: [],
+        units: after
+          ? [{ id: "h1", start: Buffer.byteLength(header), end: raw.length, line: 3, excerpt }]
+          : [],
+      });
+    }
+  }
+  const raw = Buffer.from("---\rflag: true\r---\rBody");
+  const legacy = parseMarkdown(raw);
+  assert.deepEqual(legacy.properties, []);
+  assert.deepEqual(
+    legacy.units.map((unit) => unit.excerpt),
+    ["---", "flag: true", "---", "Body"],
+  );
+  assert.deepEqual(parseMarkdownScale(raw), { profile: MD_SCALE_PROFILE, ...legacy });
+});
+
 test("invalid UTF-8 and unclosed frontmatter cannot publish evidence", () => {
   const lateInvalid = Buffer.concat([Buffer.alloc(BYTE_LIMIT - 1, 65), Buffer.from([0xff])]);
   assert.deepEqual(parseMarkdownScale(lateInvalid), candidateFailure("invalid-utf8"));

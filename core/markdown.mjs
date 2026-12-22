@@ -109,23 +109,26 @@ function failed(reason) {
   return { outcome: "failed", reason, properties: [], units: [] };
 }
 
-function bodySpan(text, headerLineBreaks) {
+function bodySpan(text, physicalLines) {
   let header = "";
   let body = text;
   let bytes = 0;
   let line = 1;
   if (/^\uFEFF?---\r?\n/u.test(text)) {
-    const block = /^\uFEFF?---\r?\n([\s\S]*?)^---(?:\r?\n|$)/mu.exec(text);
+    // Scale delimiters use only physical line boundaries and true EOF.
+    const block = physicalLines
+      ? /^\uFEFF?---\r?\n([\s\S]*?)(?<=[\r\n])---(?:\r\n|\r|\n|$)/u.exec(text)
+      : /^\uFEFF?---\r?\n([\s\S]*?)^---(?:\r?\n|$)/mu.exec(text);
     if (!block) return null;
     header = block[1];
     body = text.slice(block[0].length);
     bytes = Buffer.byteLength(block[0]);
-    line += (block[0].match(headerLineBreaks) ?? []).length;
+    line += (block[0].match(physicalLines ? /\r\n|\r|\n/gu : /\n/gu) ?? []).length;
   }
   return { header, body, bytes, line };
 }
 
-function parseLines(raw, maxBytes, maxUnits, headerLineBreaks) {
+function parseLines(raw, maxBytes, maxUnits, physicalLines) {
   if (raw.length > maxBytes) return failed("source-limit");
   let text;
   try {
@@ -133,7 +136,7 @@ function parseLines(raw, maxBytes, maxUnits, headerLineBreaks) {
   } catch {
     return failed("invalid-utf8");
   }
-  const span = bodySpan(text, headerLineBreaks);
+  const span = bodySpan(text, physicalLines);
   if (!span)
     return { outcome: "partial", reason: "unclosed-frontmatter", properties: [], units: [] };
   const { header, body, bytes, line } = span;
@@ -149,15 +152,15 @@ function parseLines(raw, maxBytes, maxUnits, headerLineBreaks) {
 }
 
 export function parseMarkdown(raw) {
-  // Keep the historical v1 header line count and limits.
-  return parseLines(raw, MAX_SOURCE_BYTES, MAX_UNITS, /\n/gu);
+  // Keep the historical v1 frontmatter recognition, line count and limits.
+  return parseLines(raw, MAX_SOURCE_BYTES, MAX_UNITS, false);
 }
 
 // Explicit fixed-profile extraction, shared by the inactive candidate writer.
 export function parseMarkdownScale(raw) {
   const parsed =
     raw instanceof Uint8Array
-      ? parseLines(raw, MD_SCALE_DESCRIPTOR.maxBytes, MD_SCALE_DESCRIPTOR.maxUnits, /\r\n|\r|\n/gu)
+      ? parseLines(raw, MD_SCALE_DESCRIPTOR.maxBytes, MD_SCALE_DESCRIPTOR.maxUnits, true)
       : failed("invalid-source-bytes");
   return { profile: MD_SCALE_PROFILE, ...parsed };
 }
@@ -186,7 +189,7 @@ function verifyScaleCoverage(raw, units, outcome, reason) {
     if (outcome === "failed" && reason === "invalid-utf8") return;
     throw Error("invalid-scale-coverage");
   }
-  const span = bodySpan(text, /\r\n|\r|\n/gu);
+  const span = bodySpan(text, true);
   if (!span) {
     if (outcome === "partial" && reason === "unclosed-frontmatter") return;
     throw Error("invalid-scale-coverage");
