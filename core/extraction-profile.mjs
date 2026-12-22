@@ -1,3 +1,4 @@
+import { DOCX_SCALE_PROFILE } from "./docx-scale-evidence.mjs";
 import { exact } from "./evidence-shape.mjs";
 import { DOCX_PROFILE } from "./docx-evidence.mjs";
 export { DOCX_PROFILE, checkedDocxResult } from "./docx-evidence.mjs";
@@ -104,7 +105,13 @@ export function checkedPdfResult(value, revision) {
 }
 
 export function profileFields(profile) {
-  return [PDF_PROFILE, BATCHED_PDF_PROFILE, DOCX_PROFILE, MD_SCALE_PROFILE].includes(profile)
+  return [
+    PDF_PROFILE,
+    BATCHED_PDF_PROFILE,
+    DOCX_PROFILE,
+    DOCX_SCALE_PROFILE,
+    MD_SCALE_PROFILE,
+  ].includes(profile)
     ? { profile }
     : {};
 }

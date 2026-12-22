@@ -509,15 +509,15 @@ test("shared v7 proof refuses cross-unit contradictions before any committed dis
     assert.equal(reader.selected(ID, "h2").units[0].end, 9);
     assert.equal(writer.indexedSources().length, 1);
   }
-  // Nonconsecutive physical source lines are canonical; monotonicity, not
-  // adjacency, is required. Each corrupted line still passes its row bounds.
+  // Nonconsecutive physical lines are canonical when the byte gap permits.
+  // Each corrupted line still passes its individual row bounds.
   commit(Buffer.from("\n\naaaa\n\nbbbb"));
   const expected = [
     { id: "h1", start: 2, end: 6, line: 3, excerpt: "aaaa" },
     { id: "h2", start: 8, end: 12, line: 5, excerpt: "bbbb" },
   ];
   assert.deepEqual(reader.describe(ID).units, expected);
-  for (const line of [3, 2]) {
+  for (const line of [3, 2, 6]) {
     peer.prepare("UPDATE evidence SET line=? WHERE unit='h2'").run(line);
     refuse();
     peer.exec("UPDATE evidence SET line=5 WHERE unit='h2'");

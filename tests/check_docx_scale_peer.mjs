@@ -84,6 +84,64 @@ export async function checkFrozenScale(scratch, shape) {
   };
 }
 
+// The adapter can return JS values directly, without passing through the frame decoder.
+export function* malformedDocxResults(valid) {
+  function* records(record, field) {
+    yield Object.assign([], record);
+    yield Object.assign(Array(512), record);
+    yield Object.assign(Object.create(null), record);
+    yield Object.assign(Object.create(record), record);
+    yield { ...record, toJSON: () => ({}) };
+    yield { ...record, [Symbol("extra")]: 1 };
+    const missing = { ...record };
+    delete missing[field];
+    yield missing;
+    yield Object.defineProperty({ ...record, extra: 1 }, field, { enumerable: false });
+    yield Object.defineProperty({ ...record }, field, { get: () => record[field] });
+  }
+  const [unit] = valid.units;
+  for (const [field, value] of [
+    ["startChar", -0],
+    ["path", [-0, ...unit.locator.path.slice(1)]],
+    ["cellRange", [-0, ...unit.locator.cellRange.slice(1)]],
+  ])
+    yield { ...valid, units: [{ ...unit, locator: { ...unit.locator, [field]: value } }] };
+  yield { ...valid, properties: [null] };
+  yield { ...valid, reasons: [null] };
+  yield* records(valid, "profile");
+  for (const bad of records(unit, "label")) yield { ...valid, units: [bad] };
+  for (const bad of records(unit.locator, "kind"))
+    yield { ...valid, units: [{ ...unit, locator: bad }] };
+
+  function* arrays(array) {
+    yield Object.assign([...array], { named: true });
+    yield Object.assign([...array], { toJSON: () => [] });
+    yield Object.assign([...array], { [Symbol("extra")]: 1 });
+    yield Object.setPrototypeOf([...array], Object.create(Array.prototype));
+    for (const [i, slot] of array.entries()) {
+      const sparse = [...array];
+      delete sparse[i];
+      yield sparse;
+      yield Object.setPrototypeOf(
+        sparse.slice(),
+        Object.assign(Object.create(Array.prototype), { [i]: slot }),
+      );
+      yield Object.defineProperty([...array], i, { enumerable: false });
+      yield Object.defineProperty([...array], i, { get: () => slot });
+    }
+  }
+  for (const key of ["units", "reasons", "properties"])
+    for (const array of arrays(valid[key])) yield { ...valid, [key]: array };
+  for (const key of ["path", "cellRange"])
+    for (const array of arrays(unit.locator[key])) {
+      const locator = { ...unit.locator, [key]: array };
+      yield {
+        ...valid,
+        units: [{ ...unit, id: locator.part + ":" + locator.path.join("."), locator }],
+      };
+    }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const [scratch, shape] = process.argv.slice(2);
   assert.ok(["small", "large", "text-heavy"].includes(shape));

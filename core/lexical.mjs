@@ -1,3 +1,6 @@
+import { DOCX_SCALE_PROFILE } from "./docx-scale-evidence.mjs";
+import { practicalUnit } from "./storage/practical-proof.mjs";
+import { descriptorForPath } from "./practical-profiles.mjs";
 import { checkedDocxUnit } from "./docx-evidence.mjs";
 import { readLocator } from "./evidence-locator.mjs";
 import {
@@ -76,6 +79,7 @@ function validation(term, predicate, limit) {
 }
 
 function readUnit(row) {
+  if (row.profile === DOCX_SCALE_PROFILE) return practicalUnit(row);
   if (
     [PDF_PROFILE, BATCHED_PDF_PROFILE, DOCX_PROFILE].includes(row.profile) !==
       (row.locator !== null) ||
@@ -103,7 +107,7 @@ function scaleDetail(row, count) {
   } catch {
     throw Error("invalid-scale-detail");
   }
-  checkScaleDetail(row.outcome, detail, count);
+  if (row.profile === MD_SCALE_PROFILE) checkScaleDetail(row.outcome, detail, count);
   return detail;
 }
 
@@ -192,7 +196,11 @@ export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES)
       ...profileFields(profile),
     };
     if (storage.scaleRead) {
-      const units = describedScaleUnits(storage.scaleRead.describe(id, source.bytes), source);
+      const rows = storage.scaleRead.describe(id, source.bytes, descriptorForPath(source.path_key));
+      const units =
+        profile === MD_SCALE_PROFILE
+          ? describedScaleUnits(rows, source)
+          : rows.map((row) => readUnit({ ...row, profile }));
       return {
         ...fields,
         ...(outcome === "pending" ? { properties: [] } : scaleDetail(source, units.length)),

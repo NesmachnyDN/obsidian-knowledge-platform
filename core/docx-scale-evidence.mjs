@@ -1,10 +1,25 @@
 import { DOCX_PARTIAL_REASONS } from "./docx-evidence.mjs";
-import { exact } from "./evidence-shape.mjs";
+import { enumerableData, exactJsonRecord } from "./evidence-shape.mjs";
 
 export const DOCX_SCALE_PROFILE = "docx-zip-xml-structural-scale-v2";
 export const MAX_DOCX_SCALE_REPLY = 24 * 1024 ** 2;
 const MAX_EXCERPTS = 4 * 1024 ** 2;
+export const DOCX_STORAGE_BYTES = Object.freeze({
+  unit: 640,
+  locator: 2048,
+  label: 16,
+  body: MAX_EXCERPTS,
+  detail: 1024,
+});
 const MAX_UNITS = 8192;
+export const DOCX_SCALE_DESCRIPTOR = Object.freeze({
+  profile: DOCX_SCALE_PROFILE,
+  contract: "structural-xml-scale-v2",
+  suffix: ".docx",
+  maxBytes: 32 * 1024 ** 2,
+  maxUnits: MAX_UNITS,
+  maxExcerpts: MAX_EXCERPTS,
+});
 const MAX_GRID_WIDTH = 128;
 const MAIN = "word/document.xml";
 const PARTIAL = new Set(DOCX_PARTIAL_REASONS);
@@ -84,7 +99,7 @@ export function exactRevision(value) {
 }
 
 function index(value, max) {
-  return Number.isSafeInteger(value) && value >= 0 && value <= max;
+  return Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0) && value <= max;
 }
 
 // The producer supports referenced hdr/ftr roots even in nonconventional OPC
@@ -102,11 +117,26 @@ function validPart(part) {
   );
 }
 
+// Adapter results have not necessarily passed through JSON. A hole must not
+// skip validation or borrow its value from the prototype.
+function denseArray(value, maxLength, validSlot) {
+  if (
+    !Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Array.prototype ||
+    value.length > maxLength ||
+    Reflect.ownKeys(value).length !== value.length + 1
+  )
+    return false;
+  for (let i = 0; i < value.length; i++) {
+    if (!enumerableData(value, i) || (validSlot && !validSlot(value[i], i))) return false;
+  }
+  return true;
+}
+
 function validCell(range, path) {
   return (
-    Array.isArray(range) &&
+    denseArray(range, 4, (n, i) => index(n, i < 2 ? 100000 : MAX_GRID_WIDTH)) &&
     range.length === 4 &&
-    range.every((n, i) => index(n, i < 2 ? 100000 : MAX_GRID_WIDTH)) &&
     range[1] === range[0] + 1 &&
     range[0] <= path.at(-3) &&
     range[2] < range[3] &&
@@ -114,15 +144,13 @@ function validCell(range, path) {
   );
 }
 
-function checkLocator(locator) {
+export function checkDocxScaleLocator(locator) {
   if (
-    !exact(locator, ["kind", "part", "path", "startChar", "endChar", "cellRange"]) ||
+    !exactJsonRecord(locator, ["kind", "part", "path", "startChar", "endChar", "cellRange"]) ||
     locator.kind !== "docx-structure" ||
     !validPart(locator.part) ||
-    !Array.isArray(locator.path) ||
-    locator.path.length > 61 ||
-    !locator.path.every((n) => index(n, 99999)) ||
-    locator.startChar !== 0 ||
+    !denseArray(locator.path, 61, (n) => index(n, 99999)) ||
+    !Object.is(locator.startChar, 0) ||
     !index(locator.endChar, MAX_EXCERPTS) ||
     locator.endChar === 0
   )
@@ -158,11 +186,17 @@ function checkExcerpt(excerpt, endChar) {
 }
 
 function checkUnit(unit) {
-  if (!exact(unit, ["id", "locator", "label", "excerpt"])) invalid();
-  checkLocator(unit.locator);
+  if (!exactJsonRecord(unit, ["id", "locator", "label", "excerpt"])) invalid();
+  checkDocxScaleLocator(unit.locator);
   const { part, path, endChar } = unit.locator;
   const labels = part === MAIN ? ["text", "heading", "list_item"] : ["furniture"];
-  if (unit.id !== part + ":" + path.join(".") || !labels.includes(unit.label)) invalid();
+  if (
+    unit.id !== part + ":" + path.join(".") ||
+    !labels.includes(unit.label) ||
+    Buffer.byteLength(unit.id) > DOCX_STORAGE_BYTES.unit ||
+    Buffer.byteLength(unit.label) > DOCX_STORAGE_BYTES.label
+  )
+    invalid();
   return checkExcerpt(unit.excerpt, endChar);
 }
 
@@ -277,6 +311,7 @@ function checkUnits(units, reasons) {
     checkTable(tables, unit.locator);
     previous = unit.locator;
   }
+  return bytes;
 }
 
 // Bound container depth and structural token allocation before JSON.parse,
@@ -314,20 +349,22 @@ export function checkedDocxScaleFrame(frame, revision) {
   const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(frame);
   checkJsonShape(text);
   const value = JSON.parse(text);
+  checkedDocxScaleExcerptBytes(value, revision);
+  if (JSON.stringify(value) !== text) invalid();
+  return value;
+}
+
+export function checkedDocxScaleExcerptBytes(value, revision) {
   if (
-    !exact(value, ["revision", "profile", "outcome", "reasons", "properties", "units"]) ||
+    !exactJsonRecord(value, ["revision", "profile", "outcome", "reasons", "properties", "units"]) ||
+    !exactRevision(revision) ||
     value.revision !== revision ||
     value.profile !== DOCX_SCALE_PROFILE ||
-    !Array.isArray(value.properties) ||
-    value.properties.length ||
-    !Array.isArray(value.units) ||
-    value.units.length > MAX_UNITS ||
-    !Array.isArray(value.reasons) ||
-    value.reasons.length > PARTIAL.size
+    !denseArray(value.properties, 0) ||
+    !denseArray(value.units, MAX_UNITS) ||
+    !denseArray(value.reasons, PARTIAL.size)
   )
     invalid();
   checkOutcome(value);
-  checkUnits(value.units, value.reasons);
-  if (JSON.stringify(value) !== text) invalid();
-  return value;
+  return checkUnits(value.units, value.reasons);
 }

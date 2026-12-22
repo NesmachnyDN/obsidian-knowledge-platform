@@ -5,7 +5,9 @@ import {
   MD_SCALE_DESCRIPTOR,
   sourceProfile,
 } from "./extraction-profile.mjs";
+import { BATCHED_PDF_DESCRIPTOR } from "./evidence-locator.mjs";
 import { MAX_SOURCE_BYTES } from "./source-primitives.mjs";
+import { descriptorForPath } from "./practical-profiles.mjs";
 const FIXTURE_ID = /^(?:g\d{2}|b\d{6})$/u;
 const SOURCE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
@@ -17,12 +19,12 @@ export function isNamedSourceId(id) {
   return typeof id === "string" && SOURCE_ID.test(id);
 }
 
-function isNamedPath(path, mixed) {
+function isNamedPath(path, profile) {
   if (
     typeof path !== "string" ||
     path.length > 1024 ||
     !path.isWellFormed() ||
-    sourceProfile(path, mixed) === null ||
+    !profile ||
     /[\\:\p{Cc}]/u.test(path)
   )
     return false;
@@ -34,7 +36,7 @@ function isNamedPath(path, mixed) {
     .every((part) => part && !part.startsWith(".") && Buffer.byteLength(part) <= 255);
 }
 
-export const BATCHED_PDF_SOURCE_BYTES = 64 * 1024 ** 2;
+export const BATCHED_PDF_SOURCE_BYTES = BATCHED_PDF_DESCRIPTOR.maxBytes;
 export const CANDIDATE_CORPUS_BYTES = 256 * 1024 ** 2;
 export const MAX_MARKDOWN_BATCH = 16;
 
@@ -45,7 +47,7 @@ export const FIXTURE_COORDINATES = Object.freeze({
 });
 export const MARKDOWN_COORDINATES = Object.freeze({
   id: isNamedSourceId,
-  path: (path) => isNamedPath(path, false),
+  path: (path) => isNamedPath(path, sourceProfile(path)),
   profile: (path) => sourceProfile(path),
   basis: "trusted-markdown-plan",
 });
@@ -53,7 +55,7 @@ export const MARKDOWN_COORDINATES = Object.freeze({
 // Named mixed coordinates are opt-in, not an arbitrary Vault admission.
 export const MIXED_COORDINATES = Object.freeze({
   id: isNamedSourceId,
-  path: (path) => isNamedPath(path, true),
+  path: (path) => isNamedPath(path, sourceProfile(path, true)),
   profile: (path) => sourceProfile(path, true),
   basis: "trusted-named-mixed-plan",
 });
@@ -78,3 +80,14 @@ export const SCALE_MARKDOWN_COORDINATES = Object.freeze({
       : null,
   basis: "trusted-scale-markdown-plan",
 });
+
+export const PRACTICAL_COORDINATES = Object.freeze({
+  ...MIXED_COORDINATES,
+  profile: (path) => descriptorForPath(path)?.profile ?? null,
+  maxBytes: (path) => descriptorForPath(path)?.maxBytes,
+  path: (path) => isNamedPath(path, descriptorForPath(path)),
+  basis: "trusted-practical-mixed-plan",
+});
+export function guardedCoordinates(coordinates) {
+  return coordinates === PRACTICAL_COORDINATES || coordinates === SCALE_MARKDOWN_COORDINATES;
+}

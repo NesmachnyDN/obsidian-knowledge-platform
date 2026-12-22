@@ -9,6 +9,7 @@ metamodel language. Specify actual interfaces with the first consumer scenario.
 - [DOCX-SCALE-01 slice B1](docx-scale-slice-b1.md): inactive fixed native peer, trusted source and validated structural result.
 - [MD-SCALE-01 slice A](md-scale-slice-a.md): inactive bounded Markdown extraction candidate and integration constraints.
 - [MD-SCALE-01 slice B1](md-scale-slice-b1.md): inactive v7 canonical Markdown candidate and one-note characterization.
+- [Practical mixed B2a](practical-mixed-b2a.md) covers inactive v8 publication and committed reads across the three scale profiles.
 - [KMM integration](kmm-integration.md): pinned cross-project boundary.
 - P1a contracts: bounded fixture CLI, lifecycle, pre-extraction admission and
   child interface. Their stated approval/status applies to the specific slice,
