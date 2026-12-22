@@ -2,6 +2,7 @@ LICENSE
 core/coverage-contract.mjs
 core/current-coverage.mjs
 core/docx-evidence.mjs
+core/docx-scale-evidence.mjs
 core/evidence-locator.mjs
 core/evidence-shape.mjs
 core/extraction-profile.mjs
@@ -38,6 +39,8 @@ tools/internal/candidate-named-mixed.mjs
 tools/internal/current-fixture-binding.mjs
 tools/internal/current-fixture-reply.mjs
 tools/internal/current-original.mjs
+tools/internal/docx-scale-source.mjs
+tools/internal/docx-scale-supervisor.mjs
 tools/internal/fixture-child-session.mjs
 tools/internal/fixture-child-worker.mjs
 tools/internal/fixture-file.mjs
@@ -82,6 +85,9 @@ tools/native-mixed-worker-entry.sh
 tools/synthetic-plugin-fixture/search-modal.cjs
 worker/docx_native.py
 worker/docx_package.py
+worker/docx_scale.py
+worker/docx_scale_package.py
+worker/docx_scale_peer.py
 worker/native_peer.py
 worker/native_runtime.py
 worker/pdf_batched.py

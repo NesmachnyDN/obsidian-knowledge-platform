@@ -3,7 +3,7 @@ import { exact } from "./evidence-shape.mjs";
 export const DOCX_PROFILE = "docx-zip-xml-structural-v1";
 const MAIN = "word/document.xml";
 const MAX_BYTES = 1024 * 1024;
-const PARTIAL = new Set([
+export const DOCX_PARTIAL_REASONS = Object.freeze([
   "unsupported-paragraph-content",
   "unsupported-table-structure",
   "unsupported-cell-content",
@@ -13,6 +13,7 @@ const PARTIAL = new Set([
   "unsupported-package-content",
   "empty-content-unverified",
 ]);
+const PARTIAL = new Set(DOCX_PARTIAL_REASONS);
 
 function index(value, max) {
   return Number.isSafeInteger(value) && value >= 0 && value <= max;

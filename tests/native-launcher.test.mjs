@@ -17,6 +17,7 @@ import { nativeMixedFactory } from "../tools/internal/native-mixed-launcher.mjs"
 import { withNativeRetirement } from "../tools/internal/native-writer-retirement.mjs";
 import {
   createNativeAdapters,
+  createDocxScaleExtractor,
   nativeAuthority,
   extractNative,
 } from "../tools/internal/native-converter.mjs";
@@ -264,6 +265,12 @@ test("sealed payload declares the fixed launcher, peer and explicit v6 candidate
     "worker/pdf_native.py",
     "worker/docx_native.py",
     "worker/docx_package.py",
+    "worker/docx_scale.py",
+    "worker/docx_scale_package.py",
+    "worker/docx_scale_peer.py",
+    "core/docx-scale-evidence.mjs",
+    "tools/internal/docx-scale-source.mjs",
+    "tools/internal/docx-scale-supervisor.mjs",
   ]) {
     assert.ok(members.has(name), name);
     assert.ok(readFileSync(new URL("../" + name, import.meta.url)).length > 0);
@@ -357,6 +364,7 @@ test("actual host admission checks limits, mounts, scratch, membership and event
     requireNativeEnrollment();
     h.members = "";
     assert.throws(requireNativeEnrollment, /NATIVE_HOST_NOT_ADMITTED/u);
+    assert.throws(createDocxScaleExtractor, /NATIVE_HOST_NOT_ADMITTED/u);
     h.limits["cgroup.procs"] = "";
     assert.throws(admitNativeHost, /NATIVE_HOST_NOT_ADMITTED/u);
     h.members = String(process.pid);
@@ -394,6 +402,7 @@ test("actual host admission checks limits, mounts, scratch, membership and event
     const factory = nativeMixedFactory("/tmp/okp-markdown-pilot-Test");
     assert.throws(() => factory("/usr/bin/node", "/tmp/okp-markdown-pilot-Test"), /INCOMPATIBLE/u);
     assert.throws(createNativeAdapters, /NATIVE_RUNTIME_MISMATCH/u);
+    assert.throws(createDocxScaleExtractor, /NATIVE_RUNTIME_MISMATCH/u);
   } finally {
     t.mock.restoreAll();
     syncBuiltinESMExports();

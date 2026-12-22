@@ -63,7 +63,7 @@ def prepare(kind: str) -> None:
 
         fsize = pdf_batched.MAX_SOURCE
     resource.setrlimit(resource.RLIMIT_FSIZE, (fsize, fsize))
-    cpu = {"pdf": 10, "docx": 5, "pdf-batched-v2": 45}[kind]
+    cpu = {"pdf": 10, "docx": 5, "pdf-batched-v2": 45, "docx-scale-v2": 10}[kind]
     resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
     for line in Path("/opt/docx-native.sha256").read_text().splitlines():
         expected, path = line.split(maxsplit=1)
@@ -109,6 +109,21 @@ def main() -> None:
             certify_failures=True,
         )
         pdf_batched_wire.write_events(events, args[1], sys.stdout.buffer)
+    elif (
+        len(args) == 3
+        and args[0] == "docx-scale-v2"
+        and re.fullmatch(r"[0-9a-f]{64}", args[1])
+        and re.fullmatch(r"[1-9][0-9]{0,7}", args[2])
+    ):
+        from worker.docx_scale_package import MAX_INPUT
+        from worker.docx_scale_peer import scale_reply
+
+        expected_bytes = int(args[2])
+        if expected_bytes > MAX_INPUT:
+            raise ValueError("native-input")
+        sandbox()
+        prepare(args[0])
+        sys.stdout.buffer.write(scale_reply(sys.stdin.buffer, args[1], expected_bytes))
     else:
         raise ValueError("native-kind")
 
