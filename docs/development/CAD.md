@@ -1,7 +1,7 @@
-# CAD v4.1 — Delegated Codex Engineering
+# CAD v4.2 — Model-neutral Engineering
 
-Status: **Owner-approved and effective 2026-12-18**, for OKP and KMM. Authority:
-[owner decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7829956960).
+Status: **Owner-approved 2026-12-22**, for OKP and KMM. Authority:
+[owner decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7946971536).
 OKP is the single orchestration point; this is the shared execution policy,
 not a shared product specification or a change to either metamodel or runtime.
 
@@ -17,7 +17,7 @@ and [workspace lifecycle](https://github.com/NesmachnyDN/obsidian-knowledge-plat
 CAD v4.0 superseded conflicting author routing, automated dispatch and
 procedural pauses in v2.3–v3.0. CAD v4.1 supersedes only the v4.0 sole-author
 and review-only model routing. All applicable substantive controls remain
-in force and historical evidence is retained.
+in force and historical evidence is retained. CAD v4.2 supersedes restrictive author and reviewer routing only.
 No new scheduler, automated dispatcher, T3 promotion, paid fallback, or
 retrospective invalidation of accepted evidence.
 
@@ -29,22 +29,8 @@ retrospective invalidation of accepted evidence.
   task scope, evidence, Git/CI orchestration and gate-controlled delivery.
   Use Remote Desktop Commander for authorized work on the permanent ZenBook
   checkouts and normal GitHub tools for execution history and delivery.
-- Codex is the default engineering executor for implementation (including
-  complex and large work), tests, remediation, benchmarks within scope and
-  focused technical investigation. It executes bounded tasks dispatched by
-  the supervising ChatGPT in an authorized scoped checkout. Return results
-  and evidence at the stopping condition for the main ChatGPT to assess.
-  Codex has no independent authority to expand scope, decide architecture or
-  merge. GigaChat, OpenCode and local models remain outside author routing.
-- Independent review remains mandatory, in order: distinct non-authoring,
-  read-only Codex session with included subscription capacity; verified free
-  cloud GigaChat; installed
-  local model; independent ChatGPT in a separate chat. Move to the next
-  eligible reviewer when the preceding route is unavailable, exhausted or
-  inadequate. No paid fallback, blind retry after confirmed limits/timeouts,
-  or acceptance of inadequate reviews. Reviewers report findings, not fixes.
-  Every review route uses a distinct non-authoring, read-only session.
-  Independent human review is also eligible under SDD.
+- The supervising ChatGPT may author directly through RDC or delegate to any eligible model or engineering tool, including Codex, GigaChat, OpenCode and local models. Select the least costly sufficient available route. No executor may independently expand scope, decide architecture or merge.
+- Independent review remains mandatory in a distinct non-authoring, read-only session. Select any eligible sufficient model or independent human reviewer by competence, available capacity and cost. No paid fallback, blind retry after confirmed limits/timeouts, or acceptance of inadequate reviews. Reviewers report findings, not fixes.
 - A requested review-only audit stays read-only except the requested review
   receipt. No self-approval; a same-account agent review is not a native
   GitHub approving review. The author remediates and obtains fresh review.
@@ -69,7 +55,7 @@ history, including:
 
 Choose the least costly sufficient actually available model and reasoning
 effort for each task. Use the following tiers as guidance for both execution
-and eligible Codex review:
+and independent review:
 
 | Model tier | Reasoning effort | Typical task                                                                           |
 | ---------- | ---------------- | -------------------------------------------------------------------------------------- |
@@ -108,7 +94,7 @@ using the supported GitHub expected-HEAD condition (merge API `sha` or
 `gh pr merge --match-head-commit`). Refuse a mismatch; never fall back to
 an unconditional merge. Revalidate BASE and all gates, and obtain a fresh
 independent receipt for a changed candidate. No unattended merge. Record
-CAD v4.1, exact review/CI links and merge commit. Verify post-merge CI, perform Product
+CAD v4.2, exact review/CI links and merge commit. Verify post-merge CI, perform Product
 Alignment Review and Workspace Closure, and proceed to
 the next eligible product slice in the available session. REQUEST CHANGES
 requires remediation and independent exact-candidate re-review. If
