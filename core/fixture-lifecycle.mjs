@@ -34,6 +34,7 @@ import {
   CANDIDATE_CORPUS_BYTES,
 } from "./source-coordinates.mjs";
 import {
+  bindPracticalCoverage,
   bindNamedSources,
   bindReadOperations,
   readNamedView,
@@ -114,6 +115,10 @@ export function persistentPracticalView(
 }
 export function readPracticalView(path, scope) {
   return readNamedView(path, scope, PRACTICAL_COORDINATES);
+}
+
+export function readPracticalNamedView(path, scope) {
+  return readNamedView(path, scope, PRACTICAL_COORDINATES, undefined, true);
 }
 
 export function readCandidateMixedView(path, scope) {
@@ -312,7 +317,10 @@ function bindPersistentView(
       view[mixed ? "replaceMarkdownMany" : "replaceMany"] = extraction.replaceMany;
     }
   }
-  if (practical) return ownedPracticalView(view);
+  if (practical) {
+    view.current = bindPracticalCoverage(db, storage, scope, coordinates, markdown);
+    return ownedPracticalView(view);
+  }
   return view;
 }
 

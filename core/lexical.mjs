@@ -152,7 +152,8 @@ function* scaleCandidates(storage, admit, expression, predicate) {
       if (!source) throw Error("invalid-scale-index");
       const { rev: revision, scope, profile, path_key, bytes } = source;
       const detail = scaleDetail(source, 1);
-      const accepted = admit({ id: sourceId, scope }) && matches(detail.properties, predicate);
+      const accepted =
+        admit({ id: sourceId, scope, pathKey: path_key }) && matches(detail.properties, predicate);
       decisions.set(sourceId, accepted ? { revision, profile, path_key, bytes } : null);
     }
     const source = decisions.get(sourceId);

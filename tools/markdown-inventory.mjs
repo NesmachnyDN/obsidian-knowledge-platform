@@ -6,6 +6,7 @@ import {
   MARKDOWN_COORDINATES,
   MIXED_COORDINATES,
   CANDIDATE_MIXED_COORDINATES,
+  PRACTICAL_COORDINATES,
   CANDIDATE_CORPUS_BYTES,
 } from "../core/source-coordinates.mjs";
 import {
@@ -79,7 +80,27 @@ export function observeCandidateMixed(root) {
   return observeNamed(root, CANDIDATE_MIXED_COORDINATES);
 }
 
-function observeNamed(root, coordinates) {
+// Reuse the digest from the descriptor-bound observation while its path,
+// file stamp and admitted ancestors still match. Only this path may reach an adapter.
+function bindOriginalPath(root, coordinates, directories, device, lookup) {
+  return (key, max) => {
+    if (!coordinates.path(key)) throw Error("unadmitted-original");
+    const file = lookup(key);
+    if (!file?.stat || file.stat.size > BigInt(max)) throw Error("unadmitted-original");
+    const parts = key.split("/");
+    let parent = root;
+    unchanged(directories.get(root), directoryStat(root, device));
+    for (const part of parts.slice(0, -1)) {
+      parent = join(parent, part);
+      unchanged(directories.get(parent), directoryStat(parent, device));
+    }
+    const path = join(parent, parts.at(-1));
+    unchanged(file.stat, lstatSync(path, { bigint: true }));
+    return { path, revision: file.revision, bytes: Number(file.stat.size) };
+  };
+}
+
+export function observeNamed(root, coordinates) {
   const state = {
     device: lstatSync(root, { bigint: true }).dev,
     coordinates,
@@ -90,7 +111,9 @@ function observeNamed(root, coordinates) {
     excluded: 0,
     bytes: 0,
     corpusBytes:
-      coordinates === CANDIDATE_MIXED_COORDINATES ? CANDIDATE_CORPUS_BYTES : MAX_CORPUS_BYTES,
+      coordinates === CANDIDATE_MIXED_COORDINATES || coordinates === PRACTICAL_COORDINATES
+        ? CANDIDATE_CORPUS_BYTES
+        : MAX_CORPUS_BYTES,
   };
   observeDirectory(root, "", 0, state);
   function verify() {
@@ -115,7 +138,10 @@ function observeNamed(root, coordinates) {
     return expected.revision;
   };
   verify();
-  return { files: state.files, excluded: state.excluded, read, verify };
+  const original = bindOriginalPath(root, coordinates, state.directories, state.device, (key) =>
+    state.files.get(key),
+  );
+  return { original, files: state.files, excluded: state.excluded, read, verify };
 }
 
 // Bind only selected, catalogue-admitted originals, not the complete tree.
@@ -165,5 +191,9 @@ export function bindSelectedNamedReads(root, coordinates = MARKDOWN_COORDINATES)
     for (const [path, stat] of directories) unchanged(stat, directoryStat(path, device));
     for (const [path, stat] of files) unchanged(stat, lstatSync(path, { bigint: true }));
   }
-  return { read, verify, stat: (key) => files.get(join(root, key)) };
+  const original = bindOriginalPath(root, coordinates, directories, device, (key) => ({
+    stat: files.get(join(root, key)),
+    revision: digests.get(key),
+  }));
+  return { original, read, verify, stat: (key) => files.get(join(root, key)) };
 }

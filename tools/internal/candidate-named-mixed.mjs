@@ -3,15 +3,24 @@
 import { join } from "node:path";
 import {
   CANDIDATE_MIXED_COORDINATES,
+  PRACTICAL_COORDINATES,
   CANDIDATE_CORPUS_BYTES,
 } from "../../core/source-coordinates.mjs";
-import { BATCHED_PDF_PROFILE, DOCX_PROFILE, MD_PROFILE } from "../../core/extraction-profile.mjs";
 import {
+  BATCHED_PDF_PROFILE,
+  DOCX_PROFILE,
+  MD_PROFILE,
+  MD_SCALE_PROFILE,
+} from "../../core/extraction-profile.mjs";
+import {
+  persistentPracticalView,
   persistentCandidateMixedView,
   readCandidateMixedView,
+  readPracticalNamedView,
   readAdmittedNamedCandidates,
 } from "../../core/fixture-lifecycle.mjs";
-import { validCandidateMixedReference } from "../../core/original-reference.mjs";
+import { DOCX_SCALE_PROFILE } from "../../core/docx-scale-evidence.mjs";
+import { checkedReference, validCandidateMixedReference } from "../../core/original-reference.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { bindNamedPilotAuthority } from "./named-pilot-authority.mjs";
 import {
@@ -21,7 +30,7 @@ import {
   reconcileCandidateIndex,
 } from "./named-pilot-reconcile.mjs";
 import { openBatchedPdfIndex } from "./batched-pdf-index.mjs";
-import { observeCandidateMixed, bindSelectedNamedReads } from "../markdown-inventory.mjs";
+import { observeNamed, bindSelectedNamedReads } from "../markdown-inventory.mjs";
 import {
   pilotPaths,
   pilotIndexStamp,
@@ -34,28 +43,70 @@ import { validSearch } from "../fixture-child-protocol.mjs";
 
 const coordinates = CANDIDATE_MIXED_COORDINATES;
 
-export async function refreshCandidateNamedMixed(root, adapters, move, signal) {
-  signal?.throwIfAborted();
-  const refresh = prepareNamedRefresh(root, move, coordinates);
-  const { paths, plan, observed } = refresh;
+const writers = new Set();
+async function practicalWrite(operation, root, ...args) {
+  if (writers.has(root)) throw Error("candidate-writer-busy");
+  writers.add(root);
+  try {
+    return await operation(PRACTICAL_COORDINATES, root, ...args);
+  } finally {
+    writers.delete(root);
+  }
+}
+
+export const refreshPracticalNamedMixed = (...args) => practicalWrite(refreshNamed, ...args);
+export const refreshSelectedPracticalMixed = (...args) => practicalWrite(refreshSelected, ...args);
+export const refreshCandidateNamedMixed = (...args) => refreshNamed(coordinates, ...args);
+export const refreshSelectedCandidateMixed = (...args) => refreshSelected(coordinates, ...args);
+
+function openNamedWriter(paths, coordinates, adapters, observed, create = false) {
+  if (coordinates !== PRACTICAL_COORDINATES)
+    return persistentCandidateMixedView(paths.db, "public", {
+      create,
+      docxExtractor: adapters?.docxExtractor,
+    });
+  function bind(adapter) {
+    if (!adapter) return undefined;
+    if (typeof adapter !== "function") throw Error("unavailable-extraction-profile");
+    return (key, revision, ...args) => {
+      const original = observed.original(key, coordinates.maxBytes(key));
+      if (original.revision !== revision) throw Error("revision-mismatch");
+      return adapter(original.path, revision, ...args);
+    };
+  }
+  return persistentPracticalView(paths.db, "public", {
+    create,
+    pdfExtractor: bind(adapters?.batchedPdfExtractor),
+    docxExtractor: bind(adapters?.docxExtractor),
+  });
+}
+
+function requireAdapters(sources, adapters) {
   if (
-    plan.sources.some(
+    sources.some(
       ({ profile }) =>
         (profile === BATCHED_PDF_PROFILE && typeof adapters?.batchedPdfExtractor !== "function") ||
-        (profile === DOCX_PROFILE && typeof adapters?.docxExtractor !== "function"),
+        ((profile === DOCX_PROFILE || profile === DOCX_SCALE_PROFILE) &&
+          typeof adapters?.docxExtractor !== "function"),
     )
   )
     throw Error("unavailable-extraction-profile");
-  const view = persistentCandidateMixedView(paths.db, "public", {
-    create: !paths.exists,
-    docxExtractor: adapters?.docxExtractor,
-  });
+}
+
+async function refreshNamed(coordinates, root, adapters, move, signal) {
+  signal?.throwIfAborted();
+  const refresh = prepareNamedRefresh(root, move, coordinates);
+  const { paths, plan, observed } = refresh;
+  requireAdapters(plan.sources, adapters);
+  const view = openNamedWriter(paths, coordinates, adapters, observed, !paths.exists);
   let authority;
   try {
     const indexed = view.indexedSources();
     publishNamedPlan(refresh, indexed, move, coordinates);
     authority = bindNamedPilotAuthority(root, undefined, coordinates);
+    if (!isDeepStrictEqual(authority.sources, refresh.next.sources)) throw Error("REVOKED");
     const changes = await writeCandidatePlan(
+      coordinates,
       paths,
       plan,
       observed,
@@ -76,6 +127,7 @@ export async function refreshCandidateNamedMixed(root, adapters, move, signal) {
 }
 
 async function writeCandidatePlan(
+  coordinates,
   paths,
   plan,
   observed,
@@ -92,6 +144,15 @@ async function writeCandidatePlan(
       authority.verify();
       observed.verify();
     };
+    if (coordinates === PRACTICAL_COORDINATES) {
+      observed.read.observe = (key, max) => {
+        signal?.throwIfAborted();
+        authority.checkCoordinates();
+        const { revision, bytes } = observed.original(key, max);
+        return { revision, bytes };
+      };
+      return await reconcileCandidateIndex(view, indexed, plan, observed.read, undefined, signal);
+    }
     writer = openBatchedPdfIndex(paths.db, "public", {
       corpusBytes: CANDIDATE_CORPUS_BYTES,
       candidateFailure: true,
@@ -128,7 +189,8 @@ async function writeCandidatePlan(
   }
 }
 
-export async function refreshSelectedCandidateMixed(root, pathsRequested, adapters, signal) {
+async function refreshSelected(coordinates, root, pathsRequested, adapters, signal) {
+  signal?.throwIfAborted();
   if (!validPaths(pathsRequested, coordinates)) throw Error("invalid-refresh-hints");
   const required = reconciliationRequired();
   const authority = bindNamedPilotAuthority(root, undefined, coordinates);
@@ -138,9 +200,7 @@ export async function refreshSelectedCandidateMixed(root, pathsRequested, adapte
     const byPath = new Map(authority.sources.map(({ id, pathKey }) => [pathKey, id]));
     if (pathsRequested.some((path) => !byPath.has(path))) return required;
     const selected = bindSelectedNamedReads(paths.sources, coordinates);
-    view = persistentCandidateMixedView(paths.db, "public", {
-      docxExtractor: adapters?.docxExtractor,
-    });
+    view = openNamedWriter(paths, coordinates, adapters, selected);
     const indexed = view.indexedSources();
     if (
       indexed.length !== byPath.size ||
@@ -151,6 +211,11 @@ export async function refreshSelectedCandidateMixed(root, pathsRequested, adapte
       )
     )
       return required;
+    if (coordinates === PRACTICAL_COORDINATES)
+      requireAdapters(
+        indexed.filter((row) => pathsRequested.includes(row.pathKey)),
+        adapters,
+      );
     const files = new Map();
     try {
       for (const path of pathsRequested) {
@@ -171,6 +236,7 @@ export async function refreshSelectedCandidateMixed(root, pathsRequested, adapte
       excluded: 0,
     };
     const changes = await writeCandidatePlan(
+      coordinates,
       paths,
       plan,
       { ...selected, files },
@@ -180,6 +246,8 @@ export async function refreshSelectedCandidateMixed(root, pathsRequested, adapte
       adapters,
       signal,
     );
+    selected.verify();
+    authority.verify();
     return {
       ...required,
       status: "updated",
@@ -194,85 +262,128 @@ export async function refreshSelectedCandidateMixed(root, pathsRequested, adapte
   }
 }
 
-// Scope, catalogue identity and committed v6 schema are fixed by the owner.
-function withCandidateReader(root, consume, verified = false) {
-  const authority = bindNamedPilotAuthority(root, undefined, coordinates);
-  const before = pilotIndexStamp(root);
-  const { db, sources } = pilotPaths(root);
+// A retained reader amortizes the committed proof until its physical authority retires.
+function openOwnerReader(root, coordinates, verified, expected) {
+  const authority = bindNamedPilotAuthority(root, expected, coordinates);
   let view;
+  function close() {
+    view?.close();
+    view = undefined;
+    authority.close();
+  }
   try {
-    view = verified
-      ? readAdmittedNamedCandidates(db, authority.scope, coordinates, authority.sources)
-      : readCandidateMixedView(db, authority.scope);
+    const before = pilotIndexStamp(root);
+    const { db, sources } = pilotPaths(root);
+    const practical = coordinates === PRACTICAL_COORDINATES;
+    if (practical) view = readPracticalNamedView(db, authority.scope);
+    else
+      view = verified
+        ? readAdmittedNamedCandidates(db, authority.scope, coordinates, authority.sources)
+        : readCandidateMixedView(db, authority.scope);
     const stamp = pilotIndexStamp(root);
     verifyIndexOpen(before, stamp);
     const verify = () => {
       authority.verify();
       verifyIndexStamp(stamp, pilotIndexStamp(root));
     };
-    const result = consume(view, authority.sources, sources, verify);
-    verify();
-    return result;
-  } finally {
-    view?.close();
-    authority.close();
+    const catalog = authority.sources;
+    const admission = new Map(catalog.map(({ id, pathKey }) => [id, pathKey]));
+    function guarded(work) {
+      try {
+        verify();
+        const result = work();
+        verify();
+        return result;
+      } catch (error) {
+        close();
+        throw error;
+      }
+    }
+    function search(query, mode = "strict") {
+      if (!validSearch(query) || !["strict", "verified"].includes(mode))
+        throw Error("invalid-query");
+      return guarded(() => {
+        if (mode === "verified") {
+          const selected = bindSelectedNamedReads(sources, coordinates);
+          const result = practical
+            ? view.verifiedCandidates(admission, query, selected.read, selected.verify)
+            : view.search(query, selected.read, selected.verify);
+          return {
+            basis: "verified-index-candidates",
+            corpusFreshness: "unverified",
+            completeWithinPlan: false,
+            ...result,
+          };
+        }
+        const observed = observeNamed(sources, coordinates);
+        const result = view.current(currentPlan(catalog, observed, coordinates), query);
+        observed.verify();
+        return result;
+      });
+    }
+    return {
+      search,
+      resolve: (ref, project = markdownEditorTarget) =>
+        guarded(() => resolveNamedOriginal(view, catalog, sources, coordinates, ref, project)),
+      close,
+    };
+  } catch (error) {
+    close();
+    throw error;
   }
 }
 
+export const openPracticalNamedReader = (root, expected) =>
+  openOwnerReader(root, PRACTICAL_COORDINATES, false, expected);
+
 export function searchCandidateNamedMixed(root, query, mode = "strict") {
-  if (!validSearch(query) || !["strict", "verified"].includes(mode)) throw Error("invalid-query");
-  return withCandidateReader(
-    root,
-    (view, catalog, sources, verify) => {
-      if (mode === "verified") {
-        const selected = bindSelectedNamedReads(sources, coordinates);
-        return {
-          basis: "verified-index-candidates",
-          corpusFreshness: "unverified",
-          completeWithinPlan: false,
-          ...view.search(query, selected.read, () => {
-            selected.verify();
-            verify();
-          }),
-        };
-      }
-      const observed = observeCandidateMixed(sources);
-      const result = view.current(currentPlan(catalog, observed, coordinates), query);
-      observed.verify();
-      return result;
-    },
-    mode === "verified",
-  );
+  const reader = openOwnerReader(root, coordinates, mode === "verified");
+  try {
+    return reader.search(query, mode);
+  } finally {
+    reader.close();
+  }
 }
 
-// Selected original resolution, using the same scope and physical-index fence.
 export function resolveCandidateOriginal(root, reference, project = markdownEditorTarget) {
   if (!validCandidateMixedReference(reference)) throw Error("invalid-evidence-reference");
-  return withCandidateReader(root, (view, catalog, sources) => {
-    const entry = catalog.find(({ id }) => id === reference.sourceId);
-    if (!entry || coordinates.profile(entry.pathKey) !== (reference.profile ?? MD_PROFILE))
-      throw Error("evidence-unavailable");
-    const selected = bindSelectedNamedReads(sources, coordinates);
-    let bytes;
-    const read = (path, max) => {
-      if (path !== entry.pathKey) throw Error("evidence-unavailable");
-      bytes = selected.read(path, max);
-      return bytes;
-    };
-    read.digest = (path) => {
-      if (path !== entry.pathKey) throw Error("evidence-unavailable");
-      return selected.read.digest(path);
-    };
-    const hit = view.resolve(reference, read);
-    selected.verify();
-    if (hit.sourcePath !== entry.pathKey) throw Error("evidence-unavailable");
-    return {
-      hit,
-      original: hit.profile
-        ? { path: entry.pathKey, profile: hit.profile, locator: hit.locator }
-        : project(entry.pathKey, bytes, hit),
-    };
-  });
+  const reader = openOwnerReader(root, coordinates, false);
+  try {
+    return reader.resolve(reference, project);
+  } finally {
+    reader.close();
+  }
+}
+
+function resolveNamedOriginal(view, catalog, sources, coordinates, reference, project) {
+  if (coordinates === PRACTICAL_COORDINATES) reference = checkedReference(reference, coordinates);
+  const entry = catalog.find(({ id }) => id === reference?.sourceId);
+  if (!entry || coordinates.profile(entry.pathKey) !== (reference.profile ?? MD_PROFILE))
+    throw Error("evidence-unavailable");
+  const selected = bindSelectedNamedReads(sources, coordinates);
+  let bytes;
+  const read = (path, max) => {
+    if (path !== entry.pathKey) throw Error("evidence-unavailable");
+    bytes = selected.read(path, max);
+    return bytes;
+  };
+  read.digest = (path) => {
+    if (path !== entry.pathKey) throw Error("evidence-unavailable");
+    return selected.read.digest(path);
+  };
+  const hit = view.resolve(reference, read);
+  selected.verify();
+  if (hit.sourcePath !== entry.pathKey) throw Error("evidence-unavailable");
+  const path = entry.pathKey;
+  if (!hit.profile) return { hit, original: project(path, bytes, hit) };
+  const { profile, locator, label, excerpt } = hit;
+  if (profile === MD_SCALE_PROFILE)
+    return { hit, original: { ...project(path, bytes, hit), profile } };
+  const original =
+    profile === DOCX_SCALE_PROFILE
+      ? { path, profile, locator, label, excerpt }
+      : { path, profile, locator };
+  return { hit, original };
 }
 export function resolveCandidatePdf(root, reference, expectedHit, signal) {
   signal?.throwIfAborted();

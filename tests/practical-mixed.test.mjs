@@ -14,11 +14,9 @@ import {
   persistentCandidateMixedView,
   persistentMarkdownView,
 } from "../core/fixture-lifecycle.mjs";
-import { MD_SCALE_PROFILE, BATCHED_PDF_PROFILE } from "../core/extraction-profile.mjs";
+import { MD_SCALE_PROFILE } from "../core/extraction-profile.mjs";
 import { DOCX_PARTIAL_REASONS } from "../core/docx-evidence.mjs";
 import { sourceDigest } from "../core/source-primitives.mjs";
-import { pdfBatchedWire } from "../tools/internal/pdf-batched-wire.mjs";
-import { encodeFrame } from "../tools/internal/fixture-stdio-frames.mjs";
 import {
   checkedDocxScaleExcerptBytes,
   checkedDocxScaleFrame,
@@ -35,7 +33,7 @@ import { bindNamedSources } from "../core/named-sources.mjs";
 import { PRACTICAL_COORDINATES } from "../core/source-coordinates.mjs";
 import { bindStorage } from "../core/storage/lexical-storage.mjs";
 import { lexicalReader } from "../core/lexical.mjs";
-const status = { admitted: true, code: 0, signal: null, diagnostic: false, cancelled: false };
+import { publishWire, pdfUnits, pdfAuthority } from "./support/practical-pdf.mjs";
 const mdId = randomUUID(),
   pdfId = randomUUID(),
   docId = randomUUID();
@@ -53,43 +51,6 @@ function note() {
     term = "  Поздний token REQ-17.v2 😀  ";
   return { raw: Buffer.from(pre + term + "\n\n" + term), start: Buffer.byteLength(pre), term };
 }
-function publishWire(revision, sink, units, mode, during) {
-  const wire = pdfBatchedWire(revision, sink, true);
-  const send = (event) =>
-    wire.push(encodeFrame({ revision, profile: BATCHED_PDF_PROFILE, ...event }, 1024 * 1024));
-  send({ kind: "batch", first_page: 1, last_page: 2, units });
-  during?.();
-  if (mode === "forged") return { outcome: "partial" };
-  if (mode !== "incomplete") {
-    const failed = mode === "failed";
-    send({
-      kind: "terminal",
-      outcome: failed ? "failed" : "partial",
-      reason: failed ? "page-order" : "native-text-only",
-      pages: failed ? 0 : 2,
-      units: failed ? 0 : units.length,
-      excerpt_bytes: failed ? 0 : units.reduce((s, u) => s + Buffer.byteLength(u.excerpt), 0),
-    });
-  }
-  wire.end();
-  return wire.finish(status);
-}
-// Controlled PDF wire fixture using the accepted original column/page anchors.
-const pdfAuthority = JSON.parse(
-  readFileSync(new URL("./fixtures/p1b-pdf/authority.json", import.meta.url)),
-).documents["columns-v2.pdf"];
-const pdfUnits = pdfAuthority.anchors.map(([excerpt, page], i) => ({
-  id: `p${page}l${page === 1 ? i + 1 : 1}`,
-  excerpt,
-  locator: {
-    kind: "pdf-page",
-    page,
-    line: page === 1 ? i + 1 : 1,
-    startWord: 0,
-    endWord: excerpt.split(" ").length,
-    box: [page === 1 && i >= 2 ? 320 : 50, 93, 460, 105],
-  },
-}));
 function setup(
   t,
   adapters = {},
