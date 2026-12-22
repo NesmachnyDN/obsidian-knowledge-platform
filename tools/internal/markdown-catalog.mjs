@@ -4,6 +4,7 @@ import {
   closeSync,
   constants,
   fsyncSync,
+  fstatSync,
   lstatSync,
   openSync,
   renameSync,
@@ -15,7 +16,7 @@ import { isDeepStrictEqual } from "node:util";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { exact } from "../../core/evidence-shape.mjs";
 import { MAX_SOURCES, sourceDigest } from "../../core/source-primitives.mjs";
-import { MARKDOWN_COORDINATES } from "../../core/source-coordinates.mjs";
+import { MARKDOWN_COORDINATES, corpusByteLimit } from "../../core/source-coordinates.mjs";
 import {
   digestInventoryFile,
   digestInventoryFileAsync,
@@ -24,9 +25,14 @@ import {
 
 const MAX_CATALOG_BYTES = 16 * 1024 * 1024;
 
-export function validateMarkdownCatalog(value, coordinates = MARKDOWN_COORDINATES) {
+export function validateMarkdownCatalog(value, coordinates = MARKDOWN_COORDINATES, envelope) {
+  corpusByteLimit(coordinates, "public", envelope);
   if (
-    !exact(value, ["version", "sources"]) ||
+    !exact(
+      value,
+      envelope === undefined ? ["version", "sources"] : ["version", "sources", "envelope"],
+    ) ||
+    value.envelope !== envelope ||
     value.version !== 1 ||
     !Array.isArray(value.sources) ||
     value.sources.length > MAX_SOURCES
@@ -59,26 +65,29 @@ function catalogText(bytes) {
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
-function decodeCatalog(bytes, coordinates) {
-  return validateMarkdownCatalog(JSON.parse(catalogText(bytes)), coordinates);
+function decodeCatalog(bytes, coordinates, envelope) {
+  return validateMarkdownCatalog(JSON.parse(catalogText(bytes)), coordinates, envelope);
 }
 
-export function loadCatalog(path, coordinates) {
-  return decodeCatalog(catalogRead(path).bytes, coordinates);
+export function loadCatalog(path, coordinates, envelope) {
+  return decodeCatalog(catalogRead(path).bytes, coordinates, envelope);
 }
 
 function fingerprint({ bytes, stat }) {
   return { stat, digest: sourceDigest(bytes) };
 }
 
-export function observeCatalog(path, coordinates) {
+export function observeCatalog(path, coordinates, envelope) {
   const observed = catalogRead(path);
-  return { sources: decodeCatalog(observed.bytes, coordinates), ...fingerprint(observed) };
+  return {
+    sources: decodeCatalog(observed.bytes, coordinates, envelope),
+    ...fingerprint(observed),
+  };
 }
 
 // Initial portable host observation retains the bounded bytes for the same
 // strict validator; yield between CPU-heavy stages rather than adding a worker.
-export async function observeCatalogAsync(path, coordinates) {
+export async function observeCatalogAsync(path, coordinates, envelope) {
   const { bytes, ...observed } = await catalogRead(path, (file, device, max) =>
     digestInventoryFileAsync(file, device, max, true),
   );
@@ -87,7 +96,7 @@ export async function observeCatalogAsync(path, coordinates) {
   await yieldTurn();
   const parsed = JSON.parse(text);
   await yieldTurn();
-  return { sources: validateMarkdownCatalog(parsed, coordinates), ...observed };
+  return { sources: validateMarkdownCatalog(parsed, coordinates, envelope), ...observed };
 }
 
 // A previously validated catalogue is unchanged only if its exact bytes and
@@ -102,21 +111,18 @@ export function catalogFingerprintAsync(path) {
 
 // A single owner commits the complete catalogue before derived reconciliation.
 // Normal process interruption cannot expose a partially written JSON document.
-export function saveCatalog(path, sources, coordinates) {
-  const value = { version: 1, sources };
-  validateMarkdownCatalog(value, coordinates);
+export function saveCatalog(path, sources, coordinates, envelope, verifyPrior) {
+  const value = { version: 1, sources, ...(envelope === undefined ? {} : { envelope }) };
+  validateMarkdownCatalog(value, coordinates, envelope);
   const bytes = Buffer.from(JSON.stringify(value) + "\n");
   if (bytes.length > MAX_CATALOG_BYTES) throw Error("catalog-byte-limit");
   const temporary = path + "." + randomUUID();
   const fd = openSync(temporary, "wx", 0o600);
   let published = false;
   try {
-    try {
-      writeFileSync(fd, bytes);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
+    writeFileSync(fd, bytes);
+    fsyncSync(fd);
+    verifyPrior?.();
     renameSync(temporary, path);
     published = true;
     const dir = openSync(dirname(path), constants.O_RDONLY | constants.O_DIRECTORY);
@@ -125,7 +131,9 @@ export function saveCatalog(path, sources, coordinates) {
     } finally {
       closeSync(dir);
     }
+    if (verifyPrior) return { stat: fstatSync(fd, { bigint: true }), digest: sourceDigest(bytes) };
   } finally {
+    closeSync(fd);
     if (!published) unlinkSync(temporary);
   }
 }

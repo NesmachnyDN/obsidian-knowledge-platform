@@ -10,7 +10,7 @@ import {
 } from "./extraction-profile.mjs";
 import { closeSync, lstatSync, openSync, unlinkSync } from "node:fs";
 
-import { MAX_CORPUS_BYTES, MAX_SOURCES, checkedRead, sourceDigest } from "./lexical.mjs";
+import { MAX_SOURCES, checkedRead, sourceDigest } from "./lexical.mjs";
 import {
   bindCorpusCommit,
   bindStorage,
@@ -31,7 +31,8 @@ import {
   guardedCoordinates,
   MIXED_COORDINATES,
   CANDIDATE_MIXED_COORDINATES,
-  CANDIDATE_CORPUS_BYTES,
+  corpusByteLimit,
+  checkedPracticalEnvelope,
 } from "./source-coordinates.mjs";
 import {
   bindPracticalCoverage,
@@ -105,20 +106,23 @@ export function persistentCandidateMixedView(path, scope, { create = false, docx
 export function persistentPracticalView(
   path,
   scope,
-  { create = false, pdfExtractor, docxExtractor } = {},
+  { create = false, pdfExtractor, docxExtractor, envelope, onCreate, verifyOpen } = {},
 ) {
   return persistentView(path, scope, PRACTICAL_COORDINATES, {
+    onCreate,
+    verifyOpen,
+    envelope: checkedPracticalEnvelope(path, scope, envelope),
     create,
     pdfExtractor,
     docxExtractor,
   });
 }
-export function readPracticalView(path, scope) {
-  return readNamedView(path, scope, PRACTICAL_COORDINATES);
+export function readPracticalView(path, scope, envelope) {
+  return readNamedView(path, scope, PRACTICAL_COORDINATES, undefined, false, envelope);
 }
 
-export function readPracticalNamedView(path, scope) {
-  return readNamedView(path, scope, PRACTICAL_COORDINATES, undefined, true);
+export function readPracticalNamedView(path, scope, envelope) {
+  return readNamedView(path, scope, PRACTICAL_COORDINATES, undefined, true, envelope);
 }
 
 export function readCandidateMixedView(path, scope) {
@@ -165,8 +169,9 @@ function persistentView(
   path,
   scope,
   coordinates,
-  { create = false, boundWriter, pdfExtractor, docxExtractor } = {},
+  { create = false, boundWriter, pdfExtractor, docxExtractor, envelope, onCreate, verifyOpen } = {},
 ) {
+  corpusByteLimit(coordinates, scope, envelope);
   checkExtractor(pdfExtractor, boundWriter, "pdf");
   checkExtractor(docxExtractor, boundWriter, "docx");
   const opener = namedStorageOpener(coordinates);
@@ -176,10 +181,11 @@ function persistentView(
 
   let db;
   try {
-    db = opener(path, create);
+    db = opener(path, create, { onCreate, verifyOpen });
     const view = bindPersistentView(db, scope, coordinates, {
       create,
       boundWriter,
+      envelope,
       pdfExtractor,
       docxExtractor,
     });
@@ -196,12 +202,12 @@ function bindPersistentView(
   db,
   scope,
   coordinates,
-  { create, boundWriter, pdfExtractor, docxExtractor },
+  { create, boundWriter, pdfExtractor, docxExtractor, envelope },
 ) {
   const bindingFence = bindFixtureWriter(db, scope, create, boundWriter);
   const scale = guardedCoordinates(coordinates);
   const storage = bindStorage(db, scale);
-  const markdown = coordinates.profile ? bindNamedSources(db, scope, coordinates) : null;
+  const markdown = coordinates.profile ? bindNamedSources(db, scope, coordinates, envelope) : null;
   if (scale) markdown.readSnapshot(() => {});
   else if (coordinates !== MARKDOWN_COORDINATES) markdown?.verifyWrite();
   function fence() {
@@ -242,14 +248,15 @@ function bindPersistentView(
           pdfExtractor,
           docxExtractor,
           readSnapshot: markdown.readSnapshot,
+          scope,
+          envelope,
         }),
       }
     : bindExtraction(db, storage, admission, {
         scope,
         pdfExtractor,
         docxExtractor,
-        corpusBytes:
-          coordinates === CANDIDATE_MIXED_COORDINATES ? CANDIDATE_CORPUS_BYTES : MAX_CORPUS_BYTES,
+        corpusBytes: corpusByteLimit(coordinates, scope),
       });
   function remove(id, generation) {
     return transaction(db, () => {

@@ -32,6 +32,8 @@ import {
   PRACTICAL_COORDINATES,
   CANDIDATE_MIXED_COORDINATES,
   CANDIDATE_CORPUS_BYTES,
+  corpusByteLimit,
+  checkedPracticalEnvelope,
   BATCHED_PDF_SOURCE_BYTES,
 } from "./source-coordinates.mjs";
 import { MAX_SOURCE_BYTES } from "./source-primitives.mjs";
@@ -43,7 +45,8 @@ const GENERATION = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 
 // One strict named-source index policy for both metadata reconciliation and current
 // coverage. The latter runs in the same read transaction as eligible search.
-export function bindNamedSources(db, scope, coordinates) {
+export function bindNamedSources(db, scope, coordinates, envelope) {
+  corpusByteLimit(coordinates, scope, envelope);
   const columns = "id,path_key AS pathKey,rev AS revision,profile,outcome,generation";
   const indexedSql = `SELECT ${columns} FROM source WHERE scope=? ORDER BY id LIMIT ?`;
   const indexed = db.prepare(indexedSql);
@@ -84,7 +87,7 @@ export function bindNamedSources(db, scope, coordinates) {
     checkScopeAndBudget();
     let count = 0;
     for (const row of scale
-      ? scaleRows(db, scope, coordinates === PRACTICAL_COORDINATES)
+      ? scaleRows(db, scope, coordinates === PRACTICAL_COORDINATES, envelope)
       : query.iterate(scope, MAX_SOURCES + 1)) {
       checkRow(++count, row.id, row.pathKey, row.revision, row.profile, row.generation);
       yield row;
@@ -269,7 +272,9 @@ export function namedStorageOpener(coordinates) {
   return openLexicalStorage;
 }
 
-export function readNamedView(path, scope, coordinates, admission, practicalOwner = false) {
+export function readNamedView(path, scope, coordinates, admission, practicalOwner = false, grant) {
+  const envelope = checkedPracticalEnvelope(path, scope, grant);
+  corpusByteLimit(coordinates, scope, envelope);
   if (!["public", "restricted"].includes(scope)) throw Error("invalid-scope");
   if (typeof path !== "string" || !path.endsWith(".sqlite") || !lstatSync(path).isFile())
     throw Error("invalid-fixture-db-path");
@@ -281,7 +286,7 @@ export function readNamedView(path, scope, coordinates, admission, practicalOwne
   });
   try {
     verifyNamedReadStorage(db, scope);
-    const markdown = bindNamedSources(db, scope, coordinates);
+    const markdown = bindNamedSources(db, scope, coordinates, envelope);
     const mdOnly = coordinates === MARKDOWN_COORDINATES;
     const storage = bindStorage(db, scale);
     if (scale) {

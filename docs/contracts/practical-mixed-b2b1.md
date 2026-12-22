@@ -102,3 +102,29 @@ the installed payload are unchanged. Installed host/worker/UI/CLI parity
 belongs to B2b2, the aggregate ≥2 GiB witness to #134, and real Vault
 permission to #104.
 [Practical profiles, limits and producer contracts](practical-mixed-b2a.md)
+
+## PERF-STORAGE-01 synthetic measurement envelope (#134)
+
+The explicitly selected `perf-storage-01` envelope admits 2,304 MiB of
+original bytes for a disposable public v8 measurement fixture. Trusted
+owners supply opaque grants bound to the exact database or physical source
+coordinate and public scope. The named owner provisions its existing UUID catalogue with the
+additional `envelope: "perf-storage-01"` field before first index creation.
+Catalogue validation requires the exact selected envelope and refuses a
+measurement catalogue on ordinary routes. The named authority token binds
+that selection alongside the existing root, catalogue, scope and physical
+index identities. Reopened named readers and maintenance require the matching
+token; full reconciliation preserves the field when the catalogue changes.
+Only trusted code may provision and select the envelope. The installed
+routes have no selector.
+
+Publication, committed and peer proofs, and full physical observation use
+the fixed envelope limit. Measurement-owner selected refresh also observes
+and rechecks the full tree, using that observation for selected originals.
+Ordinary selected refresh and verified queries retain their existing selected
+original reads. Strict audit retains full observation. Failed committed
+results consume original-byte capacity; pending or cancelled claims do not.
+The ordinary v8 256 MiB budget, 10,000 logical source bound, profile and
+native authority limits, v8 SQLite format, and existing deadlines carry
+forward. These boundary tests exercise controlled observations; the large
+corpus, installed route and measured performance remain separate #134 work.

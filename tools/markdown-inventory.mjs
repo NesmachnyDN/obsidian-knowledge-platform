@@ -6,15 +6,10 @@ import {
   MARKDOWN_COORDINATES,
   MIXED_COORDINATES,
   CANDIDATE_MIXED_COORDINATES,
-  PRACTICAL_COORDINATES,
-  CANDIDATE_CORPUS_BYTES,
+  corpusByteLimit,
+  checkedPracticalEnvelope,
 } from "../core/source-coordinates.mjs";
-import {
-  MAX_CORPUS_BYTES,
-  MAX_NAMED_ENTRIES,
-  MAX_SOURCES,
-  MAX_SOURCE_BYTES,
-} from "../core/source-primitives.mjs";
+import { MAX_NAMED_ENTRIES, MAX_SOURCES, MAX_SOURCE_BYTES } from "../core/source-primitives.mjs";
 import { digestInventoryFile, readInventoryFile, unchanged } from "./fixture-inventory.mjs";
 
 function directoryStat(path, device) {
@@ -100,7 +95,9 @@ function bindOriginalPath(root, coordinates, directories, device, lookup) {
   };
 }
 
-export function observeNamed(root, coordinates) {
+export function observeNamed(root, coordinates, grant) {
+  const envelope = checkedPracticalEnvelope(root, "public", grant);
+  const corpusBytes = corpusByteLimit(coordinates, "public", envelope);
   const state = {
     device: lstatSync(root, { bigint: true }).dev,
     coordinates,
@@ -110,10 +107,7 @@ export function observeNamed(root, coordinates) {
     count: 0,
     excluded: 0,
     bytes: 0,
-    corpusBytes:
-      coordinates === CANDIDATE_MIXED_COORDINATES || coordinates === PRACTICAL_COORDINATES
-        ? CANDIDATE_CORPUS_BYTES
-        : MAX_CORPUS_BYTES,
+    corpusBytes,
   };
   observeDirectory(root, "", 0, state);
   function verify() {
@@ -141,7 +135,15 @@ export function observeNamed(root, coordinates) {
   const original = bindOriginalPath(root, coordinates, state.directories, state.device, (key) =>
     state.files.get(key),
   );
-  return { original, files: state.files, excluded: state.excluded, read, verify };
+  return {
+    original,
+    files: state.files,
+    excluded: state.excluded,
+    bytes: state.bytes,
+    corpusBytes: state.corpusBytes,
+    read,
+    verify,
+  };
 }
 
 // Bind only selected, catalogue-admitted originals, not the complete tree.

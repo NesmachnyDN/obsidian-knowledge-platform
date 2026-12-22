@@ -23,7 +23,7 @@ function ownedStat(path, device, directory, optional = false) {
   return stat;
 }
 
-export function pilotPaths(root) {
+export function pilotLocation(root) {
   if (!validMarkdownPilotRoot(root)) throw Error("invalid-pilot-root");
   const device = lstatSync(root).dev;
   ownedStat(root, device, true);
@@ -32,6 +32,11 @@ export function pilotPaths(root) {
     db = join(root, "index.sqlite");
   ownedStat(sources, device, true);
   ownedStat(catalog, device, false);
+  return { root, sources, catalog, db, device };
+}
+
+export function pilotPaths(root) {
+  const { sources, catalog, db, device } = pilotLocation(root);
   const exists = Boolean(ownedStat(db, device, false, true));
   for (const suffix of ["-wal", "-shm", "-journal"]) {
     if (ownedStat(db + suffix, device, false, true) && !exists) throw Error("orphan-index-sidecar");

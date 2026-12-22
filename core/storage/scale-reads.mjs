@@ -1,6 +1,10 @@
 import { DOCX_STORAGE_BYTES } from "../docx-scale-evidence.mjs";
-import { MAX_SOURCES, MAX_CORPUS_BYTES } from "../source-primitives.mjs";
-import { CANDIDATE_CORPUS_BYTES } from "../source-coordinates.mjs";
+import { MAX_SOURCES } from "../source-primitives.mjs";
+import {
+  corpusByteLimit,
+  PRACTICAL_COORDINATES,
+  SCALE_MARKDOWN_COORDINATES,
+} from "../source-coordinates.mjs";
 import { MD_SCALE_DESCRIPTOR, SCALE_DETAIL_BYTES } from "../extraction-profile.mjs";
 import { V8_PROFILES } from "../practical-profiles.mjs";
 import { admitsHighlight } from "../highlight-work.mjs";
@@ -50,7 +54,12 @@ function readSourceText(row, limits) {
 
 // MD proof scans metadata. The mixed proof additionally checks bounded binary
 // evidence on first use and after peer commits. Neither proof opens originals.
-function verifyScaleMetadataBounds(db, mixed) {
+function verifyScaleMetadataBounds(db, mixed, scope, envelope) {
+  const limit = corpusByteLimit(
+    mixed ? PRACTICAL_COORDINATES : SCALE_MARKDOWN_COORDINATES,
+    scope,
+    envelope,
+  );
   const invalidText = Object.entries(mixed ? MIXED_SOURCE_LIMITS : SCALE_SOURCE_LIMITS)
     .map(
       ([field, limit]) =>
@@ -79,19 +88,15 @@ function verifyScaleMetadataBounds(db, mixed) {
   const totals = db
     .prepare("SELECT count(*) AS sources,coalesce(sum(bytes),0) AS bytes FROM source")
     .get();
-  if (
-    totals.sources > MAX_SOURCES ||
-    !Number.isSafeInteger(totals.bytes) ||
-    totals.bytes > (mixed ? CANDIDATE_CORPUS_BYTES : MAX_CORPUS_BYTES)
-  )
+  if (totals.sources > MAX_SOURCES || !Number.isSafeInteger(totals.bytes) || totals.bytes > limit)
     throw Error("invalid-scale-index");
   verifyScaleEvidenceMetadata(db);
   if (mixed) verifyPracticalRows(db, bindScaleReads(db, true));
 }
 
 // Bounded identity rows, consumed by the existing named-source proof/inventory.
-export function* scaleIdentityRows(db, scope, mixed = false) {
-  verifyScaleMetadataBounds(db, mixed);
+export function* scaleIdentityRows(db, scope, mixed = false, envelope) {
+  verifyScaleMetadataBounds(db, mixed, scope, envelope);
   yield* projectScaleIdentityRows(db, scope, mixed);
 }
 

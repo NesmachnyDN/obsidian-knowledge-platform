@@ -10,7 +10,7 @@ import {
   CANDIDATE_MIXED_COORDINATES,
 } from "../../core/source-coordinates.mjs";
 import { unchanged } from "../fixture-inventory.mjs";
-import { pilotPaths } from "./named-pilot-paths.mjs";
+import { pilotLocation, pilotPaths } from "./named-pilot-paths.mjs";
 import {
   observeCatalog,
   observeCatalogAsync,
@@ -21,10 +21,39 @@ import {
 function coordinates(root) {
   const paths = pilotPaths(root);
   if (!paths.exists) throw Error("invalid-pilot-coordinate");
-  return [paths.root, paths.sources, paths.db].map((path) => {
-    const { dev, ino } = lstatSync(path, { bigint: true });
-    return `${dev}:${ino}`;
-  });
+  return [paths.root, paths.sources, paths.db].map(pathIdentity);
+}
+
+function identity({ dev, ino }) {
+  return `${dev}:${ino}`;
+}
+
+function pathIdentity(path) {
+  return identity(lstatSync(path, { bigint: true }));
+}
+
+// The only missing coordinate at bootstrap is the exclusive creator's index.
+export function prepareNamedBootstrap(root, mixed, envelope) {
+  const paths = pilotLocation(root);
+  const parents = [paths.root, paths.sources].map(pathIdentity);
+  const initial = observeCatalog(paths.catalog, mixed, envelope);
+  if (pilotPaths(root).exists) throw Error("REVOKED");
+  function verify() {
+    if (pathIdentity(root) !== parents[0] || pathIdentity(paths.sources) !== parents[1])
+      throw Error("REVOKED");
+    unchanged(initial.stat, lstatSync(paths.catalog, { bigint: true }));
+  }
+  return {
+    verify,
+    sources: initial.sources,
+    bindCreated(stat) {
+      if (stat.size !== 0n || stat.nlink !== 1n) throw Error("REVOKED");
+      const before = [...parents, identity(stat)];
+      const authority = bindObservedAuthority(root, undefined, mixed, before, initial, envelope);
+      authority.verify();
+      return authority;
+    },
+  };
 }
 
 function catalogProfile(mixed) {
@@ -35,23 +64,31 @@ function catalogProfile(mixed) {
       : MARKDOWN_COORDINATES;
 }
 
-export function bindNamedPilotAuthority(root, expected, mixed) {
+export function bindNamedPilotAuthority(root, expected, mixed, envelope, published) {
   const before = coordinates(root);
-  const initial = observeCatalog(join(root, "identity.json"), catalogProfile(mixed));
-  const authority = bindObservedAuthority(root, expected, mixed, before, initial);
+  const initial = observeCatalog(join(root, "identity.json"), catalogProfile(mixed), envelope);
+  if (published) {
+    unchanged(published.stat, initial.stat);
+    if (published.digest !== initial.digest) throw Error("REVOKED");
+  }
+  const authority = bindObservedAuthority(root, expected, mixed, before, initial, envelope);
   authority.verify();
   return authority;
 }
 
-export async function bindNamedPilotAuthorityAsync(root, expected, mixed) {
+export async function bindNamedPilotAuthorityAsync(root, expected, mixed, envelope) {
   const before = coordinates(root);
-  const initial = await observeCatalogAsync(join(root, "identity.json"), catalogProfile(mixed));
-  const authority = bindObservedAuthority(root, expected, mixed, before, initial);
+  const initial = await observeCatalogAsync(
+    join(root, "identity.json"),
+    catalogProfile(mixed),
+    envelope,
+  );
+  const authority = bindObservedAuthority(root, expected, mixed, before, initial, envelope);
   await authority.verifyAsync();
   return authority;
 }
 
-function bindObservedAuthority(root, expected, mixed, before, initial) {
+function bindObservedAuthority(root, expected, mixed, before, initial, envelope) {
   const catalog = join(root, "identity.json");
   const stamp = ["dev", "ino", "size", "mtimeNs", "ctimeNs"].map((key) =>
     String(initial.stat[key]),
@@ -63,6 +100,7 @@ function bindObservedAuthority(root, expected, mixed, before, initial) {
       before,
       stamp,
       initial.digest,
+      ...(envelope === undefined ? [] : [envelope]),
       ...(mixed === PRACTICAL_COORDINATES
         ? ["named-mixed-v8"]
         : mixed === CANDIDATE_MIXED_COORDINATES
@@ -122,6 +160,7 @@ function bindObservedAuthority(root, expected, mixed, before, initial) {
     sourceRoot: join(root, "sources"),
     scope: "public",
     token,
+    envelope,
     verifyCoordinates,
     checkCoordinates,
     sources: Object.freeze(initial.sources.map((row) => Object.freeze(row))),

@@ -1,7 +1,7 @@
 import { pilotPaths } from "./named-pilot-paths.mjs";
 import { loadCatalog, reconcileCatalog, saveCatalog } from "./markdown-catalog.mjs";
 import { observeNamed } from "../markdown-inventory.mjs";
-import { MARKDOWN_COORDINATES } from "../../core/source-coordinates.mjs";
+import { MARKDOWN_COORDINATES, bindPracticalEnvelope } from "../../core/source-coordinates.mjs";
 import { BATCHED_PDF_PROFILE, MD_PROFILE } from "../../core/extraction-profile.mjs";
 import { MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
 
@@ -165,20 +165,31 @@ async function replaceCandidateGroups(view, pending, read, replacePdf, signal, c
   return changes;
 }
 
-export function prepareNamedRefresh(root, move, coordinates) {
+export function prepareNamedRefresh(root, move, coordinates, envelope, boundSources) {
   const paths = pilotPaths(root);
   const mixed = coordinates !== MARKDOWN_COORDINATES;
-  const previous = loadCatalog(paths.catalog, coordinates);
-  const observed = observeNamed(paths.sources, coordinates);
+  const previous = boundSources ?? loadCatalog(paths.catalog, coordinates, envelope);
+  const observed = observeNamed(
+    paths.sources,
+    coordinates,
+    bindPracticalEnvelope(paths.sources, "public", envelope),
+  );
   const next = reconcileCatalog(previous, observed.files, move, coordinates);
   const plan = currentPlan(next.sources, observed, coordinates);
-  return { paths, previous, observed, next, plan, mixed };
+  return { paths, previous, observed, next, plan, mixed, envelope };
 }
 
-export function publishNamedPlan({ paths, previous, observed, next }, indexed, move, coordinates) {
+export function publishNamedPlan(
+  { paths, previous, observed, next, envelope },
+  indexed,
+  move,
+  coordinates,
+  verifyPrior,
+) {
   const before = new Map(previous.map((entry) => [entry.id, entry.pathKey]));
   if (move !== undefined && indexed.some((row) => before.get(row.id) !== row.pathKey))
     throw Error("refresh-before-move");
   observed.verify();
-  if (next.changed) saveCatalog(paths.catalog, next.sources, coordinates);
+  if (next.changed)
+    return saveCatalog(paths.catalog, next.sources, coordinates, envelope, verifyPrior);
 }

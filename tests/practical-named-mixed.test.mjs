@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
-import { readFileSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
+import {
+  readFileSync,
+  writeFileSync,
+  renameSync,
+  unlinkSync,
+  symlinkSync,
+  existsSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fixture, initial, discardDerived, identities, q } from "./support/markdown-pilot.mjs";
@@ -13,8 +20,12 @@ import {
   DOCX_STORAGE_BYTES,
 } from "../core/docx-scale-evidence.mjs";
 import { DOCX_PARTIAL_REASONS } from "../core/docx-evidence.mjs";
-import { readAdmittedNamedCandidates, readPracticalView } from "../core/fixture-lifecycle.mjs";
-import { bindSelectedNamedReads } from "../tools/markdown-inventory.mjs";
+import {
+  readAdmittedNamedCandidates,
+  readPracticalView,
+  persistentPracticalView,
+} from "../core/fixture-lifecycle.mjs";
+import { bindSelectedNamedReads, observeNamed } from "../tools/markdown-inventory.mjs";
 import {
   evidenceReference,
   checkedReference,
@@ -28,8 +39,19 @@ import {
   refreshSelectedPracticalMixed,
 } from "../tools/internal/candidate-named-mixed.mjs";
 import { executePracticalMixedMaintenance } from "../tools/internal/markdown-maintenance-operation.mjs";
-import { bindNamedPilotAuthority } from "../tools/internal/named-pilot-authority.mjs";
-import { CANDIDATE_MIXED_COORDINATES, PRACTICAL_COORDINATES } from "../core/source-coordinates.mjs";
+import {
+  bindNamedPilotAuthority,
+  bindNamedPilotAuthorityAsync,
+} from "../tools/internal/named-pilot-authority.mjs";
+import {
+  CANDIDATE_MIXED_COORDINATES,
+  PRACTICAL_COORDINATES,
+  PERF_STORAGE_ENVELOPE,
+  bindPracticalEnvelope,
+  corpusByteLimit,
+} from "../core/source-coordinates.mjs";
+
+import { saveCatalog } from "../tools/internal/markdown-catalog.mjs";
 
 function generateBinaryGold(pdf, doc, frame) {
   execFileSync(
@@ -550,4 +572,122 @@ test("replaced binary original during adapter retirement cannot publish under th
     ).changes.processed,
     2,
   );
+});
+
+test("the measurement owner binds its marked catalogue, token and both maintenance paths", async (t) => {
+  const f = fixture(t),
+    mode = PERF_STORAGE_ENVELOPE;
+  const coordinates = PRACTICAL_COORDINATES;
+  const bind = (expected, selector = mode) =>
+    bindNamedPilotAuthority(f.root, expected, coordinates, selector);
+  const refresh = (expected) =>
+    refreshPracticalNamedMixed(f.root, undefined, undefined, undefined, mode, expected);
+  const selected = (expected) =>
+    refreshSelectedPracticalMixed(f.root, [initial], undefined, undefined, mode, expected);
+  const read = (expected) => openPracticalNamedReader(f.root, expected, mode);
+  assert.throws(() => bind(undefined), /invalid-markdown-catalog/);
+  assert.equal(observeNamed(f.sources, coordinates).corpusBytes, 256 * 1024 ** 2);
+  discardDerived(f);
+  saveCatalog(f.catalog, [], coordinates, mode);
+  await assert.rejects(refreshPracticalNamedMixed(f.root), /invalid-markdown-catalog/);
+  assert.equal((await refresh()).changes.processed, 1);
+  const authority = bind();
+  t.after(authority.close);
+  const { token } = authority;
+  const asyncAuthority = await bindNamedPilotAuthorityAsync(f.root, token, coordinates, mode);
+  asyncAuthority.close();
+  assert.throws(() => observeNamed(f.sources, coordinates, mode), /invalid-corpus-envelope/);
+  assert.throws(
+    () => observeNamed(f.sources, coordinates, bindPracticalEnvelope(f.db, "public", mode)),
+    /invalid-corpus-envelope/,
+  );
+  assert.throws(() => bind(token, "unknown"), /invalid-corpus-envelope/);
+  assert.throws(() => bind("f".repeat(64)), /REVOKED/);
+  assert.throws(
+    () => bindNamedPilotAuthority(f.root, token, CANDIDATE_MIXED_COORDINATES, mode),
+    /invalid-corpus-envelope/,
+  );
+  assert.throws(() => openPracticalNamedReader(f.root, token), /invalid-markdown-catalog/);
+  assert.throws(() => read(undefined), /REVOKED/);
+  await assert.rejects(refresh(undefined), /REVOKED/);
+  await assert.rejects(selected("f".repeat(64)), /REVOKED/);
+  const reader = read(token);
+  t.after(reader.close);
+  const verifyAccounting = () => {
+    const observed = observeNamed(
+      f.sources,
+      coordinates,
+      bindPracticalEnvelope(f.sources, "public", mode),
+    );
+    const total = [...observed.files.values()].reduce(
+      (sum, { stat }) => sum + Number(stat.size),
+      0,
+    );
+    assert.equal(observed.corpusBytes, 2304 * 1024 ** 2);
+    assert.equal(observed.bytes, total);
+    const db = new DatabaseSync(f.db, { readOnly: true });
+    try {
+      assert.equal(db.prepare("SELECT sum(bytes) AS total FROM source").get().total, total);
+    } finally {
+      db.close();
+    }
+  };
+  verifyAccounting();
+  const strict = reader.search(q("REQ-17"));
+  assert.equal(strict.hits.length, 1);
+  assert.deepEqual(reader.resolve(evidenceReference(strict.hits[0])).hit, strict.hits[0]);
+  const unsafe = join(f.sources, "unselected.md");
+  symlinkSync(join(f.sources, initial), unsafe);
+  assert.deepEqual(reader.search(q("REQ-17"), "verified").hits, strict.hits);
+  await assert.rejects(selected(token), /invalid-markdown-entry/);
+  assert.throws(() => reader.search(q("REQ-17")), /invalid-markdown-entry/);
+  unlinkSync(unsafe);
+  writeFileSync(join(f.sources, initial), "updated synthetic text");
+  assert.equal((await selected(token)).status, "updated");
+  verifyAccounting();
+  const nextPath = join(f.sources, "added.md");
+  writeFileSync(nextPath, "new synthetic evidence");
+  assert.equal((await refresh(token)).changes.processed, 1);
+  assert.throws(() => read(token), /REVOKED/);
+  verifyAccounting();
+  const next = bind();
+  try {
+    const current = read(next.token);
+    try {
+      assert.equal(current.search(q("synthetic")).hits.length, 2);
+    } finally {
+      current.close();
+    }
+  } finally {
+    next.close();
+  }
+});
+
+test("the fixed measurement grant rejects unknown selectors, foreign paths and scope", (t) => {
+  const f = fixture(t);
+  const file = join(f.root, "selected.sqlite");
+  for (const bad of ["unknown", 2304, null])
+    assert.throws(() => bindPracticalEnvelope(file, "public", bad), /invalid-corpus-envelope/);
+  assert.throws(
+    () => bindPracticalEnvelope(file, "restricted", PERF_STORAGE_ENVELOPE),
+    /invalid-corpus-envelope/,
+  );
+  assert.throws(
+    () => corpusByteLimit(CANDIDATE_MIXED_COORDINATES, "public", PERF_STORAGE_ENVELOPE),
+    /invalid-corpus-envelope/,
+  );
+  const envelope = bindPracticalEnvelope(file, "public", PERF_STORAGE_ENVELOPE);
+  assert.throws(
+    () => persistentPracticalView(file, "public", { create: true, envelope: {} }),
+    /invalid-corpus-envelope/,
+  );
+  assert.throws(
+    () => persistentPracticalView(file, "restricted", { create: true, envelope }),
+    /invalid-corpus-envelope/,
+  );
+  assert.throws(
+    () => readPracticalView(file + ".sqlite", "public", envelope),
+    /invalid-corpus-envelope/,
+  );
+  assert.equal(existsSync(file), false);
 });
