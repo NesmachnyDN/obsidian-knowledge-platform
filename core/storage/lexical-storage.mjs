@@ -134,18 +134,31 @@ function verifyGuardedFormat(db, version) {
     throw Error("invalid-scale-index");
 }
 
-// v8 shares the six tracked DDL statements with v7. Keep the comparison
-// inside SQLite so malformed schema text cannot become a large JS projection.
-let practicalStatements;
+// Obtain the exact autoindexes and FTS5 shadow DDL from SQLite itself,
+// alongside the six tracked statements, without reading any index data.
+let practicalLayout;
+function canonicalPracticalLayout() {
+  const reference = new DatabaseSync(":memory:");
+  try {
+    reference.exec(readFileSync(new URL("./schema/0007-index.sql", import.meta.url), "utf8"));
+    const objects = reference.prepare("SELECT type,name,tbl_name,sql FROM sqlite_schema");
+    objects.setReturnArrays(true);
+    return objects.all();
+  } finally {
+    reference.close();
+  }
+}
+
 export function verifyPracticalLayout(db) {
-  practicalStatements ??= readFileSync(new URL("./schema/0007-index.sql", import.meta.url), "utf8")
-    .trim()
-    .split(/;\s*(?=CREATE )/u)
-    .map((sql) => sql.replace(/;$/u, ""));
-  const exists = db.prepare("SELECT 1 FROM sqlite_schema WHERE sql=?");
+  practicalLayout ??= canonicalPracticalLayout();
+  // Compare exact object identities and DDL inside SQLite, including NULL
+  // autoindex SQL. Malformed persisted schema text stays out of JavaScript.
+  const exists = db.prepare(
+    "SELECT 1 FROM sqlite_schema WHERE type=? AND name=? AND tbl_name=? AND sql IS ?",
+  );
   if (
-    !practicalStatements.every((sql) => exists.get(sql)) ||
-    db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE type='trigger'").get().n !== 2
+    db.prepare("SELECT count(*) AS n FROM sqlite_schema").get().n !== practicalLayout.length ||
+    !practicalLayout.every((object) => exists.get(...object))
   )
     throw Error("invalid-practical-schema");
 }

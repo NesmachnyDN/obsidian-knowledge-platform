@@ -297,6 +297,46 @@ test("v8 identity, claim and version fences preserve originals and refuse incomp
   }
 });
 
+test("v8 Markdown line increments must fit the intervening original byte gap", async (t) => {
+  const { writer, reader, peer } = setup(t);
+  const raw = Buffer.from("a".repeat(100) + "\nz");
+  assert(await writer.replace(mdId, stage(writer, mdId, "one.md", sourceDigest(raw)), () => raw));
+  const expected = [
+    { id: "h1", start: 0, end: 100, line: 1, excerpt: "a".repeat(100) },
+    { id: "h2", start: 101, end: 102, line: 2, excerpt: "z" },
+  ];
+  function check() {
+    assert.deepEqual(reader.describe(mdId).units, expected);
+    assert.deepEqual(reader.selected(mdId, "h2").units, [expected[1]]);
+    assert.equal(reader.search("z")[0].line, 2);
+  }
+  check();
+  for (const line of [3, 99]) {
+    peer.prepare("UPDATE evidence SET line=? WHERE unit='h2'").run(line);
+    for (const read of [
+      () => reader.search("z"),
+      () => reader.search("absent"),
+      () => reader.describe(mdId),
+      () => reader.selected(mdId, "h1"),
+      () => reader.selected(mdId, "h2"),
+    ])
+      assert.throws(read, /invalid-scale-evidence/);
+    peer.exec("UPDATE evidence SET line=2 WHERE unit='h2'");
+    check();
+  }
+  const mixed = Buffer.from("\r\né\r\n次\n\n字\r\n \r\nlast");
+  assert(
+    await writer.replace(mdId, stage(writer, mdId, "one.md", sourceDigest(mixed)), () => mixed),
+  );
+  assert.deepEqual(reader.describe(mdId).units, [
+    { id: "h1", start: 2, end: 4, line: 2, excerpt: "é" },
+    { id: "h2", start: 6, end: 9, line: 3, excerpt: "次" },
+    { id: "h3", start: 11, end: 14, line: 5, excerpt: "字" },
+    { id: "h4", start: 19, end: 23, line: 7, excerpt: "last" },
+  ]);
+  assert.equal(reader.search("last")[0].line, 7);
+});
+
 test("binary original and aggregate admission refuse before publication and release the owned claim", async (t) => {
   let launches = 0;
   const { writer, reader, peer } = setup(t, {
@@ -499,6 +539,49 @@ test("v8 refuses peer replacement of an FTS trigger with the same name", (t) => 
   peer.exec("DROP TRIGGER evidence_insert");
   peer.exec(sql);
   assert.deepEqual(reader.search("text"), []);
+});
+
+test("v8 refuses noncanonical schema objects on reopen and after a warm peer schema change", async (t) => {
+  const { file, peer, reader, writer } = setup(t);
+  const raw = Buffer.from("text"),
+    revision = sourceDigest(raw),
+    second = randomUUID();
+  assert(await writer.replace(mdId, stage(writer, mdId, "one.md", revision), () => raw));
+  const expected = reader.describe(mdId);
+  assert.equal(reader.search("text").length, 1);
+  for (const [add, drop] of [
+    ["CREATE UNIQUE INDEX unique_scope ON source(scope)", "DROP INDEX unique_scope"],
+    ["CREATE INDEX lexical_extra ON evidence(line)", "DROP INDEX lexical_extra"],
+    ["CREATE TABLE lexical_extra (value TEXT UNIQUE)", "DROP TABLE lexical_extra"],
+    ["CREATE VIEW extra_view AS SELECT id FROM source", "DROP VIEW extra_view"],
+    [
+      "ALTER TABLE lexical_docsize ADD COLUMN extra TEXT",
+      "ALTER TABLE lexical_docsize DROP COLUMN extra",
+    ],
+  ]) {
+    peer.exec(add);
+    for (const operation of [
+      () => reader.search("text"),
+      () => reader.describe(mdId),
+      () => reader.selected(mdId, "h1"),
+      () => readPracticalView(file, "public").close(),
+      () => persistentPracticalView(file, "public").close(),
+      () => stage(writer, second, "two.md", revision),
+    ])
+      assert.throws(operation, /invalid-practical-schema/);
+    peer.exec(drop);
+    assert.deepEqual(reader.describe(mdId), expected);
+    assert.deepEqual(reader.selected(mdId, "h1").units, expected.units);
+    assert.equal(reader.search("text").length, 1);
+    const reopened = readPracticalView(file, "public");
+    try {
+      assert.deepEqual(reopened.describe(mdId), expected);
+    } finally {
+      reopened.close();
+    }
+  }
+  assert(await writer.replace(second, stage(writer, second, "two.md", revision), () => raw));
+  assert.equal(reader.search("text").length, 2);
 });
 
 test("the mixed inventory refuses source 10001 in staging and in a peer snapshot", (t) => {

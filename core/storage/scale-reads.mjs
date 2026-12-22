@@ -131,7 +131,8 @@ function verifyScaleEvidenceMetadata(db) {
     OR typeof(e.start)<>'integer' OR typeof(e.end)<>'integer' OR typeof(e.line)<>'integer'
     OR e.start<0 OR e.end<=e.start OR e.end>s.bytes OR e.line<${ordinal} OR e.line>e.start+1
     OR octet_length(e.body)<>e.end-e.start OR s.outcome NOT IN ('complete','partial')
-    OR (${ordinal}>1 AND (p.rowid IS NULL OR p.rowid>=e.rowid OR e.start<=p.end OR e.line<=p.line)))) LIMIT 1`);
+    OR (${ordinal}>1 AND (p.rowid IS NULL OR p.rowid>=e.rowid OR e.start<=p.end OR e.line<=p.line
+    OR e.line-p.line>e.start-p.end)))) LIMIT 1`);
   const aggregate = db.prepare(`SELECT 1 FROM evidence e JOIN source s ON s.id=e.source
     WHERE s.profile=? GROUP BY e.source HAVING count(*)>? OR sum(octet_length(e.body))>s.bytes
     OR max(${ordinal})<>count(*) LIMIT 1`);
