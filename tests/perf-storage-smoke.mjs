@@ -132,7 +132,7 @@ async function smoke() {
     await assert.rejects(maintain("reconcile", undefined, AbortSignal.abort()), {
       name: "AbortError",
     });
-    await measure("recovery", () => maintain("reconcile"));
+    await measure("retryAfterPreAbort", () => maintain("reconcile"));
     const deleted = attribution(f.db);
     assert.deepEqual(deleted.byProfile, []);
     const rebuilt = await measure("freshRebuild", () =>

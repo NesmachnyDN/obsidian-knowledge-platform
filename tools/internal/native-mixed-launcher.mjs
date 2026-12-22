@@ -59,10 +59,11 @@ export function bindPortableNativePracticalMixedPilot(root) {
   );
 }
 
-export function bindPortableNativeMeasurementPilot(root) {
+export function bindPortableNativeMeasurementPilot(root, expected) {
   return bindPortableNamedMixedPilot(
     root,
     nativeMixedFactory(root, PERF_STORAGE_ENVELOPE),
     PERF_STORAGE_ENVELOPE,
+    expected,
   );
 }

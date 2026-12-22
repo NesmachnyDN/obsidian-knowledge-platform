@@ -54,7 +54,7 @@ test("installed loader selects native mixed only on explicit synthetic host requ
   );
   writeFileSync(
     join(tools, "native-mixed-launcher.mjs"),
-    'export async function bindPortableNativeMixedPilot(){ throw Error("NATIVE_HOST_NOT_ADMITTED"); } export const bindPortableNativeCandidateMixedPilot = () => "candidate"; export const bindPortableNativePracticalMixedPilot = () => "practical"; export const bindPortableNativeMeasurementPilot = () => "measurement";',
+    'export async function bindPortableNativeMixedPilot(){ throw Error("NATIVE_HOST_NOT_ADMITTED"); } export const bindPortableNativeCandidateMixedPilot = () => "candidate"; export const bindPortableNativePracticalMixedPilot = () => "practical"; export const bindPortableNativeMeasurementPilot = (...args) => args;',
   );
   writeFileSync(
     join(plugin, "index-status.cjs"),
@@ -74,9 +74,37 @@ test("installed loader selects native mixed only on explicit synthetic host requ
     loadPayload(directory, ItemView, { OKP_SYNTHETIC_NATIVE_MIXED: "3" }).bind(),
     "practical",
   );
+  const root = "/tmp/okp-markdown-pilot-Prepared";
+  const token = "a".repeat(64);
+  const env = {
+    OKP_SYNTHETIC_NATIVE_MIXED: "perf-storage-01",
+    OKP_SYNTHETIC_MEASUREMENT_ROOT: root,
+    OKP_SYNTHETIC_MEASUREMENT_TOKEN: token,
+  };
+  assert.deepEqual(loadPayload(directory, ItemView, env).bind(root), [root, token]);
+  assert.throws(
+    () => loadPayload(directory, ItemView, env).bind("/tmp/okp-markdown-pilot-Other"),
+    /REVOKED/u,
+  );
+  const located = pluginFixture(
+    t,
+    () => true,
+    () => loadPayload(directory, ItemView, env),
+  );
+  assert.notEqual(located.root, root);
+  await assert.rejects(located.plugin.onload(), /REVOKED/u);
+  located.plugin.onunload();
+  await located.plugin.retirement;
+  for (const change of [
+    { OKP_SYNTHETIC_MEASUREMENT_ROOT: undefined },
+    { OKP_SYNTHETIC_MEASUREMENT_ROOT: "/tmp" },
+    { OKP_SYNTHETIC_MEASUREMENT_TOKEN: undefined },
+    { OKP_SYNTHETIC_MEASUREMENT_TOKEN: "malformed" },
+  ])
+    assert.throws(() => loadPayload(directory, ItemView, { ...env, ...change }).bind(root));
   assert.equal(
-    loadPayload(directory, ItemView, { OKP_SYNTHETIC_NATIVE_MIXED: "perf-storage-01" }).bind(),
-    "measurement",
+    loadPayload(directory, ItemView, { ...env, OKP_SYNTHETIC_NATIVE_MIXED: "3" }).bind(root),
+    "practical",
   );
   assert.deepEqual(candidate.register(), [ItemView, true, Notice]);
   for (const flag of ["0", "", "true", "4"])

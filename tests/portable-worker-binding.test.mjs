@@ -121,6 +121,11 @@ test("invalid roots and forged portable capabilities do not launch anything", as
     /BAD_REQUEST/u,
   );
   await assert.rejects(bindPortableNamedMixedPilot(root, null), /BAD_REQUEST/u);
+  for (const mode of [false, true, "candidate-v8"])
+    await assert.rejects(
+      bindPortableNamedMixedPilot(root, () => {}, mode, "a".repeat(64)),
+      /BAD_REQUEST/u,
+    );
   for (const ticket of [undefined, {}, Object.freeze({})]) {
     assert.throws(() => checkPortableWorker(ticket, root), /INCOMPATIBLE/u);
     await assert.rejects(startPortableMarkdownFixture(root, ticket), /INCOMPATIBLE/u);

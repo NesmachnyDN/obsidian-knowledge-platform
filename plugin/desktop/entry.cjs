@@ -79,9 +79,17 @@ function loadPayload(directory, ItemView, env = process.env, Notice) {
     ? require(join(payload, "tools/internal/native-mixed-launcher.mjs"))[binder]
     : require(join(payload, "tools/internal/portable-markdown-pilot.mjs"))
         .bindPortableMarkdownPilot;
+  const expectedRoot = env.OKP_SYNTHETIC_MEASUREMENT_ROOT;
+  const expectedToken = env.OKP_SYNTHETIC_MEASUREMENT_TOKEN;
+  function bindMeasurement(root) {
+    if (typeof expectedRoot !== "string" || root !== expectedRoot) throw Error("REVOKED");
+    if (typeof expectedToken !== "string" || !/^[a-f0-9]{64}$/u.test(expectedToken))
+      throw Error("BAD_REQUEST");
+    return bind(root, expectedToken);
+  }
   const { registerDesktopStatusPilot } = require(join(payload, "plugin/desktop/index-status.cjs"));
   return {
-    bind,
+    bind: flag === "perf-storage-01" ? bindMeasurement : bind,
     register: (Modal, plugin, root, start, operations) =>
       registerDesktopStatusPilot(ItemView, Modal, plugin, root, start, operations, mixed, Notice),
   };

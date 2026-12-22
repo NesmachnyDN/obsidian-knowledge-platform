@@ -190,9 +190,22 @@ The admitted synthetic launcher can select
 `OKP_SYNTHETIC_NATIVE_MIXED=perf-storage-01`. This uses the existing fixed
 native worker, v8 adapters, deadlines, cgroup retirement and scratch checks.
 The CLI action `--prepare-perf-storage-01` provisions a fresh owned root and
-returns its initial token. Full maintenance returns the verified publication
-token to the portable owner, which independently rebinds before serving
-another operation. For CLI reads, pass the root and the owner's current token
+returns its initial token. The trusted desktop launcher must set
+`OKP_SYNTHETIC_MEASUREMENT_ROOT` and `OKP_SYNTHETIC_MEASUREMENT_TOKEN` to
+that exact root and token. Desktop activation checks the root against the
+located synthetic Vault's parent and passes the token to the fixed binder.
+The portable owner requires the matching prepared authority before any
+reader or writer dispatch. Missing, malformed or mismatched values refuse
+activation. Full maintenance returns the verified publication token to the
+portable owner, which independently rebinds and retains it before serving
+another operation. The trusted qualification harness obtains the current
+receipt with `await pilot.operations.verifyAsync()` after successful full
+maintenance and before retirement. Retain the root and receipt for a deliberate
+restart with the same two launch values. The installed desktop UI has no
+operator receipt export yet, so hold its post-refresh restart trial until
+the current receipt can be obtained through the trusted owner. Never derive
+a replacement receipt from the filesystem to resume activation.
+For CLI reads, pass the root and the owner's current token
 to `--search-perf-storage-01`, `--search-perf-storage-01-verified` or
 `--resolve-perf-storage-01`, with the existing bounded JSON input on stdin.
 The ordinary v8 selector remains `3`.
@@ -214,6 +227,8 @@ File sizes and allocated blocks are sampled before opening the diagnostic
 connection. Process and enclosing cgroup counters describe the local source
 smoke. Native trial accounting requires an isolated cgroup and scratch
 high-water observations across the full trial.
+The `retryAfterPreAbort` phase measures a retry of empty reconciliation
+after a pre-aborted reconcile, with deletion already complete.
 
 Installed qualification still requires an admitted host. Start with the small
 mixed fixture, replacing the provisioner's seed so the final count agrees with
