@@ -71,9 +71,22 @@ pair. These are feasibility checks. The owner retains the exact proof.
 The receiver applies the same work admission rule to feasible bounds on
 the canonical UTF-8 bytes and charged positions. The visible slice's
 charged runs are present in the full unit even if its first ASCII run
-starts before the window. Known hidden supplementary characters and PDF
-separators also contribute charges. At most one charge per remaining
-hidden byte is possible. A highlight-derived kind (including unavailable
+starts before the window. Each known hidden supplementary character
+charges four bytes. After reserving a forced cut pair, Markdown's exact
+remaining byte surplus over the omitted UTF-16 units requires at least
+one charged non-ASCII unit per two surplus bytes, rounded up. Both the
+surplus bytes and those units contribute charges. DOCX knows the exact
+hidden pair count. On either side of a Markdown or DOCX slice, remaining
+ASCII requires a separate run if a non-ASCII edge or a cut pair prevents
+continuation. Charged non-ASCII units may fill such a side entirely;
+the lower bound allows this overlap. Using additional non-ASCII units
+in Markdown costs at least as much as the runs they could eliminate.
+PDF charges each hidden separator and a distinct nonempty word toward
+the outer end. A visible edge space requires an inner word, which a
+cut pair can supply. A non-ASCII edge or a cut pair with further omitted
+units requires another charge unless a hidden separator and its word
+already supply it on that side. At most one charge per remaining hidden
+byte is possible. A highlight-derived kind (including unavailable
 and over-wide spans) is refused if the minimum work exceeds the budget.
 A resource fallback is refused if the maximum work fits. Complete
 windows have exact work inputs; partial windows can leave admission

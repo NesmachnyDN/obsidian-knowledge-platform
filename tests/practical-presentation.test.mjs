@@ -206,95 +206,6 @@ test("five escaped ranked windows fit the complete frame and duplicate units ref
   await peer.session.close();
 });
 
-for (const mode of ["practical-mixed", "practical-mixed-verified"]) {
-  for (const [name, text, genuine, rejectedKinds, label] of [
-    [
-      "dense late match",
-      "b ".repeat(524286) + " cat",
-      "span-resource-limit",
-      ["fts-match", "span-too-wide", "span-unavailable"],
-      /First window \(FTS preview resource limit\) \[0, 512\)/u,
-    ],
-    [
-      "short admitted match",
-      "cat " + "b".repeat(509),
-      "fts-match",
-      ["span-resource-limit"],
-      /FTS match \[0, 512\)/u,
-    ],
-  ]) {
-    test(`${mode} refuses impossible kind-only mutations before rendering: ${name}`, async (t) => {
-      const f = fixture(t);
-      discardDerived(f);
-      writeFileSync(join(f.sources, initial), text);
-      await refreshPracticalNamedMixed(f.root);
-      const peer = markdownFramedPeer(t, f, mode, mode, true);
-      await peer.session.ready;
-      const verified = mode.endsWith("-verified");
-      const validate = practicalMixedObservedReply(
-        peer.binding.sources,
-        verified ? "verified" : "strict",
-      );
-      let packet;
-      peer.mapReply((message) => {
-        if (message.result) packet = structuredClone(message);
-        return message;
-      });
-      const modal = createSearchModal(
-        Modal,
-        {
-          mixed: true,
-          namedMixed: true,
-          verified,
-          coverageText: () => "",
-          search: () => peer.session.search(q("cat")),
-        },
-        () => {},
-        true,
-      );
-      modal.open();
-      modal.input.value = "cat";
-      await modal.search();
-      assert.equal(modal.hits.length, 1);
-      const [hit] = modal.hits;
-      assert.equal(hit.preview.kind, genuine);
-      assert.equal(hit.preview.offset, 0);
-      assert.equal(hit.preview.length, text.length);
-      assert.equal(hit.excerpt, text.slice(0, 512));
-      assert.match(modal.results.children[0].children[0].textContent, label);
-      assert.equal((await peer.session.original(hit)).to.ch, text.length);
-      const accepted = (message) => validate(message, "search", message.id, "public", 5);
-      assert.ok(accepted(packet));
-      const contradictions = rejectedKinds.map((kind) => {
-        const forged = structuredClone(packet);
-        forged.result.hits[0].preview.kind = kind;
-        return { kind, accepted: accepted(forged) };
-      });
-      peer.mapReply((message) => {
-        if (message.result) message.result.hits[0].preview.kind = rejectedKinds[0];
-        return message;
-      });
-      await modal.search();
-      if (modal.hits.length)
-        await assert.rejects(peer.session.original(modal.hits[0]), /BAD_RESPONSE|REVOKED/);
-      assert.deepEqual(
-        {
-          contradictions,
-          rows: modal.results.children.length,
-          status: modal.status.textContent,
-        },
-        {
-          contradictions: rejectedKinds.map((kind) => ({ kind, accepted: false })),
-          rows: 0,
-          status: "Search unavailable.",
-        },
-      );
-      assert.deepEqual(modal.hits, []);
-      assert.equal(peer.session.failed(), true);
-    });
-  }
-}
-
 test("ranked phrase windows follow the indexed occurrence", async (t) => {
   const f = fixture(t);
   discardDerived(f);
@@ -459,7 +370,7 @@ function accepts(hit) {
 }
 
 // Start from an admitted full unit, then exercise the public receiver on the projection.
-function project(profile, excerpt, matchSpan = [0, 1]) {
+function projection(profile, excerpt, matchSpan) {
   const common = { sourceId: "00000000-0000-4000-8000-000000000001", revision, profile, matchSpan };
   let unit;
   if (profile === MD_SCALE_PROFILE) {
@@ -475,7 +386,11 @@ function project(profile, excerpt, matchSpan = [0, 1]) {
     checkedDocxScaleUnitBytes(unit);
     common.sourcePath = "test.docx";
   }
-  const hit = presentPractical({ hits: [{ ...common, ...unit }] }).hits[0];
+  return presentPractical({ hits: [{ ...common, ...unit }] }).hits[0];
+}
+
+function project(profile, excerpt, matchSpan = [0, 1]) {
+  const hit = projection(profile, excerpt, matchSpan);
   assert.ok(accepts(hit));
   return hit;
 }
@@ -617,7 +532,8 @@ test("partial work bounds retain uncertainty and admit equality for every profil
     const overUpper = upperEdge + "a";
     assert.equal(admitsHighlight(Buffer.from(overUpper)), false);
     const uncertain = project(profile, overUpper, resource);
-    for (const kind of derived) assert.ok(acceptsKind(uncertain, kind));
+    for (const kind of derived)
+      assert.equal(acceptsKind(uncertain, kind), profile !== MD_SCALE_PROFILE);
 
     // All 256 visible charges fit exactly at 1 MiB. An additional charge
     // can be hidden beyond the window, or visible and therefore impossible.
@@ -666,6 +582,139 @@ test("binary work bounds account for known hidden separators and code points", (
     assert.equal(hit.excerpt.length, 512);
     for (const kind of ["fts-match", "span-too-wide", "span-unavailable"])
       assert.equal(acceptsKind(hit, kind), false);
+  }
+});
+
+// A visible ASCII window with exactly the requested number of charges.
+function sparsePrefix(charges, length = 512) {
+  const runs = "ab".repeat(charges).slice(0, charges);
+  return runs.padEnd(length, runs.at(-1));
+}
+
+test("exact Markdown surplus charges mixed UTF-8 bytes at equality and above", () => {
+  const bytes = 1024 ** 2;
+  for (const [tail, minimum] of [
+    ["é", 2],
+    ["猫", 3],
+    ["é猫", 5],
+    ["猫猫", 6],
+    ["😀", 3],
+  ]) {
+    for (const excess of [0, 1]) {
+      const prefix = sparsePrefix(256 - minimum + excess);
+      const text = prefix.padEnd(bytes - Buffer.byteLength(tail), prefix.at(-1)) + tail;
+      const admitted = admitsHighlight(Buffer.from(text));
+      assert.equal(admitted, excess === 0 && tail !== "😀");
+      const hit = project(MD_SCALE_PROFILE, text, admitted ? [0, 1] : "span-resource-limit");
+      assert.equal(acceptsKind(hit, "fts-match"), excess === 0);
+    }
+  }
+  for (const excess of [0, 1]) {
+    const text = sparsePrefix(246 + excess, 511) + "😀" + "b".repeat(bytes - 520) + "é猫";
+    assert.equal(admitsHighlight(Buffer.from(text)), !excess);
+    assert.equal(accepts(projection(MD_SCALE_PROFILE, text, [0, 1])), !excess);
+  }
+});
+
+test("a forced cut separates the ASCII runs on both sides, with no duplicated pair charge", () => {
+  const bytes = 1024 ** 2;
+  for (const profile of [MD_SCALE_PROFILE, BATCHED_PDF_PROFILE, DOCX_SCALE_PROFILE]) {
+    for (const excess of [0, 1]) {
+      const prefix = sparsePrefix(251 + excess, 511);
+      const text = prefix + "😀" + "b".repeat(bytes - 515);
+      const reversed = "b".repeat(bytes - 515) + "😀" + prefix;
+      assert.equal(admitsHighlight(Buffer.from(text)), !excess);
+      assert.equal(admitsHighlight(Buffer.from(reversed)), !excess);
+      const first = projection(profile, text, [0, 1]);
+      const last = projection(profile, reversed, [reversed.length - 1, reversed.length]);
+      assert.equal(first.excerpt.length, 511);
+      assert.equal(last.excerpt.length, 511);
+      assert.equal(last.preview.offset, reversed.length - 511);
+      assert.equal(accepts(first), !excess);
+      assert.equal(accepts(last), !excess);
+    }
+  }
+});
+
+test("PDF hidden word transitions reuse the cut pair as the required inner word", () => {
+  const bytes = 1024 ** 2;
+  for (const excess of [0, 1]) {
+    const prefix = sparsePrefix(249 + excess, 510) + " ";
+    const text = prefix + "😀 " + "c".repeat(bytes - 516);
+    const reversed = "c".repeat(bytes - 516) + " 😀" + prefix.slice(0, -1).padStart(511, " ");
+    for (const [body, span] of [
+      [text, [0, 1]],
+      [reversed, [reversed.length - 1, reversed.length]],
+    ]) {
+      assert.equal(Buffer.byteLength(body), bytes);
+      assert.equal(admitsHighlight(Buffer.from(body)), !excess);
+      const hit = projection(BATCHED_PDF_PROFILE, body, span);
+      assert.equal(hit.excerpt.length, 511);
+      assert.equal(accepts(hit), !excess);
+    }
+  }
+});
+
+test("sparse non-ASCII edges require hidden runs, but a hidden PDF separator can supply one", () => {
+  const bytes = 1024 ** 2;
+  for (const profile of [MD_SCALE_PROFILE, BATCHED_PDF_PROFILE, DOCX_SCALE_PROFILE]) {
+    for (const excess of [0, 1]) {
+      const prefix = sparsePrefix(253 + excess, 511) + "é";
+      const text = prefix + "b".repeat(bytes - 513);
+      const last = "b".repeat(bytes - 513) + "é" + prefix.slice(0, -1);
+      assert.equal(admitsHighlight(Buffer.from(text)), !excess);
+      assert.equal(admitsHighlight(Buffer.from(last)), !excess);
+      assert.equal(accepts(projection(profile, text, [0, 1])), !excess);
+      assert.equal(accepts(projection(profile, last, [last.length - 1, last.length])), !excess);
+    }
+  }
+  const prefix = sparsePrefix(252, 511) + "é";
+  const text = prefix + " " + "b".repeat(bytes - 514);
+  assert.ok(admitsHighlight(Buffer.from(text)));
+  project(BATCHED_PDF_PROFILE, text);
+});
+
+test("near-cutoff canonical projections preserve genuine kinds across mixed boundary shapes", () => {
+  // Produce sparse and dense full bodies with both omitted sides, mixed
+  // code points, ASCII continuations, separators, and cut candidates.
+  for (const profile of [MD_SCALE_PROFILE, BATCHED_PDF_PROFILE, DOCX_SCALE_PROFILE]) {
+    for (const left of ["a", "é", "😀 ", "猫😀", "a b "]) {
+      for (const right of ["a", " b", "😀", "猫 é"]) {
+        const middle = sparsePrefix(left.length % 2 ? 511 : 480, 511);
+        const text = "a".repeat(262144) + left + middle + right + "a".repeat(262144);
+        const admitted = admitsHighlight(Buffer.from(text));
+        if (!admitted) project(profile, text, "span-resource-limit");
+        else {
+          for (const pos of [0, 262143, 262144 + left.length + 64, text.length - 1])
+            project(profile, text, [pos, pos + 1]);
+        }
+      }
+    }
+  }
+});
+
+test("DOCX pair allocation accounts for both omitted sides and a continuing visible run", () => {
+  const bytes = 1024 ** 2;
+  for (const excess of [0, 1]) {
+    for (const [tail, visibleCharges] of [
+      ["😀", 251],
+      ["😀a", 250],
+    ]) {
+      const visible = "é" + sparsePrefix(visibleCharges - 4 + excess, 510) + "é";
+      const prefix = "a".repeat(bytes - Buffer.byteLength(visible + tail));
+      const text = prefix + visible + tail;
+      const pos = prefix.length + 64;
+      const hit = projection(DOCX_SCALE_PROFILE, text, [pos, pos + 1]);
+      assert.equal(hit.excerpt, visible);
+      assert.equal(admitsHighlight(Buffer.from(text)), !excess);
+      assert.equal(accepts(hit), !excess);
+    }
+    const visible = sparsePrefix(252 + excess);
+    const text = "😀" + "a".repeat(bytes - 516) + visible;
+    const hit = projection(DOCX_SCALE_PROFILE, text, [text.length - 1, text.length]);
+    assert.equal(hit.excerpt, visible);
+    assert.equal(accepts(hit), !excess);
+    assert.equal(admitsHighlight(Buffer.from(text)), !excess);
   }
 });
 

@@ -131,11 +131,71 @@ function validWorkKind(hit, minBytes, maxBytes, minHiddenPositions = 0) {
     : admitsHighlight(visible, minBytes, minHiddenPositions);
 }
 
+function omittedSides(hit, { before, after, cut }) {
+  return [
+    { units: before, pair: cut === 1 && after === 0, edge: hit.excerpt.charCodeAt(0) },
+    {
+      units: after,
+      pair: cut === 1 && after > 0,
+      edge: hit.excerpt.charCodeAt(hit.excerpt.length - 1),
+    },
+  ];
+}
+
+// On each side, ASCII can join the visible run only at an ASCII edge
+// without an intervening cut pair. Otherwise any remaining ASCII costs
+// at least one charge. A side entirely occupied by charged non-ASCII
+// units needs no additional charge. Allocate those units to the smallest
+// such side first; pairs alone cannot fill an odd number of units.
+function unjoinedRuns(hit, extent, chargedUnits, pairsOnly = false) {
+  const costs = [];
+  for (const { units, pair, edge } of omittedSides(hit, extent)) {
+    const remaining = units - (pair ? 2 : 0);
+    if (remaining && (pair || edge >= 128))
+      costs.push(pairsOnly && remaining % 2 ? Infinity : remaining);
+  }
+  costs.sort((a, b) => a - b);
+  let runs = 0;
+  for (const cost of costs) {
+    if (cost <= chargedUnits) chargedUnits -= cost;
+    else runs++;
+  }
+  return runs;
+}
+
+function markdownHiddenPositions(hit, extent, bytes) {
+  // After paying for the forced pair, each remaining non-ASCII UTF-16
+  // unit accounts for at most two surplus bytes. All those bytes and
+  // units are charged. Using more non-ASCII units than this minimum
+  // costs at least as much as the extra ASCII runs they could eliminate.
+  const surplus = bytes - extent.minBytes;
+  const chargedUnits = Math.ceil(surplus / 2);
+  return 4 * extent.cut + surplus + chargedUnits + unjoinedRuns(hit, extent, chargedUnits);
+}
+
 // A hidden separator needs a nonspace toward the outer end of the line.
 // Reserve the inner neighbor too if the visible edge is a space or a cut
 // fixes a supplementary character immediately outside the slice.
 function separatorCapacity(units, space, pair) {
   return Math.floor((units - (pair ? 2 : Number(space))) / 2);
+}
+
+function pdfHiddenPositions(hit, extent, hidden) {
+  // Each hidden space and its outer word add two distinct charges.
+  // A visible space also needs an inner hidden word, unless the cut
+  // pair already supplies it. Other non-continuable edges need an
+  // additional charge only when they have no hidden separator.
+  let required = 4 * extent.cut + 2 * hidden;
+  let optional = 0;
+  for (const { units, pair, edge } of omittedSides(hit, extent)) {
+    if (!units) continue;
+    if (!pair && edge === 32) required++;
+    else if (pair ? units > 2 : edge >= 128) {
+      required++;
+      if (separatorCapacity(units, false, pair) > 0) optional++;
+    }
+  }
+  return required - Math.min(hidden, optional);
 }
 
 function validPartialPdf(hit, { before, after, cut, minBytes, maxBytes }) {
@@ -161,7 +221,7 @@ function validPartialPdf(hit, { before, after, cut, minBytes, maxBytes }) {
       hit,
       minBytes,
       Math.min(maxBytes - 2 * hidden, BATCHED_PDF_UNIT_BYTES),
-      4 * cut + hidden,
+      pdfHiddenPositions(hit, { before, after, cut }, hidden),
     )
   );
 }
@@ -185,7 +245,7 @@ function validPartialDocx(hit, { before, after, cut, minBytes, maxBytes }) {
       hit,
       minBytes + 2 * (pairs - cut),
       Math.min(maxBytes - 2 * (pairs - cut), DOCX_STORAGE_BYTES.body),
-      4 * pairs,
+      4 * pairs + unjoinedRuns(hit, { before, after, cut }, 2 * (pairs - cut), true),
     )
   );
 }
@@ -207,7 +267,7 @@ function validUnit(hit) {
       extent.minBytes <= bytes &&
       bytes <= extent.maxBytes &&
       !/[\r\n]/u.test(excerpt) &&
-      validWorkKind(hit, bytes, bytes, 4 * extent.cut)
+      validWorkKind(hit, bytes, bytes, markdownHiddenPositions(hit, extent, bytes))
     );
   }
   return profile === DOCX_SCALE_PROFILE
