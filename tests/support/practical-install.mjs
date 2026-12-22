@@ -19,18 +19,13 @@ import { hostHarness } from "./pilot-host-harness.mjs";
 
 const firstBindCases = ["correct", "missing", "malformed", "wrong", "catalogue", "index"];
 
-export async function checkMeasurementFirstBind(payload, scenario) {
+export async function checkMeasurementFirstBind(payload, execute, scenario) {
   const load = (name) => import(pathToFileURL(join(payload, name + ".mjs")).href);
   const { bindPortableNamedMixedPilot } = await load("tools/internal/portable-markdown-pilot");
-  const { preparePilotFixture } = await load("tools/internal/prepare-pilot-fixture");
-  const { refreshPracticalNamedMixed } = await load("tools/internal/candidate-named-mixed");
-  const { PRACTICAL_COORDINATES, PERF_STORAGE_ENVELOPE: mode } =
-    await load("core/source-coordinates");
-  const f = await preparePilotFixture(
-    (root) => refreshPracticalNamedMixed(root, undefined, undefined, undefined, mode),
-    PRACTICAL_COORDINATES,
-    mode,
-  );
+  const { PERF_STORAGE_ENVELOPE: mode } = await load("core/source-coordinates");
+  const node = join(payload, "runtime/node");
+  const script = join(payload, "tools/markdown-pilot.mjs");
+  const f = execute(node, script, ["--prepare-perf-storage-01"]);
   let owner,
     writes = 0;
   const launch = () => {
@@ -90,7 +85,8 @@ export async function checkMeasurementFirstBind(payload, scenario) {
 }
 
 export async function checkPracticalInstall(payload, execute) {
-  for (const scenario of firstBindCases) await checkMeasurementFirstBind(payload, scenario);
+  for (const scenario of firstBindCases)
+    await checkMeasurementFirstBind(payload, execute, scenario);
   for (const measurement of [false, true]) await checkRoute(payload, execute, measurement);
 }
 
