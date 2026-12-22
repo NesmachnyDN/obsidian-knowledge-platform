@@ -327,3 +327,22 @@ export function createDocxScaleExtractor() {
   return (path, revision, signal) =>
     extractDocxScale(path, revision, allowed, signal, spawn, nativeReceipt);
 }
+
+export function practicalNativeAuthority(text) {
+  return parseAuthority(text, ["pdf", "docx"], {
+    pdf: MAX_BATCHED_SOURCE,
+    docx: MAX_DOCX_SCALE_SOURCE,
+  });
+}
+
+export function createPracticalNativeAdapters() {
+  requireNativeEnrollment();
+  verifyRuntime();
+  const allowed = practicalNativeAuthority(readFileSync("/native-authority.json", "utf8"));
+  return {
+    batchedPdfExtractor: (path, revision, sink, signal) =>
+      extractBatchedPdf(path, revision, allowed.pdf, sink, signal, spawn, nativeReceipt, true),
+    docxExtractor: (path, revision, signal) =>
+      extractDocxScale(path, revision, allowed.docx, signal, spawn, nativeReceipt),
+  };
+}

@@ -36,6 +36,7 @@ export function sourceProfile(path, mixed = false) {
 }
 
 const MAX_RESULT_BYTES = 1024 * 1024;
+export const BATCHED_PDF_UNIT_BYTES = 4 * MAX_RESULT_BYTES;
 
 function checkedLineUnit(unit, maxBytes, checkLocator) {
   if (
@@ -64,7 +65,7 @@ export function checkedPdfUnit(unit) {
 }
 
 export function checkedBatchedPdfUnit(unit) {
-  const checked = checkedLineUnit(unit, 4 * MAX_RESULT_BYTES, batchedPdfLocator);
+  const checked = checkedLineUnit(unit, BATCHED_PDF_UNIT_BYTES, batchedPdfLocator);
   // Python treats NEL as whitespace; ECMAScript \s does not. Keep v2 aligned with the producer.
   if (!checked.excerpt.isWellFormed() || checked.excerpt.includes("\u0085"))
     throw Error("invalid-pdf-evidence");

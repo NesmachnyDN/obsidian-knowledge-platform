@@ -18,7 +18,7 @@ import { bindStorage, openLexicalStorage, transaction } from "./storage/lexical-
 
 import { parseMarkdown } from "./markdown.mjs";
 import { MAX_SOURCES, MAX_CORPUS_BYTES, sourceDigest, checkedRead } from "./source-primitives.mjs";
-import { FIXTURE_COORDINATES, isFixtureId } from "./source-coordinates.mjs";
+import { FIXTURE_COORDINATES, PRACTICAL_COORDINATES, isFixtureId } from "./source-coordinates.mjs";
 export { isFixtureId } from "./source-coordinates.mjs";
 
 export { MAX_SOURCES, MAX_CORPUS_BYTES, sourceDigest, checkedRead } from "./source-primitives.mjs";
@@ -157,7 +157,7 @@ function* scaleCandidates(storage, admit, expression, predicate) {
       decisions.set(sourceId, accepted ? { revision, profile, path_key, bytes } : null);
     }
     const source = decisions.get(sourceId);
-    if (source) yield { sourceId, ...source, ...storage.scaleRead.hit(rowid) };
+    if (source) yield { sourceId, rowid, ...source, ...storage.scaleRead.hit(rowid) };
   }
 }
 
@@ -169,17 +169,23 @@ function* ordinaryCandidates(storage, admit, expression, predicate) {
 }
 
 export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES) {
-  function search(term, predicate = null, limit = MAX_RESULTS) {
+  function search(term, predicate = null, limit = MAX_RESULTS, withSpan = false) {
     validation(term, predicate, limit);
+    if (withSpan && (coordinates !== PRACTICAL_COORDINATES || limit > 5))
+      throw Error("invalid-projection");
     const hits = [];
     const candidates = storage.scaleRead ? scaleCandidates : ordinaryCandidates;
-    for (const hit of candidates(storage, admit, matchExpression(term), predicate)) {
+    const expression = matchExpression(term);
+    for (const hit of candidates(storage, admit, expression, predicate)) {
       hits.push({
         sourceId: hit.sourceId,
         ...pathFields(hit.sourceId, hit.path_key, coordinates),
         revision: hit.revision,
         ...profileFields(hit.profile),
         ...readUnit(hit),
+        ...(withSpan
+          ? { matchSpan: storage.scaleRead.matchSpan(hit.rowid, expression, hit.excerpt) }
+          : {}),
       });
       if (hits.length === limit) break;
     }

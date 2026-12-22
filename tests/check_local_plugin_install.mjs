@@ -481,10 +481,10 @@ async function checkPortableMixedMaintenance({
   );
 }
 
-// The installed payload runs its actual fixed mixed reader from the SQLite-free
-// host. Opaque fixture evidence is not native extraction or a viewer proof.
+// Exercise installed readers from the SQLite-free host with opaque fixtures.
 async function checkPortableMixedReader(installed, markdownRoot) {
   const payload = join(installed, "payload");
+  await (await import("./support/practical-install.mjs")).checkPracticalInstall(payload, execute);
   const node = join(payload, "runtime/node");
   const cli = join(payload, "tools/markdown-pilot.mjs");
   const load = (name) => import(pathToFileURL(join(payload, "tools/internal", name)).href);

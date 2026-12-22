@@ -1,3 +1,7 @@
+const {
+  isNamedMixedSearchMode,
+  isVerifiedSearchMode,
+} = require("../../tools/internal/mixed-pilot-mode.mjs");
 const { isDeepStrictEqual } = require("node:util");
 const { CURRENT_OUTCOMES, CURRENT_FRESHNESS } = require("../../core/coverage-contract.mjs");
 const { createSearchModal } = require("../../tools/synthetic-plugin-fixture/search-modal.cjs");
@@ -168,15 +172,8 @@ function createObservedSearchModal(Modal, app, session, navigate, dismissed, pre
   const plugin = {
     app,
     mixed: session.mixed === true,
-    namedMixed: [
-      "named-mixed",
-      "named-mixed-verified",
-      "candidate-mixed",
-      "candidate-mixed-verified",
-    ].includes(session.searchMode),
-    verified: ["verified", "named-mixed-verified", "candidate-mixed-verified"].includes(
-      session.searchMode,
-    ),
+    namedMixed: isNamedMixedSearchMode(session.searchMode),
+    verified: isVerifiedSearchMode(session.searchMode),
     waitForIdle: session.waitForIdle === true,
     presentDocx,
     coverageText(response) {

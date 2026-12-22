@@ -3,8 +3,16 @@ import {
   checkedMixedResult,
   MAX_REQUEST_BYTES,
 } from "../fixture-child-protocol.mjs";
+import { preparePilotFixture } from "./prepare-pilot-fixture.mjs";
+import { persistentPracticalView } from "../../core/fixture-lifecycle.mjs";
+import { pilotPaths } from "./named-pilot-paths.mjs";
 import { collect } from "./fixture-file.mjs";
-import { searchCandidateNamedMixed, resolveCandidateOriginal } from "./candidate-named-mixed.mjs";
+import { presentPractical, resolvePracticalTarget } from "./practical-presentation.mjs";
+import {
+  openPracticalNamedReader,
+  searchCandidateNamedMixed,
+  resolveCandidateOriginal,
+} from "./candidate-named-mixed.mjs";
 
 // Only a navigation target crosses the CLI boundary, not the original text.
 function cliResolution({ hit, original }) {
@@ -13,6 +21,17 @@ function cliResolution({ hit, original }) {
 }
 
 function runInput(action, root, input, handlers) {
+  if (action.includes("practical-mixed")) {
+    const reader = openPracticalNamedReader(root);
+    try {
+      if (action === "--resolve-practical-mixed")
+        return checkedMixedResult(resolvePracticalTarget(reader, input));
+      const mode = action === "--search-practical-mixed-verified" ? "verified" : "strict";
+      return presentPractical(reader.search(input, mode, true));
+    } finally {
+      reader.close();
+    }
+  }
   if (action === "--search-candidate-mixed")
     return checkedMixedResult(searchCandidateNamedMixed(root, input));
   if (action === "--search-candidate-mixed-verified")
@@ -33,6 +52,10 @@ function runInput(action, root, input, handlers) {
 
 function run(args, handlers) {
   const [action, root, from, to] = args;
+  if (action === "--prepare-practical-mixed" && args.length === 1)
+    return preparePilotFixture((owned) =>
+      persistentPracticalView(pilotPaths(owned).db, "public", { create: true }).close(),
+    );
   if (action === "--prepare" && args.length === 1) return handlers.prepareMarkdownPilot();
   if (action === "--refresh" && args.length === 2) return handlers.refreshMarkdownPilot(root);
   if (action === "--move" && args.length === 4)
@@ -46,6 +69,9 @@ function run(args, handlers) {
       "--search-mixed",
       "--search-mixed-verified",
       "--resolve-mixed",
+      "--search-practical-mixed",
+      "--search-practical-mixed-verified",
+      "--resolve-practical-mixed",
       "--search-candidate-mixed",
       "--search-candidate-mixed-verified",
       "--resolve-candidate-mixed",

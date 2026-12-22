@@ -3,6 +3,7 @@ import { MAX_SOURCES, MAX_CORPUS_BYTES } from "../source-primitives.mjs";
 import { CANDIDATE_CORPUS_BYTES } from "../source-coordinates.mjs";
 import { MD_SCALE_DESCRIPTOR, SCALE_DETAIL_BYTES } from "../extraction-profile.mjs";
 import { V8_PROFILES } from "../practical-profiles.mjs";
+import { admitsHighlight } from "../highlight-work.mjs";
 import { verifyPracticalRows } from "./practical-proof.mjs";
 const SCALE_IDENTITY_LIMITS = Object.freeze({
   id: 36,
@@ -154,6 +155,30 @@ export const MATCH_ROWS = `FROM lexical JOIN evidence ON evidence.rowid=lexical.
     WHERE lexical MATCH ? AND source.outcome IN ('complete','partial')
     ORDER BY bm25(lexical),source.id,evidence.unit`;
 
+// Invalid UTF-8 bytes are unambiguous delimiters in a BLOB containing
+// canonical UTF-8. Reconcile *all* bytes: FTS5 highlight can omit text
+// around an embedded NUL. Such output proves no display coordinates.
+function markedSpan(marked, body) {
+  let index = 0,
+    position = 0,
+    start = null,
+    best = null;
+  for (const byte of marked) {
+    if (byte === 0xff) {
+      if (start !== null) return null;
+      start = position;
+    } else if (byte === 0xfe) {
+      if (start === null || start === position) return null;
+      if (!best || position - start < best[1] - best[0]) best = [start, position];
+      start = null;
+    } else {
+      if (byte !== body[index++]) return null;
+      if (byte < 0x80 || byte >= 0xc0) position += byte >= 0xf0 ? 2 : 1;
+    }
+  }
+  return index === body.length && start === null ? best : null;
+}
+
 export function bindScaleReads(db, mixed = false) {
   const limits = mixed ? MIXED_SOURCE_LIMITS : SCALE_SOURCE_LIMITS;
   const bytesColumn = mixed ? "CASE WHEN typeof(bytes)='integer' THEN bytes END AS bytes" : "bytes";
@@ -168,6 +193,12 @@ export function bindScaleReads(db, mixed = false) {
   const selected = db.prepare(`SELECT ${fields} FROM evidence WHERE source=? AND unit=?`);
   const matched = db.prepare(`SELECT source.id AS sourceId,evidence.rowid ${MATCH_ROWS}`);
   const hit = db.prepare(`SELECT ${fields} FROM evidence WHERE rowid=?`);
+  // node:sqlite binds JS numbers as REAL. FTS5 needs an INTEGER rowid constraint.
+  const highlight =
+    mixed &&
+    db.prepare(`SELECT CAST(highlight(lexical,0,
+    CAST(x'ff' AS TEXT),CAST(x'fe' AS TEXT)) AS BLOB) AS marked
+    FROM lexical WHERE rowid=CAST(? AS INTEGER) AND lexical MATCH ?`);
   const budget = db.prepare(
     "SELECT count(*) AS units, coalesce(sum(octet_length(body)),0) AS bytes FROM evidence WHERE source=?",
   );
@@ -208,6 +239,14 @@ export function bindScaleReads(db, mixed = false) {
     rows,
     describe: (id, bytes, descriptor) => Array.from(rows(id, bytes, descriptor)),
     selected: (id, unit) => evidence(selected.get(id, unit)),
+    ...(mixed
+      ? {
+          matchSpan: (rowid, expression, body) =>
+            admitsHighlight(body)
+              ? markedSpan(highlight.get(rowid, expression).marked, body)
+              : "span-resource-limit",
+        }
+      : {}),
     matches: (term) => matched.iterate(term),
     hit: (rowid) => evidence(hit.get(rowid)),
   };

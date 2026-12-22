@@ -1,4 +1,5 @@
 // Capability for the fixed owned Markdown route; frozen clients never install it.
+import { resolvePracticalTarget } from "./practical-presentation.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { MAX_SOURCE_BYTES, sourceDigest } from "../../core/source-primitives.mjs";
 import { BATCHED_PDF_PROFILE, PDF_PROFILE, DOCX_PROFILE } from "../../core/extraction-profile.mjs";
@@ -6,12 +7,14 @@ import {
   evidenceReference,
   markdownReference,
   matchesMarkdown,
+  checkedReference,
   validMarkdownReference,
   validNamedMixedReference,
   validCandidateMixedReference,
 } from "../../core/original-reference.mjs";
 import {
   MARKDOWN_COORDINATES,
+  PRACTICAL_COORDINATES,
   MIXED_COORDINATES,
   CANDIDATE_MIXED_COORDINATES,
 } from "../../core/source-coordinates.mjs";
@@ -149,4 +152,35 @@ function bindLatestOriginal(protocol, referenceOf, original) {
       return original(hit);
     },
   };
+}
+
+export const practicalMixedOriginalProtocol = Object.freeze({
+  limit: MAX_RESPONSE_BYTES,
+  validRequest(message) {
+    return validOriginalRequest(message, (ref) => {
+      try {
+        checkedReference(ref, PRACTICAL_COORDINATES);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+  },
+  validReply(message, id) {
+    if (message?.ok === false) return validReply(message, "original", id);
+    return (
+      exact(message, ["v", "id", "ok", "target"]) &&
+      message.v === VERSION &&
+      message.ok === true &&
+      message.id === id &&
+      sizeWithin(message, MAX_RESPONSE_BYTES)
+    );
+  },
+});
+
+export function bindPracticalOriginal(reader) {
+  return bindLatestOriginal(practicalMixedOriginalProtocol, evidenceReference, (hit) => ({
+    original: resolvePracticalTarget(reader, evidenceReference(hit), hit).target,
+    hitDigest: sourceDigest(JSON.stringify(hit)),
+  }));
 }

@@ -133,6 +133,7 @@ test("copied storage source resources load outside their checkout and missing SQ
   for (const relative of [
     "evidence-shape.mjs",
     "evidence-locator.mjs",
+    "highlight-work.mjs",
     "docx-evidence.mjs",
     "extraction-profile.mjs",
     "source-primitives.mjs",

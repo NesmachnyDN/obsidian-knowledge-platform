@@ -3,10 +3,10 @@ import { pdfBatchedWire } from "../../tools/internal/pdf-batched-wire.mjs";
 import { encodeFrame } from "../../tools/internal/fixture-stdio-frames.mjs";
 import { BATCHED_PDF_PROFILE } from "../../core/extraction-profile.mjs";
 const status = { admitted: true, code: 0, signal: null, diagnostic: false, cancelled: false };
-export function publishWire(revision, sink, units, mode, during) {
-  const wire = pdfBatchedWire(revision, sink, true);
+export function publishWire(revision, sink, units, mode, during, wireFactory = pdfBatchedWire) {
+  const wire = wireFactory(revision, sink, true);
   const send = (event) =>
-    wire.push(encodeFrame({ revision, profile: BATCHED_PDF_PROFILE, ...event }, 1024 * 1024));
+    wire.push(encodeFrame({ revision, profile: BATCHED_PDF_PROFILE, ...event }, 16 * 1024 * 1024));
   send({ kind: "batch", first_page: 1, last_page: 2, units });
   during?.();
   if (mode === "forged") return { outcome: "partial" };

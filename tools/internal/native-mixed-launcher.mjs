@@ -1,3 +1,4 @@
+import { mixedWriterMode } from "./mixed-pilot-mode.mjs";
 // Fixed packaged synthetic mixed route, selected only by admitted synthetic desktop or trusted callers, never IPC.
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -12,6 +13,7 @@ const ENTRY = fileURLToPath(new URL("../native-mixed-worker-entry.sh", import.me
 let active = false;
 
 export function nativeMixedFactory(root, candidate = false) {
+  const mode = mixedWriterMode(candidate);
   if (!validMarkdownPilotRoot(root)) throw Error("BAD_REQUEST");
   if (active || !admitNativeHost().empty()) throw Error("NATIVE_WRITER_BUSY");
   return (executable, ownedRoot) => {
@@ -21,7 +23,7 @@ export function nativeMixedFactory(root, candidate = false) {
     active = true;
     let child;
     try {
-      child = spawn("/usr/bin/bash", [ENTRY, root, ...(candidate ? ["candidate-v6"] : [])], {
+      child = spawn("/usr/bin/bash", [ENTRY, root, ...(mode ? [mode] : [])], {
         cwd: root,
         env: { LANG: "C.UTF-8" },
         stdio: ["pipe", "pipe", "inherit"],
@@ -46,4 +48,12 @@ export function bindPortableNativeMixedPilot(root) {
 
 export function bindPortableNativeCandidateMixedPilot(root) {
   return bindPortableNamedMixedPilot(root, nativeMixedFactory(root, true), true);
+}
+
+export function bindPortableNativePracticalMixedPilot(root) {
+  return bindPortableNamedMixedPilot(
+    root,
+    nativeMixedFactory(root, "candidate-v8"),
+    "candidate-v8",
+  );
 }

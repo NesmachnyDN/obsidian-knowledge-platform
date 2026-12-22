@@ -299,14 +299,14 @@ function openOwnerReader(root, coordinates, verified, expected) {
         throw error;
       }
     }
-    function search(query, mode = "strict") {
+    function search(query, mode = "strict", withSpan = false) {
       if (!validSearch(query) || !["strict", "verified"].includes(mode))
         throw Error("invalid-query");
       return guarded(() => {
         if (mode === "verified") {
           const selected = bindSelectedNamedReads(sources, coordinates);
           const result = practical
-            ? view.verifiedCandidates(admission, query, selected.read, selected.verify)
+            ? view.verifiedCandidates(admission, query, selected.read, selected.verify, withSpan)
             : view.search(query, selected.read, selected.verify);
           return {
             basis: "verified-index-candidates",
@@ -316,7 +316,7 @@ function openOwnerReader(root, coordinates, verified, expected) {
           };
         }
         const observed = observeNamed(sources, coordinates);
-        const result = view.current(currentPlan(catalog, observed, coordinates), query);
+        const result = view.current(currentPlan(catalog, observed, coordinates), query, withSpan);
         observed.verify();
         return result;
       });

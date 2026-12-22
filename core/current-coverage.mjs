@@ -164,7 +164,7 @@ export function bindCurrentCoverage(
     );
     readRows = () => rows.all(scope);
   }
-  return (input, query = null) => {
+  return (input, query = null, withSpan = false) => {
     if (boundWriter) throw Error("invalid-binding");
     const plan = checkedPlan(input, coordinates);
     if (query !== null && !exact(query, ["term", "predicate", "limit"]))
@@ -182,7 +182,7 @@ export function bindCurrentCoverage(
         (entry) => entry.scope === scope && eligible.has(entry.id),
         coordinates,
       );
-      return { summary, hits: read.search(query.term, query.predicate, query.limit) };
+      return { summary, hits: read.search(query.term, query.predicate, query.limit, withSpan) };
     };
     if (readSnapshot) return readSnapshot(work);
     db.exec("BEGIN");

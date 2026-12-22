@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import childProcess, { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs, { readFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -18,6 +18,7 @@ import { withNativeRetirement } from "../tools/internal/native-writer-retirement
 import {
   createNativeAdapters,
   createDocxScaleExtractor,
+  createPracticalNativeAdapters,
   nativeAuthority,
   extractNative,
 } from "../tools/internal/native-converter.mjs";
@@ -290,6 +291,7 @@ test("sealed payload declares the fixed launcher, peer and explicit v6 candidate
     "tools/internal/candidate-named-mixed.mjs",
     "tools/internal/batched-pdf-index.mjs",
     "core/storage/schema/0006-index.sql",
+    "core/storage/schema/0007-index.sql",
     "worker/pdf_batched.py",
     "worker/pdf_batched_wire.py",
   ])
@@ -402,6 +404,7 @@ test("actual host admission checks limits, mounts, scratch, membership and event
     const factory = nativeMixedFactory("/tmp/okp-markdown-pilot-Test");
     assert.throws(() => factory("/usr/bin/node", "/tmp/okp-markdown-pilot-Test"), /INCOMPATIBLE/u);
     assert.throws(createNativeAdapters, /NATIVE_RUNTIME_MISMATCH/u);
+    assert.throws(createPracticalNativeAdapters, /NATIVE_RUNTIME_MISMATCH/u);
     assert.throws(createDocxScaleExtractor, /NATIVE_RUNTIME_MISMATCH/u);
   } finally {
     t.mock.restoreAll();
@@ -492,4 +495,36 @@ test("fixed stderr receipts account for short-lived launches without polling", (
   assert.notEqual(receipts[6].revision, receipts[0].revision);
   for (let i = 1; i < receipts.length; i++)
     assert(BigInt(receipts[i].ns) > BigInt(receipts[i - 1].ns));
+});
+
+test("practical factory fixes writer argv, environment and shared retirement before dispatch", async (t) => {
+  const root = "/tmp/okp-markdown-pilot-Practical";
+  mockHost(t);
+  const child = fakeChild();
+  const spawn = t.mock.method(childProcess, "spawn", () => child);
+  syncBuiltinESMExports();
+  try {
+    const start = nativeMixedFactory(root, "candidate-v8");
+    const executable = new URL("../runtime/node", import.meta.url).pathname;
+    const owner = start(executable, root);
+    assert.deepEqual(spawn.mock.calls[0].arguments, [
+      "/usr/bin/bash",
+      [
+        new URL("../tools/native-mixed-worker-entry.sh", import.meta.url).pathname,
+        root,
+        "candidate-v8",
+      ],
+      { cwd: root, env: { LANG: "C.UTF-8" }, stdio: ["pipe", "pipe", "inherit"], shell: false },
+    ]);
+    assert.throws(() => nativeMixedFactory(root, true), /NATIVE_WRITER_BUSY/);
+    const close = once(owner, "close");
+    owner.kill("SIGKILL");
+    child.emit("exit", null, "SIGKILL");
+    child.emit("close", null, "SIGKILL");
+    assert.deepEqual(await close, [null, "SIGKILL"]);
+    assert.equal(typeof nativeMixedFactory(root), "function");
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
 });

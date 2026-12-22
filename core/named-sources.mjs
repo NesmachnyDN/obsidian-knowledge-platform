@@ -168,7 +168,7 @@ export function bindNamedSources(db, scope, coordinates) {
 // observation. The only returned evidence has passed the original resolver.
 export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, coordinates) {
   const version = db.prepare("PRAGMA data_version");
-  return (admitted, query, readSource, verifyOriginals) => {
+  return (admitted, query, readSource, verifyOriginals, withSpan = false) => {
     if (
       !(admitted instanceof Map) ||
       admitted.size > MAX_SOURCES ||
@@ -188,7 +188,7 @@ export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, co
           (practical ? admitted.get(entry.id) === entry.pathKey : eligible.has(entry.id)),
         coordinates,
       );
-      const candidates = reader.search(query.term, query.predicate, query.limit);
+      const candidates = reader.search(query.term, query.predicate, query.limit, withSpan);
       if (version.get().data_version !== current) throw Error("evidence-unavailable");
       return candidates;
     };

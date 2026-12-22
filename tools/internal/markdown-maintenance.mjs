@@ -1,9 +1,11 @@
+import { mixedWriterMode } from "./mixed-pilot-mode.mjs";
 import { spawnOwnedWorker } from "./owned-reader-launch.mjs";
 import { admitPortableWorker, checkPortableWorker } from "./portable-worker.mjs";
 import { fileURLToPath } from "node:url";
 import { bindNamedPilotAuthority, bindNamedPilotAuthorityAsync } from "./named-pilot-authority.mjs";
 import {
   MARKDOWN_COORDINATES,
+  PRACTICAL_COORDINATES,
   MIXED_COORDINATES,
   CANDIDATE_MIXED_COORDINATES,
 } from "../../core/source-coordinates.mjs";
@@ -57,10 +59,15 @@ export async function preparePortableMarkdownMaintenance(root) {
 // native containment and descendant retirement remain the factory's contract.
 export async function preparePortableNamedMixedMaintenance(root, start, candidate = false) {
   if (!validMarkdownPilotRoot(root) || typeof start !== "function") throw Error("BAD_REQUEST");
+  const mode = mixedWriterMode(candidate);
   return reservePortableOwner(
     root,
     () => admitPortableWorker(root),
-    candidate ? CANDIDATE_MIXED_COORDINATES : MIXED_COORDINATES,
+    mode === "candidate-v8"
+      ? PRACTICAL_COORDINATES
+      : mode
+        ? CANDIDATE_MIXED_COORDINATES
+        : MIXED_COORDINATES,
     start,
   );
 }
@@ -102,7 +109,7 @@ async function reservePortableOwner(
 }
 
 function authorityCoordinates(coordinates) {
-  return coordinates === CANDIDATE_MIXED_COORDINATES
+  return coordinates === CANDIDATE_MIXED_COORDINATES || coordinates === PRACTICAL_COORDINATES
     ? coordinates
     : coordinates === MIXED_COORDINATES;
 }
@@ -190,7 +197,9 @@ function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = 
       const child = start();
       operation.child = ownMaintenanceChild(child, request, {
         cancelled: !dispatchAllowed(current),
-        ...(coordinates === CANDIDATE_MIXED_COORDINATES ? { timeoutMs: 240_000 } : {}),
+        ...(coordinates === CANDIDATE_MIXED_COORDINATES || coordinates === PRACTICAL_COORDINATES
+          ? { timeoutMs: 240_000 }
+          : {}),
       });
       if (closed) operation.child.cancel();
       const reply = await operation.child.done;
@@ -222,6 +231,7 @@ function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = 
   }
   return {
     ...(mixed ? { mixed: true } : {}),
+    ...(coordinates === PRACTICAL_COORDINATES ? { practical: true } : {}),
     sourceRoot: authority.sourceRoot,
     scope: authority.scope,
     verify,
