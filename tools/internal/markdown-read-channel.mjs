@@ -7,6 +7,7 @@ import {
   bindCandidateMixedPilotAuthority,
 } from "../markdown-pilot.mjs";
 import { openPracticalNamedReader } from "./candidate-named-mixed.mjs";
+import { searchEnvelope } from "./mixed-pilot-mode.mjs";
 import { presentPractical } from "./practical-presentation.mjs";
 import { validToken } from "./markdown-maintenance-protocol.mjs";
 import { bindTrustedReadWorker } from "./fixture-child-worker.mjs";
@@ -36,7 +37,7 @@ export function bindMarkdownReadChannel(
   try {
     if (isPracticalSearchMode(mode)) {
       if (!ownedOriginal || !validToken(expected)) throw Error("BAD_REQUEST");
-      const reader = openPracticalNamedReader(root, expected);
+      const reader = openPracticalNamedReader(root, expected, searchEnvelope(mode));
       const semantics = isVerifiedSearchMode(mode) ? "verified" : "strict";
       return bindTrustedReadWorker(
         channel,

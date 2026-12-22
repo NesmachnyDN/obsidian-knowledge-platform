@@ -16,7 +16,7 @@ import {
   refreshCandidateNamedMixed,
   refreshSelectedCandidateMixed,
 } from "./candidate-named-mixed.mjs";
-import { validMaintenanceRequest } from "./markdown-maintenance-protocol.mjs";
+import { validMaintenanceRequest, validToken } from "./markdown-maintenance-protocol.mjs";
 import { bindNamedPilotAuthority } from "./named-pilot-authority.mjs";
 
 // Called only after runtime admission by the fixed Markdown worker.
@@ -68,7 +68,7 @@ export function executeCandidateMixedMaintenance(root, request, adapters) {
     refreshSelectedCandidateMixed,
   );
 }
-export function executePracticalMixedMaintenance(root, request, adapters, signal) {
+export function executePracticalMixedMaintenance(root, request, adapters, signal, envelope) {
   return executeCandidate(
     root,
     request,
@@ -77,22 +77,34 @@ export function executePracticalMixedMaintenance(root, request, adapters, signal
     refreshPracticalNamedMixed,
     refreshSelectedPracticalMixed,
     signal,
+    envelope,
   );
 }
-async function executeCandidate(root, request, adapters, coordinates, refresh, selected, signal) {
+async function executeCandidate(
+  root,
+  request,
+  adapters,
+  coordinates,
+  refresh,
+  selected,
+  signal,
+  envelope,
+) {
   if (!validMaintenanceRequest(request, coordinates)) throw Error("BAD_REQUEST");
-  const authority = bindNamedPilotAuthority(root, request.token, coordinates);
+  const expected = envelope === undefined ? undefined : request.token;
+  const authority = bindNamedPilotAuthority(root, request.token, coordinates, envelope);
   let next;
   try {
     authority.verify();
     if (request.op === "selected") {
-      const result = await selected(root, request.paths, adapters, signal);
+      const result = await selected(root, request.paths, adapters, signal, envelope, expected);
       authority.verify();
       return { token: authority.token, result };
     }
-    await refresh(root, adapters, undefined, signal);
+    const receipt = await refresh(root, adapters, undefined, signal, envelope, expected);
     authority.verifyCoordinates();
-    next = bindNamedPilotAuthority(root, undefined, coordinates);
+    if (envelope !== undefined && !validToken(receipt.token)) throw Error("REVOKED");
+    next = bindNamedPilotAuthority(root, receipt.token, coordinates, envelope);
     authority.verifyCoordinates();
     return { token: next.token, result: null };
   } finally {

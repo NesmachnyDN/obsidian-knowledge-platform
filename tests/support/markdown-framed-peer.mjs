@@ -24,6 +24,7 @@ import {
 import { PRACTICAL_COORDINATES } from "../../core/source-coordinates.mjs";
 import { bindNamedPilotAuthority } from "../../tools/internal/named-pilot-authority.mjs";
 import {
+  searchEnvelope,
   isNamedMixedSearchMode,
   isCandidateMixedSearchMode,
   isPracticalSearchMode,
@@ -91,7 +92,7 @@ export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = fals
   worker.on("disconnect", onDisconnect);
   t.after(close);
   const binding = practical
-    ? bindNamedPilotAuthority(f.root, undefined, PRACTICAL_COORDINATES)
+    ? bindNamedPilotAuthority(f.root, undefined, PRACTICAL_COORDINATES, searchEnvelope(mode))
     : candidate
       ? bindCandidateMixedPilotAuthority(f.root)
       : mixed
@@ -105,7 +106,7 @@ export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = fals
         options,
         asyncAuthority,
         mode.endsWith("-verified") ? "verified" : "strict",
-        practical ? "candidate-v8" : candidate,
+        searchEnvelope(mode) ?? (practical ? "candidate-v8" : candidate),
       )
     : bindMarkdownObservedChild(child, binding, options, mode, ownedOriginal, asyncAuthority);
   t.after(binding.close);

@@ -54,7 +54,7 @@ test("installed loader selects native mixed only on explicit synthetic host requ
   );
   writeFileSync(
     join(tools, "native-mixed-launcher.mjs"),
-    'export async function bindPortableNativeMixedPilot(){ throw Error("NATIVE_HOST_NOT_ADMITTED"); } export const bindPortableNativeCandidateMixedPilot = () => "candidate"; export const bindPortableNativePracticalMixedPilot = () => "practical";',
+    'export async function bindPortableNativeMixedPilot(){ throw Error("NATIVE_HOST_NOT_ADMITTED"); } export const bindPortableNativeCandidateMixedPilot = () => "candidate"; export const bindPortableNativePracticalMixedPilot = () => "practical"; export const bindPortableNativeMeasurementPilot = () => "measurement";',
   );
   writeFileSync(
     join(plugin, "index-status.cjs"),
@@ -73,6 +73,10 @@ test("installed loader selects native mixed only on explicit synthetic host requ
   assert.equal(
     loadPayload(directory, ItemView, { OKP_SYNTHETIC_NATIVE_MIXED: "3" }).bind(),
     "practical",
+  );
+  assert.equal(
+    loadPayload(directory, ItemView, { OKP_SYNTHETIC_NATIVE_MIXED: "perf-storage-01" }).bind(),
+    "measurement",
   );
   assert.deepEqual(candidate.register(), [ItemView, true, Notice]);
   for (const flag of ["0", "", "true", "4"])

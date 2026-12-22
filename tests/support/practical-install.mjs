@@ -8,6 +8,10 @@ import { pathToFileURL } from "node:url";
 import { hostHarness } from "./pilot-host-harness.mjs";
 
 export async function checkPracticalInstall(payload, execute) {
+  for (const measurement of [false, true]) await checkRoute(payload, execute, measurement);
+}
+
+async function checkRoute(payload, execute, measurement) {
   const url = (name) => pathToFileURL(join(payload, name)).href;
   const { bindPortableNamedMixedPilot } = await import(
     url("tools/internal/portable-markdown-pilot.mjs")
@@ -17,7 +21,8 @@ export async function checkPracticalInstall(payload, execute) {
   );
   const script = join(payload, "tools/markdown-pilot.mjs");
   const node = join(payload, "runtime/node");
-  const { root, sources } = execute(node, script, ["--prepare-practical-mixed"]);
+  const mode = measurement ? "perf-storage-01" : "practical-mixed";
+  const { root, sources, token: initial } = execute(node, script, ["--prepare-" + mode]);
   const term = "ПОЗДНО";
   const tail = ' English "😀" поздно';
   const header = "---\r\nactive: true\r\n---\r\n";
@@ -37,7 +42,7 @@ export async function checkPracticalInstall(payload, execute) {
         id:'word/document.xml:0.1', label:'heading',excerpt,locator:{kind:'docx-structure',part:'word/document.xml',path:[0,1],startChar:0,endChar:[...excerpt].length,cellRange:null}
       }]})
     };
-    serveMaintenance(process.argv[1], (root,request) => executePracticalMixedMaintenance(root,request,adapters));`;
+    serveMaintenance(process.argv[1], (root,request) => executePracticalMixedMaintenance(root,request,adapters,undefined,${measurement ? JSON.stringify(mode) : "undefined"}));`;
   let pilot;
   try {
     for (const [file, text] of [
@@ -57,11 +62,26 @@ export async function checkPracticalInstall(payload, execute) {
           stdio: ["pipe", "pipe", "inherit"],
         });
       },
-      "candidate-v8",
+      measurement ? mode : "candidate-v8",
     );
     await pilot.operations.reconcile();
+    const token = await pilot.operations.verifyAsync();
+    if (measurement) {
+      assert.notEqual(token, initial);
+      assert.throws(() =>
+        execute(node, script, ["--search-" + mode, root, initial], JSON.stringify(query)),
+      );
+      assert.throws(() =>
+        execute(node, script, ["--search-practical-mixed", root], JSON.stringify(query)),
+      );
+    }
     const search = (action, input = query) =>
-      execute(node, script, [action, root], JSON.stringify(input));
+      execute(
+        node,
+        script,
+        [action.replace("practical-mixed", mode), root, ...(measurement ? [token] : [])],
+        JSON.stringify(input),
+      );
     const strict = await search("--search-practical-mixed");
     assert.equal(strict.summary.outcomes.partial, 1);
     assert.equal(strict.summary.outcomes.complete, 2);
@@ -77,7 +97,7 @@ export async function checkPracticalInstall(payload, execute) {
     });
     const session = await pilot.start();
     await session.ready;
-    assert.equal(session.searchMode, "practical-mixed-verified");
+    assert.equal(session.searchMode, mode + "-verified");
     assert.deepEqual(await session.search(query), verified);
     for (const [index, hit] of verified.hits.entries()) {
       assert.deepEqual(await session.original(hit), targets[index]);
@@ -91,6 +111,10 @@ export async function checkPracticalInstall(payload, execute) {
       selected.hits.map((hit) => hit.sourcePath),
       [path],
     );
+    if (measurement) {
+      assert.equal((await pilot.operations.selected([path])).status, "updated");
+      assert.deepEqual(await session.search(query), verified);
+    }
     await session.close();
     await checkPracticalModal({ root, sources }, pilot, registerManagedNativeMixedPilot, {
       path,

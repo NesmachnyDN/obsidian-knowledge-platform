@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { bindNamedPilotAuthority, bindNamedPilotAuthorityAsync } from "./named-pilot-authority.mjs";
 import {
   MARKDOWN_COORDINATES,
+  PERF_STORAGE_ENVELOPE,
   PRACTICAL_COORDINATES,
   MIXED_COORDINATES,
   CANDIDATE_MIXED_COORDINATES,
@@ -63,12 +64,13 @@ export async function preparePortableNamedMixedMaintenance(root, start, candidat
   return reservePortableOwner(
     root,
     () => admitPortableWorker(root),
-    mode === "candidate-v8"
+    mode === "candidate-v8" || mode === PERF_STORAGE_ENVELOPE
       ? PRACTICAL_COORDINATES
       : mode
         ? CANDIDATE_MIXED_COORDINATES
         : MIXED_COORDINATES,
     start,
+    mode === PERF_STORAGE_ENVELOPE ? mode : undefined,
   );
 }
 
@@ -81,6 +83,7 @@ async function reservePortableOwner(
   admit,
   coordinates = MARKDOWN_COORDINATES,
   start = launchPortableMarkdown,
+  envelope,
 ) {
   reserveOwner(root);
   let authority;
@@ -91,6 +94,7 @@ async function reservePortableOwner(
       root,
       undefined,
       authorityCoordinates(coordinates),
+      envelope,
     );
     checkPortableWorker(ticket, root);
     const operations = ownedMaintenance(
@@ -210,8 +214,8 @@ function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = 
       } else {
         authority.verifyCoordinates();
         const next = asyncAuthority
-          ? await bindNamedPilotAuthorityAsync(root, reply.token, authorityMode)
-          : bindNamedPilotAuthority(root, reply.token, authorityMode);
+          ? await bindNamedPilotAuthorityAsync(root, reply.token, authorityMode, authority.envelope)
+          : bindNamedPilotAuthority(root, reply.token, authorityMode, authority.envelope);
         try {
           if (closed) throw Error("CLOSED");
           authority.verifyCoordinates();

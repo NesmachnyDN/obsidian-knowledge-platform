@@ -48,12 +48,14 @@ def raster(width: int, height: int, seed: int) -> bytes:
     return b"".join(rows)
 
 
-def document(count: int, image_count: int = 0, width: int = 320, height: int = 240) -> bytes:
+def document(
+    count: int, image_count: int = 0, width: int = 320, height: int = 240, *, seed: int = 0
+) -> bytes:
     commands = [content(page, count) for page in range(1, count + 1)]
     images = {}
     for page in range(image_count):
         commands[page] += b" q 400 0 0 280 50 180 cm /Im0 Do Q"
-        images[page] = (width, height, raster(width, height, page))
+        images[page] = (width, height, raster(width, height, page + seed))
     return pdf(tuple(commands), images)
 
 

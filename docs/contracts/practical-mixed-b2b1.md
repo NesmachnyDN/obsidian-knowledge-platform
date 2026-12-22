@@ -115,8 +115,8 @@ measurement catalogue on ordinary routes. The named authority token binds
 that selection alongside the existing root, catalogue, scope and physical
 index identities. Reopened named readers and maintenance require the matching
 token; full reconciliation preserves the field when the catalogue changes.
-Only trusted code may provision and select the envelope. The installed
-routes have no selector.
+Only trusted code may provision and select the envelope. The installed selector and CLI contract are described in the
+[B2b2 installed route](practical-mixed-b2b2.md#perf-storage-01-installed-source-route-134).
 
 Publication, committed and peer proofs, and full physical observation use
 the fixed envelope limit. Measurement-owner selected refresh also observes
@@ -126,5 +126,4 @@ original reads. Strict audit retains full observation. Failed committed
 results consume original-byte capacity; pending or cancelled claims do not.
 The ordinary v8 256 MiB budget, 10,000 logical source bound, profile and
 native authority limits, v8 SQLite format, and existing deadlines carry
-forward. These boundary tests exercise controlled observations; the large
-corpus, installed route and measured performance remain separate #134 work.
+forward. These boundary tests exercise controlled observations; physical installed trials and measured performance remain open under #134.

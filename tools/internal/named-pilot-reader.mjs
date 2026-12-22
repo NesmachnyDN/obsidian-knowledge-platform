@@ -1,4 +1,4 @@
-import { mixedReaderMode } from "./mixed-pilot-mode.mjs";
+import { mixedReaderMode, searchEnvelope } from "./mixed-pilot-mode.mjs";
 // Named synthetic parent: authority and owned transport only, no storage.
 import { fileURLToPath } from "node:url";
 import { supportedRuntime } from "../fixture-child-protocol.mjs";
@@ -90,7 +90,12 @@ async function startPortableNamedReader(root, ticket, expected, mode, current) {
   const mixed = isNamedMixedSearchMode(mode);
   let binding;
   try {
-    binding = await bindNamedPilotAuthorityAsync(root, expected, mixedSearchCoordinates(mode));
+    binding = await bindNamedPilotAuthorityAsync(
+      root,
+      expected,
+      mixedSearchCoordinates(mode),
+      searchEnvelope(mode),
+    );
   } catch (error) {
     if (error?.message === "REVOKED") throw error;
     throw Error("BAD_REQUEST");
@@ -141,7 +146,8 @@ function launchNamedReader(root, mode, launch, binding, asyncAuthority = false) 
           undefined,
           asyncAuthority,
           isVerifiedSearchMode(mode) ? "verified" : "strict",
-          isPracticalSearchMode(mode) ? "candidate-v8" : isCandidateMixedSearchMode(mode),
+          searchEnvelope(mode) ??
+            (isPracticalSearchMode(mode) ? "candidate-v8" : isCandidateMixedSearchMode(mode)),
         )
       : bindMarkdownObservedChild(child, binding, undefined, mode, true, asyncAuthority);
     void session.exited.then(binding.close);

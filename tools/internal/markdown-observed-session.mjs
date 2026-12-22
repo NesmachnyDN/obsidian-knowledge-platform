@@ -1,5 +1,5 @@
 import { checkedPracticalTarget } from "./practical-presentation.mjs";
-import { mixedReaderMode } from "./mixed-pilot-mode.mjs";
+import { mixedReaderMode, isPracticalSearchMode, searchEnvelope } from "./mixed-pilot-mode.mjs";
 // Consumer of an already-owned framed channel and separately checked synthetic
 // Markdown authority. The caller remains responsible for runtime admission.
 import { bindFramedFixtureChild } from "./fixture-stdio-session.mjs";
@@ -76,7 +76,8 @@ export function bindNamedMixedObservedChild(
   candidate = false,
 ) {
   const searchMode = mixedReaderMode(candidate, mode);
-  const practical = candidate === "candidate-v8";
+  if (binding.envelope !== searchEnvelope(searchMode)) throw Error("REVOKED");
+  const practical = isPracticalSearchMode(searchMode);
   const session = bindFramedFixtureChild(child, binding.scope, {
     ...(practical ? { readyMs: 30000, requestMs: 30000 } : {}),
     ...options,
