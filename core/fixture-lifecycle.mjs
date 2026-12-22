@@ -106,10 +106,11 @@ export function persistentCandidateMixedView(path, scope, { create = false, docx
 export function persistentPracticalView(
   path,
   scope,
-  { create = false, pdfExtractor, docxExtractor, envelope, onCreate } = {},
+  { create = false, pdfExtractor, docxExtractor, envelope, onCreate, verifyOpen } = {},
 ) {
   return persistentView(path, scope, PRACTICAL_COORDINATES, {
     onCreate,
+    verifyOpen,
     envelope: checkedPracticalEnvelope(path, scope, envelope),
     create,
     pdfExtractor,
@@ -168,7 +169,7 @@ function persistentView(
   path,
   scope,
   coordinates,
-  { create = false, boundWriter, pdfExtractor, docxExtractor, envelope, onCreate } = {},
+  { create = false, boundWriter, pdfExtractor, docxExtractor, envelope, onCreate, verifyOpen } = {},
 ) {
   corpusByteLimit(coordinates, scope, envelope);
   checkExtractor(pdfExtractor, boundWriter, "pdf");
@@ -180,7 +181,7 @@ function persistentView(
 
   let db;
   try {
-    db = opener(path, create, { onCreate });
+    db = opener(path, create, { onCreate, verifyOpen });
     const view = bindPersistentView(db, scope, coordinates, {
       create,
       boundWriter,

@@ -142,6 +142,60 @@ test("measurement retains the original catalogue across unchanged publication", 
   assert.ok(swapped);
 });
 
+function committedRows(path) {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    return {
+      sources: db.prepare("SELECT * FROM source ORDER BY id").all(),
+      evidence: db.prepare("SELECT * FROM evidence ORDER BY rowid").all(),
+    };
+  } finally {
+    db.close();
+  }
+}
+
+for (const selected of [true, false]) {
+  test(`measurement ${selected ? "selected" : "full"} writer refuses a substituted index`, async (t) => {
+    const f = measurement(t);
+    await f.refresh();
+    const token = f.token();
+    const before = committedRows(f.db);
+    assert.equal(before.sources.length, 1);
+    assert.ok(before.evidence.length > 0);
+    const bytes = fs.readFileSync(f.db);
+    fs.writeFileSync(join(f.sources, initial), "changed Markdown evidence");
+    const stat = fs.lstatSync;
+    let opening = false,
+      swapped = false;
+    const adapters = {
+      get batchedPdfExtractor() {
+        // All originals are Markdown. This getter is reached by the writer
+        // after owner verification, before storage's own path check.
+        opening = true;
+        return undefined;
+      },
+    };
+    t.mock.method(fs, "lstatSync", (path, ...args) => {
+      const observed = stat(path, ...args);
+      if (opening && !swapped && path === f.db) {
+        replaceFile(f.db);
+        swapped = true;
+      }
+      return observed;
+    });
+    const exec = t.mock.method(DatabaseSync.prototype, "exec");
+    syncMocks(t);
+    const refresh = selected
+      ? refreshSelectedPracticalMixed(f.root, [initial], adapters, undefined, mode, token)
+      : refreshPracticalNamedMixed(f.root, adapters, undefined, undefined, mode, token);
+    await assert.rejects(refresh, /REVOKED/);
+    assert.ok(swapped);
+    assert.deepEqual(committedRows(f.db), before, "replacement generation and evidence changed");
+    assert.equal(exec.mock.callCount(), 0, "replacement reached SQLite initialization");
+    assert.deepEqual(fs.readFileSync(f.db), bytes);
+  });
+}
+
 for (const target of ["catalogue", "index"]) {
   test("measurement rejects substituted " + target + " at catalogue rotation", async (t) => {
     const f = measurement(t);

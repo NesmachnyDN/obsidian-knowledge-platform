@@ -40,15 +40,19 @@ export function openScaleLexicalStorage(path, create, { readOnly = false } = {})
   return openOwnedCandidate(path, create, readOnly, 7);
 }
 
-export function openPracticalStorage(path, create, { readOnly = false, onCreate } = {}) {
-  return openOwnedCandidate(path, create, readOnly, 8, onCreate);
+export function openPracticalStorage(
+  path,
+  create,
+  { readOnly = false, onCreate, verifyOpen } = {},
+) {
+  return openOwnedCandidate(path, create, readOnly, 8, { onCreate, verifyOpen });
 }
 
-function openOwnedCandidate(path, create, readOnly, version, onCreate) {
+function openOwnedCandidate(path, create, readOnly, version, { onCreate, verifyOpen } = {}) {
   if (typeof path !== "string" || !path.endsWith(".sqlite")) throw Error("invalid-candidate-path");
   if (!create) {
     if (!lstatSync(path).isFile()) throw Error("invalid-candidate-path");
-    return openStorage(path, false, readOnly, version);
+    return openStorage(path, false, readOnly, version, undefined, verifyOpen);
   }
   if (readOnly) throw Error("readonly-create");
   for (const suffix of ["-wal", "-shm", "-journal"]) {
@@ -61,9 +65,8 @@ function openOwnedCandidate(path, create, readOnly, version, onCreate) {
     throw Error("candidate-sidecar-exists");
   }
   const fd = openSync(path, "wx", 0o600);
-  let verifyOpen;
   try {
-    verifyOpen = onCreate?.(fstatSync(fd, { bigint: true }));
+    verifyOpen = onCreate?.(fstatSync(fd, { bigint: true })) ?? verifyOpen;
   } finally {
     closeSync(fd);
   }

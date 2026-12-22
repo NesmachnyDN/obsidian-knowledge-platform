@@ -69,7 +69,7 @@ function openNamedWriter(
   observed,
   create = false,
   envelope,
-  onCreate,
+  { onCreate, authority } = {},
 ) {
   if (coordinates !== PRACTICAL_COORDINATES)
     return persistentCandidateMixedView(paths.db, "public", {
@@ -88,6 +88,7 @@ function openNamedWriter(
   return persistentPracticalView(paths.db, "public", {
     create,
     onCreate,
+    verifyOpen: authority?.checkCoordinates,
     envelope: bindPracticalEnvelope(paths.db, "public", envelope),
     pdfExtractor: bind(adapters?.batchedPdfExtractor),
     docxExtractor: bind(adapters?.docxExtractor),
@@ -163,7 +164,7 @@ async function refreshNamed(coordinates, root, adapters, move, signal, envelope,
       observed,
       envelope === undefined ? !paths.exists : Boolean(bootstrap),
       envelope,
-      onCreate,
+      { onCreate, authority: prior },
     );
     prior?.verify();
     const indexed = view.indexedSources();
@@ -290,7 +291,8 @@ async function refreshSelected(
     if (pathsRequested.some((path) => !byPath.has(path))) return required;
     const selected = selectedRefreshReads(paths.sources, coordinates, authority, pathsRequested);
     if (!selected) return required;
-    view = openNamedWriter(paths, coordinates, adapters, selected, false, envelope);
+    view = openNamedWriter(paths, coordinates, adapters, selected, false, envelope, { authority });
+    authority.verify();
     const indexed = view.indexedSources();
     if (
       indexed.length !== byPath.size ||
