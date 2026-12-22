@@ -1,13 +1,96 @@
 // Runs against an installed payload with its admitted Node. The fixed test
 // writer supplies synthetic scale evidence through the existing child protocol.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import childProcess, { spawn } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+import { mock } from "node:test";
+import {
+  copyFileSync,
+  lstatSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { hostHarness } from "./pilot-host-harness.mjs";
 
+const firstBindCases = ["correct", "missing", "malformed", "wrong", "catalogue", "index"];
+
+export async function checkMeasurementFirstBind(payload, execute, scenario) {
+  const load = (name) => import(pathToFileURL(join(payload, name + ".mjs")).href);
+  const { bindPortableNamedMixedPilot } = await load("tools/internal/portable-markdown-pilot");
+  const { PERF_STORAGE_ENVELOPE: mode } = await load("core/source-coordinates");
+  const node = join(payload, "runtime/node");
+  const script = join(payload, "tools/markdown-pilot.mjs");
+  const f = execute(node, script, ["--prepare-perf-storage-01"]);
+  let owner,
+    writes = 0;
+  const launch = () => {
+    writes++;
+    throw Error("unexpected writer dispatch");
+  };
+  const spawned = mock.method(childProcess, "spawn", () => {
+    throw Error("unexpected reader dispatch");
+  });
+  syncBuiltinESMExports();
+  try {
+    const target = scenario === "catalogue" ? f.catalog : f.db;
+    if (scenario === "catalogue" || scenario === "index") {
+      const original = lstatSync(target).ino;
+      copyFileSync(target, target + ".replacement");
+      renameSync(target + ".replacement", target);
+      assert.notEqual(lstatSync(target).ino, original);
+    }
+    const snapshot = () =>
+      [f.catalog, f.db].map((path) => {
+        const { ino, size, mtimeNs, ctimeNs } = lstatSync(path, { bigint: true });
+        return { ino, size, mtimeNs, ctimeNs, bytes: readFileSync(path) };
+      });
+    const before = snapshot();
+    const entries = readdirSync(f.root).sort();
+    const expected = { missing: undefined, malformed: "invalid", wrong: "0".repeat(64) };
+    const bind = async () => {
+      owner = await bindPortableNamedMixedPilot(
+        f.root,
+        launch,
+        mode,
+        Object.hasOwn(expected, scenario) ? expected[scenario] : f.token,
+      );
+    };
+    try {
+      if (scenario === "correct") {
+        await bind();
+        assert.equal(await owner.operations.verifyAsync(), f.token);
+      } else {
+        await assert.rejects(bind(), /BAD_REQUEST|REVOKED/u);
+      }
+    } finally {
+      assert.equal(writes, 0);
+      assert.equal(spawned.mock.callCount(), 0);
+      assert.deepEqual(snapshot(), before);
+      assert.deepEqual(readdirSync(f.root).sort(), entries);
+    }
+  } finally {
+    try {
+      await owner?.operations.close();
+    } finally {
+      spawned.mock.restore();
+      syncBuiltinESMExports();
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  }
+}
+
 export async function checkPracticalInstall(payload, execute) {
+  for (const scenario of firstBindCases)
+    await checkMeasurementFirstBind(payload, execute, scenario);
+  for (const measurement of [false, true]) await checkRoute(payload, execute, measurement);
+}
+
+async function checkRoute(payload, execute, measurement) {
   const url = (name) => pathToFileURL(join(payload, name)).href;
   const { bindPortableNamedMixedPilot } = await import(
     url("tools/internal/portable-markdown-pilot.mjs")
@@ -17,7 +100,8 @@ export async function checkPracticalInstall(payload, execute) {
   );
   const script = join(payload, "tools/markdown-pilot.mjs");
   const node = join(payload, "runtime/node");
-  const { root, sources } = execute(node, script, ["--prepare-practical-mixed"]);
+  const mode = measurement ? "perf-storage-01" : "practical-mixed";
+  const { root, sources, token: initial } = execute(node, script, ["--prepare-" + mode]);
   const term = "ПОЗДНО";
   const tail = ' English "😀" поздно';
   const header = "---\r\nactive: true\r\n---\r\n";
@@ -37,7 +121,7 @@ export async function checkPracticalInstall(payload, execute) {
         id:'word/document.xml:0.1', label:'heading',excerpt,locator:{kind:'docx-structure',part:'word/document.xml',path:[0,1],startChar:0,endChar:[...excerpt].length,cellRange:null}
       }]})
     };
-    serveMaintenance(process.argv[1], (root,request) => executePracticalMixedMaintenance(root,request,adapters));`;
+    serveMaintenance(process.argv[1], (root,request) => executePracticalMixedMaintenance(root,request,adapters,undefined,${measurement ? JSON.stringify(mode) : "undefined"}));`;
   let pilot;
   try {
     for (const [file, text] of [
@@ -46,22 +130,40 @@ export async function checkPracticalInstall(payload, execute) {
       ["original.docx", "synthetic DOCX"],
     ])
       writeFileSync(join(sources, file), text, { mode: 0o600 });
-    pilot = await bindPortableNamedMixedPilot(
-      root,
-      (executable, ownedRoot) => {
-        assert.equal(executable, node);
-        assert.equal(ownedRoot, root);
-        return spawn(node, ["--input-type=module", "-e", source, root], {
-          cwd: root,
-          env: {},
-          stdio: ["pipe", "pipe", "inherit"],
-        });
-      },
-      "candidate-v8",
-    );
+    const bind = (expected) =>
+      bindPortableNamedMixedPilot(
+        root,
+        (executable, ownedRoot) => {
+          assert.equal(executable, node);
+          assert.equal(ownedRoot, root);
+          return spawn(node, ["--input-type=module", "-e", source, root], {
+            cwd: root,
+            env: {},
+            stdio: ["pipe", "pipe", "inherit"],
+          });
+        },
+        measurement ? mode : "candidate-v8",
+        ...(measurement ? [expected] : []),
+      );
+    pilot = await bind(initial);
     await pilot.operations.reconcile();
+    const token = await pilot.operations.verifyAsync();
+    if (measurement) {
+      assert.notEqual(token, initial);
+      assert.throws(() =>
+        execute(node, script, ["--search-" + mode, root, initial], JSON.stringify(query)),
+      );
+      assert.throws(() =>
+        execute(node, script, ["--search-practical-mixed", root], JSON.stringify(query)),
+      );
+    }
     const search = (action, input = query) =>
-      execute(node, script, [action, root], JSON.stringify(input));
+      execute(
+        node,
+        script,
+        [action.replace("practical-mixed", mode), root, ...(measurement ? [token] : [])],
+        JSON.stringify(input),
+      );
     const strict = await search("--search-practical-mixed");
     assert.equal(strict.summary.outcomes.partial, 1);
     assert.equal(strict.summary.outcomes.complete, 2);
@@ -77,7 +179,7 @@ export async function checkPracticalInstall(payload, execute) {
     });
     const session = await pilot.start();
     await session.ready;
-    assert.equal(session.searchMode, "practical-mixed-verified");
+    assert.equal(session.searchMode, mode + "-verified");
     assert.deepEqual(await session.search(query), verified);
     for (const [index, hit] of verified.hits.entries()) {
       assert.deepEqual(await session.original(hit), targets[index]);
@@ -91,6 +193,10 @@ export async function checkPracticalInstall(payload, execute) {
       selected.hits.map((hit) => hit.sourcePath),
       [path],
     );
+    if (measurement) {
+      assert.equal((await pilot.operations.selected([path])).status, "updated");
+      assert.deepEqual(await session.search(query), verified);
+    }
     await session.close();
     await checkPracticalModal({ root, sources }, pilot, registerManagedNativeMixedPilot, {
       path,
@@ -100,6 +206,12 @@ export async function checkPracticalInstall(payload, execute) {
     });
     writeFileSync(join(sources, path), "edited");
     assert.equal((await search("--search-practical-mixed-verified")).withheld, 1);
+    if (measurement) {
+      await pilot.operations.close();
+      await assert.rejects(bind(initial), /REVOKED/u);
+      pilot = await bind(token);
+      assert.equal(await pilot.operations.verifyAsync(), token);
+    }
   } finally {
     try {
       await pilot?.operations.close();

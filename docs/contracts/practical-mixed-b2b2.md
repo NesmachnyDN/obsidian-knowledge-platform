@@ -183,3 +183,56 @@ desktop and native extraction require the separately coordinated qualification.
 This slice reuses the repository's Apache-2.0 owner, adapters, protocols and
 viewer integration and the existing ISC-licensed YAML dependency. Aggregate
 ≥2 GiB characterization remains #134. Actual-data admission remains #104.
+
+## PERF-STORAGE-01 installed source route (#134)
+
+The admitted synthetic launcher can select
+`OKP_SYNTHETIC_NATIVE_MIXED=perf-storage-01`. This uses the existing fixed
+native worker, v8 adapters, deadlines, cgroup retirement and scratch checks.
+The CLI action `--prepare-perf-storage-01` provisions a fresh owned root and
+returns its initial token. The trusted desktop launcher must set
+`OKP_SYNTHETIC_MEASUREMENT_ROOT` and `OKP_SYNTHETIC_MEASUREMENT_TOKEN` to
+that exact root and token. Desktop activation checks the root against the
+located synthetic Vault's parent and passes the token to the fixed binder.
+The portable owner requires the matching prepared authority before any
+reader or writer dispatch. Missing, malformed or mismatched values refuse
+activation. Full maintenance returns the verified publication token to the
+portable owner, which independently rebinds and retains it before serving
+another operation. The trusted qualification harness obtains the current
+receipt with `await pilot.operations.verifyAsync()` after successful full
+maintenance and before retirement. Retain the root and receipt for a deliberate
+restart with the same two launch values. The installed desktop UI has no
+operator receipt export yet, so hold its post-refresh restart trial until
+the current receipt can be obtained through the trusted owner. Never derive
+a replacement receipt from the filesystem to resume activation.
+For CLI reads, pass the root and the owner's current token
+to `--search-perf-storage-01`, `--search-perf-storage-01-verified` or
+`--resolve-perf-storage-01`, with the existing bounded JSON input on stdin.
+The ordinary v8 selector remains `3`.
+
+Generate the disposable smoke originals and pre-extraction oracle with
+`.venv/bin/python -m tests.perf_storage_corpus smoke`. The output names
+the created directory. Its manifest records each file's SHA-256, byte size,
+format and authored Properties, page or structural expectations. Larger
+planned configurations are `256m`, `1g` and `representative`. The last
+uses 9,100 Markdown, 500 PDF and 400 DOCX files and checks the actual
+2,048–2,304 MiB range before reporting success. These are calibration
+targets. Generation is separate from the product payload.
+
+With the pinned Node, `node tests/perf-storage-smoke.mjs` measures the
+single-Markdown source lifecycle and emits JSON. Shared FTS occurrences
+and shadow-page bytes belong to the whole index. Profile totals distinguish
+originals, canonical bodies, serialized locator JSON and source detail.
+File sizes and allocated blocks are sampled before opening the diagnostic
+connection. Process and enclosing cgroup counters describe the local source
+smoke. Native trial accounting requires an isolated cgroup and scratch
+high-water observations across the full trial.
+The `retryAfterPreAbort` phase measures a retry of empty reconciliation
+after a pre-aborted reconcile, with deletion already complete.
+
+Installed qualification still requires an admitted host. Start with the small
+mixed fixture, replacing the provisioner's seed so the final count agrees with
+the manifest. Derive the native binary authority from the frozen manifest,
+then compare strict, retained verified and resolved results with authored
+gold before advancing a tier. A future disk-backed root must fit the existing
+owned `/tmp/okp-markdown-pilot-*` coordinate and native scratch fence.

@@ -3,12 +3,15 @@ import {
   checkedMixedResult,
   MAX_REQUEST_BYTES,
 } from "../fixture-child-protocol.mjs";
+import { PERF_STORAGE_ENVELOPE, PRACTICAL_COORDINATES } from "../../core/source-coordinates.mjs";
+import { validToken } from "./markdown-maintenance-protocol.mjs";
 import { preparePilotFixture } from "./prepare-pilot-fixture.mjs";
 import { persistentPracticalView } from "../../core/fixture-lifecycle.mjs";
 import { pilotPaths } from "./named-pilot-paths.mjs";
 import { collect } from "./fixture-file.mjs";
 import { presentPractical, resolvePracticalTarget } from "./practical-presentation.mjs";
 import {
+  refreshPracticalNamedMixed,
   openPracticalNamedReader,
   searchCandidateNamedMixed,
   resolveCandidateOriginal,
@@ -20,9 +23,9 @@ function cliResolution({ hit, original }) {
   return { hit, target: hit.profile ? original : { path, from, to } };
 }
 
-function runInput(action, root, input, handlers) {
+function runInput(action, root, input, handlers, expected, envelope) {
   if (action.includes("practical-mixed")) {
-    const reader = openPracticalNamedReader(root);
+    const reader = openPracticalNamedReader(root, expected, envelope);
     try {
       if (action === "--resolve-practical-mixed")
         return checkedMixedResult(resolvePracticalTarget(reader, input));
@@ -52,6 +55,13 @@ function runInput(action, root, input, handlers) {
 
 function run(args, handlers) {
   const [action, root, from, to] = args;
+  if (action === "--prepare-perf-storage-01" && args.length === 1)
+    return preparePilotFixture(
+      (owned) =>
+        refreshPracticalNamedMixed(owned, undefined, undefined, undefined, PERF_STORAGE_ENVELOPE),
+      PRACTICAL_COORDINATES,
+      PERF_STORAGE_ENVELOPE,
+    );
   if (action === "--prepare-practical-mixed" && args.length === 1)
     return preparePilotFixture((owned) =>
       persistentPracticalView(pilotPaths(owned).db, "public", { create: true }).close(),
@@ -60,7 +70,36 @@ function run(args, handlers) {
   if (action === "--refresh" && args.length === 2) return handlers.refreshMarkdownPilot(root);
   if (action === "--move" && args.length === 4)
     return handlers.refreshMarkdownPilot(root, { from, to });
+  return runRequest(args, handlers);
+}
+
+function readInput() {
+  return JSON.parse(
+    new TextDecoder("utf-8", { fatal: true }).decode(collect(0, MAX_REQUEST_BYTES)),
+  );
+}
+
+function runRequest(args, handlers) {
+  const [action, root, token] = args;
   if (
+    [
+      "--search-perf-storage-01",
+      "--search-perf-storage-01-verified",
+      "--resolve-perf-storage-01",
+    ].includes(action)
+  ) {
+    if (args.length !== 3 || !validToken(token)) throw Error("invalid-arguments");
+    return runInput(
+      action.replace(PERF_STORAGE_ENVELOPE, "practical-mixed"),
+      root,
+      readInput(),
+      handlers,
+      token,
+      PERF_STORAGE_ENVELOPE,
+    );
+  }
+  if (
+    args.length === 2 &&
     [
       "--search",
       "--search-verified",
@@ -75,21 +114,16 @@ function run(args, handlers) {
       "--search-candidate-mixed",
       "--search-candidate-mixed-verified",
       "--resolve-candidate-mixed",
-    ].includes(action) &&
-    args.length === 2
-  ) {
-    const input = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(collect(0, MAX_REQUEST_BYTES)),
-    );
-    return runInput(action, root, input, handlers);
-  }
+    ].includes(action)
+  )
+    return runInput(action, root, readInput(), handlers);
   throw Error("invalid-arguments");
 }
 
-export function runPilotCli(args, handlers) {
+export async function runPilotCli(args, handlers) {
   try {
     if (!supportedRuntime()) throw Error("INCOMPATIBLE");
-    process.stdout.write(JSON.stringify(run(args, handlers)) + "\n");
+    process.stdout.write(JSON.stringify(await run(args, handlers)) + "\n");
   } catch {
     process.stderr.write("Markdown pilot failed: invalid fixture, request, index or runtime.\n");
     process.exitCode = 1;

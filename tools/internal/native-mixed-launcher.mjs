@@ -1,3 +1,4 @@
+import { PERF_STORAGE_ENVELOPE } from "../../core/source-coordinates.mjs";
 import { mixedWriterMode } from "./mixed-pilot-mode.mjs";
 // Fixed packaged synthetic mixed route, selected only by admitted synthetic desktop or trusted callers, never IPC.
 import { spawn } from "node:child_process";
@@ -55,5 +56,14 @@ export function bindPortableNativePracticalMixedPilot(root) {
     root,
     nativeMixedFactory(root, "candidate-v8"),
     "candidate-v8",
+  );
+}
+
+export function bindPortableNativeMeasurementPilot(root, expected) {
+  return bindPortableNamedMixedPilot(
+    root,
+    nativeMixedFactory(root, PERF_STORAGE_ENVELOPE),
+    PERF_STORAGE_ENVELOPE,
+    expected,
   );
 }

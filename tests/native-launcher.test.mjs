@@ -497,34 +497,38 @@ test("fixed stderr receipts account for short-lived launches without polling", (
     assert(BigInt(receipts[i].ns) > BigInt(receipts[i - 1].ns));
 });
 
-test("practical factory fixes writer argv, environment and shared retirement before dispatch", async (t) => {
-  const root = "/tmp/okp-markdown-pilot-Practical";
-  mockHost(t);
-  const child = fakeChild();
-  const spawn = t.mock.method(childProcess, "spawn", () => child);
-  syncBuiltinESMExports();
-  try {
-    const start = nativeMixedFactory(root, "candidate-v8");
-    const executable = new URL("../runtime/node", import.meta.url).pathname;
-    const owner = start(executable, root);
-    assert.deepEqual(spawn.mock.calls[0].arguments, [
-      "/usr/bin/bash",
-      [
-        new URL("../tools/native-mixed-worker-entry.sh", import.meta.url).pathname,
-        root,
-        "candidate-v8",
-      ],
-      { cwd: root, env: { LANG: "C.UTF-8" }, stdio: ["pipe", "pipe", "inherit"], shell: false },
-    ]);
-    assert.throws(() => nativeMixedFactory(root, true), /NATIVE_WRITER_BUSY/);
-    const close = once(owner, "close");
-    owner.kill("SIGKILL");
-    child.emit("exit", null, "SIGKILL");
-    child.emit("close", null, "SIGKILL");
-    assert.deepEqual(await close, [null, "SIGKILL"]);
-    assert.equal(typeof nativeMixedFactory(root), "function");
-  } finally {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
-  }
-});
+for (const selection of ["candidate-v8", "perf-storage-01"])
+  test(
+    selection + " fixes writer argv, environment and shared retirement before dispatch",
+    async (t) => {
+      const root = "/tmp/okp-markdown-pilot-Practical";
+      mockHost(t);
+      const child = fakeChild();
+      const spawn = t.mock.method(childProcess, "spawn", () => child);
+      syncBuiltinESMExports();
+      try {
+        const start = nativeMixedFactory(root, selection);
+        const executable = new URL("../runtime/node", import.meta.url).pathname;
+        const owner = start(executable, root);
+        assert.deepEqual(spawn.mock.calls[0].arguments, [
+          "/usr/bin/bash",
+          [
+            new URL("../tools/native-mixed-worker-entry.sh", import.meta.url).pathname,
+            root,
+            selection,
+          ],
+          { cwd: root, env: { LANG: "C.UTF-8" }, stdio: ["pipe", "pipe", "inherit"], shell: false },
+        ]);
+        assert.throws(() => nativeMixedFactory(root, true), /NATIVE_WRITER_BUSY/);
+        const close = once(owner, "close");
+        owner.kill("SIGKILL");
+        child.emit("exit", null, "SIGKILL");
+        child.emit("close", null, "SIGKILL");
+        assert.deepEqual(await close, [null, "SIGKILL"]);
+        assert.equal(typeof nativeMixedFactory(root), "function");
+      } finally {
+        t.mock.restoreAll();
+        syncBuiltinESMExports();
+      }
+    },
+  );

@@ -60,27 +60,36 @@ function locate(plugin, FileSystemAdapter) {
   return { root, directory: ownedDirectory(join(source, relative)) };
 }
 
+const nativeBinders = new Map([
+  ["1", "bindPortableNativeMixedPilot"],
+  ["2", "bindPortableNativeCandidateMixedPilot"],
+  ["3", "bindPortableNativePracticalMixedPilot"],
+  ["perf-storage-01", "bindPortableNativeMeasurementPilot"],
+]);
+
 function loadPayload(directory, ItemView, env = process.env, Notice) {
   const flag = env.OKP_SYNTHETIC_NATIVE_MIXED;
-  if (flag !== undefined && flag !== "1" && flag !== "2" && flag !== "3")
-    throw Error("INVALID_SYNTHETIC_MODE");
+  const binder = nativeBinders.get(flag);
+  if (flag !== undefined && !binder) throw Error("INVALID_SYNTHETIC_MODE");
   // The fixed mixed factory independently checks mounts and writer ownership.
   // Never fall back to Markdown if the explicitly selected bind fails.
   const mixed = flag !== undefined;
   const payload = ownedDirectory(join(directory, "payload"));
   const bind = mixed
-    ? require(join(payload, "tools/internal/native-mixed-launcher.mjs"))[
-        flag === "3"
-          ? "bindPortableNativePracticalMixedPilot"
-          : flag === "2"
-            ? "bindPortableNativeCandidateMixedPilot"
-            : "bindPortableNativeMixedPilot"
-      ]
+    ? require(join(payload, "tools/internal/native-mixed-launcher.mjs"))[binder]
     : require(join(payload, "tools/internal/portable-markdown-pilot.mjs"))
         .bindPortableMarkdownPilot;
+  const expectedRoot = env.OKP_SYNTHETIC_MEASUREMENT_ROOT;
+  const expectedToken = env.OKP_SYNTHETIC_MEASUREMENT_TOKEN;
+  function bindMeasurement(root) {
+    if (typeof expectedRoot !== "string" || root !== expectedRoot) throw Error("REVOKED");
+    if (typeof expectedToken !== "string" || !/^[a-f0-9]{64}$/u.test(expectedToken))
+      throw Error("BAD_REQUEST");
+    return bind(root, expectedToken);
+  }
   const { registerDesktopStatusPilot } = require(join(payload, "plugin/desktop/index-status.cjs"));
   return {
-    bind,
+    bind: flag === "perf-storage-01" ? bindMeasurement : bind,
     register: (Modal, plugin, root, start, operations) =>
       registerDesktopStatusPilot(ItemView, Modal, plugin, root, start, operations, mixed, Notice),
   };

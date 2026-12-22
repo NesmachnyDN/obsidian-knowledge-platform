@@ -5,6 +5,17 @@ import { MARKDOWN_COORDINATES, bindPracticalEnvelope } from "../../core/source-c
 import { BATCHED_PDF_PROFILE, MD_PROFILE } from "../../core/extraction-profile.mjs";
 import { MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
 
+export function finishNamedRefresh(view, plan, observed, authority, changes) {
+  const summary = view.current(plan).summary;
+  observed.verify();
+  authority.verify();
+  return {
+    changes,
+    summary,
+    ...(authority.envelope === undefined ? {} : { token: authority.token }),
+  };
+}
+
 export function currentPlan(sources, observed, coordinates) {
   const bound = new Set(sources.map((entry) => entry.pathKey));
   return {

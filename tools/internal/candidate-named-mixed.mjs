@@ -27,6 +27,7 @@ import { isDeepStrictEqual } from "node:util";
 import { bindNamedPilotAuthority, prepareNamedBootstrap } from "./named-pilot-authority.mjs";
 import {
   currentPlan,
+  finishNamedRefresh,
   prepareNamedRefresh,
   publishNamedPlan,
   reconcileCandidateIndex,
@@ -180,10 +181,7 @@ async function refreshNamed(coordinates, root, adapters, move, signal, envelope,
       adapters,
       signal,
     );
-    const summary = view.current(plan).summary;
-    observed.verify();
-    authority.verify();
-    return { changes, summary };
+    return finishNamedRefresh(view, plan, observed, authority, changes);
   } finally {
     prior?.close();
     authority?.close();

@@ -1,8 +1,10 @@
+import { PERF_STORAGE_ENVELOPE } from "../../core/source-coordinates.mjs";
+
 // Values supplied only by the synthetic launcher. Retain the boolean v5/v6 API.
 export function mixedWriterMode(selection) {
   if (selection === false) return null;
   if (selection === true) return "candidate-v6";
-  if (selection === "candidate-v8") return selection;
+  if (selection === "candidate-v8" || selection === PERF_STORAGE_ENVELOPE) return selection;
   throw Error("INVALID_SYNTHETIC_MODE");
 }
 
@@ -10,12 +12,26 @@ export function mixedReaderMode(selection, mode) {
   if (!["strict", "verified"].includes(mode)) throw Error("invalid-search-mode");
   const writer = mixedWriterMode(selection);
   const name =
-    writer === "candidate-v8" ? "practical-mixed" : writer ? "candidate-mixed" : "named-mixed";
+    writer === PERF_STORAGE_ENVELOPE
+      ? writer
+      : writer === "candidate-v8"
+        ? "practical-mixed"
+        : writer
+          ? "candidate-mixed"
+          : "named-mixed";
   return mode === "verified" ? name + "-verified" : name;
 }
 
+export function searchEnvelope(mode) {
+  if (mode === PERF_STORAGE_ENVELOPE || mode === PERF_STORAGE_ENVELOPE + "-verified")
+    return PERF_STORAGE_ENVELOPE;
+}
 export function isPracticalSearchMode(mode) {
-  return mode === "practical-mixed" || mode === "practical-mixed-verified";
+  return (
+    Boolean(searchEnvelope(mode)) ||
+    mode === "practical-mixed" ||
+    mode === "practical-mixed-verified"
+  );
 }
 export function isNamedMixedSearchMode(mode) {
   return (
@@ -30,6 +46,7 @@ export function isCandidateMixedSearchMode(mode) {
 }
 export function isVerifiedSearchMode(mode) {
   return (
+    mode === PERF_STORAGE_ENVELOPE + "-verified" ||
     mode === "verified" ||
     mode === "practical-mixed-verified" ||
     mode === "named-mixed-verified" ||

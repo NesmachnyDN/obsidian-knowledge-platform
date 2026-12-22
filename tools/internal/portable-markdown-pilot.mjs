@@ -246,8 +246,8 @@ export async function bindPortableMarkdownPilot(root) {
 
 // Preparation only. The caller must own an admitted fixed mixed child and
 // independently admit the host; binding does not qualify viewer navigation.
-export async function bindPortableNamedMixedPilot(root, start, candidate = false) {
-  const prepared = await preparePortableNamedMixedMaintenance(root, start, candidate);
+export async function bindPortableNamedMixedPilot(root, start, candidate = false, expected) {
+  const prepared = await preparePortableNamedMixedMaintenance(root, start, candidate, expected);
   return bindPortablePilot(root, prepared, true, candidate);
 }
 

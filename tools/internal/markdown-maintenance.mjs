@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { bindNamedPilotAuthority, bindNamedPilotAuthorityAsync } from "./named-pilot-authority.mjs";
 import {
   MARKDOWN_COORDINATES,
+  PERF_STORAGE_ENVELOPE,
   PRACTICAL_COORDINATES,
   MIXED_COORDINATES,
   CANDIDATE_MIXED_COORDINATES,
@@ -16,7 +17,11 @@ import {
   MAX_REQUEST_BYTES,
 } from "../fixture-child-protocol.mjs";
 import { ownMaintenanceChild } from "./markdown-maintenance-child.mjs";
-import { reconciliationRequired, validPaths } from "./markdown-maintenance-protocol.mjs";
+import {
+  reconciliationRequired,
+  validPaths,
+  validToken,
+} from "./markdown-maintenance-protocol.mjs";
 
 const worker = fileURLToPath(new URL("../markdown-maintenance-worker.mjs", import.meta.url));
 const owners = new Set();
@@ -57,18 +62,27 @@ export async function preparePortableMarkdownMaintenance(root) {
 // Only a trusted, already-admitted factory may supply the mixed child.
 // The fixed packaged Node identity is checked before each factory invocation;
 // native containment and descendant retirement remain the factory's contract.
-export async function preparePortableNamedMixedMaintenance(root, start, candidate = false) {
+export async function preparePortableNamedMixedMaintenance(
+  root,
+  start,
+  candidate = false,
+  expected,
+) {
   if (!validMarkdownPilotRoot(root) || typeof start !== "function") throw Error("BAD_REQUEST");
   const mode = mixedWriterMode(candidate);
+  if (mode === PERF_STORAGE_ENVELOPE ? !validToken(expected) : expected !== undefined)
+    throw Error("BAD_REQUEST");
   return reservePortableOwner(
     root,
     () => admitPortableWorker(root),
-    mode === "candidate-v8"
+    mode === "candidate-v8" || mode === PERF_STORAGE_ENVELOPE
       ? PRACTICAL_COORDINATES
       : mode
         ? CANDIDATE_MIXED_COORDINATES
         : MIXED_COORDINATES,
     start,
+    mode === PERF_STORAGE_ENVELOPE ? mode : undefined,
+    expected,
   );
 }
 
@@ -81,6 +95,8 @@ async function reservePortableOwner(
   admit,
   coordinates = MARKDOWN_COORDINATES,
   start = launchPortableMarkdown,
+  envelope,
+  expected,
 ) {
   reserveOwner(root);
   let authority;
@@ -89,8 +105,9 @@ async function reservePortableOwner(
     checkPortableWorker(ticket, root);
     authority = await bindNamedPilotAuthorityAsync(
       root,
-      undefined,
+      expected,
       authorityCoordinates(coordinates),
+      envelope,
     );
     checkPortableWorker(ticket, root);
     const operations = ownedMaintenance(
@@ -210,8 +227,8 @@ function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = 
       } else {
         authority.verifyCoordinates();
         const next = asyncAuthority
-          ? await bindNamedPilotAuthorityAsync(root, reply.token, authorityMode)
-          : bindNamedPilotAuthority(root, reply.token, authorityMode);
+          ? await bindNamedPilotAuthorityAsync(root, reply.token, authorityMode, authority.envelope)
+          : bindNamedPilotAuthority(root, reply.token, authorityMode, authority.envelope);
         try {
           if (closed) throw Error("CLOSED");
           authority.verifyCoordinates();

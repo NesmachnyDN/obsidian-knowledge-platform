@@ -120,7 +120,7 @@ def nested_table() -> str:
     )
 
 
-def authored_parts(shape: Shape) -> dict[str, bytes]:
+def authored_parts(shape: Shape, *, seed: int = 0) -> dict[str, bytes]:
     names = [f"sensor{i}.png" for i in range(1, shape.images + 1)] + ["swatch.jpeg"]
     body = [paragraph("ARCH-142 Архитектурный обзор", "Heading1")]
     body.extend(
@@ -164,7 +164,7 @@ def authored_parts(shape: Shape) -> dict[str, bytes]:
         f'<w:styles xmlns:w="{NS}"><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/></w:style></w:styles>'.encode()
     )
     for i, name in enumerate(names[:-1], 1):
-        data[f"word/media/{name}"] = sensor_png(shape.width, shape.height, i)
+        data[f"word/media/{name}"] = sensor_png(shape.width, shape.height, i + seed)
     data["word/media/swatch.jpeg"] = jpeg_swatch()
     return data
 

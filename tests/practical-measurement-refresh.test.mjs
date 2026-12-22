@@ -16,6 +16,8 @@ import {
 import { saveCatalog } from "../tools/internal/markdown-catalog.mjs";
 import { bindNamedPilotAuthority } from "../tools/internal/named-pilot-authority.mjs";
 import { fixture, discardDerived, initial } from "./support/markdown-pilot.mjs";
+import { markdownFramedPeer } from "./support/markdown-framed-peer.mjs";
+import { executePracticalMixedMaintenance } from "../tools/internal/markdown-maintenance-operation.mjs";
 import { pdfUnits, publishWire } from "./support/practical-pdf.mjs";
 
 function measurement(t) {
@@ -185,9 +187,10 @@ for (const selected of [true, false]) {
     });
     const exec = t.mock.method(DatabaseSync.prototype, "exec");
     syncMocks(t);
-    const refresh = selected
-      ? refreshSelectedPracticalMixed(f.root, [initial], adapters, undefined, mode, token)
-      : refreshPracticalNamedMixed(f.root, adapters, undefined, undefined, mode, token);
+    const request = selected
+      ? { op: "selected", paths: [initial], token }
+      : { op: "reconcile", token };
+    const refresh = executePracticalMixedMaintenance(f.root, request, adapters, undefined, mode);
     await assert.rejects(refresh, /REVOKED/);
     assert.ok(swapped);
     assert.deepEqual(committedRows(f.db), before, "replacement generation and evidence changed");
@@ -305,4 +308,51 @@ test("selected measurement refuses a changed original before publishing its extr
     token,
   );
   assert.equal(retry.changes.processed, 1);
+});
+
+test("measurement maintenance and retained framed readers share the exact rotated authority", async (t) => {
+  const f = measurement(t);
+  const initialReceipt = await f.refresh();
+  const request = { op: "reconcile", token: initialReceipt.token };
+  const run = (request, signal) =>
+    executePracticalMixedMaintenance(f.root, request, undefined, signal, mode);
+  fs.writeFileSync(join(f.sources, "second.md"), "Needle второе");
+  await assert.rejects(run({ ...request, token: "0".repeat(64) }), /REVOKED/);
+  await assert.rejects(run({ op: "reconcile" }), /BAD_REQUEST/);
+  await assert.rejects(
+    executePracticalMixedMaintenance(f.root, request),
+    /invalid-markdown-catalog/,
+  );
+  const { token } = await run(request);
+  assert.notEqual(token, request.token);
+  assert.equal(token, f.token());
+  await assert.rejects(run(request), /REVOKED/);
+  const selected = { op: "selected", paths: ["second.md"], token };
+  fs.writeFileSync(join(f.sources, "second.md"), "Revised needle");
+  await assert.rejects(run(selected, AbortSignal.abort()), { name: "AbortError" });
+  assert.equal((await run(selected)).result.changes.processed, 1);
+  const query = { term: "needle", predicate: null, limit: 5 };
+  let strict;
+  for (const name of [mode, mode + "-verified"]) {
+    const peer = markdownFramedPeer(t, f, name, name, true);
+    await peer.session.ready;
+    const { hits } = await peer.session.search(query);
+    assert.equal(hits.length, 1);
+    const target = await peer.session.original(hits[0]);
+    assert.equal(target.path, "second.md");
+    if (strict) assert.deepEqual({ hits, target }, strict);
+    strict = { hits, target };
+    if (name === mode) {
+      const withheld = peer.holdReply("search");
+      const pending = peer.session.search(query);
+      const refused = assert.rejects(pending, /CANCELLED|REVOKED/);
+      await withheld;
+      assert.equal(peer.session.cancel(), true);
+      await refused;
+    }
+    await peer.session.close();
+    await peer.session.exited;
+  }
+  replaceFile(f.db);
+  await assert.rejects(run(selected), /REVOKED/);
 });
