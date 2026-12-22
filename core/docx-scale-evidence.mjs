@@ -110,11 +110,20 @@ function validPart(part) {
   );
 }
 
+// Adapter results have not necessarily passed through JSON. A hole must not
+// skip validation or borrow its value from the prototype.
+function denseArray(value, maxLength, validSlot) {
+  if (!Array.isArray(value) || value.length > maxLength) return false;
+  for (let i = 0; i < value.length; i++) {
+    if (!Object.hasOwn(value, i) || (validSlot && !validSlot(value[i], i))) return false;
+  }
+  return true;
+}
+
 function validCell(range, path) {
   return (
-    Array.isArray(range) &&
+    denseArray(range, 4, (n, i) => index(n, i < 2 ? 100000 : MAX_GRID_WIDTH)) &&
     range.length === 4 &&
-    range.every((n, i) => index(n, i < 2 ? 100000 : MAX_GRID_WIDTH)) &&
     range[1] === range[0] + 1 &&
     range[0] <= path.at(-3) &&
     range[2] < range[3] &&
@@ -127,9 +136,7 @@ export function checkDocxScaleLocator(locator) {
     !exact(locator, ["kind", "part", "path", "startChar", "endChar", "cellRange"]) ||
     locator.kind !== "docx-structure" ||
     !validPart(locator.part) ||
-    !Array.isArray(locator.path) ||
-    locator.path.length > 61 ||
-    !locator.path.every((n) => index(n, 99999)) ||
+    !denseArray(locator.path, 61, (n) => index(n, 99999)) ||
     locator.startChar !== 0 ||
     !index(locator.endChar, MAX_EXCERPTS) ||
     locator.endChar === 0
@@ -336,10 +343,8 @@ export function checkedDocxScaleExcerptBytes(value, revision) {
     value.profile !== DOCX_SCALE_PROFILE ||
     !Array.isArray(value.properties) ||
     value.properties.length ||
-    !Array.isArray(value.units) ||
-    value.units.length > MAX_UNITS ||
-    !Array.isArray(value.reasons) ||
-    value.reasons.length > PARTIAL.size
+    !denseArray(value.units, MAX_UNITS) ||
+    !denseArray(value.reasons, PARTIAL.size)
   )
     invalid();
   checkOutcome(value);

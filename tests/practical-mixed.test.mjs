@@ -18,7 +18,11 @@ import { MD_SCALE_PROFILE, BATCHED_PDF_PROFILE } from "../core/extraction-profil
 import { sourceDigest } from "../core/source-primitives.mjs";
 import { pdfBatchedWire } from "../tools/internal/pdf-batched-wire.mjs";
 import { encodeFrame } from "../tools/internal/fixture-stdio-frames.mjs";
-import { checkedDocxScaleFrame, DOCX_SCALE_PROFILE } from "../core/docx-scale-evidence.mjs";
+import {
+  checkedDocxScaleExcerptBytes,
+  checkedDocxScaleFrame,
+  DOCX_SCALE_PROFILE,
+} from "../core/docx-scale-evidence.mjs";
 import { generateScaleFixture, frozen, localScalePeer } from "./check_docx_scale_peer.mjs";
 
 import { bindNamedSources } from "../core/named-sources.mjs";
@@ -80,12 +84,17 @@ const pdfUnits = pdfAuthority.anchors.map(([excerpt, page], i) => ({
     box: [page === 1 && i >= 2 ? 320 : 50, 93, 460, 105],
   },
 }));
-function setup(t, adapters = {}) {
+function setup(
+  t,
+  adapters = {},
+  openWriter = persistentPracticalView,
+  openReader = readPracticalView,
+) {
   const dir = scratch(t),
     file = join(dir, "selected.sqlite");
-  const writer = persistentPracticalView(file, "public", { create: true, ...adapters });
+  const writer = openWriter(file, "public", { create: true, ...adapters });
   const peer = new DatabaseSync(file);
-  const reader = readPracticalView(file, "public");
+  const reader = openReader(file, "public");
   t.after(() => {
     reader.close();
     peer.close();
@@ -337,6 +346,55 @@ test("v8 Markdown line increments must fit the intervening original byte gap", a
   assert.equal(reader.search("last")[0].line, 7);
 });
 
+for (const [version, openWriter, openReader] of [
+  [7, persistentScaleMarkdownView, readScaleMarkdownView],
+  [8, persistentPracticalView, readPracticalView],
+]) {
+  test("v" + version + " checks physical Markdown line geometry on warm reads", async (t) => {
+    const { writer, reader, peer } = setup(t, {}, openWriter, openReader);
+    const setLine = peer.prepare("UPDATE evidence SET line=? WHERE unit=?");
+    for (const delimiter of ["\r", "\n", "\r\n"]) {
+      for (const [prefix, firstLine] of [
+        ["", 1],
+        [delimiter, 2],
+        ["  \t" + delimiter, 2],
+        ["\ufeff---\r\nflag: true\r\n---\r\n", 4],
+      ]) {
+        for (const skipped of [[], [""], [" "], ["\u3000", ""]]) {
+          const first = "  α😀 ",
+            last = "z";
+          const gap = delimiter + skipped.map((line) => line + delimiter).join("");
+          const raw = Buffer.from(prefix + first + gap + last);
+          const { generation } = writer.stage(mdId, sourceDigest(raw), MD_SCALE_PROFILE, "one.md");
+          assert(await writer.replace(mdId, generation, () => raw));
+          const end = Buffer.byteLength(prefix + first);
+          const line = firstLine + skipped.length + 1;
+          const expected = [
+            { id: "h1", start: Buffer.byteLength(prefix), end, line: firstLine, excerpt: first },
+            { id: "h2", start: end + Buffer.byteLength(gap), end: raw.length, line, excerpt: last },
+          ];
+          function healthy() {
+            assert.deepEqual(reader.describe(mdId).units, expected);
+            assert.deepEqual(reader.selected(mdId, "h2").units, [expected[1]]);
+            assert.equal(reader.search(last)[0].line, line);
+          }
+          function refuseThenRestore(unit, impossible) {
+            setLine.run(impossible, unit.id);
+            assert.throws(() => reader.search(last), /invalid-scale-evidence/);
+            assert.throws(() => reader.describe(mdId), /invalid-scale-evidence/);
+            assert.throws(() => reader.selected(mdId, "h1"), /invalid-scale-evidence/);
+            setLine.run(unit.line, unit.id);
+            healthy();
+          }
+          healthy();
+          if (prefix) refuseThenRestore(expected[0], 1);
+          if (Buffer.byteLength(gap) > 2) refuseThenRestore(expected[1], firstLine + 1);
+        }
+      }
+    }
+  });
+}
+
 test("binary original and aggregate admission refuse before publication and release the owned claim", async (t) => {
   let launches = 0;
   const { writer, reader, peer } = setup(t, {
@@ -372,8 +430,7 @@ test("binary original and aggregate admission refuse before publication and rele
   assert(await writer.replace(...rest[3], observed(1)));
 });
 
-test("peer binary evidence corruption fences every committed route until repair", async (t) => {
-  const revision = "a".repeat(64);
+function completeDocx(revision) {
   const item = {
     id: "word/document.xml:0.1",
     label: "heading",
@@ -387,7 +444,7 @@ test("peer binary evidence corruption fences every committed route until repair"
       cellRange: null,
     },
   };
-  const result = {
+  return {
     revision,
     profile: DOCX_SCALE_PROFILE,
     outcome: "complete",
@@ -395,6 +452,83 @@ test("peer binary evidence corruption fences every committed route until repair"
     reasons: [],
     units: [item],
   };
+}
+
+test("v8 rejects missing and inherited DOCX slots before publishing and permits retry", async (t) => {
+  const revision = "a".repeat(64);
+  const gold = completeDocx(revision);
+  let reply,
+    calls = 0;
+  const { file, writer, reader, peer } = setup(t, {
+    docxExtractor: () => {
+      calls++;
+      return reply;
+    },
+  });
+  const gen = stage(writer, docId, "one.docx", revision);
+  const replace = () => writer.replace(docId, gen, { observe: () => ({ revision, bytes: 1024 }) });
+  async function rejectSlot(valid, field, slot, inherited) {
+    reply = structuredClone(valid);
+    const unit = reply.units[0];
+    const array = unit.locator[field] ?? reply[field];
+    const original = array[slot];
+    delete array[slot];
+    if (inherited)
+      Object.setPrototypeOf(
+        array,
+        Object.assign(Object.create(Array.prototype), { [slot]: original }),
+      );
+    unit.id = unit.locator.part + ":" + unit.locator.path.join(".");
+    assert.throws(
+      () => checkedDocxScaleExcerptBytes(reply, revision),
+      /INVALID_DOCX_SCALE_EVIDENCE/,
+    );
+    await assert.rejects(replace(), /INVALID_DOCX_SCALE_EVIDENCE/);
+    assert.deepEqual(
+      { ...peer.prepare("SELECT outcome,detail,bytes FROM source").get() },
+      { outcome: "pending", detail: "{}", bytes: 0 },
+    );
+    assert.equal(peer.prepare("SELECT count(*) AS n FROM evidence").get().n, 0);
+    assert.equal(
+      peer.prepare("SELECT count(*) AS n FROM lexical WHERE lexical MATCH 'anchor'").get().n,
+      0,
+    );
+    assert.deepEqual(reader.search("anchor"), []);
+  }
+  await rejectSlot(gold, "path", 1, false);
+  const table = structuredClone(gold);
+  const [cell] = table.units;
+  cell.locator.path = [0, 1, 0, 0, 0];
+  cell.id = cell.locator.part + ":" + cell.locator.path.join(".");
+  cell.locator.cellRange = [0, 1, 0, 1];
+  table.outcome = "partial";
+  table.reasons = ["unsupported-block-content", "unsupported-table-structure"];
+  assert.equal(checkedDocxScaleExcerptBytes(table, revision), 6);
+  for (const field of ["path", "cellRange", "reasons", "units"]) {
+    const array = cell.locator[field] ?? table[field];
+    for (let slot = 0; slot < array.length; slot++) {
+      await rejectSlot(table, field, slot, false);
+      await rejectSlot(table, field, slot, true);
+    }
+  }
+  reply = gold;
+  const before = calls;
+  assert(await replace());
+  assert.equal(await replace(), false);
+  assert.equal(calls, before + 1);
+  const fresh = readPracticalView(file, "public");
+  try {
+    assert.deepEqual(fresh.describe(docId).units, gold.units);
+    assert.equal(fresh.search("anchor").length, 1);
+  } finally {
+    fresh.close();
+  }
+});
+
+test("peer binary evidence corruption fences every committed route until repair", async (t) => {
+  const revision = "a".repeat(64);
+  const result = completeDocx(revision);
+  const [item] = result.units;
   const { writer, reader, peer } = setup(t, {
     docxExtractor: () => result,
     pdfExtractor: (_, rev, sink) => publishWire(rev, sink, pdfUnits, "partial"),

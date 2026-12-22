@@ -121,6 +121,8 @@ function verifyScaleEvidenceMetadata(db) {
   const { maxUnits } = MD_SCALE_DESCRIPTOR;
   // Comparing the original unit bytes to their canonical ASCII construction
   // catches malformed UTF-8, NUL suffixes, noncanonical numbers and aliases.
+  // lineEvidence retains each entire nonblank line. Line one starts at byte zero;
+  // between adjacent physical lines only the one- or two-byte delimiter is absent.
   const ordinal = "CAST(substr(e.unit,2) AS INTEGER)";
   const bad = db.prepare(`SELECT 1 FROM evidence e LEFT JOIN source s ON s.id=e.source
     LEFT JOIN evidence p ON p.source=e.source AND p.unit='h'||(${ordinal}-1)
@@ -130,9 +132,9 @@ function verifyScaleEvidenceMetadata(db) {
     OR e.locator IS NOT NULL OR e.label IS NOT NULL OR typeof(e.body)<>'text'
     OR typeof(e.start)<>'integer' OR typeof(e.end)<>'integer' OR typeof(e.line)<>'integer'
     OR e.start<0 OR e.end<=e.start OR e.end>s.bytes OR e.line<${ordinal} OR e.line>e.start+1
-    OR octet_length(e.body)<>e.end-e.start OR s.outcome NOT IN ('complete','partial')
+    OR (e.line=1 AND e.start<>0) OR octet_length(e.body)<>e.end-e.start OR s.outcome NOT IN ('complete','partial')
     OR (${ordinal}>1 AND (p.rowid IS NULL OR p.rowid>=e.rowid OR e.start<=p.end OR e.line<=p.line
-    OR e.line-p.line>e.start-p.end)))) LIMIT 1`);
+    OR e.line-p.line>e.start-p.end OR (e.line=p.line+1 AND e.start-p.end>2))))) LIMIT 1`);
   const aggregate = db.prepare(`SELECT 1 FROM evidence e JOIN source s ON s.id=e.source
     WHERE s.profile=? GROUP BY e.source HAVING count(*)>? OR sum(octet_length(e.body))>s.bytes
     OR max(${ordinal})<>count(*) LIMIT 1`);
