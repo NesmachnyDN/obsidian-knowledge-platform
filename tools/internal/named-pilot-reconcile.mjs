@@ -165,10 +165,10 @@ async function replaceCandidateGroups(view, pending, read, replacePdf, signal, c
   return changes;
 }
 
-export function prepareNamedRefresh(root, move, coordinates, envelope) {
+export function prepareNamedRefresh(root, move, coordinates, envelope, boundSources) {
   const paths = pilotPaths(root);
   const mixed = coordinates !== MARKDOWN_COORDINATES;
-  const previous = loadCatalog(paths.catalog, coordinates, envelope);
+  const previous = boundSources ?? loadCatalog(paths.catalog, coordinates, envelope);
   const observed = observeNamed(
     paths.sources,
     coordinates,
@@ -184,10 +184,12 @@ export function publishNamedPlan(
   indexed,
   move,
   coordinates,
+  verifyPrior,
 ) {
   const before = new Map(previous.map((entry) => [entry.id, entry.pathKey]));
   if (move !== undefined && indexed.some((row) => before.get(row.id) !== row.pathKey))
     throw Error("refresh-before-move");
   observed.verify();
-  if (next.changed) saveCatalog(paths.catalog, next.sources, coordinates, envelope);
+  if (next.changed)
+    return saveCatalog(paths.catalog, next.sources, coordinates, envelope, verifyPrior);
 }

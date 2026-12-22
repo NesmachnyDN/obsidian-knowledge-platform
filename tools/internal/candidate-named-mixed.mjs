@@ -1,5 +1,6 @@
 // Inactive synthetic candidate. The owner must establish exclusive writer ownership
 // and complete outer native retirement before acknowledging maintenance.
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import {
   CANDIDATE_MIXED_COORDINATES,
@@ -23,7 +24,7 @@ import {
 import { DOCX_SCALE_PROFILE } from "../../core/docx-scale-evidence.mjs";
 import { checkedReference, validCandidateMixedReference } from "../../core/original-reference.mjs";
 import { isDeepStrictEqual } from "node:util";
-import { bindNamedPilotAuthority } from "./named-pilot-authority.mjs";
+import { bindNamedPilotAuthority, prepareNamedBootstrap } from "./named-pilot-authority.mjs";
 import {
   currentPlan,
   prepareNamedRefresh,
@@ -31,6 +32,7 @@ import {
   reconcileCandidateIndex,
 } from "./named-pilot-reconcile.mjs";
 import { openBatchedPdfIndex } from "./batched-pdf-index.mjs";
+import { unchanged } from "../fixture-inventory.mjs";
 import { observeNamed, bindSelectedNamedReads } from "../markdown-inventory.mjs";
 import {
   pilotPaths,
@@ -60,7 +62,15 @@ export const refreshSelectedPracticalMixed = (...args) => practicalWrite(refresh
 export const refreshCandidateNamedMixed = (...args) => refreshNamed(coordinates, ...args);
 export const refreshSelectedCandidateMixed = (...args) => refreshSelected(coordinates, ...args);
 
-function openNamedWriter(paths, coordinates, adapters, observed, create = false, envelope) {
+function openNamedWriter(
+  paths,
+  coordinates,
+  adapters,
+  observed,
+  create = false,
+  envelope,
+  onCreate,
+) {
   if (coordinates !== PRACTICAL_COORDINATES)
     return persistentCandidateMixedView(paths.db, "public", {
       create,
@@ -77,6 +87,7 @@ function openNamedWriter(paths, coordinates, adapters, observed, create = false,
   }
   return persistentPracticalView(paths.db, "public", {
     create,
+    onCreate,
     envelope: bindPracticalEnvelope(paths.db, "public", envelope),
     pdfExtractor: bind(adapters?.batchedPdfExtractor),
     docxExtractor: bind(adapters?.docxExtractor),
@@ -95,26 +106,68 @@ function requireAdapters(sources, adapters) {
     throw Error("unavailable-extraction-profile");
 }
 
-function bindRefreshAuthority(root, coordinates, envelope, expected) {
-  if (expected !== undefined) return bindNamedPilotAuthority(root, expected, coordinates, envelope);
-  if (envelope !== undefined && pilotPaths(root).exists) throw Error("REVOKED");
+function publishRefreshAuthority(refresh, indexed, move, coordinates, prior) {
+  const published = publishNamedPlan(refresh, indexed, move, coordinates, prior?.verify);
+  if (prior && !published) {
+    prior.verify();
+    return prior;
+  }
+  prior?.verifyCoordinates();
+  const authority = bindNamedPilotAuthority(
+    refresh.paths.root,
+    undefined,
+    coordinates,
+    refresh.envelope,
+    published,
+  );
+  prior?.verifyCoordinates();
+  if (!isDeepStrictEqual(authority.sources, refresh.next.sources)) throw Error("REVOKED");
+  return authority;
 }
 
 async function refreshNamed(coordinates, root, adapters, move, signal, envelope, expected) {
   signal?.throwIfAborted();
-  const prior = bindRefreshAuthority(root, coordinates, envelope, expected);
+  const bootstrap =
+    envelope !== undefined && expected === undefined
+      ? prepareNamedBootstrap(root, coordinates, envelope)
+      : undefined;
+  let prior =
+    expected === undefined
+      ? undefined
+      : bindNamedPilotAuthority(root, expected, coordinates, envelope);
   let view, authority;
   try {
-    const refresh = prepareNamedRefresh(root, move, coordinates, envelope);
+    const refresh = prepareNamedRefresh(
+      root,
+      move,
+      coordinates,
+      envelope,
+      (bootstrap ?? prior)?.sources,
+    );
     const { paths, plan, observed } = refresh;
     requireAdapters(plan.sources, adapters);
+    (bootstrap ?? prior)?.verify();
+    const onCreate =
+      bootstrap &&
+      ((stat) => {
+        prior = bootstrap.bindCreated(stat);
+        return () => {
+          prior.checkCoordinates();
+          unchanged(stat, lstatSync(paths.db, { bigint: true }));
+        };
+      });
+    view = openNamedWriter(
+      paths,
+      coordinates,
+      adapters,
+      observed,
+      envelope === undefined ? !paths.exists : Boolean(bootstrap),
+      envelope,
+      onCreate,
+    );
     prior?.verify();
-    view = openNamedWriter(paths, coordinates, adapters, observed, !paths.exists, envelope);
     const indexed = view.indexedSources();
-    prior?.verify();
-    publishNamedPlan(refresh, indexed, move, coordinates);
-    authority = bindNamedPilotAuthority(root, undefined, coordinates, envelope);
-    if (!isDeepStrictEqual(authority.sources, refresh.next.sources)) throw Error("REVOKED");
+    authority = publishRefreshAuthority(refresh, indexed, move, coordinates, prior);
     const changes = await writeCandidatePlan(
       coordinates,
       paths,
@@ -256,8 +309,11 @@ async function refreshSelected(
     const files = new Map();
     try {
       for (const path of pathsRequested) {
-        const revision = selected.read.digest(path);
-        files.set(path, { revision, stat: selected.stat(path) });
+        const captured = selected.files?.get(path);
+        files.set(
+          path,
+          captured ?? { revision: selected.read.digest(path), stat: selected.stat(path) },
+        );
       }
     } catch (error) {
       if (error.code === "ENOENT") return required;

@@ -1,4 +1,4 @@
-import { closeSync, lstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { storageLocator } from "../evidence-locator.mjs";
@@ -40,38 +40,45 @@ export function openScaleLexicalStorage(path, create, { readOnly = false } = {})
   return openOwnedCandidate(path, create, readOnly, 7);
 }
 
-export function openPracticalStorage(path, create, { readOnly = false } = {}) {
-  return openOwnedCandidate(path, create, readOnly, 8);
+export function openPracticalStorage(path, create, { readOnly = false, onCreate } = {}) {
+  return openOwnedCandidate(path, create, readOnly, 8, onCreate);
 }
 
-function openOwnedCandidate(path, create, readOnly, version) {
+function openOwnedCandidate(path, create, readOnly, version, onCreate) {
   if (typeof path !== "string" || !path.endsWith(".sqlite")) throw Error("invalid-candidate-path");
-  if (create) {
-    if (readOnly) throw Error("readonly-create");
-    for (const suffix of ["-wal", "-shm", "-journal"]) {
-      try {
-        lstatSync(path + suffix);
-      } catch (error) {
-        if (error.code === "ENOENT") continue;
-        throw error;
-      }
-      throw Error("candidate-sidecar-exists");
+  if (!create) {
+    if (!lstatSync(path).isFile()) throw Error("invalid-candidate-path");
+    return openStorage(path, false, readOnly, version);
+  }
+  if (readOnly) throw Error("readonly-create");
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    try {
+      lstatSync(path + suffix);
+    } catch (error) {
+      if (error.code === "ENOENT") continue;
+      throw error;
     }
-    closeSync(openSync(path, "wx", 0o600));
-  } else if (!lstatSync(path).isFile()) throw Error("invalid-candidate-path");
-  const sql = create
-    ? readFileSync(
-        new URL(`./schema/000${version === 8 ? 7 : version}-index.sql`, import.meta.url),
-        "utf8",
-      )
-    : undefined;
-  return openStorage(path, create, readOnly, version, sql);
+    throw Error("candidate-sidecar-exists");
+  }
+  const fd = openSync(path, "wx", 0o600);
+  let verifyOpen;
+  try {
+    verifyOpen = onCreate?.(fstatSync(fd, { bigint: true }));
+  } finally {
+    closeSync(fd);
+  }
+  const sql = readFileSync(
+    new URL(`./schema/000${version === 8 ? 7 : version}-index.sql`, import.meta.url),
+    "utf8",
+  );
+  return openStorage(path, true, false, version, sql, verifyOpen);
 }
 
-function openStorage(path, create, readOnly, version, sql) {
+function openStorage(path, create, readOnly, version, sql, verifyOpen) {
   if (create && readOnly) throw Error("readonly-create");
   const db = new DatabaseSync(path, { readOnly });
   try {
+    verifyOpen?.();
     db.exec("PRAGMA foreign_keys=ON");
     if (create) {
       db.exec("PRAGMA journal_mode=WAL");

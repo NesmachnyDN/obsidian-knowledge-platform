@@ -4,6 +4,7 @@ import {
   closeSync,
   constants,
   fsyncSync,
+  fstatSync,
   lstatSync,
   openSync,
   renameSync,
@@ -110,7 +111,7 @@ export function catalogFingerprintAsync(path) {
 
 // A single owner commits the complete catalogue before derived reconciliation.
 // Normal process interruption cannot expose a partially written JSON document.
-export function saveCatalog(path, sources, coordinates, envelope) {
+export function saveCatalog(path, sources, coordinates, envelope, verifyPrior) {
   const value = { version: 1, sources, ...(envelope === undefined ? {} : { envelope }) };
   validateMarkdownCatalog(value, coordinates, envelope);
   const bytes = Buffer.from(JSON.stringify(value) + "\n");
@@ -119,12 +120,9 @@ export function saveCatalog(path, sources, coordinates, envelope) {
   const fd = openSync(temporary, "wx", 0o600);
   let published = false;
   try {
-    try {
-      writeFileSync(fd, bytes);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
+    writeFileSync(fd, bytes);
+    fsyncSync(fd);
+    verifyPrior?.();
     renameSync(temporary, path);
     published = true;
     const dir = openSync(dirname(path), constants.O_RDONLY | constants.O_DIRECTORY);
@@ -133,7 +131,9 @@ export function saveCatalog(path, sources, coordinates, envelope) {
     } finally {
       closeSync(dir);
     }
+    if (verifyPrior) return { stat: fstatSync(fd, { bigint: true }), digest: sourceDigest(bytes) };
   } finally {
+    closeSync(fd);
     if (!published) unlinkSync(temporary);
   }
 }
