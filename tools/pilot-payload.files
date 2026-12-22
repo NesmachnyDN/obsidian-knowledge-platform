@@ -28,6 +28,7 @@ core/storage/scale-reads.mjs
 core/storage/schema/0005-fixture-binding.sql
 core/storage/schema/0005-index.sql
 core/storage/schema/0006-index.sql
+core/storage/schema/0007-index.sql
 core/storage/shared-fixture-binding.mjs
 package-lock.json
 package.json
@@ -69,6 +70,7 @@ tools/internal/markdown-observed-session.mjs
 tools/internal/markdown-original-protocol.mjs
 tools/internal/markdown-pilot-cli.mjs
 tools/internal/markdown-read-channel.mjs
+tools/internal/mixed-pilot-mode.mjs
 tools/internal/named-pilot-authority.mjs
 tools/internal/named-pilot-paths.mjs
 tools/internal/named-pilot-reader.mjs
@@ -83,6 +85,7 @@ tools/internal/pdf-batched-wire.mjs
 tools/internal/portable-executable.mjs
 tools/internal/portable-markdown-pilot.mjs
 tools/internal/portable-worker.mjs
+tools/internal/practical-presentation.mjs
 tools/internal/prepare-pilot-fixture.mjs
 tools/markdown-inventory.mjs
 tools/markdown-maintenance-worker.mjs

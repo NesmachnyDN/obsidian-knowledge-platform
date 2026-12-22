@@ -61,15 +61,20 @@ function locate(plugin, FileSystemAdapter) {
 }
 
 function loadPayload(directory, ItemView, env = process.env, Notice) {
-  const payload = ownedDirectory(join(directory, "payload"));
   const flag = env.OKP_SYNTHETIC_NATIVE_MIXED;
-  if (flag !== undefined && flag !== "1" && flag !== "2") throw Error("INVALID_SYNTHETIC_MODE");
+  if (flag !== undefined && flag !== "1" && flag !== "2" && flag !== "3")
+    throw Error("INVALID_SYNTHETIC_MODE");
   // The fixed mixed factory independently checks mounts and writer ownership.
   // Never fall back to Markdown if the explicitly selected bind fails.
-  const mixed = flag === "1" || flag === "2";
+  const mixed = flag !== undefined;
+  const payload = ownedDirectory(join(directory, "payload"));
   const bind = mixed
     ? require(join(payload, "tools/internal/native-mixed-launcher.mjs"))[
-        flag === "2" ? "bindPortableNativeCandidateMixedPilot" : "bindPortableNativeMixedPilot"
+        flag === "3"
+          ? "bindPortableNativePracticalMixedPilot"
+          : flag === "2"
+            ? "bindPortableNativeCandidateMixedPilot"
+            : "bindPortableNativeMixedPilot"
       ]
     : require(join(payload, "tools/internal/portable-markdown-pilot.mjs"))
         .bindPortableMarkdownPilot;

@@ -3,9 +3,12 @@ const {
   PDF_PROFILE,
   DOCX_PROFILE,
 } = require("../../core/extraction-profile.mjs");
+const { sourceDigest } = require("../../core/source-primitives.mjs");
+const { DOCX_SCALE_PROFILE, checkDocxScaleLocator } = require("../../core/docx-scale-evidence.mjs");
 const { docxLocator } = require("../../core/docx-evidence.mjs");
 const {
   CANDIDATE_MIXED_COORDINATES,
+  PRACTICAL_COORDINATES,
   MIXED_COORDINATES,
 } = require("../../core/source-coordinates.mjs");
 const { batchedPdfLocator, pdfLocator } = require("../../core/evidence-locator.mjs");
@@ -14,7 +17,7 @@ function samePosition(actual, expected) {
   return actual?.line === expected.line && actual.ch === expected.ch;
 }
 
-function selectMarkdownOriginal(leaf, original, excerpt, current) {
+function selectMarkdownOriginal(leaf, original, excerpt, current, preview) {
   const { view } = leaf;
   const { editor, file } = view;
   const { from, to } = original;
@@ -28,11 +31,21 @@ function selectMarkdownOriginal(leaf, original, excerpt, current) {
     )
       throw Error("MISMATCH");
   }
+  function exactSelection(text) {
+    return preview
+      ? text.length === preview.length &&
+          sourceDigest(text) === preview.digest &&
+          text.slice(preview.offset, preview.offset + excerpt.length) === excerpt
+      : text === excerpt;
+  }
   function checkTarget() {
     checkIdentity();
+    const raw = editor.getValue();
+    if (preview && (raw.length > 1024 ** 2 || !raw.isWellFormed())) throw Error("MISMATCH");
+    const text = raw.replace(/\r\n|\r/gu, "\n");
     if (
-      editor.getValue().replace(/\r\n|\r/gu, "\n") !== original.text ||
-      editor.getRange(from, to) !== excerpt
+      (preview ? sourceDigest(text) !== original.editorDigest : text !== original.text) ||
+      !exactSelection(editor.getRange(from, to))
     )
       throw Error("MISMATCH");
     checkIdentity();
@@ -40,7 +53,7 @@ function selectMarkdownOriginal(leaf, original, excerpt, current) {
   function verifySelection() {
     checkIdentity();
     if (
-      editor.getSelection() !== excerpt ||
+      !exactSelection(editor.getSelection()) ||
       !samePosition(editor.getCursor("from"), from) ||
       !samePosition(editor.getCursor("to"), to)
     )
@@ -61,7 +74,11 @@ function selectMarkdownOriginal(leaf, original, excerpt, current) {
 function nativeLink(app, original, expectedProfile, format) {
   const { path, profile, locator } = original;
   const coordinates =
-    expectedProfile === BATCHED_PDF_PROFILE ? CANDIDATE_MIXED_COORDINATES : MIXED_COORDINATES;
+    expectedProfile === DOCX_SCALE_PROFILE
+      ? PRACTICAL_COORDINATES
+      : expectedProfile === BATCHED_PDF_PROFILE
+        ? CANDIDATE_MIXED_COORDINATES
+        : MIXED_COORDINATES;
   if (
     profile !== expectedProfile ||
     !coordinates.path(path) ||
@@ -74,7 +91,8 @@ function nativeLink(app, original, expectedProfile, format) {
       ? "#page=" +
         (profile === BATCHED_PDF_PROFILE ? batchedPdfLocator(locator) : pdfLocator(locator)).page
       : "";
-  if (format === "docx") docxLocator(locator);
+  if (expectedProfile === DOCX_SCALE_PROFILE) checkDocxScaleLocator(locator);
+  else if (format === "docx") docxLocator(locator);
   const file = app.vault.getFileByPath(path);
   if (
     !file ||
@@ -154,13 +172,21 @@ function nativePdfHandoff(app, original, current, verify, signal) {
 }
 
 function nativeDocxHandoff(app, original, current, verify, signal) {
-  return nativeFileHandoff(app, original, current, verify, signal, DOCX_PROFILE, "docx");
+  return nativeFileHandoff(
+    app,
+    original,
+    current,
+    verify,
+    signal,
+    original.profile === DOCX_SCALE_PROFILE ? DOCX_SCALE_PROFILE : DOCX_PROFILE,
+    "docx",
+  );
 }
 
 function nativeMixedHandoff(app, original, current, verify, signal) {
   const handoff = [PDF_PROFILE, BATCHED_PDF_PROFILE].includes(original.profile)
     ? nativePdfHandoff
-    : original.profile === DOCX_PROFILE
+    : [DOCX_PROFILE, DOCX_SCALE_PROFILE].includes(original.profile)
       ? nativeDocxHandoff
       : null;
   if (!handoff) throw Error("MISMATCH");

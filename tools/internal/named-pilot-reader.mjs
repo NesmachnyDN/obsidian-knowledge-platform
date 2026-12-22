@@ -1,9 +1,11 @@
+import { mixedReaderMode } from "./mixed-pilot-mode.mjs";
 // Named synthetic parent: authority and owned transport only, no storage.
 import { fileURLToPath } from "node:url";
 import { supportedRuntime } from "../fixture-child-protocol.mjs";
 import {
   checkedMarkdownSearchMode,
   isNamedMixedSearchMode,
+  isPracticalSearchMode,
   isCandidateMixedSearchMode,
   mixedSearchCoordinates,
   isVerifiedSearchMode,
@@ -77,13 +79,7 @@ export async function startPortableNamedMixedFixture(
     root,
     ticket,
     expected,
-    candidate
-      ? mode === "verified"
-        ? "candidate-mixed-verified"
-        : "candidate-mixed"
-      : mode === "verified"
-        ? "named-mixed-verified"
-        : "named-mixed",
+    mixedReaderMode(candidate, mode),
     current,
   );
 }
@@ -145,7 +141,7 @@ function launchNamedReader(root, mode, launch, binding, asyncAuthority = false) 
           undefined,
           asyncAuthority,
           isVerifiedSearchMode(mode) ? "verified" : "strict",
-          isCandidateMixedSearchMode(mode),
+          isPracticalSearchMode(mode) ? "candidate-v8" : isCandidateMixedSearchMode(mode),
         )
       : bindMarkdownObservedChild(child, binding, undefined, mode, true, asyncAuthority);
     void session.exited.then(binding.close);

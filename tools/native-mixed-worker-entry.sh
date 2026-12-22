@@ -1,5 +1,5 @@
 set -euo pipefail
-[[ "$#" = 1 || ( "$#" = 2 && "$2" = candidate-v6 ) ]]
+[[ "$#" = 1 || ( "$#" = 2 && ( "$2" = candidate-v6 || "$2" = candidate-v8 ) ) ]]
 [[ "$1" =~ ^/tmp/okp-markdown-pilot-[A-Za-z0-9]+$ ]]
 payload="${BASH_SOURCE[0]%/*}/.."
 # The package owns this fixed entry; no child can read IPC before enrollment.

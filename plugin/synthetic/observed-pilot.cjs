@@ -1,3 +1,9 @@
+const {
+  isNamedMixedSearchMode,
+  isPracticalSearchMode,
+  isVerifiedSearchMode,
+} = require("../../tools/internal/mixed-pilot-mode.mjs");
+const { MD_SCALE_PROFILE } = require("../../core/extraction-profile.mjs");
 const { isDeepStrictEqual } = require("node:util");
 const { dirname, join } = require("node:path");
 const {
@@ -105,7 +111,7 @@ async function navigateOriginal(app, session, hit, current, recheck, binary) {
     const latest = await check();
     if (!current() || !isDeepStrictEqual(original, latest)) throw Error("MISMATCH");
   };
-  if (original.profile) {
+  if (original.profile && original.profile !== MD_SCALE_PROFILE) {
     if (!binary) throw Error("MISMATCH");
     if (binary.nativeHandoff)
       return nativeMixedHandoff(app, original, current, verify, binary.signal);
@@ -120,6 +126,7 @@ async function navigateOriginal(app, session, hit, current, recheck, binary) {
     );
     return;
   }
+  if (original.profile === MD_SCALE_PROFILE) await verify();
   const leaf = app.workspace.getLeaf(false);
   if (!current()) throw Error("REVOKED");
   await leaf.setViewState({
@@ -128,7 +135,7 @@ async function navigateOriginal(app, session, hit, current, recheck, binary) {
     active: true,
   });
   await verify();
-  return selectMarkdownOriginal(leaf, original, hit.excerpt, current);
+  return selectMarkdownOriginal(leaf, original, hit.excerpt, current, hit.preview);
 }
 
 // Integration adapter requiring an admitted owned session factory.
@@ -164,7 +171,11 @@ function registerManagedNamedMixedPilot(Modal, plugin, root, start, operations, 
 
 // Fixed desktop candidate: host-owned file opening.
 function registerManagedNativeMixedPilot(Modal, plugin, root, start, operations, status, Notice) {
-  const binary = { nativeHandoff: true, notice: observedModal.createDocxNotice(Notice) };
+  const binary = {
+    practical: operations?.practical === true,
+    nativeHandoff: true,
+    notice: observedModal.createDocxNotice(Notice),
+  };
   return registerManagedPilot(Modal, plugin, root, start, operations, binary, status);
 }
 
@@ -229,14 +240,11 @@ function registerPilotCallbacks(plugin, { mixed, managed, callback }, notify, di
   }
 }
 
-function validateOwnedSession(session, vaultRoot, mixed, maintenance) {
-  const namedMixed = [
-    "named-mixed",
-    "named-mixed-verified",
-    "candidate-mixed",
-    "candidate-mixed-verified",
-  ].includes(session.searchMode);
+function validateOwnedSession(session, vaultRoot, binary, maintenance) {
+  const mixed = Boolean(binary);
+  const namedMixed = isNamedMixedSearchMode(session.searchMode);
   if (
+    isPracticalSearchMode(session.searchMode) !== (binary?.practical === true) ||
     session.sourceRoot !== vaultRoot ||
     session.scope !== "public" ||
     (mixed ? session.mixed !== true || !namedMixed : session.mixed === true || namedMixed) ||
@@ -246,12 +254,10 @@ function validateOwnedSession(session, vaultRoot, mixed, maintenance) {
 }
 
 function guardedPilotSession(session, vaultRoot, context) {
-  const { maintenance, mixed, admitted, ensureAdmitted, getActive, status } = context;
-  validateOwnedSession(session, vaultRoot, mixed, maintenance);
+  const { maintenance, binary, admitted, ensureAdmitted, getActive, status } = context;
+  validateOwnedSession(session, vaultRoot, binary, maintenance);
   // Only verified replies carry query-local candidate counts.
-  const project =
-    status &&
-    ["verified", "named-mixed-verified", "candidate-mixed-verified"].includes(session.searchMode);
+  const project = status && isVerifiedSearchMode(session.searchMode);
   let stopping = false;
   const unavailable = () => status.state("unavailable");
   if (status) {
@@ -279,7 +285,7 @@ function guardedPilotSession(session, vaultRoot, context) {
   return {
     ...session,
     original: (hit, current) => read("original", hit, current),
-    waitForIdle: Boolean(maintenance) || mixed,
+    waitForIdle: Boolean(maintenance || binary),
     revoke() {
       stopping = true;
       try {
@@ -436,7 +442,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
   }
   function publish(session) {
     const getActive = () => active;
-    const guards = { maintenance, mixed, admitted, ensureAdmitted, getActive, status };
+    const guards = { maintenance, binary, admitted, ensureAdmitted, getActive, status };
     const guarded = guardedPilotSession(session, vaultRoot, guards);
     active = observedModal.createOwnedSearchModal(
       Modal,

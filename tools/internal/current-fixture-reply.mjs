@@ -19,11 +19,13 @@ import { checkedDocxUnit } from "../../core/docx-evidence.mjs";
 import { fixtureProfile } from "../fixture-inventory.mjs";
 import { extname } from "node:path";
 import {
+  PRACTICAL_COORDINATES,
   FIXTURE_COORDINATES,
   MARKDOWN_COORDINATES,
   MIXED_COORDINATES,
   CANDIDATE_MIXED_COORDINATES,
 } from "../../core/source-coordinates.mjs";
+import { validPracticalHit, uniquePracticalHits } from "./practical-presentation.mjs";
 import { validateMarkdownCatalog } from "./markdown-catalog.mjs";
 
 import {
@@ -76,6 +78,7 @@ function validSummary(s, planned, basis) {
 export function hitValid(hit, byId, mixed = false) {
   const entry = byId.get(hit?.sourceId);
   if (!entry) return false;
+  if (mixed === PRACTICAL_COORDINATES) return validPracticalHit(hit, entry.pathKey);
   const profile =
     mixed === CANDIDATE_MIXED_COORDINATES
       ? mixed.profile(entry.pathKey)
@@ -157,6 +160,7 @@ function bindReply(byId, basis, mode = "strict", mixed = false) {
         : exact(message.result, ["summary", "hits"]) &&
           validSummary(message.result.summary, byId.size, basis)) &&
       message.result.hits.length <= limit &&
+      (mixed !== PRACTICAL_COORDINATES || uniquePracticalHits(message.result.hits)) &&
       message.result.hits.every((hit) => hitValid(hit, byId, mixed))
     );
   };
@@ -179,23 +183,25 @@ export function namedMixedObservedReply(sources, mode = "strict") {
   return namedObservedReply(sources, MIXED_COORDINATES, mode);
 }
 
-export function isNamedMixedSearchMode(mode) {
-  return (
-    mode === "named-mixed" || mode === "named-mixed-verified" || isCandidateMixedSearchMode(mode)
-  );
-}
-export function isCandidateMixedSearchMode(mode) {
-  return mode === "candidate-mixed" || mode === "candidate-mixed-verified";
-}
+export {
+  isNamedMixedSearchMode,
+  isCandidateMixedSearchMode,
+  isPracticalSearchMode,
+  isVerifiedSearchMode,
+} from "./mixed-pilot-mode.mjs";
+import {
+  isPracticalSearchMode,
+  isCandidateMixedSearchMode,
+  isNamedMixedSearchMode,
+} from "./mixed-pilot-mode.mjs";
 export function mixedSearchCoordinates(mode) {
+  if (isPracticalSearchMode(mode)) return PRACTICAL_COORDINATES;
   return isCandidateMixedSearchMode(mode)
     ? CANDIDATE_MIXED_COORDINATES
     : isNamedMixedSearchMode(mode);
 }
-export function isVerifiedSearchMode(mode) {
-  return (
-    mode === "verified" || mode === "named-mixed-verified" || mode === "candidate-mixed-verified"
-  );
+export function practicalMixedObservedReply(sources, mode) {
+  return namedObservedReply(sources, PRACTICAL_COORDINATES, checkedMarkdownSearchMode(mode));
 }
 export function candidateMixedObservedReply(sources, mode = "strict") {
   checkedMarkdownSearchMode(mode);
@@ -210,7 +216,9 @@ function namedObservedReply(sources, coordinates, mode) {
     byId,
     coordinates.basis,
     mode,
-    coordinates === CANDIDATE_MIXED_COORDINATES ? coordinates : coordinates === MIXED_COORDINATES,
+    coordinates === PRACTICAL_COORDINATES || coordinates === CANDIDATE_MIXED_COORDINATES
+      ? coordinates
+      : coordinates === MIXED_COORDINATES,
   );
   return (message, op, id, scope, limit) =>
     scope === "public" &&

@@ -21,6 +21,13 @@ import {
   bindNamedMixedPilotAuthority,
   refreshChangedMarkdown,
 } from "../../tools/markdown-pilot.mjs";
+import { PRACTICAL_COORDINATES } from "../../core/source-coordinates.mjs";
+import { bindNamedPilotAuthority } from "../../tools/internal/named-pilot-authority.mjs";
+import {
+  isNamedMixedSearchMode,
+  isCandidateMixedSearchMode,
+  isPracticalSearchMode,
+} from "../../tools/internal/mixed-pilot-mode.mjs";
 import { fixture } from "./markdown-pilot.mjs";
 import { connectDesktop, maintenance } from "./pilot-host-harness.mjs";
 
@@ -33,8 +40,9 @@ function assertSingleFrame(chunk) {
 // executable, runtime qualification or Obsidian registration is implied.
 export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = false) {
   const child = new EventEmitter();
-  const candidate = mode === "candidate-mixed" || mode === "candidate-mixed-verified";
-  const mixed = candidate || mode === "named-mixed" || mode === "named-mixed-verified";
+  const practical = isPracticalSearchMode(mode);
+  const candidate = isCandidateMixedSearchMode(mode);
+  const mixed = isNamedMixedSearchMode(mode);
   const ownedOriginal = mixed || asyncAuthority;
   const replyLimit = ownedOriginal ? MAX_ORIGINAL_REPLY_BYTES : MAX_RESPONSE_BYTES;
   let beforeReply = () => {};
@@ -82,11 +90,13 @@ export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = fals
   const onDisconnect = () => setImmediate(close);
   worker.on("disconnect", onDisconnect);
   t.after(close);
-  const binding = candidate
-    ? bindCandidateMixedPilotAuthority(f.root)
-    : mixed
-      ? bindNamedMixedPilotAuthority(f.root)
-      : bindMarkdownPilotAuthority(f.root);
+  const binding = practical
+    ? bindNamedPilotAuthority(f.root, undefined, PRACTICAL_COORDINATES)
+    : candidate
+      ? bindCandidateMixedPilotAuthority(f.root)
+      : mixed
+        ? bindNamedMixedPilotAuthority(f.root)
+        : bindMarkdownPilotAuthority(f.root);
   const options = { expectedRuntime: actualRuntime() };
   const session = mixed
     ? bindNamedMixedObservedChild(
@@ -95,7 +105,7 @@ export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = fals
         options,
         asyncAuthority,
         mode.endsWith("-verified") ? "verified" : "strict",
-        candidate,
+        practical ? "candidate-v8" : candidate,
       )
     : bindMarkdownObservedChild(child, binding, options, mode, ownedOriginal, asyncAuthority);
   t.after(binding.close);
@@ -103,7 +113,7 @@ export function markdownFramedPeer(t, f, mode, workerMode, asyncAuthority = fals
     worker,
     f.root,
     workerMode,
-    candidate ? binding.token : undefined,
+    candidate || practical ? binding.token : undefined,
     ownedOriginal,
   );
   return {

@@ -1,8 +1,11 @@
+import { checkedPracticalTarget } from "./practical-presentation.mjs";
+import { mixedReaderMode } from "./mixed-pilot-mode.mjs";
 // Consumer of an already-owned framed channel and separately checked synthetic
 // Markdown authority. The caller remains responsible for runtime admission.
 import { bindFramedFixtureChild } from "./fixture-stdio-session.mjs";
 import {
   markdownObservedReply,
+  practicalMixedObservedReply,
   namedMixedObservedReply,
   candidateMixedObservedReply,
 } from "./current-fixture-reply.mjs";
@@ -11,6 +14,7 @@ import {
   markdownReference,
   originalTarget,
   mixedOriginalTarget,
+  practicalMixedOriginalProtocol,
   namedMixedOriginalProtocol,
   candidateMixedOriginalProtocol,
 } from "./markdown-original-protocol.mjs";
@@ -71,13 +75,21 @@ export function bindNamedMixedObservedChild(
   mode = "strict",
   candidate = false,
 ) {
+  const searchMode = mixedReaderMode(candidate, mode);
+  const practical = candidate === "candidate-v8";
   const session = bindFramedFixtureChild(child, binding.scope, {
+    ...(practical ? { readyMs: 30000, requestMs: 30000 } : {}),
     ...options,
-    markdownOriginal: candidate ? candidateMixedOriginalProtocol : namedMixedOriginalProtocol,
-    validateReply: (candidate ? candidateMixedObservedReply : namedMixedObservedReply)(
-      binding.sources,
-      mode,
-    ),
+    markdownOriginal: practical
+      ? practicalMixedOriginalProtocol
+      : candidate
+        ? candidateMixedOriginalProtocol
+        : namedMixedOriginalProtocol,
+    validateReply: (practical
+      ? practicalMixedObservedReply
+      : candidate
+        ? candidateMixedObservedReply
+        : namedMixedObservedReply)(binding.sources, mode),
     resultOf: (message) => message.result,
   });
   return {
@@ -86,17 +98,15 @@ export function bindNamedMixedObservedChild(
       binding,
       binding.sourceRoot,
       binding.scope,
-      asyncOriginal(session, evidenceReference, mixedOriginalTarget),
+      asyncOriginal(
+        session,
+        evidenceReference,
+        practical ? checkedPracticalTarget : mixedOriginalTarget,
+      ),
       true,
       asyncAuthority,
     ),
     mixed: true,
-    searchMode: candidate
-      ? mode === "verified"
-        ? "candidate-mixed-verified"
-        : "candidate-mixed"
-      : mode === "verified"
-        ? "named-mixed-verified"
-        : "named-mixed",
+    searchMode,
   };
 }

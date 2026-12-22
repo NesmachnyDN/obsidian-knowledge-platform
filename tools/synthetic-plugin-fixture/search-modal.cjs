@@ -1,5 +1,6 @@
 const { validSearch } = require("../fixture-child-protocol.mjs");
 const {
+  MD_SCALE_PROFILE,
   BATCHED_PDF_PROFILE,
   PDF_PROFILE,
   DOCX_PROFILE,
@@ -55,13 +56,29 @@ function propertyInputs(form) {
   return { key, type, value };
 }
 
+const { DOCX_SCALE_PROFILE } = require("../../core/docx-scale-evidence.mjs");
+function displayedExcerpt(hit) {
+  const p = hit.preview;
+  if (!p || hit.excerpt.length === p.length) return hit.excerpt;
+  return (
+    "Preview [" +
+    p.offset +
+    ", " +
+    (p.offset + hit.excerpt.length) +
+    ") of " +
+    p.length +
+    " UTF-16 units: " +
+    hit.excerpt
+  );
+}
+
 function mixedLocation(hit, named) {
   const path = hit.sourcePath ?? hit.sourceId;
   if ([PDF_PROFILE, BATCHED_PDF_PROFILE].includes(hit.profile))
     return (
       path + (named ? ": page " : ".pdf: page ") + hit.locator.page + ", line " + hit.locator.line
     );
-  if (hit.profile === DOCX_PROFILE) {
+  if ([DOCX_PROFILE, DOCX_SCALE_PROFILE].includes(hit.profile)) {
     const { part, path: elements, cellRange } = hit.locator;
     return (
       path +
@@ -70,6 +87,9 @@ function mixedLocation(hit, named) {
       " [" +
       elements.join(".") +
       "]" +
+      (hit.profile === DOCX_SCALE_PROFILE
+        ? " chars [" + hit.locator.startChar + "," + hit.locator.endChar + ")"
+        : "") +
       (cellRange ? " cell [" + cellRange.join(",") + ")" : "")
     );
   }
@@ -115,7 +135,7 @@ function closeModal(modal, plugin, dismissed) {
 }
 
 function completeDocxHandoff(modal, outcome, hit, present, current) {
-  if (hit.profile !== DOCX_PROFILE) throw Error("MISMATCH");
+  if (![DOCX_PROFILE, DOCX_SCALE_PROFILE].includes(hit.profile)) throw Error("MISMATCH");
   if (outcome.status === "failed") {
     modal.clear();
     modal.status.textContent =
@@ -130,7 +150,7 @@ function completeDocxHandoff(modal, outcome, hit, present, current) {
     " Compatible viewer required; display unverified.\n" +
     mixedLocation(hit, true) +
     "\n" +
-    hit.excerpt;
+    displayedExcerpt(hit);
   const presented = present(text, current);
   if (!current()) return;
   if (presented) modal.close();
@@ -155,7 +175,10 @@ function completeNavigation(modal, outcome, observed, hit, presentDocx, current)
     } else throw Error("MISMATCH");
   } else if (outcome?.kind === "native-docx-handoff") {
     completeDocxHandoff(modal, outcome, hit, presentDocx, current);
-  } else if (outcome?.kind === "markdown-selection" && !hit.profile) {
+  } else if (
+    outcome?.kind === "markdown-selection" &&
+    (!hit.profile || hit.profile === MD_SCALE_PROFILE)
+  ) {
     outcome.verifySelection();
     if (!current()) return;
     // Closing normally restores the selection saved when the modal opened.
@@ -286,7 +309,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       for (const hit of hits) {
         const row = this.results.createEl("li");
         const button = row.createEl("button", {
-          text: resultLocation(hit, plugin, observed, response) + " — " + hit.excerpt,
+          text: resultLocation(hit, plugin, observed, response) + " — " + displayedExcerpt(hit),
           attr: { type: "button", style: RESULT_BUTTON_STYLE },
         });
         button.addEventListener("click", () => {
