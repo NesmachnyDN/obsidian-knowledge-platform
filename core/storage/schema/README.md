@@ -84,3 +84,13 @@ and measured extraction/rebuild cost before implementation. If a durable non-der
 explicit reviewed forward migrations, backup/rollback and upgrade tests
 before accepting user data. Do not add a migration framework until that
 need exists. A schema move alone does not bump the format version.
+
+## Candidate v8
+
+The explicit practical mixed opener reuses [0007-index.sql](0007-index.sql)
+with user version 8 and exactly three trusted profile contracts. v5, v6
+and v7 keep their format identities. A change of registry requires an
+explicitly selected compatible format. Preserve the old file, sidecars,
+originals and authoritative UUID catalogue across a separate-file rebuild.
+The [B2a contract](../../../docs/contracts/practical-mixed-b2a.md) specifies
+the supported shapes, exclusive creation, bounds, publication and read proof.

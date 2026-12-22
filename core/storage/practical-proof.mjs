@@ -1,0 +1,122 @@
+import { checkedDocxScaleExcerptBytes, DOCX_SCALE_PROFILE } from "../docx-scale-evidence.mjs";
+import {
+  checkedBatchedPdfUnit,
+  checkScaleDetail,
+  MD_SCALE_PROFILE,
+} from "../extraction-profile.mjs";
+import { exact } from "../evidence-shape.mjs";
+import { checkedTerminal } from "../pdf-batched-wire.mjs";
+import { descriptorForPath } from "../practical-profiles.mjs";
+import { MAX_SOURCES } from "../source-primitives.mjs";
+
+function invalid() {
+  throw Error("invalid-practical-evidence");
+}
+
+export function practicalUnit(row) {
+  const locator = JSON.parse(row.locator);
+  if (JSON.stringify(locator) !== row.locator) invalid();
+  const excerpt = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(row.excerpt);
+  const unit = { id: row.id, locator, excerpt };
+  if (row.profile === DOCX_SCALE_PROFILE) return { ...unit, label: row.label };
+  return checkedBatchedPdfUnit(unit);
+}
+
+function checkPdf(source, detail, rows, descriptor) {
+  if (
+    !exact(detail, ["properties", "pages", "reason", "unitCount", "excerpt_bytes"]) ||
+    !Array.isArray(detail.properties) ||
+    detail.properties.length ||
+    !Number.isInteger(detail.pages) ||
+    detail.pages < 0 ||
+    detail.pages > descriptor.maxPages
+  )
+    invalid();
+  let ordinal = 0,
+    count = 0,
+    bytes = 0;
+  for (const row of rows) {
+    const { locator, excerpt } = practicalUnit({ ...row, profile: source.profile });
+    count++;
+    const next = (locator.page - 1) * 65536 + locator.line;
+    if (next <= ordinal || locator.page > detail.pages) invalid();
+    ordinal = next;
+    bytes += Buffer.byteLength(excerpt);
+  }
+  const totals = { pages: detail.pages, units: count, excerpt_bytes: bytes };
+  checkedTerminal(
+    {
+      kind: "terminal",
+      profile: source.profile,
+      revision: source.rev,
+      outcome: source.outcome,
+      reason: detail.reason,
+      pages: detail.pages,
+      units: detail.unitCount,
+      excerpt_bytes: detail.excerpt_bytes,
+    },
+    totals,
+    true,
+  );
+}
+
+function checkBinary(reads, source, descriptor, detail) {
+  const rows = reads.rows(source.id, source.bytes, descriptor);
+  if (source.bytes === 0) invalid();
+  if (source.profile === DOCX_SCALE_PROFILE) {
+    if (!exact(detail, ["properties", "reasons", "unitCount", "excerpt_bytes"])) invalid();
+    const units = Array.from(rows, (row) => practicalUnit({ ...row, profile: source.profile }));
+    const { unitCount, excerpt_bytes, ...metadata } = detail;
+    const bytes = checkedDocxScaleExcerptBytes(
+      {
+        ...metadata,
+        revision: source.rev,
+        profile: source.profile,
+        outcome: source.outcome,
+        units,
+      },
+      source.rev,
+    );
+    if (unitCount !== units.length || bytes !== excerpt_bytes) invalid();
+  } else checkPdf(source, detail, rows, descriptor);
+}
+
+export function verifyPracticalRows(db, reads) {
+  // Validate physical column types and lengths before projecting even one binary row.
+  const bad = db.prepare(`SELECT 1 FROM evidence e JOIN source s ON s.id=e.source
+    WHERE s.profile<>? AND (s.outcome NOT IN ('partial','complete') OR typeof(e.unit)<>'text'
+    OR typeof(e.body)<>'text' OR octet_length(e.body)>4194304 OR typeof(e.locator)<>'text'
+    OR octet_length(e.locator)>CASE WHEN s.profile=? THEN 2048 ELSE 512 END
+    OR octet_length(e.unit)>CASE WHEN s.profile=? THEN 640 ELSE 12 END
+    OR e.start IS NOT NULL OR e.end IS NOT NULL OR e.line IS NOT NULL
+    OR CASE WHEN s.profile=? THEN typeof(e.label)<>'text' OR octet_length(e.label)>16 ELSE e.label IS NOT NULL END) LIMIT 1`);
+  if (bad.get(MD_SCALE_PROFILE, DOCX_SCALE_PROFILE, DOCX_SCALE_PROFILE, DOCX_SCALE_PROFILE))
+    invalid();
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM source WHERE outcome='pending' AND detail<>'{}' GROUP BY detail HAVING count(*)>1 LIMIT 1",
+      )
+      .get()
+  )
+    invalid();
+  const count = db.prepare("SELECT count(*) AS n FROM evidence WHERE source=?");
+  for (const { id } of db.prepare("SELECT id FROM source LIMIT ?").iterate(MAX_SOURCES + 1)) {
+    const source = reads.one(id);
+    const detail = JSON.parse(source.detail);
+    if (JSON.stringify(detail) !== source.detail) invalid();
+    if (source.outcome === "pending") {
+      if (
+        source.detail !== "{}" &&
+        !(
+          exact(detail, ["fixtureAdmission"]) &&
+          typeof detail.fixtureAdmission === "string" &&
+          /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(detail.fixtureAdmission)
+        )
+      )
+        invalid();
+    } else if (source.profile === MD_SCALE_PROFILE)
+      checkScaleDetail(source.outcome, detail, count.get(id).n);
+    else checkBinary(reads, source, descriptorForPath(source.path_key), detail);
+  }
+}

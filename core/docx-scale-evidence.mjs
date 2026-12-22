@@ -5,6 +5,14 @@ export const DOCX_SCALE_PROFILE = "docx-zip-xml-structural-scale-v2";
 export const MAX_DOCX_SCALE_REPLY = 24 * 1024 ** 2;
 const MAX_EXCERPTS = 4 * 1024 ** 2;
 const MAX_UNITS = 8192;
+export const DOCX_SCALE_DESCRIPTOR = Object.freeze({
+  profile: DOCX_SCALE_PROFILE,
+  contract: "structural-xml-scale-v2",
+  suffix: ".docx",
+  maxBytes: 32 * 1024 ** 2,
+  maxUnits: MAX_UNITS,
+  maxExcerpts: MAX_EXCERPTS,
+});
 const MAX_GRID_WIDTH = 128;
 const MAIN = "word/document.xml";
 const PARTIAL = new Set(DOCX_PARTIAL_REASONS);
@@ -114,7 +122,7 @@ function validCell(range, path) {
   );
 }
 
-function checkLocator(locator) {
+export function checkDocxScaleLocator(locator) {
   if (
     !exact(locator, ["kind", "part", "path", "startChar", "endChar", "cellRange"]) ||
     locator.kind !== "docx-structure" ||
@@ -159,7 +167,7 @@ function checkExcerpt(excerpt, endChar) {
 
 function checkUnit(unit) {
   if (!exact(unit, ["id", "locator", "label", "excerpt"])) invalid();
-  checkLocator(unit.locator);
+  checkDocxScaleLocator(unit.locator);
   const { part, path, endChar } = unit.locator;
   const labels = part === MAIN ? ["text", "heading", "list_item"] : ["furniture"];
   if (unit.id !== part + ":" + path.join(".") || !labels.includes(unit.label)) invalid();
@@ -277,6 +285,7 @@ function checkUnits(units, reasons) {
     checkTable(tables, unit.locator);
     previous = unit.locator;
   }
+  return bytes;
 }
 
 // Bound container depth and structural token allocation before JSON.parse,
@@ -314,8 +323,15 @@ export function checkedDocxScaleFrame(frame, revision) {
   const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(frame);
   checkJsonShape(text);
   const value = JSON.parse(text);
+  checkedDocxScaleExcerptBytes(value, revision);
+  if (JSON.stringify(value) !== text) invalid();
+  return value;
+}
+
+export function checkedDocxScaleExcerptBytes(value, revision) {
   if (
     !exact(value, ["revision", "profile", "outcome", "reasons", "properties", "units"]) ||
+    !exactRevision(revision) ||
     value.revision !== revision ||
     value.profile !== DOCX_SCALE_PROFILE ||
     !Array.isArray(value.properties) ||
@@ -327,7 +343,5 @@ export function checkedDocxScaleFrame(frame, revision) {
   )
     invalid();
   checkOutcome(value);
-  checkUnits(value.units, value.reasons);
-  if (JSON.stringify(value) !== text) invalid();
-  return value;
+  return checkUnits(value.units, value.reasons);
 }

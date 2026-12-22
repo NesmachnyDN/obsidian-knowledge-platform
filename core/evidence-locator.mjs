@@ -1,6 +1,18 @@
 import { DOCX_PROFILE, docxLocator } from "./docx-evidence.mjs";
 
+import { DOCX_SCALE_PROFILE, checkDocxScaleLocator } from "./docx-scale-evidence.mjs";
+
 export const BATCHED_PDF_PROFILE = "pdf-poppler-24.02.0-noble.11-native-lines-batched-v2";
+
+export const BATCHED_PDF_DESCRIPTOR = Object.freeze({
+  profile: BATCHED_PDF_PROFILE,
+  contract: "batched-page-line-v2",
+  suffix: ".pdf",
+  maxBytes: 64 * 1024 ** 2,
+  maxPages: 1000,
+  maxUnits: 128000,
+  maxExcerpts: 32 * 1024 ** 2,
+});
 
 // The v1 PDF profile admits at most two pages, 64 KiB input and 2000pt page dimensions.
 // Bounds are defense in depth; only the extractor can verify the actual page dimensions.
@@ -46,10 +58,14 @@ export function pdfLocator(value) {
 }
 
 export function batchedPdfLocator(value) {
-  return checkedPdfLocator(value, 1000);
+  return checkedPdfLocator(value, BATCHED_PDF_DESCRIPTOR.maxPages);
 }
 
 function typedLocator(value, profile) {
+  if (profile === DOCX_SCALE_PROFILE) {
+    checkDocxScaleLocator(value);
+    return value;
+  }
   if (profile === DOCX_PROFILE) return docxLocator(value);
   if (profile === BATCHED_PDF_PROFILE) return batchedPdfLocator(value);
   return pdfLocator(value);

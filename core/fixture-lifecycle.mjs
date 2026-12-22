@@ -4,7 +4,6 @@ import {
   checkedDocxResult,
   checkedPdfResult,
   DOCX_PROFILE,
-  MD_PROFILE,
   MD_SCALE_PROFILE,
   PDF_PROFILE,
   BATCHED_PDF_PROFILE,
@@ -15,77 +14,52 @@ import { MAX_CORPUS_BYTES, MAX_SOURCES, checkedRead, sourceDigest } from "./lexi
 import {
   bindCorpusCommit,
   bindStorage,
-  openCandidateLexicalStorage,
   openLexicalStorage,
-  openScaleLexicalStorage,
   transaction,
 } from "./storage/lexical-storage.mjs";
 import { bindFixtureMaintenance } from "./storage/fixture-repair.mjs";
 import { bindFixtureAdmission } from "./fixture-admission.mjs";
 import { bindFixtureWriter } from "./storage/shared-fixture-binding.mjs";
+import { bindPracticalPublication, ownedPracticalView } from "./practical-publication.mjs";
 import { checkedScaleRead } from "./source-primitives.mjs";
 import { checkedMarkdownScale, parseMarkdown } from "./markdown.mjs";
 import {
   FIXTURE_COORDINATES,
   MARKDOWN_COORDINATES,
   SCALE_MARKDOWN_COORDINATES,
+  PRACTICAL_COORDINATES,
+  guardedCoordinates,
   MIXED_COORDINATES,
   CANDIDATE_MIXED_COORDINATES,
   CANDIDATE_CORPUS_BYTES,
-  MAX_MARKDOWN_BATCH,
-  isNamedSourceId,
 } from "./source-coordinates.mjs";
-import { exact } from "./evidence-shape.mjs";
-import { bindNamedSources, bindReadOperations, readNamedView } from "./named-sources.mjs";
+import {
+  bindNamedSources,
+  bindReadOperations,
+  readNamedView,
+  namedStorageOpener,
+} from "./named-sources.mjs";
+
+import {
+  available,
+  checkSourceId,
+  checkPath,
+  checkGeneration,
+  bindStaging,
+  checkedBatch,
+} from "./fixture-staging.mjs";
 
 export { MAX_MARKDOWN_BATCH } from "./source-coordinates.mjs";
-
-const DIGEST = /^[0-9a-f]{64}$/u;
-const GENERATION = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
-
-function checkSourceId(id, coordinates) {
-  if (!coordinates.id(id)) throw Error("invalid-source-id");
-}
-
-function checkPath(path, coordinates) {
-  if (!coordinates.path(path)) throw Error("invalid-source-id");
-}
-
-function checkProfilePath(path, coordinates, profile) {
-  checkPath(path, coordinates);
-  if (coordinates.profile && coordinates.profile(path) !== profile)
-    throw Error("fixture-profile-mismatch");
-}
-
-function checkGeneration(generation) {
-  if (typeof generation !== "string" || !GENERATION.test(generation))
-    throw Error("invalid-generation");
-}
-
-function stagePath(storage, source, { id, scope, profile, boundWriter, pathKey, coordinates }) {
-  if (source && source.scope !== scope) throw Error("fixture-scope-mismatch");
-  if (boundWriter && source && source.path_key !== id) throw Error("invalid-binding");
-  if (source && source.profile !== profile) throw Error("fixture-profile-mismatch");
-  const target = pathKey ?? source?.path_key ?? id;
-  checkProfilePath(target, coordinates, profile);
-  if (source && source.path_key !== target) throw Error("fixture-path-mismatch");
-  const occupied = storage.byPath(target);
-  if (occupied && occupied.id !== id) throw Error("fixture-path-occupied");
-  return target;
-}
 
 function checkExtractor(extractor, boundWriter, name) {
   if (extractor !== undefined && (typeof extractor !== "function" || boundWriter))
     throw Error(`invalid-${name}-extractor`);
 }
 
-function available(profile, pdfExtractor, docxExtractor, coordinates) {
-  if (coordinates === SCALE_MARKDOWN_COORDINATES) return profile === MD_SCALE_PROFILE;
-  return (
-    profile === MD_PROFILE ||
-    (profile === PDF_PROFILE && typeof pdfExtractor === "function") ||
-    (profile === DOCX_PROFILE && typeof docxExtractor === "function")
-  );
+function observedRenameRevision(target, readSource, source, coordinates) {
+  const observed = readSource.observe(target, coordinates.maxBytes(target));
+  if (observed?.bytes !== source.bytes) throw Error("revision-mismatch");
+  return observed.revision;
 }
 
 function preparePath(path, scope, create) {
@@ -125,6 +99,21 @@ export function persistentNamedMixedView(
 // Verified candidates deliberately make no corpus-completeness claim.
 export function persistentCandidateMixedView(path, scope, { create = false, docxExtractor } = {}) {
   return persistentView(path, scope, CANDIDATE_MIXED_COORDINATES, { create, docxExtractor });
+}
+
+export function persistentPracticalView(
+  path,
+  scope,
+  { create = false, pdfExtractor, docxExtractor } = {},
+) {
+  return persistentView(path, scope, PRACTICAL_COORDINATES, {
+    create,
+    pdfExtractor,
+    docxExtractor,
+  });
+}
+export function readPracticalView(path, scope) {
+  return readNamedView(path, scope, PRACTICAL_COORDINATES);
 }
 
 export function readCandidateMixedView(path, scope) {
@@ -175,12 +164,7 @@ function persistentView(
 ) {
   checkExtractor(pdfExtractor, boundWriter, "pdf");
   checkExtractor(docxExtractor, boundWriter, "docx");
-  const opener =
-    coordinates === SCALE_MARKDOWN_COORDINATES
-      ? openScaleLexicalStorage
-      : coordinates === CANDIDATE_MIXED_COORDINATES
-        ? openCandidateLexicalStorage
-        : openLexicalStorage;
+  const opener = namedStorageOpener(coordinates);
   const candidate = opener !== openLexicalStorage;
   if (!["public", "restricted"].includes(scope)) throw Error("invalid-scope");
   if (!candidate) preparePath(path, scope, create);
@@ -210,7 +194,7 @@ function bindPersistentView(
   { create, boundWriter, pdfExtractor, docxExtractor },
 ) {
   const bindingFence = bindFixtureWriter(db, scope, create, boundWriter);
-  const scale = coordinates === SCALE_MARKDOWN_COORDINATES;
+  const scale = guardedCoordinates(coordinates);
   const storage = bindStorage(db, scale);
   const markdown = coordinates.profile ? bindNamedSources(db, scope, coordinates) : null;
   if (scale) markdown.readSnapshot(() => {});
@@ -246,13 +230,22 @@ function bindPersistentView(
     pdfExtractor,
     docxExtractor,
   });
-  const extraction = bindExtraction(db, storage, admission, {
-    scope,
-    pdfExtractor,
-    docxExtractor,
-    corpusBytes:
-      coordinates === CANDIDATE_MIXED_COORDINATES ? CANDIDATE_CORPUS_BYTES : MAX_CORPUS_BYTES,
-  });
+  const practical = coordinates === PRACTICAL_COORDINATES;
+  const extraction = practical
+    ? {
+        replace: bindPracticalPublication(db, storage, admission, {
+          pdfExtractor,
+          docxExtractor,
+          readSnapshot: markdown.readSnapshot,
+        }),
+      }
+    : bindExtraction(db, storage, admission, {
+        scope,
+        pdfExtractor,
+        docxExtractor,
+        corpusBytes:
+          coordinates === CANDIDATE_MIXED_COORDINATES ? CANDIDATE_CORPUS_BYTES : MAX_CORPUS_BYTES,
+      });
   function remove(id, generation) {
     return transaction(db, () => {
       fence();
@@ -272,17 +265,19 @@ function bindPersistentView(
       if (source?.path_key === target) throw Error("invalid-rename-target");
       return source && source.outcome !== "pending" && !storage.byPath(target) ? source : null;
     }
-    const source = eligible();
+    const source = practical ? markdown.readSnapshot(eligible) : eligible();
     if (!source) return false;
     const revision =
-      source.profile === BATCHED_PDF_PROFILE
-        ? readSource.digest(target)
-        : sourceDigest(
-            readForProfile(source.profile)(
-              (id, max) => readSource(id, max, source.profile),
-              target,
-            ),
-          );
+      practical && source.profile !== MD_SCALE_PROFILE
+        ? observedRenameRevision(target, readSource, source, coordinates)
+        : source.profile === BATCHED_PDF_PROFILE
+          ? readSource.digest(target)
+          : sourceDigest(
+              readForProfile(source.profile)(
+                (id, max) => readSource(id, max, source.profile),
+                target,
+              ),
+            );
     if (revision !== source.rev) throw Error("revision-mismatch");
     return transaction(db, () => {
       const current = eligible();
@@ -317,91 +312,8 @@ function bindPersistentView(
       view[mixed ? "replaceMarkdownMany" : "replaceMany"] = extraction.replaceMany;
     }
   }
+  if (practical) return ownedPracticalView(view);
   return view;
-}
-
-// Named staging and Markdown-only completion share the existing bound and UUID shape.
-function checkedBatch(entries, fields) {
-  if (
-    !Array.isArray(entries) ||
-    entries.length === 0 ||
-    entries.length > MAX_MARKDOWN_BATCH ||
-    !Array.from(entries).every((entry) => exact(entry, fields) && isNamedSourceId(entry.id)) ||
-    new Set(entries.map((entry) => entry.id)).size !== entries.length
-  )
-    throw Error("invalid-markdown-batch");
-}
-
-function bindStaging(
-  db,
-  storage,
-  fence,
-  { scope, coordinates, boundWriter, pdfExtractor, docxExtractor },
-) {
-  const count = db.prepare("SELECT count(*) AS total FROM source");
-  function validate(id, revision, profile, pathKey) {
-    if (pathKey !== undefined) checkPath(pathKey, coordinates);
-    checkSourceId(id, coordinates);
-    if (
-      !(coordinates === CANDIDATE_MIXED_COORDINATES && profile === BATCHED_PDF_PROFILE) &&
-      !available(profile, pdfExtractor, docxExtractor, coordinates)
-    )
-      throw Error("unavailable-extraction-profile");
-    if (typeof revision !== "string" || !DIGEST.test(revision)) throw Error("invalid-revision");
-    if (
-      boundWriter &&
-      (!Object.hasOwn(boundWriter.revisions, id) ||
-        boundWriter.revisions[id].scope !== scope ||
-        !boundWriter.revisions[id].allowed.includes(revision) ||
-        (pathKey !== undefined && pathKey !== id))
-    )
-      throw Error("invalid-shared-revision");
-  }
-  function stageOne(id, revision, profile, pathKey) {
-    fence();
-    const source = storage.one(id);
-    const target = stagePath(storage, source, {
-      id,
-      scope,
-      profile,
-      boundWriter,
-      pathKey,
-      coordinates,
-    });
-    if (source?.rev === revision) return { generation: source.generation, outcome: source.outcome };
-    if (!source && count.get().total >= MAX_SOURCES) throw Error("source-count-limit");
-    const generation = randomUUID();
-    storage.stage(id, revision, scope, generation, profile, target);
-    return { generation, outcome: "pending" };
-  }
-  return {
-    stage(
-      id,
-      revision,
-      profile = coordinates === SCALE_MARKDOWN_COORDINATES ? MD_SCALE_PROFILE : MD_PROFILE,
-      pathKey,
-    ) {
-      validate(id, revision, profile, pathKey);
-      return transaction(db, () => stageOne(id, revision, profile, pathKey));
-    },
-    stageMany(entries) {
-      const mixed = coordinates !== MARKDOWN_COORDINATES;
-      checkedBatch(
-        entries,
-        mixed ? ["id", "revision", "pathKey", "profile"] : ["id", "revision", "pathKey"],
-      );
-      const targets = mixed ? entries : entries.map((entry) => ({ ...entry, profile: MD_PROFILE }));
-      for (const { id, revision, pathKey, profile } of targets) {
-        checkPath(pathKey, coordinates);
-        validate(id, revision, profile, pathKey);
-      }
-      return transaction(db, () =>
-        targets.map(({ id, revision, profile, pathKey }) =>
-          stageOne(id, revision, profile, pathKey),
-        ),
-      );
-    },
-  };
 }
 
 function readForProfile(profile) {

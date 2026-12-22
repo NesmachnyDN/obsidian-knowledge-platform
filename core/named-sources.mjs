@@ -12,14 +12,19 @@ import {
   verifyLexicalStorage,
   verifyCandidateLexicalStorage,
   openScaleLexicalStorage,
+  openPracticalStorage,
   verifyScaleLexicalStorage,
+  verifyPracticalStorage,
+  verifyPracticalLayout,
   scaleIdentityRows,
   projectScaleIdentityRows,
   transaction,
 } from "./storage/lexical-storage.mjs";
 import {
   MARKDOWN_COORDINATES,
+  guardedCoordinates,
   SCALE_MARKDOWN_COORDINATES,
+  PRACTICAL_COORDINATES,
   CANDIDATE_MIXED_COORDINATES,
   CANDIDATE_CORPUS_BYTES,
   BATCHED_PDF_SOURCE_BYTES,
@@ -50,7 +55,7 @@ export function bindNamedSources(db, scope, coordinates) {
     )
       throw Error("invalid-markdown-index");
   }
-  const scale = coordinates === SCALE_MARKDOWN_COORDINATES;
+  const scale = guardedCoordinates(coordinates);
   function checkScopeAndBudget() {
     if (foreign.get(scope)) throw Error("invalid-markdown-index");
     if (coordinates === CANDIDATE_MIXED_COORDINATES) {
@@ -69,7 +74,9 @@ export function bindNamedSources(db, scope, coordinates) {
   function* checked(query, scaleRows = scaleIdentityRows) {
     checkScopeAndBudget();
     let count = 0;
-    for (const row of scale ? scaleRows(db, scope) : query.iterate(scope, MAX_SOURCES + 1)) {
+    for (const row of scale
+      ? scaleRows(db, scope, coordinates === PRACTICAL_COORDINATES)
+      : query.iterate(scope, MAX_SOURCES + 1)) {
       checkRow(++count, row.id, row.pathKey, row.revision, row.profile, row.generation);
       yield row;
     }
@@ -108,9 +115,11 @@ export function bindNamedSources(db, scope, coordinates) {
   const version = db.prepare("PRAGMA data_version");
   let validatedVersion;
   function verifyWrite() {
-    if (scale) verifyScaleLexicalStorage(db);
+    if (coordinates === PRACTICAL_COORDINATES) verifyPracticalStorage(db);
+    else if (scale) verifyScaleLexicalStorage(db);
     const current = version.get().data_version;
     if (current === validatedVersion) return;
+    if (coordinates === PRACTICAL_COORDINATES) verifyPracticalLayout(db);
     for (const _row of checked(indexed)) {
       // Exhaust the strict validator without materializing another catalogue.
     }
@@ -222,17 +231,20 @@ function verifyNamedReadStorage(db, scope) {
     throw Error("invalid-markdown-index");
 }
 
+export function namedStorageOpener(coordinates) {
+  if (coordinates === PRACTICAL_COORDINATES) return openPracticalStorage;
+  if (coordinates === SCALE_MARKDOWN_COORDINATES) return openScaleLexicalStorage;
+  if (coordinates === CANDIDATE_MIXED_COORDINATES) return openCandidateLexicalStorage;
+  return openLexicalStorage;
+}
+
 export function readNamedView(path, scope, coordinates, admission) {
   if (!["public", "restricted"].includes(scope)) throw Error("invalid-scope");
   if (typeof path !== "string" || !path.endsWith(".sqlite") || !lstatSync(path).isFile())
     throw Error("invalid-fixture-db-path");
   const candidate = coordinates === CANDIDATE_MIXED_COORDINATES;
-  const scale = coordinates === SCALE_MARKDOWN_COORDINATES;
-  const opener = scale
-    ? openScaleLexicalStorage
-    : candidate
-      ? openCandidateLexicalStorage
-      : openLexicalStorage;
+  const scale = guardedCoordinates(coordinates);
+  const opener = namedStorageOpener(coordinates);
   const db = opener(path, false, {
     readOnly: true,
   });
@@ -282,7 +294,7 @@ export function readNamedView(path, scope, coordinates, admission) {
 
 export function bindReadOperations(db, storage, scope, boundWriter, coordinates, markdown) {
   const read = lexicalReader(storage, (entry) => entry.scope === scope, coordinates);
-  if (coordinates === SCALE_MARKDOWN_COORDINATES) {
+  if (guardedCoordinates(coordinates)) {
     return {
       search: (...args) => markdown.readSnapshot(() => read.search(...args)),
       describe: (id) => markdown.readSnapshot(() => read.describe(id)),
