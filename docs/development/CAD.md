@@ -57,11 +57,12 @@ Choose the least costly sufficient actually available model and reasoning
 effort for each task. Use the following tiers as guidance for both execution
 and independent review:
 
-| Model tier | Reasoning effort | Typical task                                                                           |
-| ---------- | ---------------- | -------------------------------------------------------------------------------------- |
-| Luna       | low / medium     | Straightforward bounded edits, tests or investigation                                  |
-| Sol        | medium / high    | Typical engineering changes and technical review                                       |
-| Astra      | high / xhigh     | Difficult concurrency, security, architecture-related investigation or critical review |
+| Reasoning effort | Typical task                                                |
+| ---------------- | ----------------------------------------------------------- |
+| Low              | Bounded routine engineering and tests                       |
+| Medium           | Functional slices and independent review                    |
+| High             | Documented complexity, risk or inadequate lower-tier result |
+| Extra High       | Exceptional critical investigation                          |
 
 These are selection guidelines. Verify the current catalog, supported
 efforts and available included capacity before dispatch; no specific model
@@ -71,6 +72,18 @@ capacity is unavailable, exhausted or insufficient, hold the affected
 task or select an eligible sufficient route within existing authority.
 Record the reason and continue other eligible work. No paid fallback or
 blind retries after confirmed limits/timeouts.
+
+## Resource efficiency
+
+[Owner decision 2026-12-23](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7975730576)
+applies to OKP and KMM without changing accepted requirements or authority.
+
+- Product Value First: prioritize accepted usable increments and operational blockers.
+- Deterministic First: use existing scripts and CI for inventory, hashes, builds, tests and aggregation.
+- Cheapest Sufficient Model: use eligible GigaChat, local models or other routes by competence, capacity and permitted data class. For Codex, the indicative Low/Medium/High mix is 60/35/5, not a quota; Extra High is exceptional. Record escalation rationale. No unauthorized data transfer or paid fallback.
+- Context Reuse First: compact task contracts and existing checkpoints; reuse unchanged evidence only where applicability is established. Keep full logs locally or in CI and return bounded summaries.
+- Cost per Accepted Result: record available usage, retries and accepted outcomes in existing task history; cached tokens are not subscription cost. Do not invent a separate optimization service.
+- Execute successive useful packages within available session capacity. Inventory and planning alone are not delivery. Preserve independent exact-HEAD review, all mandatory gates and Vault protection.
 
 ## Bounded decisions and delivery
 

@@ -109,6 +109,22 @@ operational warm-p95 or CPU ceilings. Earlier failures and diagnostics retain
 their original status and historical qualification retains its scope.
 The functional candidate acceptance under the revised budget, exact carry-forward and merge verification are recorded above.
 
+## Operational critical path after synthetic P1
+
+Apply the [owner efficiency policy](../development/CAD.md#resource-efficiency).
+Prioritize a safely installable, explicitly scoped real-Vault pilot over
+unrelated P2 expansion. P1 synthetic acceptance remains unchanged.
+
+1. Complete outstanding practical mixed-format correctness and supported-scale work (#142/#143 and applicable PDF evidence), including the current writer-authority remediation.
+2. Complete applicable storage/resource characterization (#134), reusing accepted evidence where valid.
+3. Qualify the exact supported host/runtime under #104, including applicable privacy, security, lifecycle, install/remove/rollback and resource checks.
+4. Obtain independent acceptance of the exact candidate and separate explicit real-Vault scope authorization before activation.
+
+Run independent eligible work in parallel only where workspace ownership and
+existing gates permit. Defer nonblocking UX, research and optimization to
+their existing backlog; no accepted requirement, mandatory check or phase
+numbering is changed. Record actual blockers and next action in existing issues.
+
 ## Native Obsidian status and platform sidebar
 
 Owner-directed UX increment (2026-12-17), aligned with CAP/AC-01/02/08
