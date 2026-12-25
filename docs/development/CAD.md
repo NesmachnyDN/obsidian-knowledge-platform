@@ -127,4 +127,11 @@ documentation synchronization is reviewed separately.
 
 ## Autonomous execution boundaries
 
-Owner approval is exceptional; independent non-authoring review remains mandatory for every candidate. CAD v4.3 supersedes the former unattended merge prohibition only for the authorized task-branch-to-develop path. changes to approved architecture, requirements or KMM, gate waivers, dangerous Vault operations and main releases remain owner-reserved. Windmill must fail closed on missing evidence, preserve independent review and record exact results. GitHub Actions is authoritative for CI; do not duplicate full CI without demonstrated need.
+Owner approval is exceptional; independent non-authoring review remains
+mandatory for every candidate. CAD v4.3 supersedes the former unattended merge
+prohibition only for the authorized task-branch-to-develop path. Changes to
+approved architecture, requirements or KMM, gate waivers, dangerous Vault
+operations and main releases remain owner-reserved. Windmill must fail closed on
+missing evidence, preserve independent review and record exact results. GitHub
+Actions is authoritative for CI; do not duplicate full CI without demonstrated
+need.
