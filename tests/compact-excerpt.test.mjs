@@ -82,6 +82,8 @@ function boundaryPreviewHit(emoji241, emoji240, at240, at241) {
     excerpt: at240,
     preview: { kind: "fts-match", offset: 100, length: 340 },
   };
+  // 120 surrogate pairs (240 UTF-16 units) plus 120 ASCII units: a 360-unit
+  // delivered window that stays a short hit because it is only 240 code points.
   const hitShortWindow = {
     sourceId: "g12",
     line: 9,
@@ -221,9 +223,11 @@ test("long-hit boundaries, 1258 multiline text, short hits, stale toggle and pre
     nonZeroFullSpanRow.children[0].textContent,
     "g11.md:9 — FTS match [100, 340) of 340 UTF-16 units: " + at240,
   );
-  // A partial 240-unit window inside a larger unit discloses its exact run.
+  // A partial 360-unit window inside a larger unit discloses its exact run in
+  // UTF-16 units; it stays a single control because the excerpt is only 240
+  // code points.
   const shortWindowRow = modal.results.children[11];
-  const shortWindowPrefix = "g12.md:9 — FTS match [0, 240) of 400 UTF-16 units: ";
+  const shortWindowPrefix = "g12.md:9 — FTS match [0, 360) of 400 UTF-16 units: ";
   assert.equal(shortWindowRow.children.length, 1);
   assert.equal(shortWindowRow.children[0].textContent, shortWindowPrefix + emoji240);
   // An excerpt that literally ends with the ellipsis is still a short hit.
@@ -426,17 +430,13 @@ test("synthetic 1024x799 layout: wrapped result and control bounds stay inside t
   // Short rows have one control and no toggle; long rows stay within the reduced viewport.
   assert.equal(rows[4].children.length, 1);
   assert.equal(measured[4].toggle.lines, 0);
-  // Rows 0 (exact 240), 3 (word line under the 240 cap), 4 ("short") and 5
-  // (240 code points with preview metadata; the disclosure is not part of the
-  // excerpt budget) keep one control; every clipped row keeps the native toggle.
-  assert.equal(rows[0].children.length, 1);
-  assert.equal(rows[3].children.length, 1);
-  assert.equal(rows[4].children.length, 1);
-  assert.equal(rows[5].children.length, 1);
-  // The disclosure toggle is itself a bounded, wrapping native button. Only
-  // rows 0 (exact 240), 3 (short word line), 4 ("short") and 5 (240 code
-  // points with preview metadata) stay single-control; rows 1, 2, 6, 7 and 8
-  // are clipped and expose the native toggle.
+  // The disclosure toggle is itself a bounded, wrapping native button. Rows 0
+  // (exact 240), 3 (word line under the 240 cap), 4 ("short") and 5 (240 code
+  // points with preview metadata; the disclosure is not part of the excerpt
+  // budget) stay single-control; rows 1, 2, 6, 7 and 8 are clipped and expose
+  // the native toggle.
+  for (const index of [0, 3, 4, 5])
+    assert.equal(rows[index].children.length, 1, "single-control row " + index);
   for (const index of [1, 2, 6, 7, 8]) {
     const toggle = rows[index].children[1];
     assert.equal(toggle.tag, "button");
@@ -481,11 +481,11 @@ test("synthetic 1024x799 layout: wrapped result and control bounds stay inside t
   assert.ok(measured[6].content.width <= measured[6].contentWidth);
   // A 240-code-point excerpt with preview metadata stays unclipped: the
   // disclosure is outside the excerpt budget, so it keeps its single control
-  // and the legacy partial-window wording, all within bounds.
+  // and the separated partial-window wording, all within bounds.
   const previewText = rows[5].children[0].textContent;
   assert.equal(
     previewText,
-    "g05.md:7 — FTS match [3, 243) of 400 UTF-16 units: " + "x".repeat(240),
+    "g05.md:7 — FTS match [3, 243) of 400 UTF-16 units — " + "x".repeat(240),
   );
   // A very long disclosure stays verbatim and the excerpt remains bounded to
   // the 240-point clipping window; its collapsed row still fits the viewport.
@@ -495,6 +495,8 @@ test("synthetic 1024x799 layout: wrapped result and control bounds stay inside t
       "g07.md:8 — First window (FTS span exceeds window) [0, 512) of 1000000 UTF-16 units — ",
     ),
   );
+  assert.equal(longDisclosure.endsWith("…"), true);
+  assert.equal((longDisclosure.match(/\n/g) ?? []).length, 0);
   assert.equal(rows[7].children.length, 2);
   assert.equal(rows[7].children[1].attr["aria-expanded"], "false");
   const offsetDisclosure = rows[8].children[0].textContent;
