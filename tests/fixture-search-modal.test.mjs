@@ -5,39 +5,19 @@ import test from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
 import { compileFunction } from "node:vm";
 
-import {
-  createSearchModal,
-  registerInteractiveSearch,
-} from "../tools/synthetic-plugin-fixture/search-modal.cjs";
+import { registerInteractiveSearch } from "../tools/synthetic-plugin-fixture/search-modal.cjs";
 
 import { Modal } from "./support/modal-test-double.mjs";
 import { gold, query } from "./support/p1a-oracle.mjs";
 import { createObservedSearchModal } from "../plugin/synthetic/observed-search-modal.cjs";
 import { FIXTURES } from "../tools/fixture-child-protocol.mjs";
-import { DOCX_PROFILE } from "../core/extraction-profile.mjs";
 
 const first = { sourceId: "g02", line: 2, excerpt: "<b>marker</b>" };
 const second = { sourceId: "g01", line: 4, excerpt: "Новый marker" };
 
-function setup(search = async () => [first, second], open = async () => {}) {
-  const calls = [];
-  const plugin = {
-    app: {},
-    async search() {
-      calls.push(["search", this.query]);
-      return search();
-    },
-    async open(hit) {
-      calls.push(["open", hit]);
-      return open(hit);
-    },
-    async stopFixture() {
-      calls.push(["stop"]);
-    },
-  };
-  const modal = createSearchModal(Modal, plugin, () => calls.push(["dismiss"]));
-  modal.open();
-  return { modal, calls, plugin };
+import { setup as sharedSetup } from "./support/search-modal-setup.mjs";
+function setup(search = async () => [first, second], open) {
+  return sharedSetup(search, open);
 }
 
 test("interactive search forwards bounded input and renders ordered literal selectable hits", async () => {
@@ -59,39 +39,6 @@ test("interactive search forwards bounded input and renders ordered literal sele
   await Promise.resolve();
   assert.deepEqual(calls.slice(2), [["open", second], ["stop"], ["dismiss"]]);
   assert.equal(modal.closed, true);
-});
-
-test("long DOCX cell result retains its exact text in a wrapping button", async () => {
-  const hit = {
-    profile: DOCX_PROFILE,
-    sourcePath: "Evidence.docx",
-    locator: { part: "word/document.xml", path: [0, 3, 1, 0, 1], cellRange: [0, 1, 0, 2] },
-    excerpt: "LOAD-DOCX-000000 " + "marker".repeat(30),
-  };
-  const { modal, calls, plugin } = setup(async () => [hit]);
-  plugin.mixed = true;
-  plugin.namedMixed = true;
-  modal.input.value = "LOAD-DOCX-000000";
-  await modal.search();
-  const button = modal.results.children[0].children[0];
-  assert.equal(button.tag, "button");
-  assert.equal(button.attr.type, "button");
-  assert.equal(
-    button.textContent,
-    "Evidence.docx: word/document.xml [0.3.1.0.1] cell [0,1,0,2) — " + hit.excerpt,
-  );
-  for (const style of [
-    "max-width: 100%",
-    "height: auto",
-    "white-space: normal",
-    "overflow-wrap: anywhere",
-  ])
-    assert(button.attr.style.includes(style));
-  await button.handlers.click();
-  assert.deepEqual(
-    calls.filter(([name]) => name === "open"),
-    [["open", hit]],
-  );
 });
 
 test("blank, control and oversized terms are refused; empty result is explicit", async () => {

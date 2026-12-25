@@ -57,6 +57,26 @@ function propertyInputs(form) {
 }
 
 const { DOCX_SCALE_PROFILE } = require("../../core/docx-scale-evidence.mjs");
+function clippedExcerpt(text) {
+  const lines = text.split(/(\r\n|[\r\n\u0085\u2028\u2029])/u);
+  let count = 1;
+  let clipped = false;
+  for (let i = 1; i < lines.length; i += 2) {
+    if (count === 4) {
+      clipped = true;
+      lines.splice(i);
+      break;
+    }
+    count++;
+  }
+  const points = [...lines.join("")];
+  if (points.length > 240) {
+    points.length = 240;
+    clipped = true;
+  }
+  return clipped ? points.join("") + "…" : points.join("");
+}
+
 function displayedExcerpt(hit) {
   const p = hit.preview;
   if (!p) return hit.excerpt;
@@ -197,8 +217,42 @@ function completeNavigation(modal, outcome, observed, hit, presentDocx, current)
   else throw Error("MISMATCH");
 }
 
+function renderResultRow(modal, row, hit, plugin, observed, response, hits) {
+  const full = displayedExcerpt(hit);
+  const prefix = resultLocation(hit, plugin, observed, response) + " — ";
+  const clipped = clippedExcerpt(full);
+  const long = clipped !== full;
+  const range = modal.generation;
+  const current = () => !modal.closed && modal.hits === hits && modal.generation === range;
+  const button = row.createEl("button", {
+    text: prefix + clipped,
+    attr: { type: "button", style: RESULT_BUTTON_STYLE },
+  });
+  button.addEventListener("click", () => {
+    if (current()) return modal.select(hit);
+  });
+  if (!long) return;
+  let expanded = false;
+  const toggle = row.createEl("button", {
+    text: "Show more",
+    attr: { type: "button", "aria-expanded": "false" },
+  });
+  toggle.addEventListener("click", () => {
+    if (!current()) return;
+    const next = !expanded;
+    button.textContent = prefix + (next ? full : clipped);
+    toggle.textContent = next ? "Show less" : "Show more";
+    toggle.setAttribute("aria-expanded", String(next));
+    expanded = next;
+  });
+}
+
 function createSearchModal(Modal, plugin, dismissed, observed = false) {
   return new (class extends Modal {
+    constructor() {
+      super(plugin.app);
+    }
+
     onOpen() {
       this.closed = false;
       this.busy = false;
@@ -315,14 +369,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
             ? "No current matches."
             : "No results.";
       for (const hit of hits) {
-        const row = this.results.createEl("li");
-        const button = row.createEl("button", {
-          text: resultLocation(hit, plugin, observed, response) + " — " + displayedExcerpt(hit),
-          attr: { type: "button", style: RESULT_BUTTON_STYLE },
-        });
-        button.addEventListener("click", () => {
-          if (this.hits === hits) return this.select(hit);
-        });
+        renderResultRow(this, this.results.createEl("li"), hit, plugin, observed, response, hits);
       }
     }
 
