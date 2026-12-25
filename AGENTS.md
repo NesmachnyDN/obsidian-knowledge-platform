@@ -4,8 +4,8 @@
   architecture, reuse, applicable ADRs/contracts, and the current issue/PR before
   editing. Read [CAD](docs/development/CAD.md), [SDD](docs/development/SDD.md) and
   [quality standards](docs/development/CODE_QUALITY_STANDARDS.md).
-- Follow [CAD v4.2](docs/development/CAD.md). The main OKP ChatGPT session is
-  the T2 EM, lead architect and sole dispatcher/orchestrator. Use any eligible sufficient engineering route, including direct RDC,
+- Follow [CAD v4.3](docs/development/CAD.md). The main OKP ChatGPT session is
+  the T2 EM and lead architect; Windmill may orchestrate approved tasks and protected delivery. Use any eligible sufficient engineering route, including direct RDC,
   Codex, GigaChat, OpenCode or local models, for implementation, tests,
   remediation and focused technical investigation. Record the bounded architecture/acceptance
   decision and task-specific dispatch before implementation, including verified

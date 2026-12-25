@@ -5,17 +5,17 @@ Authority: SPEC (CAP/AC) → architecture and accepted ADR → dependency-ordere
 ## Workflow
 
 1. Fetch develop, inspect exact base, worktree, competing changes, relevant issues/PRs and dependencies.
-2. In the issue or draft PR record the requirement IDs, exact base, scope, non-goals, reuse/license assessment, risks, tests and measurable exit. The main OKP ChatGPT records the bounded decision and [task dispatch](CAD.md#task-dispatch-and-model-selection) before implementation. Do not duplicate execution state in a separate ledger.
-3. Branch from develop: `feature/*`, `fix/*`, `docs/*` or `chore/*`. Implement one cohesive user-visible increment through the bounded CAD v4.2 dispatch (model-neutral engineering routing). Record the result and verification evidence for the main ChatGPT. Commit only intended changes; make quick is mandatory locally.
-4. Push and open a draft PR. Run make accept; report actual results, failures, inapplicable and unrun checks. Use synthetic fixtures in public CI. DOCS_ONLY needs focused documentation validation and the required CI; do not claim runtime acceptance.
+2. In the issue or draft PR record the requirement IDs, exact base, scope, non-goals, reuse/license assessment, risks, tests and measurable exit. ChatGPT or Windmill records the bounded decision and [task dispatch](CAD.md#task-dispatch-and-model-selection) before implementation. Do not duplicate execution state in a separate ledger.
+3. Branch from develop: `feature/*`, `fix/*`, `docs/*` or `chore/*`. Implement one cohesive user-visible increment through the bounded CAD v4.3 dispatch (model-neutral engineering routing). Record the result and verification evidence for the main ChatGPT. Commit only intended changes; make quick is mandatory locally.
+4. Push and open a draft PR. Require hosted make accept; report actual results, failures, inapplicable and unrun checks. Use synthetic fixtures in public CI. DOCS_ONLY needs focused documentation validation and the required CI; do not claim runtime acceptance.
 5. A distinct non-authoring reviewer examines the complete exact candidate HEAD against current base, governing specifications, code and tests. Record exact base/head, findings with file/line, APPROVE or REQUEST CHANGES. Independent human or independent agent session is eligible; author remediation requires re-review. Apply the [mandatory architecture and code review](CODE_QUALITY_STANDARDS.md#mandatory-architecture-and-code-review) to every PR; record PASS/FAIL/N/A with evidence and justified N/A for each dimension. Missing required evidence or blocking findings prevent APPROVE. A same-account agent review is recorded in the PR and is not a native GitHub approving review.
-6. The main ChatGPT verifies required CI, current remote base/head, no blockers and resolved review conversations. Mark ready and merge only within applicable authorization (see [CAD v4.2](CAD.md)). Prefer squash for feature PRs. Never bypass protection or merge unattended.
+6. ChatGPT or Windmill verifies required CI, current remote base/head, no blockers and resolved review conversations. Mark ready and merge only within applicable authorization (see [CAD v4.3](CAD.md)). Prefer squash for feature PRs. Never bypass protection. Automatic develop merge is permitted under CAD.
 7. Verify merged develop SHA and successful push CI. Record Product Alignment Review in the existing issue/PR: delivered value, remaining gap, reuse, scope/complexity drift, next eligible task and measurable exit. Verdict ALIGNED / CORRECT / HOLD. Perform Workspace Closure before reusing or retiring the workspace.
 8. main is stable release history. Release only by separately authorized develop → main PR; prefer merge commit. If ancestry needs reconciliation, integrate main into a chore branch and merge that PR into develop using a merge commit; never force push. No direct main fixes.
 
-## CAD v4.2 bounded develop authority
+## CAD v4.3 bounded develop authority
 
-[CAD v4.2](CAD.md) is the authoritative shared policy for roles, bounded
+[CAD v4.3](CAD.md) is the authoritative shared policy for roles, bounded
 decisions, engineering dispatch and model selection, independent review,
 develop merge authority, reservations and continuous progression. Apply its
 [bounded decisions and delivery](CAD.md#bounded-decisions-and-delivery)
