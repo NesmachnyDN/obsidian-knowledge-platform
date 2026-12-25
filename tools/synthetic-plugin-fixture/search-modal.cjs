@@ -82,10 +82,10 @@ function clippedExcerpt(text) {
 // the disclosure that explains the excerpt window. The interval is the
 // delivered window [offset, offset + excerpt.length) in the full UTF-16 unit
 // of preview.length units; a complete window keeps the short kind label.
-// `disclosure` is the metadata prefix shown before the collapsed excerpt
-// ("meta: " / "FTS match — "); `trailing` joins the expanded exact excerpt
-// directly after the same metadata ("meta — " / "FTS match — "), matching
-// the existing complete-window wording.
+// `disclosure` is the legacy metadata prefix ("meta: " / "FTS match — ") used
+// for an unclipped collapsed excerpt; `trailing` joins the exact delivered
+// excerpt after the same metadata ("meta — " / "FTS match — "), matching the
+// existing complete-window wording and the clipped/expanded forms.
 function previewDisclosure(hit) {
   const p = hit.preview;
   const label = {
@@ -242,18 +242,20 @@ function completeNavigation(modal, outcome, observed, hit, presentDocx, current)
 function renderResultRow(modal, row, hit, plugin, observed, response, hits) {
   const { disclosure, trailing, excerpt } = displayedExcerpt(hit);
   const location = resultLocation(hit, plugin, observed, response);
-  // A preview disclosure already ends with its own separator, so the excerpt
-  // never gains an extra dash. The collapsed row uses the disclosed window
-  // form; expansion restores the exact delivered excerpt after the same
-  // disclosure metadata.
-  const collapsed = (body) => location + " — " + disclosure + body;
-  const expanded = (body) => location + " — " + trailing + body;
+  // A preview disclosure explains the delivered window and is never clipped.
+  // An unclipped excerpt keeps the legacy "<meta>: excerpt" wording; a clipped
+  // excerpt uses the separated form so the clipping ellipsis is presentation
+  // only and never reads as delivered excerpt text. Expansion always restores
+  // the exact delivered excerpt after the same metadata with an em dash.
   const clipped = clippedExcerpt(excerpt);
   const long = clipped.clipped;
+  const collapsed = (body) => location + " — " + (long ? trailing : disclosure) + body;
+  const expanded = (body) => location + " — " + trailing + body;
+  const visible = long ? clipped.text + "…" : clipped.text;
   const range = modal.generation;
   const current = () => !modal.closed && modal.hits === hits && modal.generation === range;
   const button = row.createEl("button", {
-    text: collapsed(clipped.text),
+    text: collapsed(visible),
     attr: { type: "button", style: RESULT_BUTTON_STYLE },
   });
   button.addEventListener("click", () => {
@@ -268,7 +270,7 @@ function renderResultRow(modal, row, hit, plugin, observed, response, hits) {
   toggle.addEventListener("click", () => {
     if (!current()) return;
     open = !open;
-    button.textContent = open ? expanded(excerpt) : collapsed(clipped.text);
+    button.textContent = open ? expanded(excerpt) : collapsed(visible);
     toggle.textContent = open ? "Show less" : "Show more";
     toggle.setAttribute("aria-expanded", String(open));
   });

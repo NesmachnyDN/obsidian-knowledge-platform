@@ -18,10 +18,13 @@ test("long DOCX cell result keeps navigation first, toggles exact full text, and
   modal.input.value = "LOAD-DOCX-000000";
   await modal.search();
   const row = modal.results.children[0];
+  assert.equal(row.children.length, 2);
   const button = row.children[0];
   const toggle = row.children[1];
   assert.equal(button.tag, "button");
   assert.equal(button.attr.type, "button");
+  assert.equal(button.attr["aria-expanded"], undefined);
+  assert.equal(button.attr["aria-controls"], undefined);
   const prefix = "Evidence.docx: word/document.xml [0.3.1.0.1] cell [0,1,0,2) — ";
   const full = prefix + hit.excerpt;
   const clipped = [...hit.excerpt].slice(0, 240).join("") + "…";
@@ -120,19 +123,27 @@ test("long-hit boundaries, 1258 multiline text, short hits, stale toggle and pre
   const rows = modal.results.children;
   assert.equal(rows[0].children.length, 1);
   assert.equal(rows[0].children[0].textContent, "g01.md:1 — " + at240);
+  assert.equal(rows[1].children.length, 2);
   assert.equal(rows[1].children[0].textContent, "g02.md:1 — " + at240 + "…");
   assert.equal(rows[1].children[1].attr["aria-expanded"], "false");
   assert.equal(rows[2].children.length, 1);
   assert.equal(rows[2].children[0].textContent, "g04.md:1 — " + hit4.excerpt);
   assert.equal(rows[2].children[0].textContent.match(/line \d/g).length, 4);
+  assert.equal(rows[2].children[0].attr["aria-expanded"], undefined);
+  assert.equal(rows[2].children[0].attr["aria-controls"], undefined);
   assert.equal(rows[3].children.length, 2);
   assert.equal(rows[3].children[0].textContent, "g02b.md:2 — " + fourLines + "…");
   assert.equal(rows[3].children[0].textContent.match(/line \d/g).length, 4);
+  assert.equal(rows[3].children[1].attr["aria-expanded"], "false");
   await rows[3].children[1].handlers.click();
   assert.equal(rows[3].children[0].textContent, "g02b.md:2 — " + multiline);
+  assert.equal(rows[3].children[1].attr["aria-expanded"], "true");
   await rows[3].children[1].handlers.click();
   assert.equal(rows[3].children[0].textContent, "g02b.md:2 — " + fourLines + "…");
+  assert.equal(rows[3].children[1].attr["aria-expanded"], "false");
+  assert.equal(rows[3].children[1].textContent, "Show more");
   assert.equal(rows[4].children.length, 1);
+  assert.equal(rows[5].children.length, 2);
   assert.equal(rows[5].children[0].textContent, "g03.md:1 — " + "x".repeat(240) + "…");
   assert.equal(rows[5].children[0].textContent.split("\n").length, 1);
   await rows[1].children[1].handlers.click();
@@ -150,17 +161,18 @@ test("long-hit boundaries, 1258 multiline text, short hits, stale toggle and pre
   assert.equal(rows[6].children.length, 1);
   await rows[7].children[1].handlers.click();
   assert.equal(rows[7].children[0].textContent, "g06.md:1 — " + emoji241);
-  const previewCollapsed = "g07.md:7 — FTS match [3, 364) of 400 UTF-16 units: ";
-  const previewExpanded = "g07.md:7 — FTS match [3, 364) of 400 UTF-16 units — ";
+  const previewMeta = "g07.md:7 — FTS match [3, 364) of 400 UTF-16 units — ";
   const previewClip = [...emoji241].slice(0, 240).join("") + "…";
+  // The clipped excerpt uses the separated metadata form in both states so
+  // the presentation ellipsis is never mistaken for delivered excerpt text.
   const previewRow = rows[8];
   assert.equal(previewRow.children.length, 2);
-  assert.equal(previewRow.children[0].textContent, previewCollapsed + previewClip);
+  assert.equal(previewRow.children[0].textContent, previewMeta + previewClip);
   await previewRow.children[1].handlers.click();
-  assert.equal(previewRow.children[0].textContent, previewExpanded + emoji241);
+  assert.equal(previewRow.children[0].textContent, previewMeta + emoji241);
   assert.equal(previewRow.children[1].attr["aria-expanded"], "true");
   await previewRow.children[1].handlers.click();
-  assert.equal(previewRow.children[0].textContent, previewCollapsed + previewClip);
+  assert.equal(previewRow.children[0].textContent, previewMeta + previewClip);
   assert.equal(previewRow.children[1].attr["aria-expanded"], "false");
   await previewRow.children[1].handlers.click();
   assert.equal(calls.filter(([name]) => name === "open").length, 0);
@@ -174,22 +186,24 @@ test("long-hit boundaries, 1258 multiline text, short hits, stale toggle and pre
   await modal.search();
   assert.equal(modal.results.children.length, 13);
   await oldToggle.handlers.click();
-  assert.equal(oldButton.textContent, previewExpanded + emoji241);
+  assert.equal(oldButton.textContent, previewMeta + emoji241);
   assert.equal(oldToggle.attr["aria-expanded"], "true");
-  assert.equal(modal.results.children[8].children[0].textContent, previewCollapsed + previewClip);
+  assert.equal(modal.results.children[8].children[0].textContent, previewMeta + previewClip);
   // Non-zero offset: the disclosed interval ends at offset + excerpt.length,
   // the partial window keeps a toggle, and expansion restores the exact
-  // delivered excerpt with the same delivered interval.
+  // delivered excerpt with the same delivered interval. Because the excerpt
+  // is clipped, the separated disclosure form is used in both states so the
+  // clipping ellipsis is never presented as delivered excerpt text.
   const offsetRow = modal.results.children[9];
-  const offsetCollapsed = "g10.md:9 — FTS match [40, 281) of 600 UTF-16 units: ";
-  const offsetExpanded = "g10.md:9 — FTS match [40, 281) of 600 UTF-16 units — ";
+  const offsetMeta = "g10.md:9 — FTS match [40, 281) of 600 UTF-16 units — ";
+  const offsetCollapsed = offsetMeta + at240 + "…";
   assert.equal(offsetRow.children.length, 2);
-  assert.equal(offsetRow.children[0].textContent, offsetCollapsed + at240 + "…");
+  assert.equal(offsetRow.children[0].textContent, offsetCollapsed);
   await offsetRow.children[1].handlers.click();
-  assert.equal(offsetRow.children[0].textContent, offsetExpanded + at241);
+  assert.equal(offsetRow.children[0].textContent, offsetMeta + at241);
   assert.equal(offsetRow.children[1].attr["aria-expanded"], "true");
   await offsetRow.children[1].handlers.click();
-  assert.equal(offsetRow.children[0].textContent, offsetCollapsed + at240 + "…");
+  assert.equal(offsetRow.children[0].textContent, offsetCollapsed);
   // A complete window ending at length stays a complete-window disclosure.
   const completeOffsetRow = modal.results.children[10];
   assert.equal(completeOffsetRow.children.length, 1);
@@ -224,17 +238,15 @@ test("preview disclosure stays outside the bounded excerpt even with long metada
   const row = modal.results.children[0];
   assert.equal(row.children.length, 2);
   const prefix =
-    "g08.md:7 — First window (FTS preview resource limit) [0, 512) of 1000000 UTF-16 units: ";
+    "g08.md:7 — First window (FTS preview resource limit) [0, 512) of 1000000 UTF-16 units — ";
   const clipped = [...excerpt].slice(0, 240).join("") + "…";
   assert.equal(row.children[0].textContent, prefix + clipped);
-  assert(row.children[0].textContent.includes("[0, 512) of 1000000 UTF-16 units:"));
+  assert(row.children[0].textContent.includes("[0, 512) of 1000000 UTF-16 units"));
   assert(row.children[0].textContent.includes("First window (FTS preview resource limit)"));
+  assert.equal(row.children[0].textContent.endsWith(clipped), true);
+  assert.equal(row.children[1].attr["aria-expanded"], "false");
   await row.children[1].handlers.click();
-  assert.equal(
-    row.children[0].textContent,
-    "g08.md:7 — First window (FTS preview resource limit) [0, 512) of 1000000 UTF-16 units — " +
-      excerpt,
-  );
+  assert.equal(row.children[0].textContent, prefix + excerpt);
   assert.equal(row.children[1].attr["aria-expanded"], "true");
   await row.children[1].handlers.click();
   assert.equal(row.children[0].textContent, prefix + clipped);
@@ -255,15 +267,15 @@ test("preview disclosure stays outside the bounded excerpt even with long metada
 });
 
 test("a long delivered preview window clips only its excerpt and expands to the exact excerpt", async () => {
-  // 300 code points over six source lines in a 400-unit full unit: the
-  // disclosure stays the legacy "meta: excerpt" form while collapsed, and
-  // expansion restores the exact delivered excerpt after the same metadata
-  // with an em dash separator.
+  // 303 code points over six source lines in a 400-unit full unit: the
+  // clipped state uses the separated disclosure form so the clipping
+  // ellipsis is not presented as part of the delivered excerpt, and
+  // expansion restores the exact delivered excerpt after the same metadata.
   const excerpt = ["y".repeat(120), "second", "third", "fourth", "fifth", "z".repeat(156)].join(
     "\n",
   );
   const points = [...excerpt].length;
-  assert.equal(points, 300);
+  assert.equal(points, 303);
   const hit = {
     sourceId: "g14",
     line: 20,
@@ -275,14 +287,15 @@ test("a long delivered preview window clips only its excerpt and expands to the 
   await modal.search();
   const row = modal.results.children[0];
   assert.equal(row.children.length, 2);
-  const collapsedMeta = "g14.md:20 — FTS match [10, 310) of 400 UTF-16 units: ";
-  const expandedMeta = "g14.md:20 — FTS match [10, 310) of 400 UTF-16 units — ";
+  const collapsedMeta = "g14.md:20 — FTS match [10, 313) of 400 UTF-16 units — ";
+  const expandedMeta = "g14.md:20 — FTS match [10, 313) of 400 UTF-16 units — ";
   // Four source lines bound the collapsed excerpt below the 240-point cap
   // (120 + 6 + 5 + 6 = 137 code points); the clipping ellipsis is
   // presentation, not delivered text.
   const collapsedExcerpt = ["y".repeat(120), "second", "third", "fourth"].join("\n");
-  assert.ok([...collapsedExcerpt].length < 240);
+  assert.equal([...collapsedExcerpt].length, 137);
   const collapsedText = collapsedMeta + collapsedExcerpt + "…";
+  assert.equal((collapsedText.match(/\n/g) ?? []).length, 3);
   assert.equal(row.children[0].textContent, collapsedText);
   assert.equal(row.children[1].attr["aria-expanded"], "false");
   await row.children[1].handlers.click();
@@ -374,26 +387,31 @@ test("synthetic 1024x799 layout: wrapped result and control bounds stay inside t
   assert.equal(long.children[0].textContent, "g06.md:1 — " + "x".repeat(240) + "…");
   assert.equal(long.children[0].textContent.split("\n").length, 1);
   assert.equal(rows[6].children.length, 2);
-  // The wrapped box wraps that single logical line (it is wider than one row).
-  assert.ok(measured[6].content.lines > 1);
+  // The wrapped box still contains the long clipped line inside bounds; the
+  // navigation button stays a single logical control (no extra <br>/elements).
+  assert.equal(long.children.length, 2);
+  assert.equal(measured[6].content.units, Math.floor((VIEWPORT.width - 32) / 9));
+  assert.equal(measured[6].content.lines, 3);
   assert.equal(measured[6].content.overViewport, false);
+  assert.ok(measured[6].content.width <= measured[6].contentWidth);
   // A preview row keeps its full disclosure plus the collapsed excerpt inside bounds.
   const previewText = rows[5].children[0].textContent;
-  assert(previewText.startsWith("g05.md:7 — FTS match [3, 243) of 400 UTF-16 units: "));
+  assert(previewText.startsWith("g05.md:7 — FTS match [3, 243) of 400 UTF-16 units — "));
   // A very long disclosure stays verbatim and the excerpt remains bounded to
   // the 240-point clipping window; its collapsed row still fits the viewport.
   const longDisclosure = rows[7].children[0].textContent;
   assert(
     longDisclosure.startsWith(
-      "g07.md:8 — First window (FTS span exceeds window) [0, 512) of 1000000 UTF-16 units: ",
+      "g07.md:8 — First window (FTS span exceeds window) [0, 512) of 1000000 UTF-16 units — ",
     ),
   );
   assert.equal(rows[7].children.length, 2);
   assert.equal(rows[7].children[1].attr["aria-expanded"], "false");
   const offsetDisclosure = rows[8].children[0].textContent;
-  assert(offsetDisclosure.startsWith("g08.md:9 — FTS match [250, 762) of 900 UTF-16 units: "));
+  assert(offsetDisclosure.startsWith("g08.md:9 — FTS match [250, 762) of 900 UTF-16 units — "));
   assert(offsetDisclosure.endsWith("…"));
   assert.equal(measured[8].content.overViewport, false);
+  assert.ok(measured[8].content.width <= measured[8].contentWidth);
 });
 
 test("synthetic 1024x799 layout: the model rejects clipped or unbounded controls", () => {

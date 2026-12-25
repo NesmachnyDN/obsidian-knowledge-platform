@@ -7,15 +7,15 @@ import { compileFunction } from "node:vm";
 
 import { registerInteractiveSearch } from "../tools/synthetic-plugin-fixture/search-modal.cjs";
 
-import { Modal } from "./support/modal-test-double.mjs";
 import { gold, query } from "./support/p1a-oracle.mjs";
+import { setup as sharedSetup } from "./support/search-modal-setup.mjs";
+import { Modal } from "./support/modal-test-double.mjs";
 import { createObservedSearchModal } from "../plugin/synthetic/observed-search-modal.cjs";
 import { FIXTURES } from "../tools/fixture-child-protocol.mjs";
 
 const first = { sourceId: "g02", line: 2, excerpt: "<b>marker</b>" };
 const second = { sourceId: "g01", line: 4, excerpt: "Новый marker" };
 
-import { setup as sharedSetup } from "./support/search-modal-setup.mjs";
 function setup(search = async () => [first, second], open) {
   return sharedSetup(search, open);
 }

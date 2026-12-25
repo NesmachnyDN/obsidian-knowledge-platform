@@ -10,6 +10,9 @@ class Element {
     this.attr[name] = String(value);
   }
 
+  // Obsidian exposes element styles as a CSSStyleDeclaration; tests inspect
+  // the inline string contract through `attr.style` and the deterministic
+  // synthetic layout model instead of loading a browser engine.
   createEl(tag, options = {}) {
     const child = new Element();
     child.tag = tag;

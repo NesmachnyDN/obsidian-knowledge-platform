@@ -38,16 +38,24 @@ test("fixed oracle: 240 code points and four-line boundaries keep the 1258 case"
   assert.equal(rowText(2), "g04.md:1 — " + fourLines);
   assert.equal(rows[2].children.length, 1);
   assert.equal(rowText(3), "g05.md:1 — " + fourLines + "…");
+  assert.equal(rows[3].children.length, 2);
   assert.equal(rowText(4), "g06.md:1 — " + emoji240);
   assert.equal(rows[4].children.length, 1);
   assert.equal(rowText(5), "g07.md:1 — " + emoji240 + "…");
+  assert.equal(rows[5].children.length, 2);
   assert.equal(rowText(6), "g03.md:1 — " + "x".repeat(240) + "…");
+  assert.equal(rows[6].children.length, 2);
   assert.equal(rows[6].children[0].textContent.split("\n").length, 1);
 
   await rows[1].children[1].handlers.click();
   assert.equal(rowText(1), "g02.md:1 — " + ascii241);
   await rows[1].children[1].handlers.click();
   assert.equal(rowText(1), "g02.md:1 — " + ascii240 + "…");
+
+  await rows[3].children[1].handlers.click();
+  assert.equal(rowText(3), "g05.md:1 — " + fiveLines);
+  await rows[3].children[1].handlers.click();
+  assert.equal(rowText(3), "g05.md:1 — " + fourLines + "…");
 
   await rows[5].children[1].handlers.click();
   assert.equal(rowText(5), "g07.md:1 — " + emoji241);
@@ -57,4 +65,7 @@ test("fixed oracle: 240 code points and four-line boundaries keep the 1258 case"
   await rows[6].children[1].handlers.click();
   assert.equal(rowText(6), "g03.md:1 — " + multiline1258.excerpt);
   assert.equal(rowText(6).split("\n").length, 5);
+  await rows[6].children[1].handlers.click();
+  assert.equal(rowText(6), "g03.md:1 — " + "x".repeat(240) + "…");
+  assert.equal(rowText(6).split("\n").length, 1);
 });
