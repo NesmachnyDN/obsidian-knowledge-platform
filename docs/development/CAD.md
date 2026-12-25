@@ -81,7 +81,7 @@ Reversible draft proposals remain provisional until bounded disposition.
 Architectural disposition is not technical acceptance, proof of preflight or a waiver.
 
 Follow each repository's SPEC, ADRs, ROADMAP, execution contract and SDD.
-Windmill may control delivery and protected merge within approved task scope.
+Windmill may control delivery and protected merge only from an approved task branch into develop; refuse every other target, including main. Windmill may record and verify evidence deterministically against approved scope but may not make architectural decisions, expand scope or waive gates.
 Run mandatory Quality Gates with GitHub Actions as authoritative CI; retain required local quick checks without duplicating full CI, obtain independent exact
 base/HEAD full-diff APPROVE (digest where applicable) with all eight mandatory
 [review dimensions](CODE_QUALITY_STANDARDS.md#mandatory-architecture-and-code-review),
@@ -127,4 +127,4 @@ documentation synchronization is reviewed separately.
 
 ## Autonomous execution boundaries
 
-Human approval is exceptional: changes to approved architecture, requirements or KMM, gate waivers, dangerous Vault operations and main releases remain owner-reserved. Windmill must fail closed on missing evidence, preserve independent review and record exact results. GitHub Actions is authoritative for CI; do not duplicate full CI without demonstrated need.
+Owner approval is exceptional; independent non-authoring review remains mandatory for every candidate. CAD v4.3 supersedes the former unattended merge prohibition only for the authorized task-branch-to-develop path. changes to approved architecture, requirements or KMM, gate waivers, dangerous Vault operations and main releases remain owner-reserved. Windmill must fail closed on missing evidence, preserve independent review and record exact results. GitHub Actions is authoritative for CI; do not duplicate full CI without demonstrated need.
