@@ -14,7 +14,7 @@ const LINE_BREAK = /(\r\n|[\r\n\u0085\u2028\u2029])/u;
 const RESULT_BUTTON_STYLE =
   "display: block; box-sizing: border-box; max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere;";
 const TOGGLE_BUTTON_STYLE =
-  "display: block; box-sizing: border-box; max-width: 100%; height: auto; white-space: normal;";
+  "display: block; box-sizing: border-box; max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere;";
 
 function propertyValue(type, raw) {
   if (type === "string") return raw;
@@ -266,11 +266,14 @@ function renderResultRow(modal, row, hit, plugin, observed, response, hits) {
   const expanded = (body) => location + " — " + trailing + body;
   const visible = long ? clipped.text + "…" : clipped.text;
   const range = modal.generation;
-  const current = () => !modal.closed && modal.hits === hits && modal.generation === range;
+  const current = () =>
+    Boolean(modal.shown) && !modal.closed && modal.hits === hits && modal.generation === range;
   const button = row.createEl("button", {
     text: collapsed(visible),
     attr: { type: "button", style: RESULT_BUTTON_STYLE },
   });
+  // Both controls are native `button` elements, so Enter/Space keyboard
+  // activation is provided by the host; the handler only guards staleness.
   button.addEventListener("click", () => {
     if (current()) return modal.select(hit);
   });
@@ -297,6 +300,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
 
     onOpen() {
       this.closed = false;
+      this.shown = false;
       this.busy = false;
       if (plugin.waitForIdle) this.idle = Promise.resolve();
       this.generation = 0;
@@ -334,6 +338,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
 
     clear() {
       this.navigation?.abort();
+      this.shown = false;
       this.hits = [];
       this.results.empty();
       if (observed) this.coverage.textContent = "";
@@ -403,6 +408,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       const hits = observed ? response.hits : response;
       if (observed) this.coverage.textContent = plugin.coverageText(response);
       this.hits = hits;
+      this.shown = true;
       this.status.textContent = hits.length
         ? "Select a result."
         : plugin.verified

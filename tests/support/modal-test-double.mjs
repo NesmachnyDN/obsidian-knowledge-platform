@@ -26,6 +26,16 @@ class Element {
     this.handlers[event] = handler;
   }
 
+  // Native `button` activation, as a browser dispatches it: Enter and Space
+  // fire a `click` on the focused control; other keys do not activate. The
+  // keydown event is delivered first (and is a no-op here, since activation
+  // stays native rather than duplicated in a key handler).
+  activate(key = "Enter") {
+    if (key !== "Enter" && key !== " ") return;
+    this.handlers.keydown?.({ key, preventDefault() {} });
+    this.handlers.click?.();
+  }
+
   focus() {
     this.focused = true;
   }

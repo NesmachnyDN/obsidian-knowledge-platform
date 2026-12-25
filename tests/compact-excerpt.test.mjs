@@ -545,3 +545,93 @@ test("synthetic 1024x799 layout: the model rejects clipped or unbounded controls
   });
   assert.equal(tall.overViewport, true);
 });
+
+test("native button keyboard activation drives expansion, navigation and aria-expanded", async () => {
+  const longText = "k".repeat(241);
+  const hit = { sourceId: "k01", line: 2, excerpt: longText };
+  const { modal, calls } = setup(async () => [hit]);
+  modal.input.value = "k";
+  await modal.search();
+  const row = modal.results.children[0];
+  const button = row.children[0];
+  const toggle = row.children[1];
+  assert.equal(toggle.tag, "button");
+  assert.equal(toggle.attr.type, "button");
+  assert.equal(toggle.attr["aria-expanded"], "false");
+  // Both controls are native buttons with a click handler and no duplicate
+  // key handler; the host supplies Enter/Space activation as click.
+  assert.equal(toggle.handlers.click instanceof Function, true);
+  assert.equal(toggle.handlers.keydown, undefined);
+  // Enter toggles the excerpt and reflects the state.
+  toggle.activate("Enter");
+  assert.equal(button.textContent, "k01.md:2 — " + longText);
+  assert.equal(toggle.attr["aria-expanded"], "true");
+  assert.equal(toggle.textContent, "Show less");
+  // Space toggles back.
+  toggle.activate(" ");
+  assert.equal(button.textContent, "k01.md:2 — " + "k".repeat(240) + "…");
+  assert.equal(toggle.attr["aria-expanded"], "false");
+  assert.equal(toggle.textContent, "Show more");
+  // Other keys do not activate.
+  toggle.activate("a");
+  assert.equal(toggle.attr["aria-expanded"], "false");
+  // Enter on the navigation button opens the result.
+  button.activate("Enter");
+  await Promise.resolve();
+  assert.deepEqual(
+    calls.filter(([name]) => name === "open"),
+    [["open", hit]],
+  );
+  assert.equal(calls.find(([name]) => name === "open")[1], hit);
+  // A fresh modal: Space on the navigation button also opens the result once.
+  const second = setup(async () => [hit]);
+  second.modal.input.value = "k";
+  await second.modal.search();
+  second.modal.results.children[0].children[0].activate(" ");
+  await Promise.resolve();
+  assert.deepEqual(
+    second.calls.filter(([name]) => name === "open"),
+    [["open", hit]],
+  );
+});
+
+test("explicit invalidate and close make stale row controls inert", async () => {
+  const longText = "m".repeat(241);
+  const hit = { sourceId: "i01", line: 1, excerpt: longText };
+  const { modal, calls } = setup(async () => [hit]);
+  modal.input.value = "m";
+  await modal.search();
+  const row = modal.results.children[0];
+  const button = row.children[0];
+  const toggle = row.children[1];
+  // Invalidate: the modal clears results and invalidates the generation.
+  modal.invalidate();
+  assert.equal(modal.status.textContent, "Sources or access changed. Search again.");
+  assert.deepEqual(modal.results.children, []);
+  assert.deepEqual(modal.hits, []);
+  // Stale toggle and row controls are inert after invalidation.
+  toggle.activate("Enter");
+  button.activate("Enter");
+  assert.equal(calls.filter(([name]) => name === "open").length, 0);
+  assert.equal(toggle.attr["aria-expanded"], "false");
+  assert.equal(button.textContent, "i01.md:1 — " + "m".repeat(240) + "…");
+  // A fresh search re-renders new controls; the stale ones remain inert.
+  await modal.search();
+  assert.equal(modal.results.children.length, 1);
+  toggle.activate("Enter");
+  assert.equal(toggle.attr["aria-expanded"], "false");
+  assert.equal(
+    modal.results.children[0].children[0].textContent,
+    "i01.md:1 — " + "m".repeat(240) + "…",
+  );
+  // Close then stale-click: the closed modal rejects the controls.
+  const freshRow = modal.results.children[0];
+  const freshButton = freshRow.children[0];
+  const freshToggle = freshRow.children[1];
+  modal.close();
+  freshToggle.activate("Enter");
+  freshButton.activate("Enter");
+  assert.equal(calls.filter(([name]) => name === "open").length, 0);
+  assert.equal(freshToggle.attr["aria-expanded"], "false");
+  assert.equal(freshButton.textContent, "i01.md:1 — " + "m".repeat(240) + "…");
+});
