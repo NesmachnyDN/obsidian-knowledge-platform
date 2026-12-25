@@ -481,11 +481,13 @@ test("synthetic 1024x799 layout: wrapped result and control bounds stay inside t
   assert.ok(measured[6].content.width <= measured[6].contentWidth);
   // A 240-code-point excerpt with preview metadata stays unclipped: the
   // disclosure is outside the excerpt budget, so it keeps its single control
-  // and the separated partial-window wording, all within bounds.
+  // and the legacy partial-window disclosure wording (metadata and exact
+  // excerpt joined by a colon, like the other unclipped partial windows),
+  // all within bounds.
   const previewText = rows[5].children[0].textContent;
   assert.equal(
     previewText,
-    "g05.md:7 — FTS match [3, 243) of 400 UTF-16 units — " + "x".repeat(240),
+    "g05.md:7 — FTS match [3, 243) of 400 UTF-16 units: " + "x".repeat(240),
   );
   // A very long disclosure stays verbatim and the excerpt remains bounded to
   // the 240-point clipping window; its collapsed row still fits the viewport.
