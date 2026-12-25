@@ -101,13 +101,14 @@ function previewDisclosure(hit) {
   // A complete window keeps the short kind label; a partial window discloses
   // its exact delivered interval [offset, offset + excerpt.length) in UTF-16.
   // Contract (practical-mixed-b2b2.md): complete windows start at zero and
-  // verify the full digest. Projected practical hits carry that digest; a
-  // digestless legacy fixture row cannot verify it and is complete only when
-  // its delivered window is the whole offset-0 excerpt.
+  // verify the full digest. A window is complete only when its delivered
+  // excerpt covers the whole UTF-16 unit from offset 0 and, when a digest is
+  // present, matches it. A non-zero offset is never complete, and a digest
+  // mismatch is never complete.
   const complete =
-    p.digest !== undefined
-      ? p.offset === 0 && sourceDigest(hit.excerpt) === p.digest
-      : hit.excerpt.length === p.length && p.offset === 0;
+    p.offset === 0 &&
+    hit.excerpt.length === p.length &&
+    (p.digest === undefined || sourceDigest(hit.excerpt) === p.digest);
   if (complete) return { disclosure: label + " — ", trailing: label + " — " };
   const meta =
     label +

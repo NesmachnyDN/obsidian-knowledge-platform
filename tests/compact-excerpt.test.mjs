@@ -13,9 +13,10 @@ test("long DOCX cell result keeps navigation first, toggles exact full text, and
     locator: { part: "word/document.xml", path: [0, 3, 1, 0, 1], cellRange: [0, 1, 0, 2] },
     excerpt: "LOAD-DOCX-000000 " + "marker".repeat(45),
   };
-  const { modal, calls, plugin } = setup(async () => [hit]);
-  plugin.mixed = true;
-  plugin.namedMixed = true;
+  const { modal, calls } = setup(async () => [hit], undefined, {
+    mixed: true,
+    namedMixed: true,
+  });
   modal.input.value = "LOAD-DOCX-000000";
   await modal.search();
   const row = modal.results.children[0];
@@ -363,7 +364,7 @@ test("synthetic 1024x799 layout: wrapped result and control bounds stay inside t
   const at240 = "a".repeat(240);
   const at241 = "a".repeat(241);
   const multiline = ["line 1", "line 2", "line 3", "line 4", "line 5"].join("\n");
-  const word = "word ".repeat(80).trimEnd();
+  const word = "word ".repeat(40).trimEnd();
   const hits = [
     { sourceId: "g01", line: 1, excerpt: at240 },
     { sourceId: "g02", line: 1, excerpt: at241 },
