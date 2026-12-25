@@ -1,7 +1,7 @@
-# CAD v4.2 — Model-neutral Engineering
+# CAD v4.3 — Autonomous Engineering
 
-Status: **Owner-approved 2026-12-22**, for OKP and KMM. Authority:
-[owner decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7946971536).
+Status: **Owner-approved 2026-12-25**, for OKP and KMM. Authority:
+[owner decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-8061068617).
 OKP is the single orchestration point; this is the shared execution policy,
 not a shared product specification or a change to either metamodel or runtime.
 
@@ -18,18 +18,16 @@ CAD v4.0 superseded conflicting author routing, automated dispatch and
 procedural pauses in v2.3–v3.0. CAD v4.1 supersedes only the v4.0 sole-author
 and review-only model routing. All applicable substantive controls remain
 in force and historical evidence is retained. CAD v4.2 supersedes restrictive author and reviewer routing only.
-No new scheduler, automated dispatcher, T3 promotion, paid fallback, or
-retrospective invalidation of accepted evidence.
+CAD v4.3 authorizes Windmill orchestration and bounded automatic develop merge. No retrospective invalidation of accepted evidence.
 
 ## Roles and execution
 
-- The supervising ChatGPT in the main OKP chat is the sole dispatcher and
-  orchestrator, lead architect, designated T2 EM and owner liaison for both
+- The supervising ChatGPT in the main OKP chat is the supervising architect, designated T2 EM and owner liaison for both
   repositories. It retains responsibility for analysis, bounded decisions,
   task scope, evidence, Git/CI orchestration and gate-controlled delivery.
   Use Remote Desktop Commander for authorized work on the permanent ZenBook
   checkouts and normal GitHub tools for execution history and delivery.
-- The supervising ChatGPT may author directly through RDC or delegate to any eligible model or engineering tool, including Codex, GigaChat, OpenCode and local models. Select the least costly sufficient available route. No executor may independently expand scope, decide architecture or merge.
+- The supervising ChatGPT may author directly through RDC or delegate to any eligible model or engineering tool, including Codex, GigaChat, OpenCode and local models. Select the least costly sufficient available route. Developer and Reviewer may not independently expand scope, decide architecture or merge. Windmill may execute authorized delivery.
 - Independent review remains mandatory in a distinct non-authoring, read-only session. Select any eligible sufficient model or independent human reviewer by competence, available capacity and cost. No paid fallback, blind retry after confirmed limits/timeouts, or acceptance of inadequate reviews. Reviewers report findings, not fixes.
 - A requested review-only audit stays read-only except the requested review
   receipt. No self-approval; a same-account agent review is not a native
@@ -37,7 +35,7 @@ retrospective invalidation of accepted evidence.
 
 ## Task dispatch and model selection
 
-The main ChatGPT records each bounded dispatch in the existing issue/PR
+ChatGPT or Windmill records each bounded dispatch in the existing issue/PR
 history, including:
 
 - Task and requirement/decision reference, exact base (and candidate HEAD
@@ -50,7 +48,7 @@ history, including:
   boundaries, with workspace lifecycle as defined in SDD.
 - On return, result, intended diff or findings, exact candidate identity
   where applicable, actual checks and evidence, limitations, blockers and
-  any required follow-up. The main ChatGPT verifies the result before
+  any required follow-up. The supervising architect or deterministic orchestration verifies the result before
   advancing delivery.
 
 Choose the least costly sufficient actually available model and reasoning
@@ -83,8 +81,8 @@ Reversible draft proposals remain provisional until bounded disposition.
 Architectural disposition is not technical acceptance, proof of preflight or a waiver.
 
 Follow each repository's SPEC, ADRs, ROADMAP, execution contract and SDD.
-The main ChatGPT controls delivery and merge in the available session.
-Run unchanged local Quality Gates and hosted CI, obtain independent exact
+Windmill may control delivery and protected merge within approved task scope.
+Run mandatory Quality Gates with GitHub Actions as authoritative CI; retain required local quick checks without duplicating full CI, obtain independent exact
 base/HEAD full-diff APPROVE (digest where applicable) with all eight mandatory
 [review dimensions](CODE_QUALITY_STANDARDS.md#mandatory-architecture-and-code-review),
 revalidate remote refs, clean diff, resolved findings, required checks and verified noreply,
@@ -93,10 +91,10 @@ approval. Merge must atomically match the independently reviewed HEAD SHA
 using the supported GitHub expected-HEAD condition (merge API `sha` or
 `gh pr merge --match-head-commit`). Refuse a mismatch; never fall back to
 an unconditional merge. Revalidate BASE and all gates, and obtain a fresh
-independent receipt for a changed candidate. No unattended merge. Record
-CAD v4.2, exact review/CI links and merge commit. Verify post-merge CI, perform Product
+independent receipt for a changed candidate. Automatic feature-to-develop merge is authorized only after all stated conditions. Record
+CAD v4.3, exact review/CI links and merge commit. Verify post-merge CI, perform Product
 Alignment Review and Workspace Closure, and proceed to
-the next eligible product slice in the available session. REQUEST CHANGES
+the next eligible approved product slice. REQUEST CHANGES
 requires remediation and independent exact-candidate re-review. If
 post-merge CI fails, hold dependent work and remediate by normal PR.
 
@@ -104,8 +102,7 @@ Prioritize usable Obsidian search on ZenBook and the independent KMM contract.
 Separate preparation, execution and acceptance; hold only affected scope on
 actual blockers. Record evidence, owner, required exit/trigger and next
 eligible independent task. Avoid status polling as work, repeated unchanged
-external failures, and stops merely for signatures. Do not promise
-background progress between sessions.
+external failures, and stops merely for signatures. Windmill may execute approved tasks asynchronously.
 
 ## Non-negotiable boundaries
 
@@ -127,3 +124,7 @@ background progress between sessions.
 See [SDD](SDD.md) and [engineering contract](../../AGENTS.md) for the
 repository-local workflow. The owner decision above applies immediately;
 documentation synchronization is reviewed separately.
+
+## Autonomous execution boundaries
+
+Human approval is exceptional: changes to approved architecture, requirements or KMM, gate waivers, dangerous Vault operations and main releases remain owner-reserved. Windmill must fail closed on missing evidence, preserve independent review and record exact results. GitHub Actions is authoritative for CI; do not duplicate full CI without demonstrated need.
