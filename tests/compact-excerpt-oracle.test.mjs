@@ -69,3 +69,47 @@ test("fixed oracle: 240 code points and four-line boundaries keep the 1258 case"
   assert.equal(rowText(6), "g03.md:1 — " + "x".repeat(240) + "…");
   assert.equal(rowText(6).split("\n").length, 1);
 });
+
+test("fixed oracle: logical line separators preserve exact delivered text", async () => {
+  const separators = ["\r\n", "\r", "\n", "\u0085", "\u2028", "\u2029"];
+  const cases = separators.map((separator, index) => ({
+    sourceId: `separator${index}`,
+    line: 1,
+    excerpt: ["a", "b", "c", "d", "e", "f", "g"].join(separator),
+  }));
+  const { modal } = setup(async () => cases);
+  modal.input.value = "fixed";
+  await modal.search();
+  for (const [index, separator] of separators.entries()) {
+    const [button, toggle] = modal.results.children[index].children;
+    const prefix = `separator${index}.md:1 — `;
+    const compact = prefix + ["a", "b", "c", "d"].join(separator) + "…";
+    assert.equal(button.textContent, compact);
+    await toggle.handlers.click();
+    assert.equal(button.textContent, prefix + cases[index].excerpt);
+    await toggle.handlers.click();
+    assert.equal(button.textContent, compact);
+  }
+});
+
+test("old controls stay inert when search reuses the same response array", async () => {
+  const hit = { sourceId: "same", line: 1, excerpt: "x".repeat(241) };
+  const hits = [hit];
+  const { modal, calls } = setup(async () => hits);
+  modal.input.value = "first";
+  await modal.search();
+  const [oldButton, oldToggle] = modal.results.children[0].children;
+  await modal.search();
+  await oldToggle.handlers.click();
+  await oldButton.handlers.click();
+  assert.equal(oldToggle.attr["aria-expanded"], "false");
+  assert.equal(calls.filter(([name]) => name === "open").length, 0);
+  const [freshButton, freshToggle] = modal.results.children[0].children;
+  modal.input.value = "second";
+  modal.input.handlers.input();
+  await modal.search();
+  await freshToggle.handlers.click();
+  await freshButton.handlers.click();
+  assert.equal(freshToggle.attr["aria-expanded"], "false");
+  assert.equal(calls.filter(([name]) => name === "open").length, 0);
+});

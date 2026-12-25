@@ -366,6 +366,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
 
     async search() {
       if (this.closed || this.busy) return;
+      this.generation++;
       this.clear();
       const term = this.input.value;
       if (!validSearch({ term, predicate: null, limit: 5 }) || /\p{Cc}/u.test(term)) {
