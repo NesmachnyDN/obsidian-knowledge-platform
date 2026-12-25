@@ -6,6 +6,7 @@ const {
   DOCX_PROFILE,
 } = require("../../core/extraction-profile.mjs");
 
+const { sourceDigest } = require("../../core/source-primitives.mjs");
 const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/u;
 const EXCERPT_POINTS = 240;
 const EXCERPT_LINES = 4;
@@ -66,10 +67,13 @@ const { DOCX_SCALE_PROFILE } = require("../../core/docx-scale-evidence.mjs");
 // ellipsis is presentation, not part of the delivered excerpt, so an excerpt
 // that itself ends with the ellipsis can never be mistaken for a clipped one.
 function clippedExcerpt(text) {
-  const lines = text.split(LINE_BREAK);
-  let clipped = lines.length > EXCERPT_LINES * 2 - 1;
-  if (clipped) lines.length = EXCERPT_LINES * 2 - 1;
-  const points = [...lines.join("")];
+  const segments = text.split(LINE_BREAK);
+  // A "line" is text between separators: exactly EXCERPT_LINES lines allow
+  // EXCERPT_LINES - 1 breaks (2 * EXCERPT_LINES - 1 segments). One more break
+  // starts a fifth line, and its separator is not part of the clipped text.
+  let clipped = segments.length > EXCERPT_LINES * 2 - 1;
+  if (clipped) segments.length = EXCERPT_LINES * 2 - 1;
+  const points = [...segments.join("")];
   if (points.length > EXCERPT_POINTS) {
     points.length = EXCERPT_POINTS;
     clipped = true;
@@ -94,9 +98,17 @@ function previewDisclosure(hit) {
     "span-resource-limit": "First window (FTS preview resource limit)",
     "span-unavailable": "First window (FTS span unverified)",
   }[p.kind];
-  // A complete window has no partial interval to disclose.
-  if (p.offset === 0 && hit.excerpt.length === p.length)
-    return { disclosure: label + " — ", trailing: label + " — " };
+  // A complete window keeps the short kind label; a partial window discloses
+  // its exact delivered interval [offset, offset + excerpt.length) in UTF-16.
+  // Contract (practical-mixed-b2b2.md): complete windows start at zero and
+  // verify the full digest. Projected practical hits carry that digest; a
+  // digestless legacy fixture row cannot verify it and is complete only when
+  // its delivered window is the whole offset-0 excerpt.
+  const complete =
+    p.digest !== undefined
+      ? p.offset === 0 && sourceDigest(hit.excerpt) === p.digest
+      : hit.excerpt.length === p.length && p.offset === 0;
+  if (complete) return { disclosure: label + " — ", trailing: label + " — " };
   const meta =
     label +
     " [" +

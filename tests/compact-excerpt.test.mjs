@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DOCX_PROFILE } from "../core/extraction-profile.mjs";
+import { sourceDigest } from "../core/source-primitives.mjs";
 
 import { setup } from "./support/search-modal-setup.mjs";
-import { VIEWPORT, assertRowFits, measureWrapped } from "./support/synthetic-layout.mjs";
+import { VIEWPORT, assertRowFits, measureWrapped, wrapCount } from "./support/synthetic-layout.mjs";
 
 test("long DOCX cell result keeps navigation first, toggles exact full text, and retains hit identity", async () => {
   const hit = {
@@ -82,7 +83,7 @@ test("long-hit boundaries, 1258 multiline text, short hits, stale toggle and pre
   // A non-zero delivered offset ends the disclosed interval at
   // offset + excerpt.length, not at the end of the full unit. A complete
   // window reaches length exactly, and the delivered window length can be
-  // shorter than length (511 for a cut surrogate pair).
+  // shorter than length (e.g. a partial 240-unit window).
   const hitOffset = {
     sourceId: "g10",
     line: 9,
@@ -121,6 +122,7 @@ test("long-hit boundaries, 1258 multiline text, short hits, stale toggle and pre
   modal.input.value = "x";
   await modal.search();
   const rows = modal.results.children;
+  assert.equal(rows.length, hits.length);
   assert.equal(rows[0].children.length, 1);
   assert.equal(rows[0].children[0].textContent, "g01.md:1 — " + at240);
   assert.equal(rows[1].children.length, 2);
@@ -208,7 +210,7 @@ test("long-hit boundaries, 1258 multiline text, short hits, stale toggle and pre
   const completeOffsetRow = modal.results.children[10];
   assert.equal(completeOffsetRow.children.length, 1);
   assert.equal(completeOffsetRow.children[0].textContent, "g11.md:9 — FTS match — " + at240);
-  // A 511-unit-style cut window inside a larger unit discloses its exact run.
+  // A partial 240-unit window inside a larger unit discloses its exact run.
   const shortWindowRow = modal.results.children[11];
   const shortWindowPrefix = "g12.md:9 — FTS match [0, 240) of 400 UTF-16 units: ";
   assert.equal(shortWindowRow.children.length, 1);
@@ -264,10 +266,55 @@ test("preview disclosure stays outside the bounded excerpt even with long metada
   const completeRow = completeModal.results.children[0];
   assert.equal(completeRow.children.length, 1);
   assert.equal(completeRow.children[0].textContent, "g09.md:3 — FTS match — short match");
+  // Contract: complete windows start at zero and verify the full digest. A
+  // digest-bound complete practical window therefore keeps the short kind
+  // label; a zero-offset full-length row without a digest keeps the legacy
+  // short label too, while a non-zero offset or a digest mismatch discloses its
+  // exact interval.
+  const digestBound = {
+    sourceId: "g15",
+    line: 4,
+    excerpt: "mnopqr",
+    preview: { kind: "fts-match", offset: 0, length: 6, digest: sourceDigest("mnopqr") },
+  };
+  const { modal: digestModal } = setup(async () => [digestBound]);
+  digestModal.input.value = "mno";
+  await digestModal.search();
+  const digestRow = digestModal.results.children[0];
+  assert.equal(digestRow.children.length, 1);
+  assert.equal(digestRow.children[0].textContent, "g15.md:4 — FTS match — mnopqr");
+  const mismatch = {
+    ...digestBound,
+    sourceId: "g16",
+    preview: { ...digestBound.preview, digest: sourceDigest("other!") },
+  };
+  const { modal: mismatchModal } = setup(async () => [mismatch]);
+  mismatchModal.input.value = "mno";
+  await mismatchModal.search();
+  const mismatchRow = mismatchModal.results.children[0];
+  assert.equal(mismatchRow.children.length, 1);
+  assert.equal(
+    mismatchRow.children[0].textContent,
+    "g16.md:4 — FTS match [0, 6) of 6 UTF-16 units: mnopqr",
+  );
+  const nonZero = {
+    ...digestBound,
+    sourceId: "g17",
+    preview: { ...digestBound.preview, offset: 2, length: 8 },
+  };
+  const { modal: nonZeroModal } = setup(async () => [nonZero]);
+  nonZeroModal.input.value = "mno";
+  await nonZeroModal.search();
+  const nonZeroRow = nonZeroModal.results.children[0];
+  assert.equal(nonZeroRow.children.length, 1);
+  assert.equal(
+    nonZeroRow.children[0].textContent,
+    "g17.md:4 — FTS match [2, 8) of 8 UTF-16 units: mnopqr",
+  );
 });
 
 test("a long delivered preview window clips only its excerpt and expands to the exact excerpt", async () => {
-  // 303 code points over six source lines in a 400-unit full unit: the
+  // 303 code points over five source lines in a 400-unit full unit: the
   // clipped state uses the separated disclosure form so the clipping
   // ellipsis is not presented as part of the delivered excerpt, and
   // expansion restores the exact delivered excerpt after the same metadata.
@@ -290,10 +337,10 @@ test("a long delivered preview window clips only its excerpt and expands to the 
   const collapsedMeta = "g14.md:20 — FTS match [10, 313) of 400 UTF-16 units — ";
   const expandedMeta = "g14.md:20 — FTS match [10, 313) of 400 UTF-16 units — ";
   // Four source lines bound the collapsed excerpt below the 240-point cap
-  // (120 + 6 + 5 + 6 = 137 code points); the clipping ellipsis is
-  // presentation, not delivered text.
+  // (120 + 6 + 5 + 6 = 137 code points, plus 3 newlines); the clipping ellipsis
+  // is presentation, not delivered text.
   const collapsedExcerpt = ["y".repeat(120), "second", "third", "fourth"].join("\n");
-  assert.equal([...collapsedExcerpt].length, 137);
+  assert.equal([...collapsedExcerpt].length, 140);
   const collapsedText = collapsedMeta + collapsedExcerpt + "…";
   assert.equal((collapsedText.match(/\n/g) ?? []).length, 3);
   assert.equal(row.children[0].textContent, collapsedText);
@@ -351,12 +398,32 @@ test("synthetic 1024x799 layout: wrapped result and control bounds stay inside t
   modal.input.value = "x";
   await modal.search();
   const rows = modal.results.children;
+  assert.equal(rows.length, hits.length);
+  assert.equal(rows[0].children.length, 1);
+  assert.equal(rows[0].children[0].tag, "button");
+  // The synthetic model rejects a toggle that drops the bounded control contract.
+  const broken = rows[0].children[0].createEl("button", {
+    text: "Show more",
+    attr: { type: "button", style: "white-space: nowrap;" },
+  });
+  assert.throws(
+    () => assertRowFits({ children: [rows[0].children[0], broken] }),
+    /CONTROL_STYLE_CONTRACT/u,
+  );
   const measured = rows.map((row) => assertRowFits(row, VIEWPORT));
-  // Short row has one control and no toggle; long rows stay within the reduced viewport.
+  assert.equal(measured.length, hits.length);
+  // Short rows have one control and no toggle; long rows stay within the reduced viewport.
   assert.equal(rows[4].children.length, 1);
   assert.equal(measured[4].toggle.lines, 0);
-  // The disclosure toggle is itself a bounded, wrapping native button.
-  for (const index of [0, 1, 2, 3, 5, 6, 7, 8]) {
+  // Rows 0 (exact 240), 3 (word line under the 240 cap) and 4 ("short") keep
+  // one control; every clipped row keeps the native toggle as its second control.
+  assert.equal(rows[0].children.length, 1);
+  assert.equal(rows[3].children.length, 1);
+  assert.equal(rows[4].children.length, 1);
+  // The disclosure toggle is itself a bounded, wrapping native button. Only
+  // rows 0 (exact 240), 3 (short word line) and 4 ("short") stay single-control;
+  // rows 1, 2, 5, 6, 7 and 8 are clipped and expose the native toggle.
+  for (const index of [1, 2, 5, 6, 7, 8]) {
     const toggle = rows[index].children[1];
     assert.equal(toggle.tag, "button");
     assert.equal(toggle.attr.type, "button");
@@ -382,7 +449,7 @@ test("synthetic 1024x799 layout: wrapped result and control bounds stay inside t
   await toggle.handlers.click();
   assertRowFits(rows[1], VIEWPORT);
   assert.equal(rows[1].children[0].textContent, "g02.md:1 — " + at240 + "…");
-  // The 1258-character hit is clipped to 240 code points and no embedded line break.
+  // The 1230-character hit is clipped to 240 code points and no embedded line break.
   const long = rows[6];
   assert.equal(long.children[0].textContent, "g06.md:1 — " + "x".repeat(240) + "…");
   assert.equal(long.children[0].textContent.split("\n").length, 1);
@@ -390,8 +457,12 @@ test("synthetic 1024x799 layout: wrapped result and control bounds stay inside t
   // The wrapped box still contains the long clipped line inside bounds; the
   // navigation button stays a single logical control (no extra <br>/elements).
   assert.equal(long.children.length, 2);
-  assert.equal(measured[6].content.units, Math.floor((VIEWPORT.width - 32) / 9));
-  assert.equal(measured[6].content.lines, 3);
+  const perLine = Math.floor((VIEWPORT.width - 32) / 9);
+  assert.equal(measured[6].content.units, perLine);
+  assert.equal(measured[6].content.lines, wrapCount(long.children[0].textContent, perLine));
+  assert.equal(wrapCount("y".repeat(perLine), perLine), 1);
+  assert.equal(wrapCount("y".repeat(perLine + 1), perLine), 2);
+  assert.equal(wrapCount("a\nb\nc\nd\ne", perLine), 5);
   assert.equal(measured[6].content.overViewport, false);
   assert.ok(measured[6].content.width <= measured[6].contentWidth);
   // A preview row keeps its full disclosure plus the collapsed excerpt inside bounds.
@@ -420,7 +491,7 @@ test("synthetic 1024x799 layout: the model rejects clipped or unbounded controls
   assert.throws(
     () =>
       measureWrapped("text", {
-        style: "white-space: normal; height: 40px; max-width: 100%;",
+        style: "white-space: normal; overflow-wrap: anywhere; height: 40px; max-width: 100%;",
         width: 992,
         height: 559,
       }),
@@ -429,7 +500,7 @@ test("synthetic 1024x799 layout: the model rejects clipped or unbounded controls
   assert.throws(
     () =>
       measureWrapped("text", {
-        style: "white-space: nowrap; height: auto; max-width: 100%;",
+        style: "white-space: nowrap; overflow-wrap: anywhere; height: auto; max-width: 100%;",
         width: 992,
         height: 559,
       }),

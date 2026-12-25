@@ -45,6 +45,8 @@ export function wrapCount(text, unitsPerLine) {
 export function measureWrapped(text, { style, width, height }) {
   const declared = inlineStyle(style);
   if (declared["white-space"] !== "normal") throw Error("UNWRAPPABLE");
+  if (declared["overflow-wrap"] !== undefined && declared["overflow-wrap"] !== "anywhere")
+    throw Error("UNBREAKABLE_TOKEN");
   if (declared.height && declared.height !== "auto") throw Error("FIXED_HEIGHT");
   if (declared["max-width"] !== undefined && declared["max-width"] !== "100%")
     throw Error("UNBOUNDED_WIDTH");
@@ -82,6 +84,19 @@ export function assertStyleContract(button) {
     throw Error("STYLE_CONTRACT");
 }
 
+// The disclosure toggle is a separate bounded native button. Issue #128
+// requires max-width: 100%, height: auto and white-space: normal; it carries
+// no navigation overflow-wrap requirement and keeps its own contract.
+export function assertToggleStyleContract(button) {
+  const contract = buttonStyleContract(button);
+  if (
+    contract.maxWidth !== "100%" ||
+    contract.height !== "auto" ||
+    contract.whiteSpace !== "normal"
+  )
+    throw Error("CONTROL_STYLE_CONTRACT");
+}
+
 // Measure one modal result row in a 1024x799 viewport. `row` is the list item
 // from the modal test-double; its first child is the navigation button and an
 // optional second child is the disclosure toggle.
@@ -91,6 +106,12 @@ export function measureRow(row, { viewport = VIEWPORT } = {}) {
   const buttons = row.children.filter((child) => child.tag === "button");
   if (!buttons.length) throw Error("MISSING_BUTTON");
   const [navigation, toggle] = buttons;
+  // Navigation is always the first child and a native button; a separate
+  // toggle, when present, is a second child and a native button. No row may
+  // hide an extra button after the toggle.
+  if (row.children[0]?.tag !== "button") throw Error("NAVIGATION_NOT_BUTTON");
+  if (row.children.length > 2) throw Error("UNEXPECTED_ROW_CHILD");
+  if (row.children[1] && row.children[1].tag !== "button") throw Error("TOGGLE_NOT_BUTTON");
   assertStyleContract(navigation);
   const content = measureWrapped(navigation.textContent, {
     style: navigation.attr.style,
@@ -99,9 +120,9 @@ export function measureRow(row, { viewport = VIEWPORT } = {}) {
   });
   let toggleBox = { width: 0, height: 0, lines: 0, overViewport: false };
   if (toggle) {
-    const style = toggle.attr.style;
+    assertToggleStyleContract(toggle);
     const measured = measureWrapped(toggle.textContent, {
-      style: style ?? "max-width: 100%; height: auto; white-space: normal;",
+      style: toggle.attr.style,
       width: contentWidth,
       height: contentHeight,
     });
