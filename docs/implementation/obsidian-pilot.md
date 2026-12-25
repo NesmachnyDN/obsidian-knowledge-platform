@@ -1113,3 +1113,28 @@ only its own view type on unload. Actual compactness, native theme, collapsed
 sidebar, keyboard, coexistence and resource effects require separate
 authorized isolated Obsidian UI qualification. This slice does not change
 P1 close criteria or admit the mixed/native product route.
+
+## Compact result excerpts (#128)
+
+The shared search modal (`tools/synthetic-plugin-fixture/search-modal.cjs`)
+renders the location and preview disclosure metadata (`FTS match`,
+`First window ...` plus `[offset, end) of length UTF-16 units`) verbatim, then
+clips only the excerpt text to at most 240 code points and four lines. The
+preview disclosure is therefore never consumed by the excerpt budget, even for
+long labels or locators. A long row is a native navigation `button` with
+`aria-expanded` on a separate native `Show more` / `Show less` button; the
+navigation button carries `max-width: 100%; height: auto; white-space: normal;
+overflow-wrap: anywhere`. Expansion restores the exact delivered excerpt and
+collapsing restores the bounded view. Invalidation and generation guards keep
+stale rows and toggles inert.
+
+`tests/support/synthetic-layout.mjs` adds a deterministic, reproducible
+synthetic text-layout model at a 1024×799 viewport (fixed monospace cell
+metrics and a conservative reduced content box). `tests/compact-excerpt.test.mjs`
+uses it to check wrapped result height, navigation/toggle control bounds,
+240/241 and multi-line clipping, preview disclosure retention and the negative
+fixed-height/no-wrap controls. This synthetic model is **not** actual host
+rendering evidence: the issue's required real 1024×799 Obsidian layout,
+text/control bounds, wrapped height and overflow/clipping witness still needs
+an admitted isolated Obsidian host and remains missing; it is not fabricated
+here.

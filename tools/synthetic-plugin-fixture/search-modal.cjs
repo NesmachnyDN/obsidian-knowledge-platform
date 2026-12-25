@@ -77,16 +77,19 @@ function clippedExcerpt(text) {
   return clipped ? points.join("") + "…" : points.join("");
 }
 
-function displayedExcerpt(hit) {
+// The preview disclosure is presentation metadata, not part of the bounded
+// excerpt: keep it separate so a long label/locator prefix can never truncate
+// the disclosure that explains the excerpt window. Complete windows keep the
+// short kind label followed by an em dash so existing disclosures are stable.
+function previewDisclosure(hit) {
   const p = hit.preview;
-  if (!p) return hit.excerpt;
   const label = {
     "fts-match": "FTS match",
     "span-too-wide": "First window (FTS span exceeds window)",
     "span-resource-limit": "First window (FTS preview resource limit)",
     "span-unavailable": "First window (FTS span unverified)",
   }[p.kind];
-  if (hit.excerpt.length === p.length) return label + " — " + hit.excerpt;
+  if (hit.excerpt.length === p.length) return label + " — ";
   return (
     label +
     " [" +
@@ -95,9 +98,12 @@ function displayedExcerpt(hit) {
     (p.offset + hit.excerpt.length) +
     ") of " +
     p.length +
-    " UTF-16 units: " +
-    hit.excerpt
+    " UTF-16 units: "
   );
+}
+
+function displayedExcerpt(hit) {
+  return { disclosure: hit.preview ? previewDisclosure(hit) : "", excerpt: hit.excerpt };
 }
 
 function mixedLocation(hit, named) {
@@ -173,12 +179,14 @@ function completeDocxHandoff(modal, outcome, hit, present, current) {
   if (outcome.status !== "requested" && outcome.status !== "accepted") throw Error("MISMATCH");
   const status =
     outcome.status === "accepted" ? "DOCX opening request accepted." : "DOCX opening requested.";
+  const { disclosure, excerpt } = displayedExcerpt(hit);
   const text =
     status +
     " Compatible viewer required; display unverified.\n" +
     mixedLocation(hit, true) +
     "\n" +
-    displayedExcerpt(hit);
+    disclosure +
+    excerpt;
   const presented = present(text, current);
   if (!current()) return;
   if (presented) modal.close();
@@ -218,10 +226,10 @@ function completeNavigation(modal, outcome, observed, hit, presentDocx, current)
 }
 
 function renderResultRow(modal, row, hit, plugin, observed, response, hits) {
-  const full = displayedExcerpt(hit);
-  const prefix = resultLocation(hit, plugin, observed, response) + " — ";
-  const clipped = clippedExcerpt(full);
-  const long = clipped !== full;
+  const { disclosure, excerpt } = displayedExcerpt(hit);
+  const prefix = resultLocation(hit, plugin, observed, response) + " — " + disclosure;
+  const clipped = clippedExcerpt(excerpt);
+  const long = clipped !== excerpt;
   const range = modal.generation;
   const current = () => !modal.closed && modal.hits === hits && modal.generation === range;
   const button = row.createEl("button", {
@@ -240,7 +248,7 @@ function renderResultRow(modal, row, hit, plugin, observed, response, hits) {
   toggle.addEventListener("click", () => {
     if (!current()) return;
     const next = !expanded;
-    button.textContent = prefix + (next ? full : clipped);
+    button.textContent = prefix + (next ? excerpt : clipped);
     toggle.textContent = next ? "Show less" : "Show more";
     toggle.setAttribute("aria-expanded", String(next));
     expanded = next;

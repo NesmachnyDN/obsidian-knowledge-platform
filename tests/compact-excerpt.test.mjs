@@ -3,6 +3,7 @@ import test from "node:test";
 import { DOCX_PROFILE } from "../core/extraction-profile.mjs";
 
 import { setup } from "./support/search-modal-setup.mjs";
+import { VIEWPORT, assertRowFits, measureWrapped } from "./support/synthetic-layout.mjs";
 
 test("long DOCX cell result keeps navigation first, toggles exact full text, and retains hit identity", async () => {
   const hit = {
@@ -122,8 +123,7 @@ test("long-hit boundaries, 1258 multiline text, short hits, stale toggle and pre
   await rows[7].children[1].handlers.click();
   assert.equal(rows[7].children[0].textContent, "g06.md:1 — " + emoji241);
   const previewPrefix = "g07.md:7 — FTS match [3, 364) of 400 UTF-16 units: ";
-  const previewClip =
-    [...emoji241].slice(0, 240 - previewPrefix.slice("g07.md:7 — ".length).length).join("") + "…";
+  const previewClip = [...emoji241].slice(0, 240).join("") + "…";
   const previewRow = rows.at(-1);
   assert.equal(previewRow.children.length, 2);
   assert.equal(previewRow.children[0].textContent, previewPrefix + previewClip);
@@ -148,4 +148,145 @@ test("long-hit boundaries, 1258 multiline text, short hits, stale toggle and pre
   assert.equal(oldButton.textContent, previewPrefix + emoji241);
   assert.equal(oldToggle.attr["aria-expanded"], "true");
   assert.equal(modal.results.children.at(-1).children[0].textContent, previewPrefix + previewClip);
+});
+
+test("preview disclosure stays outside the bounded excerpt even with long metadata", async () => {
+  // A 512-unit preview whose metadata extends well beyond the 240-point budget.
+  // Previously the whole disclosure string was clipped, hiding the window kind
+  // and [offset, end) of length UTF-16 units label in the collapsed row.
+  const excerpt = "z".repeat(512);
+  const hit = {
+    sourceId: "g08",
+    line: 7,
+    excerpt,
+    preview: { kind: "span-resource-limit", offset: 0, length: 1_000_000 },
+  };
+  const { modal } = setup(async () => [hit]);
+  modal.input.value = "z";
+  await modal.search();
+  const row = modal.results.children[0];
+  assert.equal(row.children.length, 2);
+  const prefix =
+    "g08.md:7 — First window (FTS preview resource limit) [0, 1000000) of 1000000 UTF-16 units: ";
+  const clipped = [...excerpt].slice(0, 240).join("") + "…";
+  assert.equal(row.children[0].textContent, prefix + clipped);
+  assert(row.children[0].textContent.includes("[0, 1000000) of 1000000 UTF-16 units:"));
+  assert(row.children[0].textContent.includes("First window (FTS preview resource limit)"));
+  await row.children[1].handlers.click();
+  assert.equal(row.children[0].textContent, prefix + excerpt);
+  assert.equal(row.children[1].attr["aria-expanded"], "true");
+  await row.children[1].handlers.click();
+  assert.equal(row.children[0].textContent, prefix + clipped);
+  // A complete window keeps the short kind label followed by an em dash and
+  // the exact excerpt, without a toggle.
+  const complete = {
+    sourceId: "g09",
+    line: 3,
+    excerpt: "short match",
+    preview: { kind: "fts-match", offset: 0, length: "short match".length },
+  };
+  const { modal: completeModal } = setup(async () => [complete]);
+  completeModal.input.value = "short";
+  await completeModal.search();
+  const completeRow = completeModal.results.children[0];
+  assert.equal(completeRow.children.length, 1);
+  assert.equal(completeRow.children[0].textContent, "g09.md:3 — FTS match — short match");
+});
+
+test("synthetic 1024x799 layout: wrapped result and control bounds stay inside the viewport", async () => {
+  const at240 = "a".repeat(240);
+  const at241 = "a".repeat(241);
+  const multiline = ["line 1", "line 2", "line 3", "line 4", "line 5"].join("\n");
+  const word = "word ".repeat(80).trimEnd();
+  const hits = [
+    { sourceId: "g01", line: 1, excerpt: at240 },
+    { sourceId: "g02", line: 1, excerpt: at241 },
+    { sourceId: "g02b", line: 2, excerpt: multiline },
+    { sourceId: "g03", line: 1, excerpt: word },
+    { sourceId: "g04", line: 1, excerpt: "short" },
+    {
+      sourceId: "g05",
+      line: 7,
+      excerpt: "x".repeat(240),
+      preview: { kind: "fts-match", offset: 3, length: 400 },
+    },
+    {
+      sourceId: "g06",
+      line: 1,
+      excerpt: "x".repeat(1230),
+    },
+  ];
+  const { modal } = setup(async () => hits);
+  modal.input.value = "x";
+  await modal.search();
+  const rows = modal.results.children;
+  const measured = rows.map((row) => assertRowFits(row, VIEWPORT));
+  // Short row has one control and no toggle; long rows stay within the reduced viewport.
+  assert.equal(rows[4].children.length, 1);
+  assert.equal(measured[4].toggle.lines, 0);
+  for (let i = 0; i < rows.length; i++) {
+    const m = measured[i];
+    assert.ok(m.content.width <= m.contentWidth, "content width bounds " + i);
+    assert.ok(m.toggle.width <= m.contentWidth, "control width bounds " + i);
+    assert.ok(m.height <= m.contentHeight, "row height bounds " + i);
+    assert.equal(m.content.overViewport, false);
+  }
+  // Expanded rows recalculate bounded height without clipping the controls.
+  const toggle = rows[1].children[1];
+  const before = measured[1].content.height;
+  await toggle.handlers.click();
+  const expanded = assertRowFits(rows[1], VIEWPORT);
+  assert.ok(expanded.content.height >= before);
+  assert.equal(rows[1].children[0].textContent, "g02.md:1 — " + at241);
+  await toggle.handlers.click();
+  assertRowFits(rows[1], VIEWPORT);
+  assert.equal(rows[1].children[0].textContent, "g02.md:1 — " + at240 + "…");
+  // The 1258-character hit is clipped to 240 code points and no embedded line break.
+  const long = rows.at(-1);
+  assert.equal(long.children[0].textContent, "g06.md:1 — " + "x".repeat(240) + "…");
+  assert.equal(long.children[0].textContent.split("\n").length, 1);
+  // The wrapped box wraps that single logical line (it is wider than one row).
+  assert.ok(measured[6].content.lines > 1);
+  assert.equal(measured[6].content.overViewport, false);
+  // A preview row keeps its full disclosure plus the collapsed excerpt inside bounds.
+  const previewText = rows[5].children[0].textContent;
+  assert(previewText.startsWith("g05.md:7 — FTS match [3, 243) of 400 UTF-16 units: "));
+});
+
+test("synthetic 1024x799 layout: the model rejects clipped or unbounded controls", () => {
+  assert.equal(VIEWPORT.width, 1024);
+  assert.equal(VIEWPORT.height, 799);
+  assert.throws(
+    () =>
+      measureWrapped("text", {
+        style: "white-space: normal; height: 40px; max-width: 100%;",
+        width: 992,
+        height: 559,
+      }),
+    /FIXED_HEIGHT/u,
+  );
+  assert.throws(
+    () =>
+      measureWrapped("text", {
+        style: "white-space: nowrap; height: auto; max-width: 100%;",
+        width: 992,
+        height: 559,
+      }),
+    /UNWRAPPABLE/u,
+  );
+  // Positive boundary: a 240-point excerpt fits the reduced content box.
+  const box = measureWrapped("a".repeat(240), {
+    style: "max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere;",
+    width: VIEWPORT.width - 32,
+    height: VIEWPORT.height - 240,
+  });
+  assert.equal(box.overViewport, false);
+  assert.ok(box.height <= VIEWPORT.height - 240);
+  // An over-tall block is reported by the model instead of silently clipped.
+  const tall = measureWrapped("line\n".repeat(120), {
+    style: "max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere;",
+    width: VIEWPORT.width - 32,
+    height: VIEWPORT.height - 240,
+  });
+  assert.equal(tall.overViewport, true);
 });

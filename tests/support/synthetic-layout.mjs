@@ -1,0 +1,134 @@
+// Deterministic synthetic text-layout model for issue #128 checks.
+//
+// This is NOT host rendering evidence: it does not load fonts or observe
+// Obsidian. It computes wrapped box geometry from the modal's exact inline
+// style contract and a fixed, documented monospace cell metric so overflow,
+// clipping and control bounds are reproducible on any runner and fail when
+// the contract regresses. Real 1024x799 host evidence remains a separate,
+// still-missing obligation recorded in the issue.
+
+export const VIEWPORT = Object.freeze({ width: 1024, height: 799 });
+// Conservative cell/line estimates for the modality's monospace UI font.
+export const METRICS = Object.freeze({ cellWidth: 9, lineHeight: 22 });
+// Conservative modal padding/chrome allowance for a reduced viewport. This is
+// not Obsidian's exact CSS; it only bounds the reduced content box.
+export const MODAL_CHROME = Object.freeze({ horizontal: 32, vertical: 240 });
+
+export function inlineStyle(style) {
+  return Object.fromEntries(
+    style
+      .split(";")
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+      .map((entry) => {
+        const at = entry.indexOf(":");
+        return [entry.slice(0, at).trim(), entry.slice(at + 1).trim()];
+      }),
+  );
+}
+
+// Wrap by code point (wide glyphs or unbreakable tokens can only add lines).
+// Each explicit line break starts a new paragraph; an empty paragraph still
+// occupies one rendered line. Returns the rendered line count.
+export function wrapCount(text, unitsPerLine) {
+  let lines = 0;
+  for (const paragraph of text.split(/\r\n|[\r\n\u0085\u2028\u2029]/u)) {
+    const points = [...paragraph].length;
+    lines += points ? Math.ceil(points / unitsPerLine) : 1;
+  }
+  return lines;
+}
+
+// Compute a deterministic content box for `text`. `max-width: 100%` and
+// `height: auto` are the required contract; a fixed height or unbounded width
+// throws so a clipped or overflowed control is never silently modeled as OK.
+export function measureWrapped(text, { style, width, height }) {
+  const declared = inlineStyle(style);
+  if (declared["white-space"] !== "normal") throw Error("UNWRAPPABLE");
+  if (declared.height && declared.height !== "auto") throw Error("FIXED_HEIGHT");
+  if (declared["max-width"] !== undefined && declared["max-width"] !== "100%")
+    throw Error("UNBOUNDED_WIDTH");
+  const units = Math.max(1, Math.floor(width / METRICS.cellWidth));
+  const lines = wrapCount(text, units);
+  const boxHeight = lines * METRICS.lineHeight;
+  return {
+    units,
+    lines,
+    height: boxHeight,
+    width: Math.min(width, units * METRICS.cellWidth),
+    overViewport: height !== undefined && boxHeight > height,
+  };
+}
+
+// Return the inline declarations issue #128 requires on navigation controls.
+export function buttonStyleContract(button) {
+  const declared = inlineStyle(button.attr.style ?? "");
+  return {
+    maxWidth: declared["max-width"],
+    height: declared.height,
+    whiteSpace: declared["white-space"],
+    overflowWrap: declared["overflow-wrap"],
+  };
+}
+
+export function assertStyleContract(button) {
+  const contract = buttonStyleContract(button);
+  if (
+    contract.maxWidth !== "100%" ||
+    contract.height !== "auto" ||
+    contract.whiteSpace !== "normal" ||
+    contract.overflowWrap !== "anywhere"
+  )
+    throw Error("STYLE_CONTRACT");
+}
+
+// Measure one modal result row in a 1024x799 viewport. `row` is the list item
+// from the modal test-double; its first child is the navigation button and an
+// optional second child is the disclosure toggle.
+export function measureRow(row, { viewport = VIEWPORT } = {}) {
+  const contentWidth = viewport.width - MODAL_CHROME.horizontal;
+  const contentHeight = viewport.height - MODAL_CHROME.vertical;
+  const buttons = row.children.filter((child) => child.tag === "button");
+  if (!buttons.length) throw Error("MISSING_BUTTON");
+  const [navigation, toggle] = buttons;
+  assertStyleContract(navigation);
+  const content = measureWrapped(navigation.textContent, {
+    style: navigation.attr.style,
+    width: contentWidth,
+    height: contentHeight,
+  });
+  let toggleBox = { width: 0, height: 0, lines: 0, overViewport: false };
+  if (toggle) {
+    const style = toggle.attr.style;
+    const measured = measureWrapped(toggle.textContent, {
+      style: style ?? "max-width: 100%; height: auto; white-space: normal;",
+      width: contentWidth,
+      height: contentHeight,
+    });
+    toggleBox = {
+      width: measured.width,
+      height: measured.height,
+      lines: measured.lines,
+      overViewport: measured.overViewport,
+    };
+  }
+  const width = Math.max(content.width, toggleBox.width);
+  const height = content.height + toggleBox.height;
+  return {
+    contentWidth,
+    contentHeight,
+    content,
+    toggle: toggleBox,
+    width,
+    height,
+    fitsViewport: width <= contentWidth && height <= contentHeight,
+    controlBoundsInsideViewport: content.width <= contentWidth && toggleBox.width <= contentWidth,
+  };
+}
+
+export function assertRowFits(row, viewport = VIEWPORT) {
+  const measured = measureRow(row, { viewport });
+  if (!measured.fitsViewport) throw Error("OVERFLOW_HEIGHT_OR_WIDTH");
+  if (!measured.controlBoundsInsideViewport) throw Error("CONTROL_OUTSIDE_VIEWPORT");
+  return measured;
+}
