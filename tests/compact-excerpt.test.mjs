@@ -58,6 +58,40 @@ test("long DOCX cell result keeps navigation first, toggles exact full text, and
   assert.equal(calls.find(([name]) => name === "open")[1], hit);
 });
 
+function boundaryPreviewHit(emoji241, emoji240, at240, at241) {
+  const hitPreview = {
+    sourceId: "g07",
+    line: 7,
+    excerpt: emoji241,
+    preview: { kind: "fts-match", offset: 3, length: 400 },
+  };
+  assert.equal(hitPreview.excerpt.at(-1), "x");
+  // A non-zero delivered offset ends the disclosed interval at
+  // offset + excerpt.length, not at the end of the full unit. A full-length
+  // window at a non-zero offset is still partial: the contract requires
+  // complete windows to start at zero and verify the full digest.
+  const hitOffset = {
+    sourceId: "g10",
+    line: 9,
+    excerpt: at241,
+    preview: { kind: "fts-match", offset: 40, length: 600 },
+  };
+  const hitNonZeroFullSpan = {
+    sourceId: "g11",
+    line: 9,
+    excerpt: at240,
+    preview: { kind: "fts-match", offset: 100, length: 340 },
+  };
+  const hitShortWindow = {
+    sourceId: "g12",
+    line: 9,
+    excerpt: emoji240,
+    preview: { kind: "fts-match", offset: 0, length: 400 },
+  };
+  const hitEllipsis = { sourceId: "g13", line: 1, excerpt: "a".repeat(239) + "…" };
+  return { hitPreview, hitOffset, hitNonZeroFullSpan, hitShortWindow, hitEllipsis };
+}
+
 test("long-hit boundaries, 1258 multiline text, short hits, stale toggle and preview disclosure", async () => {
   const at240 = "a".repeat(240);
   const at241 = "a".repeat(241);
@@ -74,36 +108,7 @@ test("long-hit boundaries, 1258 multiline text, short hits, stale toggle and pre
   const hit4 = { sourceId: "g04", line: 1, excerpt: fourLines };
   const hitEmoji240 = { sourceId: "g05", line: 1, excerpt: emoji240 };
   const hitEmoji241 = { sourceId: "g06", line: 1, excerpt: emoji241 };
-  const hitPreview = {
-    sourceId: "g07",
-    line: 7,
-    excerpt: emoji241,
-    preview: { kind: "fts-match", offset: 3, length: 400 },
-  };
-  assert.equal(hitPreview.excerpt.at(-1), "x");
-  // A non-zero delivered offset ends the disclosed interval at
-  // offset + excerpt.length, not at the end of the full unit. A complete
-  // window reaches length exactly, and the delivered window length can be
-  // shorter than length (e.g. a partial 240-unit window).
-  const hitOffset = {
-    sourceId: "g10",
-    line: 9,
-    excerpt: at241,
-    preview: { kind: "fts-match", offset: 40, length: 600 },
-  };
-  const hitCompleteOffset = {
-    sourceId: "g11",
-    line: 9,
-    excerpt: at240,
-    preview: { kind: "fts-match", offset: 100, length: 340 },
-  };
-  const hitShortWindow = {
-    sourceId: "g12",
-    line: 9,
-    excerpt: emoji240,
-    preview: { kind: "fts-match", offset: 0, length: 400 },
-  };
-  const hitEllipsis = { sourceId: "g13", line: 1, excerpt: "a".repeat(239) + "…" };
+  const hitPreview = boundaryPreviewHit(emoji241, emoji240, at240, at241);
   const hits = [
     { sourceId: "g01", line: 1, excerpt: at240 },
     { sourceId: "g02", line: 1, excerpt: at241 },
@@ -113,11 +118,11 @@ test("long-hit boundaries, 1258 multiline text, short hits, stale toggle and pre
     hit1258,
     hitEmoji240,
     hitEmoji241,
-    hitPreview,
-    hitOffset,
-    hitCompleteOffset,
-    hitShortWindow,
-    hitEllipsis,
+    hitPreview.hitPreview,
+    hitPreview.hitOffset,
+    hitPreview.hitNonZeroFullSpan,
+    hitPreview.hitShortWindow,
+    hitPreview.hitEllipsis,
   ];
   const { modal, calls } = setup(async () => hits);
   modal.input.value = "x";
@@ -207,10 +212,15 @@ test("long-hit boundaries, 1258 multiline text, short hits, stale toggle and pre
   assert.equal(offsetRow.children[1].attr["aria-expanded"], "true");
   await offsetRow.children[1].handlers.click();
   assert.equal(offsetRow.children[0].textContent, offsetCollapsed);
-  // A complete window ending at length stays a complete-window disclosure.
-  const completeOffsetRow = modal.results.children[10];
-  assert.equal(completeOffsetRow.children.length, 1);
-  assert.equal(completeOffsetRow.children[0].textContent, "g11.md:9 — FTS match — " + at240);
+  // A full-length window at a non-zero offset is not a complete window: the
+  // contract requires complete windows to start at zero. It stays an unclipped
+  // single control that discloses its exact delivered interval and full span.
+  const nonZeroFullSpanRow = modal.results.children[10];
+  assert.equal(nonZeroFullSpanRow.children.length, 1);
+  assert.equal(
+    nonZeroFullSpanRow.children[0].textContent,
+    "g11.md:9 — FTS match [100, 340) of 340 UTF-16 units: " + at240,
+  );
   // A partial 240-unit window inside a larger unit discloses its exact run.
   const shortWindowRow = modal.results.children[11];
   const shortWindowPrefix = "g12.md:9 — FTS match [0, 240) of 400 UTF-16 units: ";
@@ -416,15 +426,18 @@ test("synthetic 1024x799 layout: wrapped result and control bounds stay inside t
   // Short rows have one control and no toggle; long rows stay within the reduced viewport.
   assert.equal(rows[4].children.length, 1);
   assert.equal(measured[4].toggle.lines, 0);
-  // Rows 0 (exact 240), 3 (word line under the 240 cap) and 4 ("short") keep
-  // one control; every clipped row keeps the native toggle as its second control.
+  // Rows 0 (exact 240), 3 (word line under the 240 cap), 4 ("short") and 5
+  // (240 code points with preview metadata; the disclosure is not part of the
+  // excerpt budget) keep one control; every clipped row keeps the native toggle.
   assert.equal(rows[0].children.length, 1);
   assert.equal(rows[3].children.length, 1);
   assert.equal(rows[4].children.length, 1);
+  assert.equal(rows[5].children.length, 1);
   // The disclosure toggle is itself a bounded, wrapping native button. Only
-  // rows 0 (exact 240), 3 (short word line) and 4 ("short") stay single-control;
-  // rows 1, 2, 5, 6, 7 and 8 are clipped and expose the native toggle.
-  for (const index of [1, 2, 5, 6, 7, 8]) {
+  // rows 0 (exact 240), 3 (short word line), 4 ("short") and 5 (240 code
+  // points with preview metadata) stay single-control; rows 1, 2, 6, 7 and 8
+  // are clipped and expose the native toggle.
+  for (const index of [1, 2, 6, 7, 8]) {
     const toggle = rows[index].children[1];
     assert.equal(toggle.tag, "button");
     assert.equal(toggle.attr.type, "button");
@@ -466,9 +479,14 @@ test("synthetic 1024x799 layout: wrapped result and control bounds stay inside t
   assert.equal(wrapCount("a\nb\nc\nd\ne", perLine), 5);
   assert.equal(measured[6].content.overViewport, false);
   assert.ok(measured[6].content.width <= measured[6].contentWidth);
-  // A preview row keeps its full disclosure plus the collapsed excerpt inside bounds.
+  // A 240-code-point excerpt with preview metadata stays unclipped: the
+  // disclosure is outside the excerpt budget, so it keeps its single control
+  // and the legacy partial-window wording, all within bounds.
   const previewText = rows[5].children[0].textContent;
-  assert(previewText.startsWith("g05.md:7 — FTS match [3, 243) of 400 UTF-16 units — "));
+  assert.equal(
+    previewText,
+    "g05.md:7 — FTS match [3, 243) of 400 UTF-16 units: " + "x".repeat(240),
+  );
   // A very long disclosure stays verbatim and the excerpt remains bounded to
   // the 240-point clipping window; its collapsed row still fits the viewport.
   const longDisclosure = rows[7].children[0].textContent;
