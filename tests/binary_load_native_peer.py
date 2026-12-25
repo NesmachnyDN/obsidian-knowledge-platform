@@ -10,8 +10,7 @@ from pathlib import Path
 from time import perf_counter_ns, process_time_ns
 from typing import Any
 
-from tests.check_p1b_docx import native_inventory
-from worker import docx_native, pdf_native
+from worker import pdf_native
 
 AUTHORITY = Path(__file__).parent / "fixtures/p1b-binary-load/native100.json"
 PIN = "fbc0c9e01fda94ea4a478871980874f585af6818e696f287f3c4ea19c4c3e83c"
@@ -49,22 +48,26 @@ def admit(raw: bytes, kind: str, size: int = 100) -> None:
 
 
 def extract_timed(kind: str, raw: bytes) -> tuple[dict[str, object], int, int]:
-    inventory_us = 0
-    if kind == "docx":
+    if kind == "pdf":
         before = perf_counter_ns()
-        native_inventory()
-        inventory_us = (perf_counter_ns() - before) // 1000
+        result = pdf_native.extract(raw, Path("/scratch/tmp"), pdf_native.run_tool)
+        return result, (perf_counter_ns() - before) // 1000, 0
+    if kind != "docx":
+        raise ValueError("fixture-not-admitted")
+    # Keep the DOCX closure check after all its imports and before any
+    # extraction. PDF peers do not need ZIP/OOXML or the DOCX oracle.
+    from tests.check_p1b_docx import native_inventory
+    from worker import docx_native
+
     before = perf_counter_ns()
-    result = (
-        pdf_native.extract(raw, Path("/scratch/tmp"), pdf_native.run_tool)
-        if kind == "pdf"
-        else docx_native.extract(raw)
-    )
+    native_inventory()
+    inventory_us = (perf_counter_ns() - before) // 1000
+    before = perf_counter_ns()
+    result = docx_native.extract(raw)
     native_us = (perf_counter_ns() - before) // 1000
-    if kind == "docx":
-        before = perf_counter_ns()
-        native_inventory()
-        inventory_us += (perf_counter_ns() - before) // 1000
+    before = perf_counter_ns()
+    native_inventory()
+    inventory_us += (perf_counter_ns() - before) // 1000
     return result, native_us, inventory_us
 
 
