@@ -171,6 +171,17 @@ The practical corpus follow-ups remain explicit open work, not P1 reopening:
   with a synthetic fourth-format adapter, including lifecycle, denial, locator,
   UI/CLI and resource regression and independent acceptance. Do not interrupt
   practical PDF scale (#135) or reopen P1. Reassess the merged base before dispatch.
+- [VIEWER-INTEROP-01 (#157)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/157):
+  early P2, coordinate #153 original-navigation capabilities and #144 format
+  qualification. Keep extraction, typed locators, navigation and viewer
+  resolution separate; delegate original display to supported public Obsidian
+  workspace APIs and compatible existing viewers. Qualify absent, competing
+  and changed viewers, explicit fallback, one-action opening, truthful
+  positioning/diagnostics and search context (#128); compare Omnisearch,
+  Office Lite Viewer and PDF++ as references. Preserve canonical evidence,
+  one index, host ownership and existing resource, security and acceptance
+  gates. No universal viewer, extension takeover, mandatory dependency or
+  P1 reopening; actual-data admission remains #104.
 - [FORMAT-COVERAGE-01 (#144)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/144):
   after #153 is independently accepted, prioritize XLSX in P2 as the first
   actual extension-only product proof; then assess TXT/PPTX and candidate VSDX
