@@ -7,8 +7,13 @@ const {
 } = require("../../core/extraction-profile.mjs");
 
 const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/u;
+const EXCERPT_POINTS = 240;
+const EXCERPT_LINES = 4;
+const LINE_BREAK = /(\r\n|[\r\n\u0085\u2028\u2029])/u;
 const RESULT_BUTTON_STYLE =
   "display: block; box-sizing: border-box; max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere;";
+const TOGGLE_BUTTON_STYLE =
+  "display: block; box-sizing: border-box; max-width: 100%; height: auto; white-space: normal;";
 
 function propertyValue(type, raw) {
   if (type === "string") return raw;
@@ -57,30 +62,30 @@ function propertyInputs(form) {
 }
 
 const { DOCX_SCALE_PROFILE } = require("../../core/docx-scale-evidence.mjs");
+// Clip only the excerpt body to 240 code points and four lines. The clipping
+// ellipsis is presentation, not part of the delivered excerpt, so an excerpt
+// that itself ends with the ellipsis can never be mistaken for a clipped one.
 function clippedExcerpt(text) {
-  const lines = text.split(/(\r\n|[\r\n\u0085\u2028\u2029])/u);
-  let count = 1;
-  let clipped = false;
-  for (let i = 1; i < lines.length; i += 2) {
-    if (count === 4) {
-      clipped = true;
-      lines.splice(i);
-      break;
-    }
-    count++;
-  }
+  const lines = text.split(LINE_BREAK);
+  let clipped = lines.length > EXCERPT_LINES * 2 - 1;
+  if (clipped) lines.length = EXCERPT_LINES * 2 - 1;
   const points = [...lines.join("")];
-  if (points.length > 240) {
-    points.length = 240;
+  if (points.length > EXCERPT_POINTS) {
+    points.length = EXCERPT_POINTS;
     clipped = true;
   }
-  return clipped ? points.join("") + "…" : points.join("");
+  return { text: points.join(""), clipped };
 }
 
 // The preview disclosure is presentation metadata, not part of the bounded
 // excerpt: keep it separate so a long label/locator prefix can never truncate
-// the disclosure that explains the excerpt window. Complete windows keep the
-// short kind label followed by an em dash so existing disclosures are stable.
+// the disclosure that explains the excerpt window. The interval is the
+// delivered window [offset, offset + excerpt.length) in the full UTF-16 unit
+// of preview.length units; a complete window keeps the short kind label.
+// `disclosure` is the metadata prefix shown before the collapsed excerpt
+// ("meta: " / "FTS match — "); `trailing` joins the expanded exact excerpt
+// directly after the same metadata ("meta — " / "FTS match — "), matching
+// the existing complete-window wording.
 function previewDisclosure(hit) {
   const p = hit.preview;
   const label = {
@@ -89,8 +94,10 @@ function previewDisclosure(hit) {
     "span-resource-limit": "First window (FTS preview resource limit)",
     "span-unavailable": "First window (FTS span unverified)",
   }[p.kind];
-  if (hit.excerpt.length === p.length) return label + " — ";
-  return (
+  // A complete window has no partial interval to disclose.
+  if (p.offset === 0 && hit.excerpt.length === p.length)
+    return { disclosure: label + " — ", trailing: label + " — " };
+  const meta =
     label +
     " [" +
     p.offset +
@@ -98,12 +105,21 @@ function previewDisclosure(hit) {
     (p.offset + hit.excerpt.length) +
     ") of " +
     p.length +
-    " UTF-16 units: "
-  );
+    " UTF-16 units";
+  return { disclosure: meta + ": ", trailing: meta + " — " };
 }
 
 function displayedExcerpt(hit) {
-  return { disclosure: hit.preview ? previewDisclosure(hit) : "", excerpt: hit.excerpt };
+  return hit.preview
+    ? { ...previewDisclosure(hit), excerpt: hit.excerpt }
+    : { disclosure: "", trailing: "", excerpt: hit.excerpt };
+}
+
+// One legacy final line, same wording for complete and partial windows. The
+// DOCX handoff receipt appends the full delivered excerpt after this prefix.
+function legacyExcerpt(hit) {
+  const { disclosure, excerpt } = displayedExcerpt(hit);
+  return disclosure + excerpt;
 }
 
 function mixedLocation(hit, named) {
@@ -179,14 +195,12 @@ function completeDocxHandoff(modal, outcome, hit, present, current) {
   if (outcome.status !== "requested" && outcome.status !== "accepted") throw Error("MISMATCH");
   const status =
     outcome.status === "accepted" ? "DOCX opening request accepted." : "DOCX opening requested.";
-  const { disclosure, excerpt } = displayedExcerpt(hit);
   const text =
     status +
     " Compatible viewer required; display unverified.\n" +
     mixedLocation(hit, true) +
     "\n" +
-    disclosure +
-    excerpt;
+    legacyExcerpt(hit);
   const presented = present(text, current);
   if (!current()) return;
   if (presented) modal.close();
@@ -226,32 +240,37 @@ function completeNavigation(modal, outcome, observed, hit, presentDocx, current)
 }
 
 function renderResultRow(modal, row, hit, plugin, observed, response, hits) {
-  const { disclosure, excerpt } = displayedExcerpt(hit);
-  const prefix = resultLocation(hit, plugin, observed, response) + " — " + disclosure;
+  const { disclosure, trailing, excerpt } = displayedExcerpt(hit);
+  const location = resultLocation(hit, plugin, observed, response);
+  // A preview disclosure already ends with its own separator, so the excerpt
+  // never gains an extra dash. The collapsed row uses the disclosed window
+  // form; expansion restores the exact delivered excerpt after the same
+  // disclosure metadata.
+  const collapsed = (body) => location + " — " + disclosure + body;
+  const expanded = (body) => location + " — " + trailing + body;
   const clipped = clippedExcerpt(excerpt);
-  const long = clipped !== excerpt;
+  const long = clipped.clipped;
   const range = modal.generation;
   const current = () => !modal.closed && modal.hits === hits && modal.generation === range;
   const button = row.createEl("button", {
-    text: prefix + clipped,
+    text: collapsed(clipped.text),
     attr: { type: "button", style: RESULT_BUTTON_STYLE },
   });
   button.addEventListener("click", () => {
     if (current()) return modal.select(hit);
   });
   if (!long) return;
-  let expanded = false;
+  let open = false;
   const toggle = row.createEl("button", {
     text: "Show more",
-    attr: { type: "button", "aria-expanded": "false" },
+    attr: { type: "button", "aria-expanded": "false", style: TOGGLE_BUTTON_STYLE },
   });
   toggle.addEventListener("click", () => {
     if (!current()) return;
-    const next = !expanded;
-    button.textContent = prefix + (next ? excerpt : clipped);
-    toggle.textContent = next ? "Show less" : "Show more";
-    toggle.setAttribute("aria-expanded", String(next));
-    expanded = next;
+    open = !open;
+    button.textContent = open ? expanded(excerpt) : collapsed(clipped.text);
+    toggle.textContent = open ? "Show less" : "Show more";
+    toggle.setAttribute("aria-expanded", String(open));
   });
 }
 
