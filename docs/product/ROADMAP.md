@@ -111,6 +111,29 @@ operational warm-p95 or CPU ceilings. Earlier failures and diagnostics retain
 their original status and historical qualification retains its scope.
 The functional candidate acceptance under the revised budget, exact carry-forward and merge verification are recorded above.
 
+## Legacy extraction reuse before representative onboarding
+
+Owner-approved 2026-12-27: [LEGACY-MIGRATION-01 (#188)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/188).
+Prioritize deterministic reuse of compatible retained extraction/evidence before
+bulk indexing of the owner's knowledge base. Inventory and verify source revision,
+extractor/profile/version/options, coverage, provenance and locators; reject stale,
+unknown, incomplete or unauthorized input. Import through the existing canonical
+admission and coordinated evidence writer, rebuild FTS5 from accepted evidence,
+and reconcile new/changed sources through the ordinary qualified route. No raw
+SQL import, legacy runtime dependency, parallel permanent search authority or
+unbounded resource profile. Preserve original and legacy artifacts; private
+portable extraction receipts, if needed, are temporary and integrity-bound.
+
+Qualify on synthetic fixtures and a separate Obsidian instance with a representative
+copied Vault, private local cache and no egress. Measure reuse/reprocessing,
+correctness, navigation, incremental changes, CPU/RSS/disk, idempotency, interruption
+and rollback; keep private details local. After exact independent acceptance and
+separate operational admission (#104), repeat the procedure with a fresh private
+cache against current source revisions; never transplant the trial database or
+its grant. Coordinate #134, #143, #135, #142 and #153 as applicable; retain existing
+profile bounds until qualified. No P1 reopening, working-Vault activation,
+new gate or semantic dependency is implied.
+
 ## Native Obsidian status and platform sidebar
 
 Owner-directed UX increment (2026-12-17), aligned with CAP/AC-01/02/08
