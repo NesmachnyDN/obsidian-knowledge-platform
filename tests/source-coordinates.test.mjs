@@ -11,10 +11,18 @@ import {
 } from "../core/extraction-profile.mjs";
 import { persistentFixtureView, persistentMarkdownView } from "../core/fixture-lifecycle.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
-import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../core/source-coordinates.mjs";
+import {
+  MARKDOWN_COORDINATES,
+  MIXED_COORDINATES,
+  PRACTICAL_COORDINATES,
+} from "../core/source-coordinates.mjs";
 import { MAX_SOURCE_BYTES, MAX_CORPUS_BYTES } from "../core/source-primitives.mjs";
 import { enableOrdinary, ordinaryInventory, readGrant } from "../tools/internal/ordinary-grant.mjs";
-import { bindNamedPilotAuthority } from "../tools/internal/named-pilot-authority.mjs";
+import {
+  bindNamedPilotAuthority,
+  bindNamedPilotAuthorityAsync,
+  withOrdinaryWriter,
+} from "../tools/internal/named-pilot-authority.mjs";
 
 const A = "8fa3b79d-87d1-4d49-89ae-42ddf058e11a";
 const B = "fb7af17f-7e55-4c26-bd25-9a9d92ad758c";
@@ -270,4 +278,62 @@ test("explicit practical grant binds only the scale Markdown inventory and rejec
   assert.deepEqual(selected.read("medium.md", limit), medium);
   assert.throws(() => selected.read("oversize.md", limit), /evidence-unavailable/);
   assert.throws(() => selected.read("ignored.pdf", limit));
+  const bind = (expected) =>
+    bindNamedPilotAuthority(
+      root,
+      expected,
+      PRACTICAL_COORDINATES,
+      undefined,
+      undefined,
+      MD_SCALE_PROFILE,
+    );
+  assert.throws(() => bindNamedPilotAuthority(root, undefined, PRACTICAL_COORDINATES));
+  assert.throws(
+    () => bindNamedPilotAuthority(root, undefined, true, undefined, undefined, MD_SCALE_PROFILE),
+    /INVALID_GRANT_PROFILE/,
+  );
+  assert.throws(
+    () =>
+      bindNamedPilotAuthority(
+        root,
+        undefined,
+        PRACTICAL_COORDINATES,
+        "perf-storage-01",
+        undefined,
+        MD_SCALE_PROFILE,
+      ),
+    /INVALID_GRANT_PROFILE/,
+  );
+  const authority = bind();
+  try {
+    assert.equal(authority.scope, "restricted");
+    assert.equal(authority.profile, MD_SCALE_PROFILE);
+    assert(authority.checkedIndexBytes() > 0);
+    assert.throws(() => bind("0".repeat(64)), /REVOKED/);
+    assert.throws(
+      () => withOrdinaryWriter(root, authority, () => assert.fail("wrong profile")),
+      /REVOKED/,
+    );
+    const asyncAuthority = await bindNamedPilotAuthorityAsync(
+      root,
+      authority.token,
+      PRACTICAL_COORDINATES,
+      undefined,
+      MD_SCALE_PROFILE,
+    );
+    try {
+      assert.equal(asyncAuthority.token, authority.token);
+      await asyncAuthority.verifyAsync();
+    } finally {
+      asyncAuthority.close();
+    }
+    writeFileSync(
+      join(root, "identity.json"),
+      JSON.stringify({ version: 1, sources: [{ id: A, pathKey: "ignored.pdf" }] }),
+    );
+    assert.throws(() => authority.verify(), /REVOKED/);
+    assert.throws(() => bind(), /invalid-markdown-catalog/);
+  } finally {
+    authority.close();
+  }
 });

@@ -8,10 +8,12 @@ import {
   MIXED_COORDINATES,
   PRACTICAL_COORDINATES,
   CANDIDATE_MIXED_COORDINATES,
+  SCALE_MARKDOWN_COORDINATES,
 } from "../../core/source-coordinates.mjs";
 import { unchanged } from "../fixture-inventory.mjs";
 import { pilotLocation, pilotPaths } from "./named-pilot-paths.mjs";
 import { ordinaryRoot } from "./ordinary-grant.mjs";
+import { MD_PROFILE, MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 import {
   observeCatalog,
   observeCatalogAsync,
@@ -62,7 +64,15 @@ export function prepareNamedBootstrap(root, mixed, envelope) {
   };
 }
 
-function catalogProfile(mixed) {
+function ordinaryAdmission(mixed, envelope, profile) {
+  if (profile === undefined) return !mixed && envelope === undefined;
+  if (profile !== MD_SCALE_PROFILE || mixed !== PRACTICAL_COORDINATES || envelope !== undefined)
+    throw Error("INVALID_GRANT_PROFILE");
+  return profile;
+}
+
+function catalogProfile(mixed, admission) {
+  if (admission === MD_SCALE_PROFILE) return SCALE_MARKDOWN_COORDINATES;
   return mixed === PRACTICAL_COORDINATES || mixed === CANDIDATE_MIXED_COORDINATES
     ? mixed
     : mixed
@@ -74,7 +84,10 @@ function catalogProfile(mixed) {
 export function withOrdinaryWriter(root, admitted, work) {
   if (
     admitted &&
-    (!ordinaryRoot(root) || admitted.scope !== "restricted" || admitted.root !== root)
+    (!ordinaryRoot(root) ||
+      admitted.scope !== "restricted" ||
+      admitted.root !== root ||
+      admitted.profile !== MD_PROFILE)
   )
     throw Error("REVOKED");
   const owned = ordinaryRoot(root) && !admitted ? bindNamedPilotAuthority(root) : undefined;
@@ -85,32 +98,62 @@ export function withOrdinaryWriter(root, admitted, work) {
   }
 }
 
-export function bindNamedPilotAuthority(root, expected, mixed, envelope, published) {
-  const { identities: before } = coordinates(root, !mixed && envelope === undefined);
-  const initial = observeCatalog(join(root, "identity.json"), catalogProfile(mixed), envelope);
+export function bindNamedPilotAuthority(root, expected, mixed, envelope, published, profile) {
+  const admission = ordinaryAdmission(mixed, envelope, profile);
+  const { identities: before } = coordinates(root, admission);
+  const initial = observeCatalog(
+    join(root, "identity.json"),
+    catalogProfile(mixed, admission),
+    envelope,
+  );
   if (published) {
     unchanged(published.stat, initial.stat);
     if (published.digest !== initial.digest) throw Error("REVOKED");
   }
-  const authority = bindObservedAuthority(root, expected, mixed, before, initial, envelope);
+  const authority = bindObservedAuthority(
+    root,
+    expected,
+    mixed,
+    before,
+    initial,
+    envelope,
+    admission,
+  );
   authority.verify();
   return authority;
 }
 
-export async function bindNamedPilotAuthorityAsync(root, expected, mixed, envelope) {
-  const { identities: before } = coordinates(root, !mixed && envelope === undefined);
+export async function bindNamedPilotAuthorityAsync(root, expected, mixed, envelope, profile) {
+  const admission = ordinaryAdmission(mixed, envelope, profile);
+  const { identities: before } = coordinates(root, admission);
   const initial = await observeCatalogAsync(
     join(root, "identity.json"),
-    catalogProfile(mixed),
+    catalogProfile(mixed, admission),
     envelope,
   );
-  const authority = bindObservedAuthority(root, expected, mixed, before, initial, envelope);
+  const authority = bindObservedAuthority(
+    root,
+    expected,
+    mixed,
+    before,
+    initial,
+    envelope,
+    admission,
+  );
   await authority.verifyAsync();
   return authority;
 }
 
-function bindObservedAuthority(root, expected, mixed, before, initial, envelope) {
-  const { catalog, scope, sources, grant } = pilotPaths(root, !mixed && envelope === undefined);
+function bindObservedAuthority(
+  root,
+  expected,
+  mixed,
+  before,
+  initial,
+  envelope,
+  admission = false,
+) {
+  const { catalog, scope, sources, grant } = pilotPaths(root, admission);
   const stamp = ["dev", "ino", "size", "mtimeNs", "ctimeNs"].map((key) =>
     String(initial.stat[key]),
   );
@@ -122,6 +165,7 @@ function bindObservedAuthority(root, expected, mixed, before, initial, envelope)
       stamp,
       initial.digest,
       ...(envelope === undefined ? [] : [envelope]),
+      ...(admission === MD_SCALE_PROFILE ? ["restricted-practical-markdown"] : []),
       ...(mixed === PRACTICAL_COORDINATES
         ? ["named-mixed-v8"]
         : mixed === CANDIDATE_MIXED_COORDINATES
@@ -142,7 +186,7 @@ function bindObservedAuthority(root, expected, mixed, before, initial, envelope)
   function verifyCoordinates() {
     if (retired) throw Error("REVOKED");
     try {
-      const current = coordinates(root, Boolean(grant));
+      const current = coordinates(root, grant ? admission : false);
       if (before.every((value, i) => value === current.identities[i])) return current.indexBytes;
     } catch {
       failed();
@@ -194,6 +238,7 @@ function bindObservedAuthority(root, expected, mixed, before, initial, envelope)
           root,
           vault: grant.vault,
           subtree: grant.subtree,
+          profile: grant.profile,
           checkedIndexBytes() {
             if (retired || checking) throw Error("REVOKED");
             return indexBytes;
