@@ -12,6 +12,7 @@
   model/effort, included capacity, scope and isolation. Keep independent review
   in a distinct non-authoring read-only session. GitHub is the execution
   history. Preserve separate KMM ownership.
+- Apply the [owner efficiency policy](docs/development/CAD.md#resource-efficiency): deterministic first, cheapest sufficient model, context reuse and cost per accepted result.
 - Product Value First, Reuse First, Build Last. Trace each change to accepted
   scope; record reuse provenance/license, limitations and tests. Do not treat
   proposals as approved architecture. Prioritize usable Markdown/Properties
