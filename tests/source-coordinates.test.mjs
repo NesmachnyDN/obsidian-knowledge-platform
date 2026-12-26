@@ -3,9 +3,12 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { evidenceReference } from "../core/original-reference.mjs";
 import {
   refreshRestrictedPracticalMarkdown,
   refreshSelectedRestrictedPracticalMarkdown,
+  openRestrictedPracticalMarkdownReader,
+  openPracticalNamedReader,
 } from "../tools/internal/candidate-named-mixed.mjs";
 import {
   MD_PROFILE,
@@ -375,6 +378,33 @@ test("restricted practical full reconciliation retains one owner and rotates the
   assert.equal(first.oversized, 1);
   assert.notEqual(first.token, token);
   assert.throws(() => bind(token), /REVOKED/);
+  assert.throws(() => openPracticalNamedReader(root, first.token));
+  assert.throws(() => openRestrictedPracticalMarkdownReader(root, token), /REVOKED/);
+  const reader = openRestrictedPracticalMarkdownReader(root, first.token);
+  const lateQuery = { term: "LATE-17", predicate: null, limit: 5 };
+  try {
+    assert.throws(() => reader.search(lateQuery, "strict"), /invalid-query/);
+    const result = reader.search(lateQuery);
+    assert.equal(result.hits.length, 1);
+    assert.equal(result.completeWithinPlan, false);
+    const hit = result.hits[0];
+    assert.equal(hit.start, 512 * 150);
+    const ref = evidenceReference(hit);
+    const original = reader.resolve(ref).original;
+    assert.equal(original.path, name);
+    assert.equal(original.profile, MD_SCALE_PROFILE);
+    assert.deepEqual(original.from, { line: 150, ch: 0 });
+    // External unrelated changes do not force a full-source observation.
+    writeFileSync(join(source, "unindexed.md"), "LATE-17");
+    assert.equal(reader.search(lateQuery).hits.length, 1);
+    rmSync(join(source, "unindexed.md"));
+    writeFileSync(join(source, name), Buffer.from("changed original"));
+    assert.equal(reader.search(lateQuery).hits.length, 0);
+    assert.throws(() => reader.resolve(ref), /evidence-unavailable|revision-mismatch/);
+    writeFileSync(join(source, name), raw);
+  } finally {
+    reader.close();
+  }
   const peer = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
   try {
     assert.deepEqual(

@@ -10,7 +10,6 @@ import {
 import {
   BATCHED_PDF_PROFILE,
   DOCX_PROFILE,
-  MD_PROFILE,
   MD_SCALE_PROFILE,
 } from "../../core/extraction-profile.mjs";
 import {
@@ -21,7 +20,7 @@ import {
   readAdmittedNamedCandidates,
 } from "../../core/fixture-lifecycle.mjs";
 import { DOCX_SCALE_PROFILE } from "../../core/docx-scale-evidence.mjs";
-import { checkedReference, validCandidateMixedReference } from "../../core/original-reference.mjs";
+import { validCandidateMixedReference } from "../../core/original-reference.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { bindNamedPilotAuthority, prepareNamedBootstrap } from "./named-pilot-authority.mjs";
 import {
@@ -34,10 +33,12 @@ import {
   selectedRefreshReads,
   captureSelectedFiles,
   selectionNeedsReconciliation,
+  selectedReads,
 } from "./named-pilot-reconcile.mjs";
 import { openBatchedPdfIndex } from "./batched-pdf-index.mjs";
 import { unchanged } from "../fixture-inventory.mjs";
-import { observeNamed, bindSelectedNamedReads } from "../markdown-inventory.mjs";
+import { observeNamed } from "../markdown-inventory.mjs";
+import { resolveNamedOriginal } from "./current-original.mjs";
 import {
   pilotPaths,
   pilotIndexStamp,
@@ -327,8 +328,8 @@ async function refreshSelected(
 }
 
 // A retained reader amortizes the committed proof until its physical authority retires.
-function openOwnerReader(root, coordinates, verified, expected, envelope) {
-  const authority = bindOwnerAuthority(root, coordinates, envelope, expected);
+function openOwnerReader(root, coordinates, verified, expected, envelope, profile) {
+  const authority = bindOwnerAuthority(root, coordinates, envelope, expected, profile);
   let view;
   function close() {
     view?.close();
@@ -336,8 +337,9 @@ function openOwnerReader(root, coordinates, verified, expected, envelope) {
     authority.close();
   }
   try {
-    const before = pilotIndexStamp(root);
-    const { db, sources } = pilotPaths(root);
+    const before = pilotIndexStamp(root, profile);
+    const paths = pilotPaths(root, profile);
+    const { db, sources } = paths;
     const practical = coordinates === PRACTICAL_COORDINATES;
     if (practical)
       view = readPracticalNamedView(
@@ -349,11 +351,11 @@ function openOwnerReader(root, coordinates, verified, expected, envelope) {
       view = verified
         ? readAdmittedNamedCandidates(db, authority.scope, coordinates, authority.sources)
         : readCandidateMixedView(db, authority.scope);
-    const stamp = pilotIndexStamp(root);
+    const stamp = pilotIndexStamp(root, profile);
     verifyIndexOpen(before, stamp);
     const verify = () => {
       authority.verify();
-      verifyIndexStamp(stamp, pilotIndexStamp(root));
+      verifyIndexStamp(stamp, pilotIndexStamp(root, profile));
     };
     const catalog = authority.sources;
     const admission = new Map(catalog.map(({ id, pathKey }) => [id, pathKey]));
@@ -368,12 +370,20 @@ function openOwnerReader(root, coordinates, verified, expected, envelope) {
         throw error;
       }
     }
-    function search(query, mode = "strict", withSpan = false) {
-      if (!validSearch(query) || !["strict", "verified"].includes(mode))
+    function search(
+      query,
+      mode = profile === MD_SCALE_PROFILE ? "verified" : "strict",
+      withSpan = false,
+    ) {
+      if (
+        !validSearch(query) ||
+        !["strict", "verified"].includes(mode) ||
+        (profile === MD_SCALE_PROFILE && mode !== "verified")
+      )
         throw Error("invalid-query");
       return guarded(() => {
         if (mode === "verified") {
-          const selected = bindSelectedNamedReads(sources, coordinates);
+          const selected = selectedReads(paths, coordinates);
           const result = practical
             ? view.verifiedCandidates(admission, query, selected.read, selected.verify, withSpan)
             : view.search(query, selected.read, selected.verify);
@@ -397,7 +407,7 @@ function openOwnerReader(root, coordinates, verified, expected, envelope) {
     return {
       search,
       resolve: (ref, project = markdownEditorTarget) =>
-        guarded(() => resolveNamedOriginal(view, catalog, sources, coordinates, ref, project)),
+        guarded(() => resolveNamedOriginal(view, catalog, paths, coordinates, ref, project)),
       close,
     };
   } catch (error) {
@@ -408,6 +418,8 @@ function openOwnerReader(root, coordinates, verified, expected, envelope) {
 
 export const openPracticalNamedReader = (root, expected, envelope) =>
   openOwnerReader(root, PRACTICAL_COORDINATES, false, expected, envelope);
+export const openRestrictedPracticalMarkdownReader = (root, expected) =>
+  openOwnerReader(root, PRACTICAL_COORDINATES, true, expected, undefined, MD_SCALE_PROFILE);
 
 export function searchCandidateNamedMixed(root, query, mode = "strict") {
   const reader = openOwnerReader(root, coordinates, mode === "verified");
@@ -428,36 +440,6 @@ export function resolveCandidateOriginal(root, reference, project = markdownEdit
   }
 }
 
-function resolveNamedOriginal(view, catalog, sources, coordinates, reference, project) {
-  if (coordinates === PRACTICAL_COORDINATES) reference = checkedReference(reference, coordinates);
-  const entry = catalog.find(({ id }) => id === reference?.sourceId);
-  if (!entry || coordinates.profile(entry.pathKey) !== (reference.profile ?? MD_PROFILE))
-    throw Error("evidence-unavailable");
-  const selected = bindSelectedNamedReads(sources, coordinates);
-  let bytes;
-  const read = (path, max) => {
-    if (path !== entry.pathKey) throw Error("evidence-unavailable");
-    bytes = selected.read(path, max);
-    return bytes;
-  };
-  read.digest = (path) => {
-    if (path !== entry.pathKey) throw Error("evidence-unavailable");
-    return selected.read.digest(path);
-  };
-  const hit = view.resolve(reference, read);
-  selected.verify();
-  if (hit.sourcePath !== entry.pathKey) throw Error("evidence-unavailable");
-  const path = entry.pathKey;
-  if (!hit.profile) return { hit, original: project(path, bytes, hit) };
-  const { profile, locator, label, excerpt } = hit;
-  if (profile === MD_SCALE_PROFILE)
-    return { hit, original: { ...project(path, bytes, hit), profile } };
-  const original =
-    profile === DOCX_SCALE_PROFILE
-      ? { path, profile, locator, label, excerpt }
-      : { path, profile, locator };
-  return { hit, original };
-}
 export function resolveCandidatePdf(root, reference, expectedHit, signal) {
   signal?.throwIfAborted();
   if (reference?.profile !== BATCHED_PDF_PROFILE) throw Error("invalid-evidence-reference");
