@@ -8,6 +8,11 @@ import { openObservedFixture } from "./current-fixture-binding.mjs";
 import { fixtureProfile, readInventoryFile } from "../fixture-inventory.mjs";
 import { hitValid } from "./current-fixture-reply.mjs";
 import { markdownEditorTarget } from "./markdown-editor-target.mjs";
+import { selectedReads } from "./named-pilot-reconcile.mjs";
+import { PRACTICAL_COORDINATES } from "../../core/source-coordinates.mjs";
+import { checkedReference } from "../../core/original-reference.mjs";
+import { MD_PROFILE, MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
+import { DOCX_SCALE_PROFILE } from "../../core/docx-scale-evidence.mjs";
 
 // A mixed handoff verifies committed evidence and admitted original bytes
 // using the canonical resolver, without parsing or opening a binary viewer.
@@ -60,4 +65,35 @@ export function bindCurrentOriginal(binding) {
     binding.verify();
     return target;
   };
+}
+
+export function resolveNamedOriginal(view, catalog, paths, coordinates, reference, project) {
+  if (coordinates === PRACTICAL_COORDINATES) reference = checkedReference(reference, coordinates);
+  const entry = catalog.find(({ id }) => id === reference?.sourceId);
+  if (!entry || coordinates.profile(entry.pathKey) !== (reference.profile ?? MD_PROFILE))
+    throw Error("evidence-unavailable");
+  const selected = selectedReads(paths, coordinates);
+  let bytes;
+  const read = (path, max) => {
+    if (path !== entry.pathKey) throw Error("evidence-unavailable");
+    bytes = selected.read(path, max);
+    return bytes;
+  };
+  read.digest = (path) => {
+    if (path !== entry.pathKey) throw Error("evidence-unavailable");
+    return selected.read.digest(path);
+  };
+  const hit = view.resolve(reference, read);
+  selected.verify();
+  if (hit.sourcePath !== entry.pathKey) throw Error("evidence-unavailable");
+  const path = entry.pathKey;
+  if (!hit.profile) return { hit, original: project(path, bytes, hit) };
+  const { profile, locator, label, excerpt } = hit;
+  if (profile === MD_SCALE_PROFILE)
+    return { hit, original: { ...project(path, bytes, hit), profile } };
+  const original =
+    profile === DOCX_SCALE_PROFILE
+      ? { path, profile, locator, label, excerpt }
+      : { path, profile, locator };
+  return { hit, original };
 }

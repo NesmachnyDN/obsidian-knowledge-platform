@@ -7,7 +7,11 @@ import {
   supportedRuntime,
 } from "./fixture-child-protocol.mjs";
 import { fixturePipe } from "./internal/fixture-stdio-channel.mjs";
-import { isPracticalSearchMode, isNamedMixedSearchMode } from "./internal/mixed-pilot-mode.mjs";
+import {
+  RESTRICTED_PRACTICAL_MODE,
+  isPracticalSearchMode,
+  isNamedMixedSearchMode,
+} from "./internal/mixed-pilot-mode.mjs";
 
 import { MAX_ORIGINAL_REPLY_BYTES } from "./internal/markdown-original-protocol.mjs";
 
@@ -29,6 +33,7 @@ else bind(channel, root, mode, token, true);
 
 function startupError() {
   if (!supportedRuntime()) return "INCOMPATIBLE";
+  if (mode === RESTRICTED_PRACTICAL_MODE) return restrictedStartupError();
   if (
     !(
       (process.argv.length === 5 && validMarkdownPilotRoot(root)) ||
@@ -41,4 +46,13 @@ function startupError() {
     !/^[a-f0-9]{64}$/u.test(token)
   )
     return "BAD_REQUEST";
+}
+
+function restrictedStartupError() {
+  return process.argv.length === 6 &&
+    process.argv[5] === "ordinary-practical-markdown" &&
+    ordinaryRoot(root) &&
+    /^[a-f0-9]{64}$/u.test(token)
+    ? undefined
+    : "BAD_REQUEST";
 }

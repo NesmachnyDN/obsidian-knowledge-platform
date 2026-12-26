@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
 import { createRequire, syncBuiltinESMExports } from "node:module";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs, { createReadStream, Dir, fstatSync, lstatSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -27,15 +28,21 @@ import {
   readFileSync,
 } from "node:fs";
 import {
-  hostHarness,
-  statusHost,
-  ItemView,
+  checkPracticalRetirement,
+  createOrdinaryHost,
+  preparePortablePayload,
+  refreshDiscovery,
   searchStringProperty,
 } from "./support/pilot-host-harness.mjs";
-import { enableOrdinary } from "../tools/internal/ordinary-grant.mjs";
+import {
+  enableOrdinary,
+  readGrant,
+  readDeclaredGrantProfile,
+} from "../tools/internal/ordinary-grant.mjs";
+import { MD_SCALE_PROFILE, MD_SCALE_DESCRIPTOR } from "../core/extraction-profile.mjs";
 import { markdownObservedReply } from "../tools/internal/current-fixture-reply.mjs";
 import { bindNamedPilotAuthority } from "../tools/internal/named-pilot-authority.mjs";
-import { createDesktopPlugin, loadPayload, ordinaryHostAllowed } from "../plugin/desktop/entry.cjs";
+import { ordinaryHostAllowed } from "../plugin/desktop/entry.cjs";
 
 function folder(t) {
   const dir = mkdtempSync("/tmp/okp-local-");
@@ -67,6 +74,8 @@ test("ordinary host is explicit and refuses hidden, escape, symlink and replaced
   await assert.rejects(enableOrdinary(vault, "Work/Ideas"));
   process.env.XDG_CACHE_HOME = join(vault, "..");
   const root = await enableOrdinary(vault, "Work/Ideas");
+  assert.throws(() => readGrant(root, MD_SCALE_PROFILE), /REVOKED/);
+  assert.notEqual(readDeclaredGrantProfile(root), MD_SCALE_PROFILE);
   await assert.rejects(enableOrdinary(vault, "Work"));
   chmodSync(root, 0o755);
   assert.throws(() => bindNamedPilotAuthority(root));
@@ -152,7 +161,13 @@ test("restricted checked index size reuses the admitted DB and sidecar stats", a
   assert.throws(authority.checkedIndexBytes, /REVOKED/u);
 });
 
-test("ordinary discovery never reads an outside note after its parent is replaced", async (t) => {
+for (const profile of [undefined, MD_SCALE_PROFILE]) {
+  const mode = profile ? "practical" : "legacy";
+  test(`ordinary ${mode} discovery never reads an outside note after its parent is replaced`, (t) =>
+    checkDiscoverySwap(t, profile));
+}
+
+async function checkDiscoverySwap(t, profile) {
   const { vault, source } = folder(t);
   const nested = join(source, "Nested");
   const outside = join(vault, "Outside");
@@ -161,8 +176,9 @@ test("ordinary discovery never reads an outside note after its parent is replace
   writeFileSync(join(nested, "A.md"), "INSIDE-17");
   const sentinel = join(outside, "A.md");
   writeFileSync(sentinel, "OUTSIDE-17");
-  const root = await enableOrdinary(vault, "Work/Ideas");
+  const root = await enableOrdinary(vault, "Work/Ideas", profile);
   const catalogue = readFileSync(join(root, "identity.json"));
+  const refresh = () => refreshDiscovery(root, profile);
   const target = lstatSync(sentinel, { bigint: true });
   const enumerate = Dir.prototype.readSync;
   const read = fs.readSync;
@@ -184,7 +200,7 @@ test("ordinary discovery never reads an outside note after its parent is replace
   });
   syncBuiltinESMExports();
   try {
-    assert.throws(() => refreshMarkdownPilot(root), /fixture-inventory-changed/u);
+    await assert.rejects(refresh(), /fixture-inventory-changed/u);
   } finally {
     t.mock.restoreAll();
     syncBuiltinESMExports();
@@ -194,8 +210,8 @@ test("ordinary discovery never reads an outside note after its parent is replace
   assert.deepEqual(readFileSync(join(root, "identity.json")), catalogue);
   rmSync(nested);
   renameSync(nested + "-old", nested);
-  assert.equal(refreshMarkdownPilot(root).changes.processed, 1);
-});
+  assert.equal((await refresh()).changes.processed, 1);
+}
 
 test("ordinary oversized Markdown is omitted without body reads, retired on growth and readmitted on shrink", async (t) => {
   const { vault, source } = folder(t);
@@ -500,22 +516,6 @@ function checkReply(root, hits) {
   assert.equal(validate(forged, "search", 1, "restricted", 5), false);
 }
 
-function preparePortablePayload(vault) {
-  const directory = join(vault, ".obsidian/plugins/okp-basic-search");
-  const payload = join(directory, "payload");
-  const members = readFileSync("tools/pilot-payload.files", "utf8").trim().split("\n");
-  for (const file of members) {
-    mkdirSync(join(payload, file, ".."), { recursive: true, mode: 0o700 });
-    copyFileSync(file, join(payload, file));
-  }
-  cpSync("node_modules/yaml", join(payload, "node_modules/yaml"), { recursive: true });
-  mkdirSync(join(payload, "runtime"));
-  const node = join(payload, "runtime/node");
-  copyFileSync(process.execPath, node);
-  chmodSync(node, 0o500);
-  return { payload, node };
-}
-
 function expectCompleteOutcomes(status, count) {
   assert.match(status.item.title, /Markdown excluded over 64 KiB at full reconciliation: 1/u);
   assert.match(
@@ -585,76 +585,6 @@ async function exerciseExplicitRefresh(host, source, run, refresh, modal) {
   await h.modal.search();
   assert.deepEqual(h.modal.hits, []);
   await searchStringProperty(h.modal, "kind", "adr", "REQ-17");
-}
-
-function createOrdinaryHost(t, vault) {
-  const h = hostHarness({ sources: vault });
-  const status = statusHost("okp-index-status");
-  h.plugin.addStatusBarItem = status.plugin.addStatusBarItem;
-  h.plugin.registerView = status.plugin.registerView;
-  h.plugin.app.workspace.getLeavesOfType = status.plugin.app.workspace.getLeavesOfType;
-  class FileSystemAdapter {
-    getBasePath() {
-      return vault;
-    }
-    on(...args) {
-      return h.plugin.app.vault.on(...args);
-    }
-  }
-  const previous = process.type;
-  process.type = "renderer";
-  t.after(() => {
-    if (previous === undefined) delete process.type;
-    else process.type = previous;
-  });
-  let reconciliations = 0,
-    readerExit;
-  function countReconciliations(...args) {
-    const loaded = loadPayload(...args);
-    return {
-      ...loaded,
-      async bind(root) {
-        const pilot = await loaded.bind(root);
-        const { start } = pilot;
-        pilot.start = async (...args) => {
-          const session = await start(...args);
-          readerExit = session.exited;
-          return session;
-        };
-        const { reconcile } = pilot.operations;
-        pilot.operations.reconcile = (current) => {
-          reconciliations++;
-          return reconcile(current);
-        };
-        return pilot;
-      },
-    };
-  }
-  const Plugin = createDesktopPlugin(
-    {
-      Plugin: class {},
-      Modal: h.CaptureModal,
-      ItemView,
-      FileSystemAdapter,
-      apiVersion: "1.16.2",
-    },
-    undefined,
-    countReconciliations,
-  );
-  function instance() {
-    const plugin = Object.assign(new Plugin(), h.plugin);
-    plugin.app.vault.adapter = new FileSystemAdapter();
-    plugin.app.vault.configDir = ".obsidian";
-    plugin.manifest = { id: "okp-basic-search", dir: ".obsidian/plugins/okp-basic-search" };
-    return plugin;
-  }
-  return {
-    h,
-    status,
-    instance,
-    reconciliationCount: () => reconciliations,
-    getReaderExit: () => readerExit,
-  };
 }
 
 test("packaged portable owner uses restricted subtree through modal, worker and editor", async (t) => {
@@ -795,4 +725,76 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     await enabled.retirement;
   }
   await assert.rejects(bindOrdinaryMarkdownPilot(vault));
+});
+
+test("packaged practical grant uses large Markdown through fixed workers and desktop editor", async (t) => {
+  const { vault, source } = folder(t);
+  const { payload, node } = preparePortablePayload(vault);
+  const host = createOrdinaryHost(t, vault);
+  const { h, status, instance } = host;
+  const note = join(source, "A.md");
+  const prefix = "---\nflag: true\n---\n" + ("x".repeat(511) + "\n").repeat(2045);
+  const suffix = " Привет 😀 LATE-17";
+  const padding = MD_SCALE_DESCRIPTOR.maxBytes - Buffer.byteLength(prefix + suffix + "\n");
+  const line = "x".repeat(padding) + suffix;
+  const lineNo = prefix.split("\n").length - 1;
+  const body = prefix + line + "\n";
+  assert.equal(Buffer.byteLength(body), 1024 ** 2);
+  writeFileSync(note, body);
+  writeFileSync(join(source, "over.md"), Buffer.alloc(MD_SCALE_DESCRIPTOR.maxBytes + 1, 120));
+  writeFileSync(join(vault, "outside.md"), "LATE-17");
+  writeFileSync(join(source, "ignored.pdf"), "LATE-17");
+  execFileSync(node, [
+    join(payload, "tools/enable-ordinary.mjs"),
+    vault,
+    "Work/Ideas",
+    "--practical-markdown",
+  ]);
+  const { cacheRoot } = await import("../tools/internal/ordinary-grant.mjs");
+  const root = cacheRoot(vault);
+  assert.equal(readDeclaredGrantProfile(root), MD_SCALE_PROFILE);
+  assert.throws(() => readGrant(root), /REVOKED/);
+  const plugin = instance();
+  await plugin.onload();
+  try {
+    await h.commands[1].callback();
+    assert.match(status.item.title, /Markdown excluded over 1 MiB at full reconciliation: 1/u);
+    assert.match(status.item.title, /Catalogued Markdown sources at last check: 1;/u);
+    await h.commands[0].callback();
+    const { filter } = h.modal;
+    filter.key.value = "flag";
+    filter.type.value = "boolean";
+    filter.value.value = "false";
+    h.modal.input.value = "LATE-17";
+    await h.modal.search();
+    assert.deepEqual(h.modal.hits, []);
+    filter.value.value = "true";
+    await h.modal.search();
+    assert.equal(h.modal.hits.length, 1);
+    const hit = h.modal.hits[0];
+    assert.equal(hit.start, Buffer.byteLength(prefix));
+    assert.equal(hit.end, 1024 ** 2 - 1);
+    assert.equal(hit.preview.kind, "fts-match");
+    assert.equal(hit.preview.length, line.length);
+    assert.equal(hit.preview.offset, line.length - 512);
+    assert.equal(hit.excerpt, line.slice(-512));
+    assert.equal(hit.preview.digest, createHash("sha256").update(line).digest("hex"));
+    await h.modal.select(hit);
+    assert.equal(h.leaf.view.editor.getSelection(), line);
+    assert.deepEqual(h.selected.at(-1).to, { line: lineNo, ch: line.length });
+    assert.equal(h.opened.at(-1).state.file, "Work/Ideas/A.md");
+    assert.deepEqual(h.selected.at(-1).from, { line: lineNo, ch: 0 });
+    assert.equal(readFileSync(note, "utf8"), body);
+    await h.commands[0].callback();
+    writeFileSync(note, prefix + "UPDATED-17\n");
+    h.handlers.get("modify")({ path: "Work/Ideas/A.md" });
+    h.modal.input.value = "UPDATED-17";
+    await h.modal.search();
+    assert.equal(h.modal.hits.length, 1);
+    assert.match(status.item.title, /Selected refresh: 1 processed, 0 unchanged/u);
+    await checkPracticalRetirement(host);
+  } finally {
+    plugin.onunload();
+    await plugin.retirement;
+  }
 });

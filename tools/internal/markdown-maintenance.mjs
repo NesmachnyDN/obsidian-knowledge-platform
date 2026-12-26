@@ -1,3 +1,4 @@
+import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 import { ordinaryRoot } from "./ordinary-grant.mjs";
 import { mixedWriterMode } from "./mixed-pilot-mode.mjs";
 import { spawnOwnedWorker } from "./owned-reader-launch.mjs";
@@ -6,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { bindNamedPilotAuthority, bindNamedPilotAuthorityAsync } from "./named-pilot-authority.mjs";
 import {
   MARKDOWN_COORDINATES,
+  SCALE_MARKDOWN_COORDINATES,
   PERF_STORAGE_ENVELOPE,
   PRACTICAL_COORDINATES,
   MIXED_COORDINATES,
@@ -56,9 +58,14 @@ export async function bindPortableMarkdownMaintenance(root, ticket) {
 
 // The same writer slot is held before executable admission starts. A pending
 // old activation cannot be overtaken by a replacement on the same root.
-export async function preparePortableMarkdownMaintenance(root, vault) {
+export async function preparePortableMarkdownMaintenance(root, vault, profile) {
+  if (profile !== undefined && (profile !== MD_SCALE_PROFILE || vault === undefined))
+    throw Error("BAD_REQUEST");
   if (vault !== undefined)
-    return reservePortableOwner(root, () => admitPortableWorker(root, vault), { vault });
+    return reservePortableOwner(root, () => admitPortableWorker(root, vault), {
+      vault,
+      coordinates: profile === MD_SCALE_PROFILE ? SCALE_MARKDOWN_COORDINATES : MARKDOWN_COORDINATES,
+    });
   if (!validMarkdownPilotRoot(root)) throw Error("BAD_REQUEST");
   return reservePortableOwner(root, () => admitPortableWorker(root));
 }
@@ -89,8 +96,13 @@ export async function preparePortableNamedMixedMaintenance(
   });
 }
 
-function launchPortableMarkdown(executable, root) {
-  return spawnOwnedWorker(executable, worker, root, ordinaryRoot(root) ? ["ordinary"] : [], {});
+function launchPortableMarkdown(executable, root, coordinates) {
+  const mode = restrictedProfile(coordinates) ? "ordinary-practical-markdown" : "ordinary";
+  return spawnOwnedWorker(executable, worker, root, ordinaryRoot(root) ? [mode] : [], {});
+}
+
+function restrictedProfile(coordinates) {
+  return coordinates === SCALE_MARKDOWN_COORDINATES ? MD_SCALE_PROFILE : undefined;
 }
 
 async function reservePortableOwner(
@@ -98,7 +110,7 @@ async function reservePortableOwner(
   admit,
   {
     coordinates = MARKDOWN_COORDINATES,
-    start = launchPortableMarkdown,
+    start = (executable, path) => launchPortableMarkdown(executable, path, coordinates),
     envelope,
     expected,
     vault,
@@ -114,6 +126,7 @@ async function reservePortableOwner(
       expected,
       authorityCoordinates(coordinates),
       envelope,
+      restrictedProfile(coordinates),
     );
     checkPortableWorker(ticket, root);
     if (authority.vault !== vault) throw Error("REVOKED");
@@ -133,6 +146,7 @@ async function reservePortableOwner(
 }
 
 function authorityCoordinates(coordinates) {
+  if (restrictedProfile(coordinates)) return PRACTICAL_COORDINATES;
   return coordinates === CANDIDATE_MIXED_COORDINATES || coordinates === PRACTICAL_COORDINATES
     ? coordinates
     : coordinates === MIXED_COORDINATES;
@@ -155,9 +169,21 @@ function bindMaintenance(root, coordinates, start) {
   }
 }
 
-function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = false) {
-  const mixed = coordinates !== MARKDOWN_COORDINATES;
+function maintenanceMode(coordinates) {
+  const profile = restrictedProfile(coordinates);
   const authorityMode = authorityCoordinates(coordinates);
+  const extended =
+    authorityMode === PRACTICAL_COORDINATES || coordinates === CANDIDATE_MIXED_COORDINATES;
+  const flags = profile
+    ? { profile }
+    : coordinates === MARKDOWN_COORDINATES
+      ? {}
+      : { mixed: true, ...(coordinates === PRACTICAL_COORDINATES ? { practical: true } : {}) };
+  return { profile, authorityMode, flags, timeoutMs: extended ? 240_000 : 60_000 };
+}
+
+function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = false) {
+  const { profile, authorityMode, flags, timeoutMs } = maintenanceMode(coordinates);
   let active,
     checking,
     closed = false,
@@ -223,9 +249,7 @@ function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = 
       operation.child = ownMaintenanceChild(child, request, {
         cancelled: !dispatchAllowed(current),
         ordinary: authority.vault !== undefined,
-        ...(coordinates === CANDIDATE_MIXED_COORDINATES || coordinates === PRACTICAL_COORDINATES
-          ? { timeoutMs: 240_000 }
-          : {}),
+        timeoutMs,
       });
       if (closed) operation.child.cancel();
       const reply = await operation.child.done;
@@ -236,7 +260,13 @@ function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = 
       } else {
         authority.verifyCoordinates();
         const next = asyncAuthority
-          ? await bindNamedPilotAuthorityAsync(root, reply.token, authorityMode, authority.envelope)
+          ? await bindNamedPilotAuthorityAsync(
+              root,
+              reply.token,
+              authorityMode,
+              authority.envelope,
+              profile,
+            )
           : bindNamedPilotAuthority(root, reply.token, authorityMode, authority.envelope);
         try {
           if (closed) throw Error("CLOSED");
@@ -261,8 +291,7 @@ function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = 
     }
   }
   return {
-    ...(mixed ? { mixed: true } : {}),
-    ...(coordinates === PRACTICAL_COORDINATES ? { practical: true } : {}),
+    ...flags,
     sourceRoot: authority.sourceRoot,
     ...(authority.vault
       ? {

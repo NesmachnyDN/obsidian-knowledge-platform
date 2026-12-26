@@ -79,6 +79,24 @@ and uses local files and anonymous worker pipes only.
    private per-vault directory before running setup again. Never share or
    transplant cache state between selections.
 
+### Explicit practical Markdown grant (#143)
+
+For a fresh disposable or owner-authorized copied-file vault, append
+`--practical-markdown` to the setup command. The private grant explicitly
+selects the scale Markdown profile and compact v8 store. The desktop owner
+and fixed worker launchers validate that profile before admitting any
+request. The existing grant without this flag remains the v1 64 KiB route;
+neither route adopts or overwrites the other's cache.
+
+The practical route admits lowercase Markdown up to 1 MiB per file within
+the same 32 MiB admitted corpus budget and existing source/entry bounds.
+Binary files remain excluded. Search is verified-candidate only; compact
+preview and editor digest proofs preserve late source coordinates without
+transmitting the whole note. Status reports exclusions over 1 MiB for this
+profile. Full refresh, selected edits and oversized retirement use the
+same owned cancellation and retirement barriers. Do not copy a cache
+between vaults; create an explicit grant in a fresh private cache.
+
 Ordinary Markdown discovery opens the granted directory and checks its device
 and inode before enumeration. It resolves each child through the open parent
 using Linux `/proc/self/fd` and refuses symbolic links. Extraction, selected
@@ -105,6 +123,25 @@ on the same pinned runtime and filesystem. Scope the measurement to the
 bounded pilot; broader scaling remains tracked separately. Record elapsed
 time, CPU, peak RSS and any failed operation. Do not equate synthetic
 measurements with installed-host or real-Vault qualification.
+
+### Synthetic comparison for #186
+
+Use the pinned Node 22.24.0 / SQLite 3.54.1 worker and the same local
+filesystem for all three cases. Run each case in a fresh process with a
+fresh private synthetic cache. The shared workload uses 16 notes of 48 KiB
+for both grants. The practical-only workload uses 16 notes of 1 MiB. Each
+note has an ASCII padding line and a unique final marker. Replace every
+marker with an equal-length marker before one selected refresh of all 16
+paths. Use the fixed portable owner and its verified reader. Measure initial
+full reconciliation, 100 warm searches after one unmeasured warmup, and
+selected refresh including reader retirement and replacement. Check one
+exact hit per query and verify the old marker disappears after refresh.
+
+Record per-phase elapsed time and aggregate user/system CPU for the owner
+and workers, plus peak RSS with the sampling method and any failures.
+Report runtime, filesystem, case and trial separately. A parent-only CPU
+or RSS measurement omits the worker. Keep the copied-file host evidence
+separate from this synthetic comparison.
 
 ## Current entry points and runtime ownership
 

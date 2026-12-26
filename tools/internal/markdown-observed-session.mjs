@@ -1,11 +1,18 @@
 import { checkedPracticalTarget } from "./practical-presentation.mjs";
-import { mixedReaderMode, isPracticalSearchMode, searchEnvelope } from "./mixed-pilot-mode.mjs";
+import {
+  mixedReaderMode,
+  isPracticalSearchMode,
+  searchEnvelope,
+  RESTRICTED_PRACTICAL_MODE,
+} from "./mixed-pilot-mode.mjs";
+import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 // Consumer of an already-owned framed channel and separately checked synthetic
 // Markdown authority. The caller remains responsible for runtime admission.
 import { bindFramedFixtureChild } from "./fixture-stdio-session.mjs";
 import {
   markdownObservedReply,
   practicalMixedObservedReply,
+  restrictedPracticalObservedReply,
   namedMixedObservedReply,
   candidateMixedObservedReply,
 } from "./current-fixture-reply.mjs";
@@ -15,6 +22,7 @@ import {
   originalTarget,
   mixedOriginalTarget,
   practicalMixedOriginalProtocol,
+  restrictedPracticalOriginalProtocol,
   namedMixedOriginalProtocol,
   candidateMixedOriginalProtocol,
 } from "./markdown-original-protocol.mjs";
@@ -75,22 +83,19 @@ export function bindNamedMixedObservedChild(
   mode = "strict",
   candidate = false,
 ) {
-  const searchMode = mixedReaderMode(candidate, mode);
+  const restricted = candidate === RESTRICTED_PRACTICAL_MODE;
+  if (
+    restricted &&
+    (mode !== "verified" || binding.scope !== "restricted" || binding.profile !== MD_SCALE_PROFILE)
+  )
+    throw Error("REVOKED");
+  const searchMode = restricted ? candidate : mixedReaderMode(candidate, mode);
   if (binding.envelope !== searchEnvelope(searchMode)) throw Error("REVOKED");
   const practical = isPracticalSearchMode(searchMode);
   const session = bindFramedFixtureChild(child, binding.scope, {
     ...(practical ? { readyMs: 30000, requestMs: 30000 } : {}),
     ...options,
-    markdownOriginal: practical
-      ? practicalMixedOriginalProtocol
-      : candidate
-        ? candidateMixedOriginalProtocol
-        : namedMixedOriginalProtocol,
-    validateReply: (practical
-      ? practicalMixedObservedReply
-      : candidate
-        ? candidateMixedObservedReply
-        : namedMixedObservedReply)(binding.sources, mode),
+    ...mixedProtocolOptions(binding, restricted, practical, candidate, mode),
     resultOf: (message) => message.result,
   });
   return {
@@ -107,7 +112,26 @@ export function bindNamedMixedObservedChild(
       true,
       asyncAuthority,
     ),
-    mixed: true,
+    ...(restricted ? { profile: MD_SCALE_PROFILE } : { mixed: true }),
     searchMode,
+  };
+}
+
+function mixedProtocolOptions(binding, restricted, practical, candidate, mode) {
+  return {
+    markdownOriginal: restricted
+      ? restrictedPracticalOriginalProtocol
+      : practical
+        ? practicalMixedOriginalProtocol
+        : candidate
+          ? candidateMixedOriginalProtocol
+          : namedMixedOriginalProtocol,
+    validateReply: restricted
+      ? restrictedPracticalObservedReply(binding.sources)
+      : (practical
+          ? practicalMixedObservedReply
+          : candidate
+            ? candidateMixedObservedReply
+            : namedMixedObservedReply)(binding.sources, mode),
   };
 }

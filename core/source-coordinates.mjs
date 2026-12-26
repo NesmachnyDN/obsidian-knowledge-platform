@@ -99,6 +99,7 @@ export function corpusByteLimit(coordinates, scope, envelope) {
       throw Error("invalid-corpus-envelope");
     return 2304 * 1024 ** 2;
   }
+  if (coordinates === PRACTICAL_COORDINATES && scope === "restricted") return MAX_CORPUS_BYTES;
   return coordinates === PRACTICAL_COORDINATES || coordinates === CANDIDATE_MIXED_COORDINATES
     ? CANDIDATE_CORPUS_BYTES
     : MAX_CORPUS_BYTES;

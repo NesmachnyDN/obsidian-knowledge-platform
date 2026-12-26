@@ -21,7 +21,7 @@ export function bindPracticalPublication(
   db,
   storage,
   admission,
-  { pdfExtractor, docxExtractor, readSnapshot, scope, envelope },
+  { pdfExtractor, docxExtractor, readSnapshot, scope, envelope, verifyWrite },
 ) {
   const limit = corpusByteLimit(PRACTICAL_COORDINATES, scope, envelope);
   const sum = db.prepare("SELECT coalesce(sum(bytes),0) AS total FROM source");
@@ -71,6 +71,8 @@ export function bindPracticalPublication(
           };
         }
         storage.complete(id, revision, scope, generation, bytes, result, profile, pathKey);
+        // The owner revalidates the prepared original before the transaction commits.
+        verifyWrite?.([pathKey]);
         return true;
       });
     db.exec("BEGIN IMMEDIATE");
@@ -97,6 +99,7 @@ export function bindPracticalPublication(
         profile,
         pathKey,
       );
+      verifyWrite?.([pathKey]);
       db.exec("COMMIT");
       return true;
     } catch (error) {

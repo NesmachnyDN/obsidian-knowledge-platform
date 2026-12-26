@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { validMarkdownPilotRoot } from "../fixture-child-protocol.mjs";
 import { ordinaryRoot, readGrant } from "./ordinary-grant.mjs";
+import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 
 function ownedStat(path, device, directory, optional = false) {
   let stat;
@@ -25,11 +26,18 @@ function ownedStat(path, device, directory, optional = false) {
 }
 
 export function pilotLocation(root, allowOrdinary = false) {
-  if (!validMarkdownPilotRoot(root) && !(allowOrdinary && ordinaryRoot(root)))
+  const practical = allowOrdinary === MD_SCALE_PROFILE;
+  if (
+    ![false, true, MD_SCALE_PROFILE].includes(allowOrdinary) ||
+    (practical && !ordinaryRoot(root)) ||
+    (!validMarkdownPilotRoot(root) && !(allowOrdinary && ordinaryRoot(root)))
+  )
     throw Error("invalid-pilot-root");
   const device = lstatSync(root).dev;
   ownedStat(root, device, true);
-  const grant = ordinaryRoot(root) ? readGrant(root) : undefined;
+  const grant = ordinaryRoot(root)
+    ? readGrant(root, practical ? MD_SCALE_PROFILE : undefined)
+    : undefined;
   const sources = grant?.sources ?? join(root, "sources"),
     catalog = join(root, "identity.json"),
     db = join(root, "index.sqlite");

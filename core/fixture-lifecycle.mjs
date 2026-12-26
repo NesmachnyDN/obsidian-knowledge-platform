@@ -108,11 +108,16 @@ export function persistentCandidateMixedView(path, scope, { create = false, docx
 export function persistentPracticalView(
   path,
   scope,
-  { create = false, pdfExtractor, docxExtractor, envelope, onCreate, verifyOpen } = {},
+  { create = false, pdfExtractor, docxExtractor, envelope, onCreate, verifyOpen, verifyWrite } = {},
 ) {
+  if (verifyWrite !== undefined && typeof verifyWrite !== "function")
+    throw Error("invalid-write-fence");
+  if (scope === "restricted" && (pdfExtractor !== undefined || docxExtractor !== undefined))
+    throw Error("unavailable-extraction-profile");
   return persistentView(path, scope, PRACTICAL_COORDINATES, {
     onCreate,
     verifyOpen,
+    verifyWrite,
     envelope: checkedPracticalEnvelope(path, scope, envelope),
     create,
     pdfExtractor,
@@ -263,6 +268,7 @@ function bindPersistentView(
           readSnapshot: markdown.readSnapshot,
           scope,
           envelope,
+          verifyWrite,
         }),
       }
     : bindExtraction(db, storage, admission, {

@@ -20,6 +20,7 @@ import { fixtureProfile } from "../fixture-inventory.mjs";
 import { extname } from "node:path";
 import {
   PRACTICAL_COORDINATES,
+  SCALE_MARKDOWN_COORDINATES,
   FIXTURE_COORDINATES,
   MARKDOWN_COORDINATES,
   MIXED_COORDINATES,
@@ -200,6 +201,10 @@ export function mixedSearchCoordinates(mode) {
   return isCandidateMixedSearchMode(mode)
     ? CANDIDATE_MIXED_COORDINATES
     : isNamedMixedSearchMode(mode);
+}
+export function restrictedPracticalObservedReply(sources) {
+  validateMarkdownCatalog({ version: 1, sources }, SCALE_MARKDOWN_COORDINATES);
+  return namedObservedReply(sources, PRACTICAL_COORDINATES, "verified", "restricted");
 }
 export function practicalMixedObservedReply(sources, mode) {
   return namedObservedReply(sources, PRACTICAL_COORDINATES, checkedMarkdownSearchMode(mode));

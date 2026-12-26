@@ -1,8 +1,10 @@
 const {
+  RESTRICTED_PRACTICAL_MODE,
   isNamedMixedSearchMode,
   isPracticalSearchMode,
   isVerifiedSearchMode,
 } = require("../../tools/internal/mixed-pilot-mode.mjs");
+const { MD_SCALE_PROFILE } = require("../../core/extraction-profile.mjs");
 const { dirname, join } = require("node:path");
 const {
   checkedFixtureRoot,
@@ -94,6 +96,7 @@ function registerManagedPilot(Modal, plugin, root, start, operations, binary, st
   );
   if (operations.scope === "restricted") {
     maintenance.selection = operations.subtree;
+    maintenance.profile = operations.profile;
     maintenance.check = operations.checkCoordinates;
   }
   const { dispose, notify, checkAdmission, search, refresh } = registerOwnedPilot(
@@ -142,16 +145,26 @@ function registerPilotCallbacks(plugin, { mixed, managed, callback, refresh }, n
   }
 }
 
+function validSessionMode(session, binary, maintenance) {
+  if (maintenance?.profile === MD_SCALE_PROFILE)
+    return session.profile === MD_SCALE_PROFILE && session.searchMode === RESTRICTED_PRACTICAL_MODE;
+  return (
+    session.profile === undefined &&
+    session.searchMode !== RESTRICTED_PRACTICAL_MODE &&
+    isPracticalSearchMode(session.searchMode) === (binary?.practical === true) &&
+    (!maintenance || binary || session.searchMode === "verified")
+  );
+}
+
 function validateOwnedSession(session, vaultRoot, binary, maintenance) {
   const mixed = Boolean(binary);
   const namedMixed = isNamedMixedSearchMode(session.searchMode);
   const selection = maintenance?.selection;
   if (
-    isPracticalSearchMode(session.searchMode) !== (binary?.practical === true) ||
+    !validSessionMode(session, binary, maintenance) ||
     session.sourceRoot !== (selection ? join(vaultRoot, selection) : vaultRoot) ||
     session.scope !== (selection ? "restricted" : "public") ||
-    (mixed ? session.mixed !== true || !namedMixed : session.mixed === true || namedMixed) ||
-    (maintenance && !mixed && session.searchMode !== "verified")
+    (mixed ? session.mixed !== true || !namedMixed : session.mixed === true || namedMixed)
   )
     throw Error("REVOKED");
 }

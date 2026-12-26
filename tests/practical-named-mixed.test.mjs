@@ -32,7 +32,11 @@ import {
   markdownReference,
 } from "../core/original-reference.mjs";
 import { sourceDigest } from "../core/source-primitives.mjs";
-import { DOCX_PROFILE, MD_SCALE_PROFILE } from "../core/extraction-profile.mjs";
+import {
+  BATCHED_PDF_PROFILE,
+  DOCX_PROFILE,
+  MD_SCALE_PROFILE,
+} from "../core/extraction-profile.mjs";
 import {
   openPracticalNamedReader,
   refreshPracticalNamedMixed,
@@ -491,6 +495,47 @@ test("cancelled PDF releases the claim, selected retry publishes deterministic f
   assert.throws(() => reader.search(q("foo"), "verified"), /REVOKED|evidence-unavailable/);
 });
 
+test("practical owner publication fence rolls back prepared Markdown evidence and permits retry", async (t) => {
+  const f = fixture(t);
+  discardDerived(f);
+  const bytes = Buffer.from("late publication marker");
+  const id = "11111111-1111-4111-8111-111111111111";
+  let reject = true;
+  const prepared = [];
+  const view = persistentPracticalView(f.db, "restricted", {
+    create: true,
+    verifyWrite(paths) {
+      if (paths === undefined) return;
+      prepared.push(paths);
+      if (reject) throw Error("synthetic-publication-revoked");
+    },
+  });
+  try {
+    const { generation } = view.stage(id, sourceDigest(bytes), MD_SCALE_PROFILE, initial);
+    const read = (key) => {
+      assert.equal(key, initial);
+      return bytes;
+    };
+    await assert.rejects(view.replace(id, generation, read), /synthetic-publication-revoked/);
+    const peer = new DatabaseSync(f.db, { readOnly: true });
+    try {
+      assert.equal(peer.prepare("SELECT count(*) AS total FROM evidence").get().total, 0);
+      assert.deepEqual(
+        { ...peer.prepare("SELECT outcome, detail FROM source WHERE id=?").get(id) },
+        { outcome: "pending", detail: "{}" },
+      );
+      reject = false;
+      assert.equal(await view.replace(id, generation, read), true);
+      assert.equal(peer.prepare("SELECT count(*) AS total FROM evidence").get().total, 1);
+      assert.deepEqual(prepared, [[initial], [initial]]);
+    } finally {
+      peer.close();
+    }
+  } finally {
+    view.close();
+  }
+});
+
 test("guarded candidate ranking verifies repeated Markdown once and refuses peer changes before disclosure", async (t) => {
   const f = fixture(t);
   discardDerived(f);
@@ -661,6 +706,40 @@ test("the measurement owner binds its marked catalogue, token and both maintenan
   } finally {
     next.close();
   }
+});
+
+test("restricted practical core retains 32 MiB and denies binary adapters and persisted binary rows", (t) => {
+  const f = fixture(t);
+  const file = join(f.root, "restricted.sqlite");
+  const id = "11111111-1111-4111-8111-111111111111";
+  const revision = sourceDigest(Buffer.from("synthetic bytes"));
+  const reject = () => assert.fail("binary adapter must not execute");
+  assert.equal(corpusByteLimit(PRACTICAL_COORDINATES, "restricted"), 32 * 1024 ** 2);
+  assert.equal(corpusByteLimit(PRACTICAL_COORDINATES, "public"), 256 * 1024 ** 2);
+  for (const adapters of [{ pdfExtractor: reject }, { docxExtractor: reject }]) {
+    assert.throws(
+      () => persistentPracticalView(file, "restricted", { create: true, ...adapters }),
+      /unavailable-extraction-profile/,
+    );
+    assert.equal(existsSync(file), false);
+  }
+  const writer = persistentPracticalView(file, "public", { create: true, pdfExtractor: reject });
+  try {
+    assert.equal(
+      writer.stage(id, revision, BATCHED_PDF_PROFILE, "admitted.pdf").outcome,
+      "pending",
+    );
+  } finally {
+    writer.close();
+  }
+  const peer = new DatabaseSync(file);
+  try {
+    peer.exec("UPDATE source SET scope='restricted'");
+  } finally {
+    peer.close();
+  }
+  assert.throws(() => readPracticalView(file, "restricted"), /invalid-markdown-index/);
+  assert.throws(() => persistentPracticalView(file, "restricted"), /invalid-markdown-index/);
 });
 
 test("the fixed measurement grant rejects unknown selectors, foreign paths and scope", (t) => {

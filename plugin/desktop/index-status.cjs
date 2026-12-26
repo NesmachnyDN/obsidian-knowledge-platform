@@ -6,6 +6,7 @@ const {
   registerManagedNativeMixedPilot,
 } = require("../synthetic/observed-pilot.cjs");
 const { MAX_RESULTS } = require("../../tools/fixture-child-protocol.mjs");
+const { MD_SCALE_PROFILE } = require("../../core/extraction-profile.mjs");
 const { MAX_SOURCES } = require("../../core/source-primitives.mjs");
 const { MAX_MARKDOWN_BATCH } = require("../../core/source-coordinates.mjs");
 const {
@@ -49,6 +50,7 @@ function queryStats(reply, elapsedMs) {
 
 function statusSections(snapshot) {
   const { state, query, catalogued, maintenance, indexBytes } = snapshot;
+  const sizeLimit = snapshot.profile === MD_SCALE_PROFILE ? "1 MiB" : "64 KiB";
   const overview = [
     LABELS[state],
     "Corpus freshness and completeness: unverified",
@@ -76,8 +78,11 @@ function statusSections(snapshot) {
       );
       lines.push(
         maintenance.oversized === null
-          ? "Markdown excluded over 64 KiB at full reconciliation: unknown"
-          : "Markdown excluded over 64 KiB at full reconciliation: " + maintenance.oversized,
+          ? "Markdown excluded over " + sizeLimit + " at full reconciliation: unknown"
+          : "Markdown excluded over " +
+              sizeLimit +
+              " at full reconciliation: " +
+              maintenance.oversized,
       );
     } else lines.push("Markdown outcomes at full reconciliation: unknown");
     if (maintenance.kind === "selected")
@@ -214,7 +219,11 @@ function renderStatusPanel(view, value, disposed, search, refresh, current) {
   }
 }
 
-function registerIndexStatus(plugin, ItemView, admitted, search, refresh) {
+function withStatusProfile(value, profile) {
+  return profile === MD_SCALE_PROFILE ? { ...value, profile } : value;
+}
+
+function registerIndexStatus(plugin, ItemView, admitted, search, refresh, profile) {
   const workspace = plugin.app.workspace;
   const views = new Set();
   let snapshot,
@@ -259,7 +268,7 @@ function registerIndexStatus(plugin, ItemView, admitted, search, refresh) {
   }
 
   function render(value = snapshot ?? emptySnapshot("pending"), openedView) {
-    if (!admitted()) value = emptySnapshot("unavailable");
+    value = withStatusProfile(admitted() ? value : emptySnapshot("unavailable"), profile);
     if (isDeepStrictEqual(snapshot, value)) {
       openedView?.render(value);
       return;
@@ -400,6 +409,7 @@ function registerDesktopStatusPilot(
         plugin.app.vault.adapter.getBasePath() === (operations.vault ?? join(root, "sources")),
       () => registration?.search(),
       operations.scope === "restricted" ? () => registration?.refresh() : undefined,
+      operations.profile,
     );
   } catch {
     console.error("OKP index status unavailable");

@@ -1,4 +1,5 @@
-import { mixedReaderMode, searchEnvelope } from "./mixed-pilot-mode.mjs";
+import { mixedReaderMode, searchEnvelope, RESTRICTED_PRACTICAL_MODE } from "./mixed-pilot-mode.mjs";
+import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 // Named parent: authority and owned transport only, no storage.
 import { fileURLToPath } from "node:url";
 import { supportedRuntime, validMarkdownPilotRoot } from "../fixture-child-protocol.mjs";
@@ -21,6 +22,7 @@ import {
   checkPortableWorker,
   spawnPortableReader,
   spawnPortableNamedMixedReader,
+  spawnPortableRestrictedPracticalReader,
 } from "./portable-worker.mjs";
 
 const MARKDOWN_WORKER = fileURLToPath(new URL("../markdown-read-worker.mjs", import.meta.url));
@@ -84,10 +86,15 @@ export async function startPortableNamedMixedFixture(
   );
 }
 
+export function startPortableRestrictedPracticalFixture(root, ticket, expected, current) {
+  return startPortableNamedReader(root, ticket, expected, RESTRICTED_PRACTICAL_MODE, current);
+}
+
 async function startPortableNamedReader(root, ticket, expected, mode, current) {
   checkPortableWorker(ticket, root);
   if (!validToken(expected)) throw Error("BAD_REQUEST");
   const mixed = isNamedMixedSearchMode(mode);
+  const restricted = mode === RESTRICTED_PRACTICAL_MODE;
   let binding;
   try {
     binding = await bindNamedPilotAuthorityAsync(
@@ -95,6 +102,7 @@ async function startPortableNamedReader(root, ticket, expected, mode, current) {
       expected,
       mixedSearchCoordinates(mode),
       searchEnvelope(mode),
+      restricted ? MD_SCALE_PROFILE : undefined,
     );
   } catch (error) {
     if (error?.message === "REVOKED") throw error;
@@ -111,9 +119,11 @@ async function startPortableNamedReader(root, ticket, expected, mode, current) {
     root,
     mode,
     (root, mode, token) =>
-      mixed
-        ? spawnPortableNamedMixedReader(ticket, root, token, mode)
-        : spawnPortableReader(ticket, root, mode, token),
+      restricted
+        ? spawnPortableRestrictedPracticalReader(ticket, root, token)
+        : mixed
+          ? spawnPortableNamedMixedReader(ticket, root, token, mode)
+          : spawnPortableReader(ticket, root, mode, token),
     binding,
     true,
   );
@@ -140,17 +150,23 @@ function launchNamedReader(root, mode, launch, binding, asyncAuthority = false) 
   let child;
   try {
     child = launch(root, mode, binding.token);
-    const session = isNamedMixedSearchMode(mode)
-      ? bindNamedMixedObservedChild(
-          child,
-          binding,
-          undefined,
-          asyncAuthority,
-          isVerifiedSearchMode(mode) ? "verified" : "strict",
-          searchEnvelope(mode) ??
-            (isPracticalSearchMode(mode) ? "candidate-v8" : isCandidateMixedSearchMode(mode)),
-        )
-      : bindMarkdownObservedChild(child, binding, undefined, mode, true, asyncAuthority);
+    const restricted = mode === RESTRICTED_PRACTICAL_MODE;
+    const session =
+      restricted || isNamedMixedSearchMode(mode)
+        ? bindNamedMixedObservedChild(
+            child,
+            binding,
+            undefined,
+            asyncAuthority,
+            isVerifiedSearchMode(mode) ? "verified" : "strict",
+            restricted
+              ? mode
+              : (searchEnvelope(mode) ??
+                  (isPracticalSearchMode(mode)
+                    ? "candidate-v8"
+                    : isCandidateMixedSearchMode(mode))),
+          )
+        : bindMarkdownObservedChild(child, binding, undefined, mode, true, asyncAuthority);
     void session.exited.then(binding.close);
     return session;
   } catch {
