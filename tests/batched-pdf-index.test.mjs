@@ -347,3 +347,102 @@ test("owner-authorized recovery clears only the exact interrupted pending claim"
   );
   assert.equal(writer.recover("g02", generation, token), false);
 });
+
+// #136: characterize the current row-level FTS behavior on controlled PDF wire
+// evidence, not native extraction or a proposed logical reading-order profile.
+test("batched PDF lexical baseline preserves original row and locator boundaries", async (t) => {
+  const { writer, reader, generation, file } = setup(t);
+  const gold = [
+    [1, 1, "quiet harbor", [50, 90, 150, 102]],
+    [1, 2, "wrapped cloud", [50, 110, 150, 122]],
+    [1, 3, "service path", [50, 130, 150, 142]],
+    [1, 4, "inter-", [50, 150, 110, 162]],
+    [1, 5, "operability", [50, 170, 140, 182]],
+    [1, 6, "left column", [50, 190, 150, 202]],
+    [1, 7, "right column", [320, 190, 420, 202]],
+    [1, 8, "page end", [50, 700, 150, 712]],
+    [2, 1, "page start", [50, 90, 150, 102]],
+  ];
+  const units = gold.map(([page, line, excerpt, box]) => ({
+    ...unit(page, line, excerpt),
+    locator: {
+      kind: "pdf-page",
+      page,
+      line,
+      startWord: 0,
+      endWord: excerpt.split(" ").length,
+      box,
+    },
+  }));
+  assert.equal(
+    await writer.replace("g02", generation, 1000, (_, sink) => {
+      const wire = pdfBatchedWire(revision, sink);
+      push(wire, batch(1, 2, units));
+      push(
+        wire,
+        terminal(
+          2,
+          units.length,
+          units.reduce((sum, u) => sum + Buffer.byteLength(u.excerpt), 0),
+        ),
+      );
+      wire.end();
+      return wire.finish(status);
+    }),
+    true,
+  );
+  for (const [query, indices] of [
+    ["quiet harbor", [0]],
+    ["quiet", [0]],
+    ["wrapped", [1]],
+    ["cloud", [1]],
+    ["service", [2]],
+    ["inter-", [3]],
+    ["operability", [4]],
+    ["left", [5]],
+    ["column", [5, 6]],
+    ["right", [6]],
+    ["end", [7]],
+    ["page", [7, 8]],
+    ["start", [8]],
+  ]) {
+    const expected = indices.map((index) => {
+      const [page, line, excerpt, box] = gold[index];
+      return {
+        sourceId: "g02",
+        revision,
+        profile,
+        id: `p${page}l${line}`,
+        excerpt,
+        locator: {
+          kind: "pdf-page",
+          page,
+          line,
+          startWord: 0,
+          endWord: excerpt.split(" ").length,
+          box,
+        },
+      };
+    });
+    assert.deepEqual(reader.search(query), expected, query);
+  }
+  for (const query of [
+    "cloud service",
+    "interoperability",
+    "inter- operability",
+    "column right",
+    "end page",
+    "repeat quiet",
+  ]) {
+    assert.deepEqual(reader.search(query), [], query);
+  }
+  assert.deepEqual(reader.search("repeat"), [
+    { sourceId: "g01", revision, id: "m1", start: 0, end: 6, line: 1, excerpt: "repeat" },
+  ]);
+  const other = readBatchedPdfIndex(file, "restricted", FIXTURE_COORDINATES);
+  try {
+    assert.deepEqual(other.search("quiet harbor"), []);
+  } finally {
+    other.close();
+  }
+});
