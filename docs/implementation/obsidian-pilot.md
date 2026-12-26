@@ -94,8 +94,13 @@ Binary files remain excluded. Search is verified-candidate only; compact
 preview and editor digest proofs preserve late source coordinates without
 transmitting the whole note. Status reports exclusions over 1 MiB for this
 profile. Full refresh, selected edits and oversized retirement use the
-same owned cancellation and retirement barriers. Do not copy a cache
-between vaults; create an explicit grant in a fresh private cache.
+same owned cancellation and retirement barriers. Restricted practical full
+and selected reconciliation stage up to 16 changed revisions in the existing
+checked batch transaction, rechecking ownership through its final commit
+boundary. Each source still receives its individual durable claim and evidence
+publication, so batching never retains a group of large extracted notes or
+changes publication and recovery semantics. Do not copy a cache between
+vaults; create an explicit grant in a fresh private cache.
 
 Ordinary Markdown discovery opens the granted directory and checks its device
 and inode before enumeration. It resolves each child through the open parent

@@ -32,7 +32,11 @@ import {
   MD_SCALE_PROFILE,
   MD_SCALE_DESCRIPTOR,
 } from "../core/extraction-profile.mjs";
-import { persistentFixtureView, persistentMarkdownView } from "../core/fixture-lifecycle.mjs";
+import {
+  persistentFixtureView,
+  persistentMarkdownView,
+  persistentPracticalView,
+} from "../core/fixture-lifecycle.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
 import {
   MARKDOWN_COORDINATES,
@@ -718,4 +722,76 @@ test("restricted practical full reconciliation retains one owner and rotates the
   } finally {
     peer.close();
   }
+});
+
+test("restricted practical full and selected staging batch preserve individual publication", async (t) => {
+  const { vault, source } = restrictedContext(t);
+  const keys = Array.from({ length: 16 }, (_, i) => `Note${i}.md`);
+  let writes = 0;
+  const exec = DatabaseSync.prototype.exec;
+  t.mock.method(DatabaseSync.prototype, "exec", function (sql) {
+    if (sql === "BEGIN IMMEDIATE") writes++;
+    return exec.call(this, sql);
+  });
+  const put = (prefix) => {
+    keys.forEach((key, i) => {
+      const tail = `\n${prefix}MARKER${i}\n`;
+      writeFileSync(join(source, key), "x".repeat(49152 - tail.length) + tail);
+    });
+  };
+  put("OLD");
+  const root = await enableOrdinary(vault, "Work/Ideas", MD_SCALE_PROFILE);
+  const initialToken = practicalToken(root);
+  writes = 0;
+  const { token } = await refreshRestrictedPracticalMarkdown(root, initialToken);
+  assert.equal(writes, 33); // one stage group + 16 claims + 16 publications
+  put("NEW");
+  writes = 0;
+  const selected = await refreshSelectedRestrictedPracticalMarkdown(root, keys, token);
+  assert.equal(selected.status, "updated");
+  assert.equal(selected.changes.processed, 16);
+  assert.equal(writes, 33);
+  const reader = openRestrictedPracticalMarkdownReader(root, token);
+  try {
+    for (let i = 0; i < keys.length; i++) {
+      assert.equal(reader.search({ ...query, term: "OLDMARKER" + i }).hits.length, 0);
+      assert.equal(reader.search({ ...query, term: "NEWMARKER" + i }).hits.length, 1);
+    }
+  } finally {
+    reader.close();
+  }
+});
+
+test("restricted practical staging group rejects foreign profile and rolls back on late revoke", (t) => {
+  const { db } = context(t);
+  let revoked = false;
+  const peer = new DatabaseSync(":memory:");
+  const statements = Object.getPrototypeOf(peer.prepare("SELECT 1"));
+  peer.close();
+  const run = statements.run;
+  let inserted = 0;
+  t.mock.method(statements, "run", function (...args) {
+    const result = run.apply(this, args);
+    if (/\bINSERT\s+INTO\s+source\b/iu.test(this.sourceSQL) && ++inserted === 2) revoked = true;
+    return result;
+  });
+  const verifyWrite = () => {
+    if (revoked) throw Error("REVOKED");
+  };
+  const entry = { id: A, revision, pathKey: firstPath, profile: MD_SCALE_PROFILE };
+  const second = { ...entry, id: B, pathKey: otherPath };
+  withView(persistentPracticalView(db, "restricted", { create: true, verifyWrite }), (view) => {
+    assert.throws(
+      () => view.stageMixedMany([entry, { ...second, profile: PDF_PROFILE }]),
+      /unavailable-extraction-profile/u,
+    );
+    assert.equal(inserted, 0);
+    assert.throws(() => view.stageMixedMany([entry, second]), /REVOKED/u);
+    assert.equal(inserted, 2);
+    revoked = false;
+    assert.deepEqual(view.indexedSources(), []);
+  });
+  withView(persistentPracticalView(context(t).db, "public", { create: true }), (view) => {
+    assert.equal(view.stageMixedMany, undefined);
+  });
 });
