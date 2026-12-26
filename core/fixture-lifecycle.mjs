@@ -78,8 +78,10 @@ export function persistentFixtureView(path, scope, options) {
 
 // Trusted Markdown application core, not a filesystem or authorization adapter.
 // The owner supplies stable UUIDs and the exact relative original reader.
-export function persistentMarkdownView(path, scope, { create = false } = {}) {
-  return persistentView(path, scope, MARKDOWN_COORDINATES, { create });
+export function persistentMarkdownView(path, scope, { create = false, verifyWrite } = {}) {
+  if (verifyWrite !== undefined && typeof verifyWrite !== "function")
+    throw Error("invalid-write-fence");
+  return persistentView(path, scope, MARKDOWN_COORDINATES, { create, verifyWrite });
 }
 
 // Inactive v7 core-only entry point: one source per claim and publication.
@@ -169,7 +171,16 @@ function persistentView(
   path,
   scope,
   coordinates,
-  { create = false, boundWriter, pdfExtractor, docxExtractor, envelope, onCreate, verifyOpen } = {},
+  {
+    create = false,
+    boundWriter,
+    pdfExtractor,
+    docxExtractor,
+    envelope,
+    onCreate,
+    verifyOpen,
+    verifyWrite,
+  } = {},
 ) {
   corpusByteLimit(coordinates, scope, envelope);
   checkExtractor(pdfExtractor, boundWriter, "pdf");
@@ -188,6 +199,7 @@ function persistentView(
       envelope,
       pdfExtractor,
       docxExtractor,
+      verifyWrite,
     });
     return view;
   } catch (error) {
@@ -202,7 +214,7 @@ function bindPersistentView(
   db,
   scope,
   coordinates,
-  { create, boundWriter, pdfExtractor, docxExtractor, envelope },
+  { create, boundWriter, pdfExtractor, docxExtractor, envelope, verifyWrite },
 ) {
   const bindingFence = bindFixtureWriter(db, scope, create, boundWriter);
   const scale = guardedCoordinates(coordinates);
@@ -213,6 +225,7 @@ function bindPersistentView(
   function fence() {
     bindingFence();
     markdown?.verifyWrite();
+    verifyWrite?.();
   }
   const read = bindReadOperations(db, storage, scope, boundWriter, coordinates, markdown);
   function snapshot(id, generation, requireExtractor = false) {
@@ -257,12 +270,14 @@ function bindPersistentView(
         pdfExtractor,
         docxExtractor,
         corpusBytes: corpusByteLimit(coordinates, scope),
+        verifyWrite,
       });
   function remove(id, generation) {
     return transaction(db, () => {
       fence();
       if (!snapshot(id, generation)) return false;
       storage.remove(id);
+      verifyWrite?.();
       return true;
     });
   }
@@ -296,6 +311,7 @@ function bindPersistentView(
       if (!current || (scale && !isDeepStrictEqual(current, source))) return false;
       const nextGeneration = randomUUID();
       storage.reconcileRename(id, target, nextGeneration);
+      verifyWrite?.();
       return { generation: nextGeneration, outcome: source.outcome };
     });
   }
@@ -346,7 +362,7 @@ function bindExtraction(
   db,
   storage,
   admission,
-  { scope, pdfExtractor, docxExtractor, corpusBytes },
+  { scope, pdfExtractor, docxExtractor, corpusBytes, verifyWrite },
 ) {
   const commitWithinBudget = bindCorpusCommit(db, corpusBytes);
   function prepare(entry, readSource) {
@@ -375,6 +391,8 @@ function bindExtraction(
             claim.profile,
             claim.pathKey,
           );
+        // Recheck the owner immediately before the enclosing SQL transaction commits.
+        verifyWrite?.();
       },
     );
   }

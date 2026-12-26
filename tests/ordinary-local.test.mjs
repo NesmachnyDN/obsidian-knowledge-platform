@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { refreshMarkdownPilot, refreshChangedMarkdown } from "../tools/markdown-pilot.mjs";
 import { executeMarkdownMaintenance } from "../tools/internal/markdown-maintenance-operation.mjs";
 import {
   mkdirSync,
@@ -96,6 +98,92 @@ test("ordinary host is explicit and refuses hidden, escape, symlink and replaced
   assert.throws(next.verify, /REVOKED/u);
   assert.throws(() => bindNamedPilotAuthority(root));
 });
+
+// The existing owner checks are deliberately driven from a second SQLite
+// connection: the claim is durable, but new evidence is not yet committed.
+function revokeAtCommit(root, authority, check) {
+  const db = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
+  let checks = 0;
+  const guard = () => {
+    const { total } = db
+      .prepare("SELECT count(*) AS total FROM source WHERE detail LIKE '%fixtureAdmission%'")
+      .get();
+    if (total && ++checks === 4) rmSync(join(root, "grant.json"));
+    authority[check]();
+  };
+  return {
+    admitted: { ...authority, [check]: guard },
+    verify() {
+      assert.equal(checks, 4);
+      assert.equal(db.prepare("SELECT count(*) AS total FROM evidence").get().total, 0);
+      assert.equal(
+        db.prepare("SELECT count(*) AS total FROM source WHERE outcome <> 'pending'").get().total,
+        0,
+      );
+      assert.equal(
+        db.prepare("SELECT count(*) AS total FROM source WHERE detail <> '{}'").get().total,
+        0,
+      );
+    },
+    close: () => db.close(),
+  };
+}
+
+test("ordinary full refresh refuses a revoked grant before catalogue publication", async (t) => {
+  const { vault, source } = folder(t);
+  const root = await enableOrdinary(vault, "Work/Ideas");
+  const original = readFileSync(join(root, "identity.json"));
+  writeFileSync(join(source, "A.md"), "PRIVATE-SYNTHETIC-EVIDENCE");
+  const authority = bindNamedPilotAuthority(root);
+  let checks = 0;
+  const admitted = {
+    ...authority,
+    verify() {
+      if (++checks === 3) rmSync(join(root, "grant.json"));
+      authority.verify();
+    },
+  };
+  try {
+    assert.throws(() => refreshMarkdownPilot(root, undefined, admitted), /REVOKED/u);
+    assert.equal(checks, 3);
+    assert.deepEqual(readFileSync(join(root, "identity.json")), original);
+  } finally {
+    authority.close();
+  }
+});
+
+for (const selected of [false, true]) {
+  test(`ordinary ${selected ? "selected" : "full"} refresh rolls back revoked evidence at commit`, async (t) => {
+    const { vault, source } = folder(t);
+    const root = await enableOrdinary(vault, "Work/Ideas");
+    const note = join(source, "A.md");
+    if (selected) {
+      writeFileSync(note, "PREVIOUS-SYNTHETIC-EVIDENCE");
+      refreshMarkdownPilot(root);
+    }
+    writeFileSync(note, "NEW-SYNTHETIC-EVIDENCE");
+    const authority = bindNamedPilotAuthority(root);
+    const fence = revokeAtCommit(
+      root,
+      authority,
+      selected ? "checkCoordinates" : "verifyCoordinates",
+    );
+    try {
+      assert.throws(
+        () =>
+          selected
+            ? refreshChangedMarkdown(root, { paths: ["A.md"] }, fence.admitted)
+            : refreshMarkdownPilot(root, undefined, fence.admitted),
+        /REVOKED/u,
+      );
+      fence.verify();
+      assert.throws(() => bindNamedPilotAuthority(root));
+    } finally {
+      fence.close();
+      authority.close();
+    }
+  });
+}
 
 function checkReply(root, hits) {
   const binding = bindNamedPilotAuthority(root);

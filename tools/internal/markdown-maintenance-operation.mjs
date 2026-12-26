@@ -42,12 +42,17 @@ function executeNamedMaintenance(root, request, coordinates, adapters) {
       const paths = { paths: request.paths };
       const result = mixed
         ? refreshChangedNamedMixed(root, paths, adapters)
-        : refreshChangedMarkdown(root, paths);
+        : refreshChangedMarkdown(
+            root,
+            paths,
+            authority.vault === undefined ? undefined : authority,
+          );
       authority.verify();
       return { token: authority.token, result };
     }
     if (mixed) refreshNamedMixedPilot(root, adapters);
-    else refreshMarkdownPilot(root);
+    else
+      refreshMarkdownPilot(root, undefined, authority.vault === undefined ? undefined : authority);
     authority.verifyCoordinates();
     next = bind(root);
     authority.verifyCoordinates();

@@ -32,6 +32,7 @@ import { runPilotCli } from "./internal/markdown-pilot-cli.mjs";
 import { bindNamedPilotAuthority } from "./internal/named-pilot-authority.mjs";
 import { validPaths, reconciliationRequired } from "./internal/markdown-maintenance-protocol.mjs";
 import { loadCatalog } from "./internal/markdown-catalog.mjs";
+import { ordinaryRoot } from "./internal/ordinary-grant.mjs";
 import { preparePilotFixture } from "./internal/prepare-pilot-fixture.mjs";
 import {
   bindSelectedNamedReads,
@@ -177,8 +178,25 @@ function bindPilotView(root, expected, mixed) {
   };
 }
 
-export function refreshMarkdownPilot(root, move) {
-  return refreshNamedPilot(root, move, MARKDOWN_COORDINATES);
+// Programmatic maintenance may use the already-admitted owner; the CLI binds its own.
+function withOrdinaryWriter(root, admitted, work) {
+  if (
+    admitted &&
+    (!ordinaryRoot(root) || admitted.scope !== "restricted" || admitted.root !== root)
+  )
+    throw Error("REVOKED");
+  const owned = ordinaryRoot(root) && !admitted ? bindNamedPilotAuthority(root) : undefined;
+  try {
+    return work(admitted ?? owned);
+  } finally {
+    owned?.close();
+  }
+}
+
+export function refreshMarkdownPilot(root, move, admitted) {
+  return withOrdinaryWriter(root, admitted, (prior) =>
+    refreshNamedPilot(root, move, MARKDOWN_COORDINATES, undefined, prior),
+  );
 }
 
 // Programmatic trusted synthetic adapter only. No binary parser is launched here.
@@ -186,26 +204,41 @@ export function refreshNamedMixedPilot(root, adapters, move) {
   return refreshNamedPilot(root, move, MIXED_COORDINATES, adapters);
 }
 
-function refreshNamedPilot(root, move, coordinates, adapters) {
-  const { paths, previous, observed, next, plan, mixed } = prepareNamedRefresh(
-    root,
-    move,
-    coordinates,
-  );
+function refreshNamedPilot(root, move, coordinates, adapters, prior) {
+  prior?.verify();
+  const refresh = prepareNamedRefresh(root, move, coordinates, undefined, prior?.sources);
+  const { paths, observed, plan, mixed } = refresh;
   if (mixed) requireAdapters(plan.sources, adapters);
+  prior?.verify();
+  let rotated;
+  const verifyWrite =
+    prior &&
+    ((full = false) => {
+      prior.verifyCoordinates();
+      const owner = rotated ?? prior;
+      (full ? owner.verify : owner.checkCoordinates)();
+    });
   const options = { create: !paths.exists };
   const view = mixed
     ? persistentNamedMixedView(paths.db, paths.scope, { ...adapters, ...options })
-    : persistentMarkdownView(paths.db, paths.scope, options);
+    : persistentMarkdownView(paths.db, paths.scope, { ...options, verifyWrite });
   try {
     const indexed = view.indexedSources();
-    publishNamedPlan({ paths, previous, observed, next }, indexed, move, coordinates);
+    const published = publishNamedPlan(refresh, indexed, move, coordinates, prior?.verify);
+    if (prior && published) {
+      prior.verifyCoordinates();
+      rotated = bindNamedPilotAuthority(root, undefined, false, undefined, published);
+      if (!isDeepStrictEqual(rotated.sources, refresh.next.sources)) throw Error("REVOKED");
+    }
+    verifyWrite?.();
     const changes = reconcileIndex(view, indexed, plan, observed.read);
     const summary = view.current(plan).summary;
     observed.verify();
+    verifyWrite?.(true);
     return { changes, summary };
   } finally {
     view.close();
+    rotated?.close();
   }
 }
 
@@ -222,8 +255,10 @@ function requireAdapters(sources, adapters) {
 
 // A known-path hint schedules work; it does not prove that the rest of the
 // physical corpus is unchanged. Structural/uncertain state needs full refresh.
-export function refreshChangedMarkdown(root, request) {
-  return refreshChangedNamed(root, request, MARKDOWN_COORDINATES);
+export function refreshChangedMarkdown(root, request, admitted) {
+  return withOrdinaryWriter(root, admitted, (prior) =>
+    refreshChangedNamed(root, request, MARKDOWN_COORDINATES, undefined, prior),
+  );
 }
 
 // Programmatic trusted synthetic adapter; no new native execution authority.
@@ -231,33 +266,37 @@ export function refreshChangedNamedMixed(root, request, adapters) {
   return refreshChangedNamed(root, request, MIXED_COORDINATES, adapters);
 }
 
-function refreshChangedNamed(root, request, coordinates, adapters) {
+function selectionNeedsReconciliation(indexed, byPath, selectedIds) {
+  return (
+    indexed.length !== byPath.size ||
+    indexed.some(
+      (row) =>
+        byPath.get(row.pathKey) !== row.id ||
+        (row.outcome === "pending" && !selectedIds.has(row.id)),
+    )
+  );
+}
+
+function refreshChangedNamed(root, request, coordinates, adapters, prior) {
   if (!exact(request, ["paths"]) || !validPaths(request.paths, coordinates))
     throw Error("invalid-refresh-hints");
   const paths = pilotPaths(root, coordinates === MARKDOWN_COORDINATES);
   const required = reconciliationRequired();
   if (!paths.exists) return required;
   const mixed = coordinates === MIXED_COORDINATES;
-  const binding = bindNamedPilotAuthority(root, undefined, mixed);
+  const binding = prior ?? bindNamedPilotAuthority(root, undefined, mixed);
   let view;
   try {
+    binding.verify();
     const byPath = new Map(binding.sources.map(({ id, pathKey }) => [pathKey, id]));
     const selectedIds = new Set(request.paths.map((path) => byPath.get(path)));
     if (selectedIds.has(undefined)) return required;
     const selected = bindSelectedNamedReads(paths.sources, coordinates);
     view = mixed
       ? persistentNamedMixedView(paths.db, paths.scope, { ...adapters, create: false })
-      : persistentMarkdownView(paths.db, paths.scope);
+      : persistentMarkdownView(paths.db, paths.scope, { verifyWrite: prior?.checkCoordinates });
     const indexed = view.indexedSources();
-    if (
-      indexed.length !== byPath.size ||
-      indexed.some(
-        (row) =>
-          byPath.get(row.pathKey) !== row.id ||
-          (row.outcome === "pending" && !selectedIds.has(row.id)),
-      )
-    )
-      return required;
+    if (selectionNeedsReconciliation(indexed, byPath, selectedIds)) return required;
     const desired = [];
     try {
       for (const pathKey of request.paths)
@@ -284,7 +323,7 @@ function refreshChangedNamed(root, request, coordinates, adapters) {
       binding.verify();
     } finally {
       view?.close();
-      binding.close();
+      if (!prior) binding.close();
     }
   }
 }

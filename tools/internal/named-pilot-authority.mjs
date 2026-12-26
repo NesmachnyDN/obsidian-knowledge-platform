@@ -165,7 +165,7 @@ function bindObservedAuthority(root, expected, mixed, before, initial, envelope)
   return {
     sourceRoot: sources,
     scope,
-    ...(grant ? { vault: grant.vault, subtree: grant.subtree } : {}),
+    ...(grant ? { root, vault: grant.vault, subtree: grant.subtree } : {}),
     token,
     envelope,
     verifyCoordinates,

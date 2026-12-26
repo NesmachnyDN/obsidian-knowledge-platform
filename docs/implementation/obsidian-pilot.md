@@ -57,7 +57,9 @@ and uses local files and anonymous worker pipes only.
 The focused `tests/ordinary-local.test.mjs` uses packaged modules, UI doubles
 and real child processes. It checks the copied Node executable against the
 portable worker digest before activation. The test exercises scope, Properties,
-navigation, changes and revocation. Installed Obsidian compatibility and
+navigation, changes and revocation. The original authority is checked before
+catalogue publication and inside evidence transactions; full and selected
+revocation tests confirm rollback. Installed Obsidian compatibility and
 operational resource limits require separate qualification.
 
 ## Current entry points and runtime ownership
