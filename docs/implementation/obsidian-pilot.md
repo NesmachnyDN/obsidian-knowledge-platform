@@ -44,8 +44,13 @@ and uses local files and anonymous worker pipes only.
    are verified candidates, with no completeness claim. The native status
    details show the last checked restricted Markdown catalogue count, not a
    count of successfully extracted or fully indexed files. Pending, stale,
-   unavailable and failed states clear that aggregate. Index size and full
-   coverage remain unknown; no extra read, scan or polling is introduced.
+   unavailable and failed states clear that aggregate. The status bar tooltip
+   and sidebar show the logical index size at the last successful coordinate
+   and catalogue check. This non-atomic sum includes the database and any
+   SQLite WAL, SHM and journal files present when checked. The size is unknown
+   until verified and clears when the observation becomes stale or invalid.
+   Corpus freshness and completeness remain unverified. Reporting uses the
+   existing file checks without extra reads, scans or polling.
    Only lowercase
    `.md` and supported Properties are included. Hidden paths and other formats
    are excluded. Symlinks, unsafe paths and exceeded limits can block refresh.
