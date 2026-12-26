@@ -491,6 +491,47 @@ test("cancelled PDF releases the claim, selected retry publishes deterministic f
   assert.throws(() => reader.search(q("foo"), "verified"), /REVOKED|evidence-unavailable/);
 });
 
+test("practical owner publication fence rolls back prepared Markdown evidence and permits retry", async (t) => {
+  const f = fixture(t);
+  discardDerived(f);
+  const bytes = Buffer.from("late publication marker");
+  const id = "11111111-1111-4111-8111-111111111111";
+  let reject = true;
+  const prepared = [];
+  const view = persistentPracticalView(f.db, "restricted", {
+    create: true,
+    verifyWrite(paths) {
+      if (paths === undefined) return;
+      prepared.push(paths);
+      if (reject) throw Error("synthetic-publication-revoked");
+    },
+  });
+  try {
+    const { generation } = view.stage(id, sourceDigest(bytes), MD_SCALE_PROFILE, initial);
+    const read = (key) => {
+      assert.equal(key, initial);
+      return bytes;
+    };
+    await assert.rejects(view.replace(id, generation, read), /synthetic-publication-revoked/);
+    const peer = new DatabaseSync(f.db, { readOnly: true });
+    try {
+      assert.equal(peer.prepare("SELECT count(*) AS total FROM evidence").get().total, 0);
+      assert.deepEqual(
+        { ...peer.prepare("SELECT outcome, detail FROM source WHERE id=?").get(id) },
+        { outcome: "pending", detail: "{}" },
+      );
+      reject = false;
+      assert.equal(await view.replace(id, generation, read), true);
+      assert.equal(peer.prepare("SELECT count(*) AS total FROM evidence").get().total, 1);
+      assert.deepEqual(prepared, [[initial], [initial]]);
+    } finally {
+      peer.close();
+    }
+  } finally {
+    view.close();
+  }
+});
+
 test("guarded candidate ranking verifies repeated Markdown once and refuses peer changes before disclosure", async (t) => {
   const f = fixture(t);
   discardDerived(f);
