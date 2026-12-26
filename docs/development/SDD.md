@@ -57,6 +57,8 @@ historical receipts.
   product contracts, resource, recovery and independent acceptance.
   Passing smoke neither grants these permissions nor relaxes them.
 
+[Owner clarification (2026-12-26)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/134#issuecomment-8082863505): do not create bespoke C1 harnesses or impose a particular backing filesystem on the limited-pilot critical path. Use existing accepted evidence, standard disposable environments and ordinary measurement tools. Keep #134 open for representative deployment; rejected historical harnesses remain unexecuted. Develop and qualify the limited ordinary local owner on the installed host without assuming a future installer. Evaluate concrete relevant security risks, not version disparity alone; retain actual-data scope and privacy admission.
+
 Keep applicable product budgets, existing mandatory quality gates, independent
 exact-HEAD review and normal merge/closure unchanged. A smoke failure holds
 the affected runtime or environment, not all implementation preparation.

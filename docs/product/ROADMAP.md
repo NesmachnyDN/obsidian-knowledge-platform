@@ -60,6 +60,8 @@ decisions and qualification.
 
 ## Immediate delivery sequence
 
+[Owner clarification (2026-12-26)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/104#issuecomment-8082863107): use the officially installed ZenBook host, not a hypothetical future version. Prioritize a limited, opt-in Markdown/Properties pilot in ordinary Obsidian, with read-only originals, one existing search authority, a private local cache and reversible disable/recovery. Reuse accepted P1 evidence and repeat only affected checks. Implement the ordinary local owner path before further bespoke synthetic infrastructure. A newer upstream patch alone is not evidence of an applicable security defect; assess concrete relevant advisories and the actual runtime. Preserve explicit actual-data scope, privacy, resource and correctness checks and independent acceptance. #134 remains required for representative deployment, not a prerequisite for implementing or qualifying this limited pilot. No real-data activation is implied.
+
 [Owner-approved reset](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7646389185):
 the primary near-term outcome is a working Markdown/Properties search with
 original navigation in desktop Obsidian on ZenBook. KMM is independent and
