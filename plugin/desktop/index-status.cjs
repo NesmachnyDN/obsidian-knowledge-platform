@@ -164,8 +164,8 @@ function emptySnapshot(state) {
 function renderSearchButton(view, search, current) {
   const button = view.contentEl.createEl("button", { text: "Search OKP" });
   button.addEventListener("click", async () => {
-    if (view.searchButton !== button || !current()) return;
     try {
+      if (view.searchButton !== button || !current()) return;
       await search();
     } catch {
       // Search owns failure state and retirement; do not expose raw errors.

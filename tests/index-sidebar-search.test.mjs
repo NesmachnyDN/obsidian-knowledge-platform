@@ -44,6 +44,17 @@ test("sidebar search delegates explicitly, fences replaced controls and retires 
   const owned = host.panel;
   const { leaf } = owned;
   const retainedClick = current.listeners.get("click");
+  const getViewState = leaf.getViewState;
+  leaf.getViewState = () => {
+    throw Error("synthetic leaf state failure");
+  };
+  try {
+    await assert.doesNotReject(retainedClick());
+    assert.equal(calls, 2, "unconfirmed ownership blocks search");
+  } finally {
+    leaf.getViewState = getViewState;
+  }
+
   leaf.view = new ItemView(leaf);
   await retainedClick();
   assert.equal(calls, 2, "foreign replacement fences the original before close");
