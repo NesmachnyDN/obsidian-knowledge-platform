@@ -54,10 +54,11 @@ and uses local files and anonymous worker pipes only.
    private per-vault directory before running setup again. Never share or
    transplant cache state between selections.
 
-The focused `tests/ordinary-local.test.mjs` uses the packaged modules, hosted
-UI doubles and controlled in-memory child streams. It exercises scope,
-Properties, navigation, changes and revocation without proving OS process
-transport, installed Obsidian compatibility or operational resource limits.
+The focused `tests/ordinary-local.test.mjs` uses packaged modules, UI doubles
+and real child processes. It checks the copied Node executable against the
+portable worker digest before activation. The test exercises scope, Properties,
+navigation, changes and revocation. Installed Obsidian compatibility and
+operational resource limits require separate qualification.
 
 ## Current entry points and runtime ownership
 

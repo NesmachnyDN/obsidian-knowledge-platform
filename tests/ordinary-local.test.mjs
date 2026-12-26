@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
 import { createRequire } from "node:module";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { executeMarkdownMaintenance } from "../tools/internal/markdown-maintenance-operation.mjs";
 import {
   mkdirSync,
@@ -182,8 +184,23 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
   writeFileSync(join(vault, "outside.md"), body);
   writeFileSync(join(source, "other.pdf"), body);
   symlinkSync(note, join(vault, "outside-link"));
+  const { PORTABLE_NODE_SHA256, admitPortableWorker } = require(
+    join(payload, "tools/internal/portable-worker.mjs"),
+  );
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(node)) hash.update(chunk);
+  assert.equal(hash.digest("hex"), PORTABLE_NODE_SHA256, "CI Node differs from the pinned worker");
   const plugin = instance();
-  await plugin.onload();
+  try {
+    await plugin.onload();
+  } catch (error) {
+    // The desktop entry deliberately hides local details. Diagnose the failed
+    // admission against this disposable fixture without logging its paths.
+    await admitPortableWorker(root, vault);
+    const authority = bindNamedPilotAuthority(root);
+    authority.close();
+    throw error;
+  }
   try {
     await assert.rejects(bindOrdinaryMarkdownPilot(vault), /BUSY/u);
     const run = h.commands[0].callback;
