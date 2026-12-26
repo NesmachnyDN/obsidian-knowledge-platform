@@ -219,7 +219,7 @@ function refreshNamedPilot(root, move, coordinates, adapters, prior) {
     const summary = view.current(plan).summary;
     observed.verify();
     verifyWrite?.(true);
-    return { changes, summary };
+    return { changes, summary, ...(paths.grant ? { oversized: observed.oversized.size } : {}) };
   } finally {
     view.close();
     rotated?.close();
@@ -248,6 +248,10 @@ export function refreshChangedMarkdown(root, request, admitted) {
 // Programmatic trusted synthetic adapter; no new native execution authority.
 export function refreshChangedNamedMixed(root, request, adapters) {
   return refreshChangedNamed(root, request, MIXED_COORDINATES, adapters);
+}
+
+function needsFullReconciliation(error, ordinary) {
+  return error.code === "ENOENT" || (ordinary && error.message === "evidence-unavailable");
 }
 
 function refreshChangedNamed(root, request, coordinates, adapters, prior) {
@@ -281,7 +285,7 @@ function refreshChangedNamed(root, request, coordinates, adapters, prior) {
           revision: sourceDigest(selected.read(pathKey, MAX_SOURCE_BYTES)),
         });
     } catch (error) {
-      if (error.code === "ENOENT") return required;
+      if (needsFullReconciliation(error, paths.grant)) return required;
       throw error;
     }
     selected.verify();

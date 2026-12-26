@@ -92,7 +92,7 @@ test("reply validation preserves exact selected coverage and counts", () => {
 test("ordinary-only full outcome receipt has exactly bounded scoped counters", () => {
   const request = { op: "reconcile", token };
   const outcomes = { complete: 3, empty: 1, partial: 1, pending: 0, failed: 1, unsupported: 0 };
-  const full = { token, result: { outcomes } };
+  const full = { token, result: { outcomes, oversized: 2 } };
   assert(validMaintenanceReply(full, request, true));
   assert(validMaintenanceOutcomes(outcomes, 6));
   assert.equal(validMaintenanceOutcomes(outcomes, 5), false);
@@ -105,8 +105,17 @@ test("ordinary-only full outcome receipt has exactly bounded scoped counters", (
     { ...outcomes, complete: 1.5 },
     { ...outcomes, complete: 10000 },
   ]) {
-    assert.equal(validMaintenanceReply({ token, result: { outcomes: bad } }, request, true), false);
+    assert.equal(
+      validMaintenanceReply({ token, result: { outcomes: bad, oversized: 0 } }, request, true),
+      false,
+    );
   }
+  for (const oversized of [-1, 1.5, 9995, undefined, "2"])
+    assert.equal(
+      validMaintenanceReply({ token, result: { outcomes, oversized } }, request, true),
+      false,
+    );
+  assert(validMaintenanceReply({ token, result: { outcomes, oversized: 9994 } }, request, true));
   assert(
     validMaintenanceOutcomes(Object.fromEntries(Object.keys(outcomes).map((key) => [key, 0])), 0),
   );

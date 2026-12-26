@@ -59,7 +59,9 @@ function executeNamedMaintenance(root, request, coordinates, adapters) {
     authority.verifyCoordinates();
     return {
       token: next.token,
-      result: ordinary ? { outcomes: receipt.summary.outcomes } : null,
+      result: ordinary
+        ? { outcomes: receipt.summary.outcomes, oversized: receipt.oversized }
+        : null,
     };
   } finally {
     next?.close();

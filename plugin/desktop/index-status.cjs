@@ -10,6 +10,7 @@ const { MAX_SOURCES } = require("../../core/source-primitives.mjs");
 const { MAX_MARKDOWN_BATCH } = require("../../core/source-coordinates.mjs");
 const {
   validMaintenanceOutcomes,
+  validMaintenanceOversized,
 } = require("../../tools/internal/markdown-maintenance-protocol.mjs");
 
 const VIEW_TYPE = "okp-index-status";
@@ -73,6 +74,11 @@ function statusSections(snapshot) {
       lines.push(
         `Markdown outcomes at full reconciliation: ${complete} complete, ${empty} empty, ${partial} partial, ${pending} pending, ${failed} failed, ${unsupported} unsupported`,
       );
+      lines.push(
+        maintenance.oversized === null
+          ? "Markdown excluded over 64 KiB at full reconciliation: unknown"
+          : "Markdown excluded over 64 KiB at full reconciliation: " + maintenance.oversized,
+      );
     } else lines.push("Markdown outcomes at full reconciliation: unknown");
     if (maintenance.kind === "selected")
       lines.push(
@@ -119,7 +125,11 @@ function maintenanceStats(observation, catalogued) {
     const outcomes = validMaintenanceOutcomes(observation.outcomes, catalogued)
       ? { ...observation.outcomes }
       : null;
-    return { kind, at, outcomes };
+    const oversized =
+      outcomes && validMaintenanceOversized(observation.oversized, catalogued)
+        ? observation.oversized
+        : null;
+    return { kind, at, outcomes, oversized };
   }
   const { processed, unchanged } = observation.changes ?? {};
   const valid =
