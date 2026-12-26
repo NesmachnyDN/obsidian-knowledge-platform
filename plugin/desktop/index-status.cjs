@@ -161,7 +161,21 @@ function emptySnapshot(state) {
   return { state, query: null, catalogued: null, maintenance: null, indexBytes: null };
 }
 
-function registerIndexStatus(plugin, ItemView, admitted) {
+function renderSearchButton(view, search, current) {
+  const button = view.contentEl.createEl("button", { text: "Search OKP" });
+  button.addEventListener("click", async () => {
+    if (view.searchButton !== button || !current()) return;
+    try {
+      await search();
+    } catch {
+      // Search owns failure state and retirement; do not expose raw errors.
+      console.error("OKP search unavailable");
+    }
+  });
+  return button;
+}
+
+function registerIndexStatus(plugin, ItemView, admitted, search) {
   const workspace = plugin.app.workspace;
   const views = new Set();
   let snapshot,
@@ -187,12 +201,21 @@ function registerIndexStatus(plugin, ItemView, admitted) {
     }
     async onClose() {
       views.delete(this);
+      this.searchButton = undefined;
       this.contentEl.empty();
       update(snapshot);
     }
     render(value) {
       this.contentEl.empty();
       for (const text of description(value)) this.contentEl.createEl("p", { text });
+      this.searchButton =
+        !disposed && search
+          ? renderSearchButton(
+              this,
+              search,
+              () => !disposed && views.has(this) && ownsView(this.leaf),
+            )
+          : undefined;
     }
   }
 
@@ -336,6 +359,7 @@ function registerDesktopStatusPilot(
       () =>
         registration?.checkAdmission() ??
         plugin.app.vault.adapter.getBasePath() === (operations.vault ?? join(root, "sources")),
+      () => registration?.search(),
     );
   } catch {
     console.error("OKP index status unavailable");
