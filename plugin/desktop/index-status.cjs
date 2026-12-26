@@ -6,6 +6,7 @@ const {
   registerManagedNativeMixedPilot,
 } = require("../synthetic/observed-pilot.cjs");
 const { MAX_RESULTS } = require("../../tools/fixture-child-protocol.mjs");
+const { MAX_SOURCES } = require("../../core/source-primitives.mjs");
 
 const VIEW_TYPE = "okp-index-status";
 const LABELS = Object.freeze({
@@ -42,11 +43,13 @@ function queryStats(reply, elapsedMs) {
 }
 
 function description(snapshot) {
-  const { state, query } = snapshot;
+  const { state, query, catalogued } = snapshot;
   const lines = [
     LABELS[state],
     "Corpus freshness and completeness: unverified",
-    "Source totals and index size: unknown",
+    catalogued === null
+      ? "Source totals and index size: unknown"
+      : "Catalogued Markdown sources at last check: " + catalogued + "; index size: unknown",
   ];
   if (query)
     lines.push(
@@ -60,6 +63,15 @@ function description(snapshot) {
     );
   else lines.push("Last verified query: unavailable");
   return lines;
+}
+
+function statusSnapshot(state, count, previous) {
+  if (!Object.hasOwn(LABELS, state)) state = "unavailable";
+  const catalogued =
+    state === "checked" && Number.isSafeInteger(count) && count >= 0 && count <= MAX_SOURCES
+      ? count
+      : null;
+  return { state, query: state === previous.state ? previous.query : null, catalogued };
 }
 
 function registerIndexStatus(plugin, ItemView, admitted) {
@@ -97,8 +109,11 @@ function registerIndexStatus(plugin, ItemView, admitted) {
     }
   }
 
-  function render(value = snapshot ?? { state: "pending", query: null }, openedView) {
-    if (!admitted()) value = { state: "unavailable", query: null };
+  function render(
+    value = snapshot ?? { state: "pending", query: null, catalogued: null },
+    openedView,
+  ) {
+    if (!admitted()) value = { state: "unavailable", query: null, catalogued: null };
     if (isDeepStrictEqual(snapshot, value)) {
       openedView?.render(value);
       return;
@@ -124,7 +139,7 @@ function registerIndexStatus(plugin, ItemView, admitted) {
   function dispose() {
     if (disposed) return;
     disposed = true;
-    snapshot = { state: "unavailable", query: null };
+    snapshot = { state: "unavailable", query: null, catalogued: null };
     if (item) {
       item.textContent = "OKP: unavailable";
       item.title = "";
@@ -207,13 +222,16 @@ function registerIndexStatus(plugin, ItemView, admitted) {
   }
 
   return {
-    state(state) {
-      if (!Object.hasOwn(LABELS, state)) state = "unavailable";
-      update({ state, query: state === snapshot.state ? snapshot.query : null });
+    state(state, count) {
+      update(statusSnapshot(state, count, snapshot));
     },
     query(reply, elapsedMs) {
       const query = queryStats(reply, elapsedMs);
-      update({ state: query ? "checked" : "unavailable", query });
+      update({
+        state: query ? "checked" : "unavailable",
+        query,
+        catalogued: query && snapshot.state === "checked" ? snapshot.catalogued : null,
+      });
     },
     dispose,
   };

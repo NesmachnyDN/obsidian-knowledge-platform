@@ -329,8 +329,7 @@ function checkReply(root, hits) {
   assert.equal(validate(forged, "search", 1, "restricted", 5), false);
 }
 
-test("packaged portable owner uses restricted subtree through modal, worker and editor", async (t) => {
-  const { vault, source } = folder(t);
+function preparePortablePayload(vault) {
   const directory = join(vault, ".obsidian/plugins/okp-basic-search");
   const payload = join(directory, "payload");
   const members = readFileSync("tools/pilot-payload.files", "utf8").trim().split("\n");
@@ -343,6 +342,12 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
   const node = join(payload, "runtime/node");
   copyFileSync(process.execPath, node);
   chmodSync(node, 0o500);
+  return { payload, node };
+}
+
+test("packaged portable owner uses restricted subtree through modal, worker and editor", async (t) => {
+  const { vault, source } = folder(t);
+  const { payload, node } = preparePortablePayload(vault);
   const require = createRequire(import.meta.url);
   const h = hostHarness({ sources: vault });
   const status = statusHost("okp-index-status");
@@ -418,12 +423,14 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     await searchStringProperty(modal, "kind", "adr", "REQ-17");
     assert.equal(modal.hits.length, 1);
     assert.equal(status.item.textContent, "OKP: 1 hits");
+    assert.match(status.item.title, /Catalogued Markdown sources at last check: 1;/u);
     assert.equal(modal.hits[0].sourcePath, "A.md");
     assert.match(modal.coverage.textContent, /Selected subtree only/u);
     checkReply(root, modal.hits);
     h.handlers.get("modify")({ path: "outside.md" });
     assert.equal(modal.hits.length, 1);
     assert.equal(status.item.textContent, "OKP: 1 hits");
+    assert.match(status.item.title, /Catalogued Markdown sources at last check: 1;/u);
     await modal.select(modal.hits[0]);
     assert.equal(h.opened[0].state.file, "Work/Ideas/A.md");
     assert.equal(h.selected.length, 1);
@@ -432,22 +439,26 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     chmodSync(note, 0o600);
     writeFileSync(note, body.replace("REQ-17", "EDIT-17"));
     h.handlers.get("modify")({ path: "Work/Ideas/A.md" });
+    assert.doesNotMatch(status.item.title, /Catalogued Markdown sources/u);
     assert.deepEqual(h.modal.hits, []);
     h.modal.input.value = "EDIT-17";
     await h.modal.search();
     assert.equal(h.modal.hits.length, 1);
+    assert.match(status.item.title, /Catalogued Markdown sources at last check: 1;/u);
     renameSync(note, join(source, "B.md"));
     h.handlers.get("rename")({ path: "Work/Ideas/B.md" });
     await run();
     h.modal.input.value = "EDIT-17";
     await h.modal.search();
     assert.equal(h.modal.hits[0].sourcePath, "B.md");
+    assert.match(status.item.title, /Catalogued Markdown sources at last check: 1;/u);
     rmSync(join(source, "B.md"));
     h.handlers.get("delete")({ path: "Work/Ideas/B.md" });
     await run();
     h.modal.input.value = "EDIT-17";
     await h.modal.search();
     assert.deepEqual(h.modal.hits, []);
+    assert.match(status.item.title, /Catalogued Markdown sources at last check: 0;/u);
   } finally {
     plugin.onunload();
     await plugin.retirement;
@@ -465,9 +476,12 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     await h.modal.search();
     assert.equal(h.modal.hits.length, 1);
     const hit = h.modal.hits[0];
+    assert.match(status.item.title, /Catalogued Markdown sources at last check: 1;/u);
     rmSync(join(root, "grant.json"));
     await h.modal.select(hit);
     assert.equal(h.opened.length, 1);
+    assert.match(status.item.title, /Source totals and index size: unknown/u);
+    assert.doesNotMatch(status.item.title, /Catalogued Markdown sources/u);
   } finally {
     enabled.onunload();
     await enabled.retirement;
