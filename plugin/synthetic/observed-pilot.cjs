@@ -96,7 +96,7 @@ function registerManagedPilot(Modal, plugin, root, start, operations, binary, st
     maintenance.selection = operations.subtree;
     maintenance.check = operations.checkCoordinates;
   }
-  const { dispose, notify, checkAdmission } = registerOwnedPilot(
+  const { dispose, notify, checkAdmission, search } = registerOwnedPilot(
     Modal,
     plugin,
     vaultRoot,
@@ -106,7 +106,7 @@ function registerManagedPilot(Modal, plugin, root, start, operations, binary, st
     status,
   );
   // The projection checks admission without reporting back to itself.
-  return { dispose, checkAdmission, uncertain: () => notify("uncertain") };
+  return { dispose, checkAdmission, search, uncertain: () => notify("uncertain") };
 }
 
 // Registration may fail after the host retains a callback. Revoke admission
@@ -409,7 +409,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
   const callbacks = { mixed, managed, callback: managed ? prepare : open };
   registerPilotCallbacks(plugin, callbacks, notify, dispose);
   registered = true;
-  return { notify, dispose, checkAdmission: () => admitted(false) };
+  return { notify, dispose, checkAdmission: () => admitted(false), search: callbacks.callback };
 }
 
 module.exports = {

@@ -139,7 +139,10 @@ class Element {
     this.listeners.delete(name);
   }
   createEl(tag, { text }) {
-    this.children.push({ tag, text });
+    const child = new Element();
+    Object.assign(child, { tag, text });
+    this.children.push(child);
+    return child;
   }
   empty() {
     this.children = [];
@@ -396,7 +399,11 @@ export function connectDesktop(t, root, pilot, mixed = false, statusAvailable = 
   };
 }
 
-export const panelText = (view) => view.contentEl.children.map((row) => row.text).join(" ");
+export const panelText = (view) =>
+  view.contentEl.children
+    .filter((row) => row.tag === "p")
+    .map((row) => row.text)
+    .join(" ");
 
 export function surfaces(h) {
   return [

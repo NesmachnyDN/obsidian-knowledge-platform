@@ -1196,7 +1196,11 @@ authority revocation, unexpected reader retirement and disposal clear cached
 aggregates; a normal modal dismissal keeps the last query. A late invalidated
 reply is not reported. Optional UI failure must not block search or owner
 retirement. The native panel reuses the same in-memory snapshot and detaches
-only its own view type on unload. Actual compactness, native theme, collapsed
+only its own view type on unload. The native Search OKP button invokes the
+same guarded managed search callback as the command palette. Merely opening
+the panel does not start maintenance or search. Closed, replaced or retired
+view controls cannot invoke that callback; the existing search owner checks
+admission and serializes open/retirement. Actual compactness, native theme, collapsed
 sidebar, keyboard, coexistence and resource effects require separate
 authorized isolated Obsidian UI qualification. This slice does not change
 P1 close criteria or admit the mixed/native product route.
