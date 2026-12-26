@@ -19,7 +19,7 @@ const corpus = [
   ["g07", "restricted", "Синий маяк сегодня\n"],
   ["g08", "public", "Reference REQ-136\n"],
   ["g09", "public", "Reference REQ-136.EXTRA\n"],
-  ["g10", "public", "quiet\n\nharbor\n"],
+  ["g10", "public", "# Arrival\nquiet\n\n# Departure\nharbor\n"],
 ];
 
 function digest(text) {
@@ -72,6 +72,8 @@ test("persistent lexical phrase baseline preserves row boundaries, scope and exa
       expectedHit("g03", "h2", 7, 2, "We entered a quiet harbor at dawn"),
     ]);
     assert.deepEqual(view.search("ночной поезд"), []);
+    assert.deepEqual(view.search("ночной"), [expectedHit("g05", "h1", 0, 1, "Это ночной")]);
+    assert.deepEqual(view.search("поезд"), [expectedHit("g06", "h1", 0, 1, "поезд до Казани")]);
     assert.deepEqual(view.search("REQ-136"), [expectedHit("g08", "h1", 0, 1, "Reference REQ-136")]);
     assert.deepEqual(view.search("REQ-136.EXTRA"), [
       expectedHit("g09", "h1", 0, 1, "Reference REQ-136.EXTRA"),
