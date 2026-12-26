@@ -37,8 +37,7 @@ test("sidebar search delegates explicitly, fences replaced controls and retires 
   assert.equal(calls, 1);
   status.state("checking");
   const current = button(host.panel);
-  await initial.listeners.get("click")();
-  assert.equal(calls, 1);
+  assert.equal(current, initial, "snapshot refresh keeps the native focus target mounted");
   await current.listeners.get("click")();
   assert.equal(calls, 2);
   const owned = host.panel;
@@ -70,10 +69,19 @@ test("sidebar search delegates explicitly, fences replaced controls and retires 
   await owned.onClose();
   await retainedClick();
   assert.equal(calls, 3);
-  const replacementClick = button(replacement).listeners.get("click");
+  const removedButton = button(replacement);
+  const replacementClick = removedButton.listeners.get("click");
+  removedButton.remove();
+  await replacementClick();
+  assert.equal(calls, 3, "a detached control cannot start work even while its view is current");
   await replacement.onClose();
   await replacementClick();
   assert.equal(calls, 3);
+  await replacement.onOpen();
+  assert.notEqual(button(replacement), removedButton);
+  await replacementClick();
+  assert.equal(calls, 3, "reopening does not reinstate a retired control");
+  await replacement.onClose();
   leaf.view = new ItemView(leaf);
   const fresh = await reveal(host);
   assert.equal(calls, 3);
@@ -102,4 +110,39 @@ test("both desktop entry points use the same guarded maintenance and revoked sco
   await registration.dispose();
   await current.listeners.get("click")();
   assert.deepEqual(f.calls, ["verify", "reconcile", "verify", "reconcile", "close"]);
+});
+
+test("sidebar groups canonical observations without replacing the mounted action", async (t) => {
+  const host = statusHost(VIEW_TYPE);
+  const status = registerIndexStatus(
+    host.plugin,
+    ItemView,
+    () => host.admitted,
+    async () => {},
+  );
+  t.after(status.dispose);
+  const action = await reveal(host);
+  const metrics = host.panel.contentEl.children[1];
+  assert.equal(host.panel.contentEl.children[0], action);
+  const headings = () => metrics.children.filter((row) => row.tag === "h3").map((row) => row.text);
+  assert.deepEqual(headings(), ["Index and coverage", "Search"]);
+  const observation = {
+    kind: "full",
+    at: 0,
+    outcomes: { complete: 1, empty: 0, partial: 0, pending: 0, failed: 0, unsupported: 0 },
+  };
+  status.state("checked", 1, observation, 1000);
+  assert.deepEqual(headings(), ["Index and coverage", "Maintenance", "Search"]);
+  assert.equal(button(host.panel), action);
+  const rows = metrics.children.filter((row) => row.tag === "p").map((row) => row.text);
+  assert.ok(rows.some((text) => text.includes("1 complete")));
+  assert.equal(host.item.title, rows.join(". ") + ". Open OKP index details.");
+  host.admitted = false;
+  status.state("checking");
+  assert.deepEqual(headings(), ["Index and coverage", "Search"]);
+  assert.equal(button(host.panel), action);
+  assert.equal(
+    metrics.children.some((row) => row.text.includes("1 complete")),
+    false,
+  );
 });

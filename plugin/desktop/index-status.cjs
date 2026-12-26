@@ -46,9 +46,9 @@ function queryStats(reply, elapsedMs) {
   return { hits: reply.hits.length, withheld: reply.withheld, ms: Math.round(elapsedMs) };
 }
 
-function description(snapshot) {
+function statusSections(snapshot) {
   const { state, query, catalogued, maintenance, indexBytes } = snapshot;
-  const lines = [
+  const overview = [
     LABELS[state],
     "Corpus freshness and completeness: unverified",
     catalogued === null
@@ -62,6 +62,7 @@ function description(snapshot) {
             indexBytes +
             " bytes (DB and present SQLite sidecars; non-atomic)"),
   ];
+  const lines = [];
   if (maintenance) {
     const kind = maintenance.kind === "full" ? "Full reconciliation" : "Selected refresh";
     lines.push(
@@ -84,18 +85,24 @@ function description(snapshot) {
           : "Selected refresh counts: unknown",
       );
   } else if (catalogued !== null) lines.push("Last completed maintenance: unknown");
-  if (query)
-    lines.push(
-      "Last verified query: " +
-        query.hits +
-        " returned, " +
-        query.withheld +
-        " withheld, " +
-        query.ms +
-        " ms",
-    );
-  else lines.push("Last verified query: unavailable");
-  return lines;
+  const lastQuery = query
+    ? "Last verified query: " +
+      query.hits +
+      " returned, " +
+      query.withheld +
+      " withheld, " +
+      query.ms +
+      " ms"
+    : "Last verified query: unavailable";
+  return [
+    { heading: "Index and coverage", lines: overview },
+    ...(lines.length ? [{ heading: "Maintenance", lines }] : []),
+    { heading: "Search", lines: [lastQuery] },
+  ];
+}
+
+function description(snapshot) {
+  return statusSections(snapshot).flatMap(({ lines }) => lines);
 }
 
 function maintenanceStats(observation, catalogued) {
@@ -165,7 +172,7 @@ function renderSearchButton(view, search, current) {
   const button = view.contentEl.createEl("button", { text: "Search OKP" });
   button.addEventListener("click", async () => {
     try {
-      if (view.searchButton !== button || !current()) return;
+      if (view.searchButton !== button || !view.contentEl.contains(button) || !current()) return;
       await search();
     } catch {
       // Search owns failure state and retirement; do not expose raw errors.
@@ -173,6 +180,21 @@ function renderSearchButton(view, search, current) {
     }
   });
   return button;
+}
+
+function renderStatusPanel(view, value, disposed, search, current) {
+  // Keep the mounted action outside the changing observations so native
+  // keyboard focus is not lost when a lifecycle or query snapshot changes.
+  if (disposed || !view.metrics) {
+    view.contentEl.empty();
+    view.searchButton = !disposed && search ? renderSearchButton(view, search, current) : undefined;
+    view.metrics = view.contentEl.createEl("div", { text: "" });
+  }
+  view.metrics.empty();
+  for (const { heading, lines } of statusSections(value)) {
+    view.metrics.createEl("h3", { text: heading });
+    for (const text of lines) view.metrics.createEl("p", { text });
+  }
 }
 
 function registerIndexStatus(plugin, ItemView, admitted, search) {
@@ -202,20 +224,18 @@ function registerIndexStatus(plugin, ItemView, admitted, search) {
     async onClose() {
       views.delete(this);
       this.searchButton = undefined;
+      this.metrics = undefined;
       this.contentEl.empty();
       update(snapshot);
     }
     render(value) {
-      this.contentEl.empty();
-      for (const text of description(value)) this.contentEl.createEl("p", { text });
-      this.searchButton =
-        !disposed && search
-          ? renderSearchButton(
-              this,
-              search,
-              () => !disposed && views.has(this) && ownsView(this.leaf) && this.leaf.view === this,
-            )
-          : undefined;
+      renderStatusPanel(
+        this,
+        value,
+        disposed,
+        search,
+        () => !disposed && views.has(this) && ownsView(this.leaf) && this.leaf.view === this,
+      );
     }
   }
 
