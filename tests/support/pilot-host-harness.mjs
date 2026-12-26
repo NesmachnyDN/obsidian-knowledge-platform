@@ -140,15 +140,19 @@ class Element {
   }
   createEl(tag, { text }) {
     const child = new Element();
-    Object.assign(child, { tag, text });
+    Object.assign(child, { tag, text, parent: this });
     this.children.push(child);
     return child;
   }
   empty() {
     this.children = [];
   }
+  contains(child) {
+    return this.children.includes(child);
+  }
   remove() {
     this.removed = true;
+    if (this.parent) this.parent.children = this.parent.children.filter((child) => child !== this);
   }
 }
 
@@ -401,6 +405,7 @@ export function connectDesktop(t, root, pilot, mixed = false, statusAvailable = 
 
 export const panelText = (view) =>
   view.contentEl.children
+    .flatMap((element) => element.children)
     .filter((row) => row.tag === "p")
     .map((row) => row.text)
     .join(" ");

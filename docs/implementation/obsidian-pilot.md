@@ -1200,9 +1200,13 @@ only its own view type on unload. The native Search OKP button invokes the
 same guarded managed search callback as the command palette. Merely opening
 the panel does not start maintenance or search. Closed, replaced or retired
 view controls cannot invoke that callback; the existing search owner checks
-admission and serializes open/retirement. Actual compactness, native theme, collapsed
-sidebar, keyboard, coexistence and resource effects require separate
-authorized isolated Obsidian UI qualification. This slice does not change
+admission and serializes open/retirement. The sidebar presents the same snapshot
+as native index/coverage, maintenance (when observed), and search sections.
+Its explicit action stays mounted while metrics update, preserving native
+keyboard focus; a detached or retired control cannot invoke search. Actual
+compactness, theme, collapsed sidebar, keyboard, coexistence and resource
+behavior require separate authorized isolated Obsidian UI qualification.
+This slice does not change
 P1 close criteria or admit the mixed/native product route.
 
 ## Compact result excerpts (#128)
