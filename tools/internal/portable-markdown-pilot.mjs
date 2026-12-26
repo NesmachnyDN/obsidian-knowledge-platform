@@ -2,8 +2,10 @@
 import {
   startPortableMarkdownFixture,
   startPortableNamedMixedFixture,
+  startPortableRestrictedPracticalFixture,
 } from "./named-pilot-reader.mjs";
-import { cacheRoot } from "./ordinary-grant.mjs";
+import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
+import { cacheRoot, readDeclaredGrantProfile } from "./ordinary-grant.mjs";
 import {
   preparePortableMarkdownMaintenance,
   preparePortableNamedMixedMaintenance,
@@ -119,6 +121,7 @@ function readerLifetime(first, launch, available) {
       scope: first.scope,
       searchMode: first.searchMode,
       ...(first.mixed === true ? { mixed: true } : {}),
+      ...(first.profile ? { profile: first.profile } : {}),
       ready: first.ready,
       exited: done.promise,
       failed: () => outcome.failed?.() === true,
@@ -242,7 +245,12 @@ export function bindSerializedPortablePilot(operations, launch) {
 
 export async function bindOrdinaryMarkdownPilot(vault) {
   const root = cacheRoot(vault);
-  const prepared = await preparePortableMarkdownMaintenance(root, vault);
+  const profile = readDeclaredGrantProfile(root);
+  const prepared = await preparePortableMarkdownMaintenance(
+    root,
+    vault,
+    profile === MD_SCALE_PROFILE ? profile : undefined,
+  );
   return bindPortablePilot(root, prepared, false);
 }
 
@@ -262,6 +270,8 @@ function bindPortablePilot(root, { ticket, operations }, mixed, candidate = fals
   return bindSerializedPortablePilot(operations, async (current) => {
     const expected = await operations.verifyAsync();
     if (current() !== true) throw Error("REVOKED");
+    if (operations.profile === MD_SCALE_PROFILE)
+      return startPortableRestrictedPracticalFixture(root, ticket, expected, current);
     return mixed
       ? startPortableNamedMixedFixture(root, ticket, expected, current, "verified", candidate)
       : startPortableMarkdownFixture(root, ticket, expected, "verified", current);

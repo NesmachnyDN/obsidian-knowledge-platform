@@ -79,6 +79,24 @@ and uses local files and anonymous worker pipes only.
    private per-vault directory before running setup again. Never share or
    transplant cache state between selections.
 
+### Explicit practical Markdown grant (#143)
+
+For a fresh disposable or owner-authorized copied-file vault, append
+`--practical-markdown` to the setup command. The private grant explicitly
+selects the scale Markdown profile and compact v8 store. The desktop owner
+and fixed worker launchers validate that profile before admitting any
+request. The existing grant without this flag remains the v1 64 KiB route;
+neither route adopts or overwrites the other's cache.
+
+The practical route admits lowercase Markdown up to 1 MiB per file within
+the same 32 MiB admitted corpus budget and existing source/entry bounds.
+Binary files remain excluded. Search is verified-candidate only; compact
+preview and editor digest proofs preserve late source coordinates without
+transmitting the whole note. Status reports exclusions over 1 MiB for this
+profile. Full refresh, selected edits and oversized retirement use the
+same owned cancellation and retirement barriers. Do not copy a cache
+between vaults; create an explicit grant in a fresh private cache.
+
 Ordinary Markdown discovery opens the granted directory and checks its device
 and inode before enumeration. It resolves each child through the open parent
 using Linux `/proc/self/fd` and refuses symbolic links. Extraction, selected

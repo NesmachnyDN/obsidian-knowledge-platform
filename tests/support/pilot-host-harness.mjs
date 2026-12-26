@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
+import { createDesktopPlugin, loadPayload } from "../../plugin/desktop/entry.cjs";
 import statusApi from "../../plugin/desktop/index-status.cjs";
 import { Modal } from "./modal-test-double.mjs";
 
@@ -452,4 +453,74 @@ export async function searchStringProperty(modal, key, value, query) {
   modal.filter.value.value = value;
   modal.input.value = query;
   await modal.search();
+}
+
+export function createOrdinaryHost(t, vault) {
+  const h = hostHarness({ sources: vault });
+  const status = statusHost("okp-index-status");
+  h.plugin.addStatusBarItem = status.plugin.addStatusBarItem;
+  h.plugin.registerView = status.plugin.registerView;
+  h.plugin.app.workspace.getLeavesOfType = status.plugin.app.workspace.getLeavesOfType;
+  class FileSystemAdapter {
+    getBasePath() {
+      return vault;
+    }
+    on(...args) {
+      return h.plugin.app.vault.on(...args);
+    }
+  }
+  const previous = process.type;
+  process.type = "renderer";
+  t.after(() => {
+    if (previous === undefined) delete process.type;
+    else process.type = previous;
+  });
+  let reconciliations = 0,
+    readerExit;
+  function countReconciliations(...args) {
+    const loaded = loadPayload(...args);
+    return {
+      ...loaded,
+      async bind(root) {
+        const pilot = await loaded.bind(root);
+        const { start } = pilot;
+        pilot.start = async (...args) => {
+          const session = await start(...args);
+          readerExit = session.exited;
+          return session;
+        };
+        const { reconcile } = pilot.operations;
+        pilot.operations.reconcile = (current) => {
+          reconciliations++;
+          return reconcile(current);
+        };
+        return pilot;
+      },
+    };
+  }
+  const Plugin = createDesktopPlugin(
+    {
+      Plugin: class {},
+      Modal: h.CaptureModal,
+      ItemView,
+      FileSystemAdapter,
+      apiVersion: "1.16.2",
+    },
+    undefined,
+    countReconciliations,
+  );
+  function instance() {
+    const plugin = Object.assign(new Plugin(), h.plugin);
+    plugin.app.vault.adapter = new FileSystemAdapter();
+    plugin.app.vault.configDir = ".obsidian";
+    plugin.manifest = { id: "okp-basic-search", dir: ".obsidian/plugins/okp-basic-search" };
+    return plugin;
+  }
+  return {
+    h,
+    status,
+    instance,
+    reconciliationCount: () => reconciliations,
+    getReaderExit: () => readerExit,
+  };
 }

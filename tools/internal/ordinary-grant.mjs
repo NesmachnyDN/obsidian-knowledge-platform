@@ -102,6 +102,16 @@ function profileLimit(profile) {
 
 export function readGrant(root, profile = MD_PROFILE) {
   profileLimit(profile);
+  return readBoundGrant(root, profile);
+}
+
+// Host selects only the explicit profile in the already identity-bound grant.
+// Unlike a legacy read this never interprets a practical grant as v1.
+export function readDeclaredGrantProfile(root) {
+  return readBoundGrant(root).profile;
+}
+
+function readBoundGrant(root, profile) {
   if (!ordinaryRoot(root)) throw Error("INVALID_CACHE");
   directory(dirname(root), true);
   directory(root, true);
@@ -111,6 +121,8 @@ export function readGrant(root, profile = MD_PROFILE) {
   if (stat.uid !== BigInt(process.getuid()) || (stat.mode & 0o777n) !== 0o600n)
     throw Error("INVALID_GRANT");
   const grant = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  profile ??= Object.hasOwn(grant, "profile") ? grant.profile : MD_PROFILE;
+  profileLimit(profile);
   const expected = selection(root, grant.vault, grant.subtree);
   if (profile === MD_SCALE_PROFILE) expected.profile = profile;
   if (
@@ -316,7 +328,6 @@ export async function enableOrdinary(vault, subtree, profile = MD_PROFILE) {
   const { saveCatalog } = await import("./markdown-catalog.mjs");
   const db = join(root, "index.sqlite");
   // The practical profile is explicit and incompatible with the legacy grant.
-  // No CLI or host selector is enabled until the complete path is qualified.
   const view = profile === MD_SCALE_PROFILE ? persistentPracticalView : persistentMarkdownView;
   view(db, "restricted", { create: true }).close();
   if (profile === MD_SCALE_PROFILE) grant.profile = profile;
