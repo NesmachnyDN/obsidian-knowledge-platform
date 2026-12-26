@@ -118,8 +118,11 @@ function inventoryReadFailed(error) {
   throw error;
 }
 
-function checkedInventoryFile(path, device, maxBytes, read) {
+function checkedInventoryFile(path, device, maxBytes, read, skipAbove) {
   const { stat, limit, verify } = inventoryFile(path, device, maxBytes);
+  // Ordinary discovery may explicitly omit an observed oversized source.
+  // Its owner must recheck this exact stamp before reporting the exclusion.
+  if (skipAbove !== undefined && stat.size > BigInt(skipAbove)) return { stat, oversized: true };
   try {
     return finishInventoryFile(path, stat, read(path, limit, verify));
   } catch (error) {
@@ -127,15 +130,21 @@ function checkedInventoryFile(path, device, maxBytes, read) {
   }
 }
 
-export function readInventoryFile(path, device, maxBytes) {
-  return checkedInventoryFile(path, device, maxBytes, (file, max, verify) => {
-    const bytes = readFixtureFile(file, max, verify);
-    return { bytes, length: bytes.length };
-  });
+export function readInventoryFile(path, device, maxBytes, skipAbove) {
+  return checkedInventoryFile(
+    path,
+    device,
+    maxBytes,
+    (file, max, verify) => {
+      const bytes = readFixtureFile(file, max, verify);
+      return { bytes, length: bytes.length };
+    },
+    skipAbove,
+  );
 }
 
-export function digestInventoryFile(path, device, maxBytes) {
-  return checkedInventoryFile(path, device, maxBytes, digestFixtureFile);
+export function digestInventoryFile(path, device, maxBytes, skipAbove) {
+  return checkedInventoryFile(path, device, maxBytes, digestFixtureFile, skipAbove);
 }
 
 export async function digestInventoryFileAsync(path, device, maxBytes, collectBytes = false) {

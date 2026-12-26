@@ -130,13 +130,17 @@ test("sidebar groups canonical observations without replacing the mounted action
     kind: "full",
     at: 0,
     outcomes: { complete: 1, empty: 0, partial: 0, pending: 0, failed: 0, unsupported: 0 },
+    oversized: 2,
   };
   status.state("checked", 1, observation, 1000);
   assert.deepEqual(headings(), ["Index and coverage", "Maintenance", "Search"]);
   assert.equal(button(host.panel), action);
   const rows = metrics.children.filter((row) => row.tag === "p").map((row) => row.text);
   assert.ok(rows.some((text) => text.includes("1 complete")));
+  assert.ok(rows.includes("Markdown excluded over 64 KiB at full reconciliation: 2"));
   assert.equal(host.item.title, rows.join(". ") + ". Open OKP index details.");
+  status.state("checked", 1, { ...observation, oversized: -1 }, 1000);
+  assert.match(host.item.title, /Markdown excluded over 64 KiB at full reconciliation: unknown/u);
   host.admitted = false;
   status.state("checking");
   assert.deepEqual(headings(), ["Index and coverage", "Search"]);

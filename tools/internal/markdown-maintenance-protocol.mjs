@@ -41,10 +41,26 @@ export function validMaintenanceOutcomes(counts, expected) {
   return total <= MAX_SOURCES && (expected === undefined || total === expected);
 }
 
+export function validMaintenanceOversized(oversized, catalogued) {
+  return (
+    Number.isSafeInteger(oversized) &&
+    oversized >= 0 &&
+    Number.isSafeInteger(catalogued) &&
+    catalogued >= 0 &&
+    oversized + catalogued <= MAX_SOURCES
+  );
+}
+
 function validFullResult(result, ordinary) {
-  return ordinary
-    ? exact(result, ["outcomes"]) && validMaintenanceOutcomes(result.outcomes)
-    : result === null;
+  if (!ordinary) return result === null;
+  return (
+    exact(result, ["outcomes", "oversized"]) &&
+    validMaintenanceOutcomes(result.outcomes) &&
+    validMaintenanceOversized(
+      result.oversized,
+      Object.values(result.outcomes).reduce((a, b) => a + b, 0),
+    )
+  );
 }
 
 export function validMaintenanceReply(reply, request, ordinary = false) {

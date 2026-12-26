@@ -53,9 +53,18 @@ and uses local files and anonymous worker pipes only.
    existing file checks without extra reads, scans or polling.
    Only lowercase
    `.md` and supported Properties are included. Hidden paths and other formats
-   are excluded. Symlinks, unsafe paths and exceeded limits can block refresh.
-   P1 bounds include 64 KiB per note, 32 MiB total, 10,000 notes, 20,000
-   entries, depth 32 and five results. External changes may require a plugin
+   are excluded. A securely observed regular Markdown file over 64 KiB is
+   excluded without reading its contents; its old catalogue/index entry is
+   retired at full reconciliation. The status details report the count of
+   oversized exclusions at that full reconciliation, separately from
+   catalogued outcomes, not a count of all unsupported formats. A selected
+   refresh crossing the size limit requires full reconciliation; old hits are
+   withheld. Shrinking a note makes it eligible at the next full refresh,
+   possibly with a new source ID. This is not large-note extraction.
+   Symlinks, hardlinks, unsafe paths and aggregate limit violations still block
+   refresh. P1 bounds include 64 KiB per admitted note, 32 MiB admitted bytes,
+   10,000 Markdown entries including oversized exclusions, 20,000 entries,
+   depth 32 and five results. External changes may require a plugin
    restart for full reconciliation. Original navigation checks current evidence
    and editor content before selection.
 4. Disable the plugin and close Obsidian before moving the cache or payload.

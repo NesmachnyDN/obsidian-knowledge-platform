@@ -5,7 +5,13 @@ import { createRequire, syncBuiltinESMExports } from "node:module";
 import { createHash } from "node:crypto";
 import fs, { createReadStream, Dir, fstatSync, lstatSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { refreshMarkdownPilot, refreshChangedMarkdown } from "../tools/markdown-pilot.mjs";
+import {
+  refreshMarkdownPilot,
+  refreshChangedMarkdown,
+  searchMarkdownPilot,
+  searchVerifiedMarkdownCandidates,
+} from "../tools/markdown-pilot.mjs";
+import { MAX_SOURCE_BYTES, MAX_CORPUS_BYTES } from "../core/source-primitives.mjs";
 import { executeMarkdownMaintenance } from "../tools/internal/markdown-maintenance-operation.mjs";
 import {
   mkdirSync,
@@ -14,6 +20,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  linkSync,
   chmodSync,
   copyFileSync,
   cpSync,
@@ -188,6 +195,124 @@ test("ordinary discovery never reads an outside note after its parent is replace
   rmSync(nested);
   renameSync(nested + "-old", nested);
   assert.equal(refreshMarkdownPilot(root).changes.processed, 1);
+});
+
+test("ordinary oversized Markdown is omitted without body reads, retired on growth and readmitted on shrink", async (t) => {
+  const { vault, source } = folder(t);
+  const a = join(source, "A.md"),
+    b = join(source, "B.md"),
+    c = join(source, "C.md");
+  const sized = (term, size) => term + "\n" + " ".repeat(size - term.length - 1);
+  writeFileSync(a, sized("SHARED", MAX_SOURCE_BYTES));
+  writeFileSync(b, "SHARED\n");
+  writeFileSync(c, sized("EXCLUDED", MAX_SOURCE_BYTES + 1));
+  const root = await enableOrdinary(vault, "Work/Ideas");
+  const read = fs.readSync;
+  let oversizedReads = 0;
+  t.mock.method(fs, "readSync", (fd, ...args) => {
+    const stat = fstatSync(fd, { bigint: true });
+    if (stat.size > BigInt(MAX_SOURCE_BYTES)) oversizedReads++;
+    return read(fd, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    const query = (term) => ({ term, predicate: null, limit: 5 });
+    const first = refreshMarkdownPilot(root);
+    assert.equal(first.oversized, 1);
+    assert.equal(first.summary.planned, 2);
+    assert.equal(first.summary.excluded, 1);
+    assert.equal(first.summary.outcomes.complete, 2);
+    assert.equal(searchMarkdownPilot(root, query("EXCLUDED")).hits.length, 0);
+    const hits = () => searchVerifiedMarkdownCandidates(root, query("SHARED"));
+    assert.deepEqual(
+      hits()
+        .hits.map((h) => h.sourcePath)
+        .sort(),
+      ["A.md", "B.md"],
+    );
+    writeFileSync(b, sized("SHARED", MAX_SOURCE_BYTES + 1));
+    const stale = hits();
+    assert.deepEqual(
+      stale.hits.map((h) => h.sourcePath),
+      ["A.md"],
+    );
+    assert.equal(stale.withheld, 1);
+    assert.equal(
+      refreshChangedMarkdown(root, { paths: ["B.md"] }).status,
+      "reconciliation-required",
+    );
+    const retired = refreshMarkdownPilot(root);
+    assert.equal(retired.oversized, 2);
+    assert.equal(retired.changes.removed, 1);
+    assert.equal(retired.summary.planned, 1);
+    assert.equal(retired.summary.outcomes.complete, 1);
+    assert.equal(hits().withheld, 0);
+    assert.deepEqual(
+      hits().hits.map((h) => h.sourcePath),
+      ["A.md"],
+    );
+    writeFileSync(b, "SHARED\n");
+    assert.equal(
+      refreshChangedMarkdown(root, { paths: ["B.md"] }).status,
+      "reconciliation-required",
+    );
+    assert.equal(refreshMarkdownPilot(root).oversized, 1);
+    assert.deepEqual(
+      hits()
+        .hits.map((h) => h.sourcePath)
+        .sort(),
+      ["A.md", "B.md"],
+    );
+    assert.equal(oversizedReads, 0);
+    linkSync(c, join(source, "hardlink.md"));
+    assert.throws(() => refreshMarkdownPilot(root), /invalid-fixture-file/u);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
+
+test("ordinary oversized exclusion does not relax the admitted corpus byte budget", async (t) => {
+  const { vault, source } = folder(t);
+  const root = await enableOrdinary(vault, "Work/Ideas");
+  const bytes = Buffer.alloc(MAX_SOURCE_BYTES, 32);
+  for (let i = 0; i <= MAX_CORPUS_BYTES / MAX_SOURCE_BYTES; i++)
+    writeFileSync(join(source, "note-" + i + ".md"), bytes);
+  assert.throws(() => refreshMarkdownPilot(root), /invalid-fixture-file/u);
+  assert.deepEqual(JSON.parse(readFileSync(join(root, "identity.json"))).sources, []);
+});
+
+test("ordinary oversized exclusion rechecks the observed stamp before publication", async (t) => {
+  const { vault, source } = folder(t);
+  const root = await enableOrdinary(vault, "Work/Ideas");
+  const file = join(source, "Race.md");
+  writeFileSync(file, Buffer.alloc(MAX_SOURCE_BYTES + 1, 32));
+  const before = readFileSync(join(root, "identity.json"));
+  const stat = fs.lstatSync;
+  let changed = false;
+  t.mock.method(fs, "lstatSync", (path, ...args) => {
+    const result = stat(path, ...args);
+    if (
+      !changed &&
+      typeof path === "string" &&
+      path.startsWith("/proc/self/fd/") &&
+      path.endsWith("/Race.md")
+    ) {
+      changed = true;
+      writeFileSync(file, "RE_ADMITTED");
+    }
+    return result;
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => refreshMarkdownPilot(root), /fixture-inventory-changed/u);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert(changed);
+  assert.deepEqual(readFileSync(join(root, "identity.json")), before);
+  assert.equal(refreshMarkdownPilot(root).summary.outcomes.complete, 1);
 });
 
 // The existing owner checks are deliberately driven from a second SQLite
@@ -392,6 +517,7 @@ function preparePortablePayload(vault) {
 }
 
 function expectCompleteOutcomes(status, count) {
+  assert.match(status.item.title, /Markdown excluded over 64 KiB at full reconciliation: 1/u);
   assert.match(
     status.item.title,
     new RegExp(`${count} complete, 0 empty, 0 partial, 0 pending, 0 failed, 0 unsupported`, "u"),
@@ -450,6 +576,7 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
   writeFileSync(join(source, ".hidden.md"), body);
   writeFileSync(join(vault, "outside.md"), body);
   writeFileSync(join(source, "other.pdf"), body);
+  writeFileSync(join(source, "oversize.md"), Buffer.alloc(MAX_SOURCE_BYTES + 1, 32));
   symlinkSync(note, join(vault, "outside-link"));
   const { PORTABLE_NODE_SHA256, admitPortableWorker } = require(
     join(payload, "tools/internal/portable-worker.mjs"),
@@ -504,6 +631,7 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     assert.match(status.item.title, /Catalogued Markdown sources at last check: 1;/u);
     assert.match(status.item.title, /Selected refresh: 1 processed, 0 unchanged/u);
     assert.match(status.item.title, /Markdown outcomes at full reconciliation: unknown/u);
+    assert.doesNotMatch(status.item.title, /Markdown excluded over 64 KiB/u);
     renameSync(note, join(source, "B.md"));
     h.handlers.get("rename")({ path: "Work/Ideas/B.md" });
     await run();

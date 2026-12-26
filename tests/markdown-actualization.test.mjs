@@ -101,7 +101,7 @@ test("owner-local reporting observes actual successful operations, not verificat
     {
       async verify() {},
       async reconcile() {
-        return { outcomes };
+        return { outcomes, oversized: 2 };
       },
       async selected() {
         return { status: "updated", changes: { processed: 1, unchanged: 0 } };
@@ -118,6 +118,7 @@ test("owner-local reporting observes actual successful operations, not verificat
   assert.deepEqual(full.slice(0, 2), ["checked", 1]);
   assert.equal(full[2].kind, "full");
   assert.deepEqual(full[2].outcomes, outcomes);
+  assert.equal(full[2].oversized, 2);
   assert(Number.isSafeInteger(full[2].at));
   assert.equal(full[3], 4096);
   bytes = 8192;
@@ -129,6 +130,7 @@ test("owner-local reporting observes actual successful operations, not verificat
   assert(await c.flush(false));
   const selected = events.at(-1)[2];
   assert.equal(selected.kind, "selected");
+  assert.equal(selected.oversized, undefined);
   assert(Number.isSafeInteger(selected.at));
   assert.deepEqual(selected.changes, { processed: 1, unchanged: 0 });
   await c.close();

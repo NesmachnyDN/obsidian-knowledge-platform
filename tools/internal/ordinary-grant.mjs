@@ -184,15 +184,29 @@ function observeEntries(directory, relative, depth, state) {
       } else if (MARKDOWN_COORDINATES.profile(key) !== null) {
         if (!entry.isFile() || !MARKDOWN_COORDINATES.path(key))
           throw Error("invalid-markdown-entry");
-        if (state.files.size >= MAX_SOURCES) throw Error("source-count-limit");
-        const limit = Math.min(MAX_SOURCE_BYTES, MAX_CORPUS_BYTES - state.bytes);
-        const { digest, stat } = digestInventoryFile(path, state.device, limit);
-        state.bytes += Number(stat.size);
-        state.files.set(key, { stat, revision: digest });
+        observeMarkdownEntry(path, key, state);
       } else state.excluded++;
     }
   } finally {
     dir.closeSync();
+  }
+}
+
+function observeMarkdownEntry(path, key, state) {
+  if (state.files.size + state.oversized.size >= MAX_SOURCES) throw Error("source-count-limit");
+  const limit = Math.min(MAX_SOURCE_BYTES, MAX_CORPUS_BYTES - state.bytes);
+  const { digest, stat, oversized } = digestInventoryFile(
+    path,
+    state.device,
+    limit,
+    MAX_SOURCE_BYTES,
+  );
+  if (oversized) {
+    state.oversized.set(key, stat);
+    state.excluded++;
+  } else {
+    state.bytes += Number(stat.size);
+    state.files.set(key, { stat, revision: digest });
   }
 }
 
@@ -201,7 +215,8 @@ function observeEntries(directory, relative, depth, state) {
 export function ordinaryInventory(grant, discover = false) {
   const directories = new Map();
   const files = new Map();
-  const state = { directories, files, count: 0, excluded: 0, bytes: 0 };
+  const oversized = new Map();
+  const state = { directories, files, oversized, count: 0, excluded: 0, bytes: 0 };
   withSelection(grant, (directory, stat) => {
     state.device = stat.dev;
     directories.set("", stat);
@@ -223,10 +238,16 @@ export function ordinaryInventory(grant, discover = false) {
     const expected = files.get(key);
     if (discover && !expected) throw Error("unadmitted-markdown-path");
     return withOriginal(grant, directories, key, (path, device) => {
-      const { bytes, stat } = readInventoryFile(path, device, max);
+      const result = readInventoryFile(path, device, max, discover ? undefined : MAX_SOURCE_BYTES);
+      const { stat } = result;
       if (expected) unchanged(expected.stat, stat);
-      else files.set(key, { stat });
-      return bytes;
+      if (oversized.has(key)) unchanged(oversized.get(key), stat);
+      if (result.oversized) {
+        oversized.set(key, stat);
+        throw Error("evidence-unavailable");
+      }
+      if (!expected) files.set(key, { stat });
+      return result.bytes;
     });
   }
   function verify() {
@@ -236,6 +257,10 @@ export function ordinaryInventory(grant, discover = false) {
       unchanged(stat, lstatSync(path, { bigint: true }));
     }
     for (const key of files.keys()) original(key, MAX_SOURCE_BYTES);
+    for (const [key, stat] of oversized)
+      withOriginal(grant, directories, key, (path) =>
+        unchanged(stat, lstatSync(path, { bigint: true })),
+      );
   }
   read.digest = (key) => {
     if (!files.get(key)?.revision) {

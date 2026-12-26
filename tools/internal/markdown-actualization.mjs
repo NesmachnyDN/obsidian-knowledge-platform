@@ -37,7 +37,12 @@ export function bindMarkdownActualization(
     return true;
   }
   function fullObservation(receipt) {
-    return { kind: "full", at: Date.now(), outcomes: receipt?.outcomes };
+    return {
+      kind: "full",
+      at: Date.now(),
+      outcomes: receipt?.outcomes,
+      oversized: receipt?.oversized,
+    };
   }
   function acceptSelected(result) {
     if (result.status === "reconciliation-required") requireFull();
