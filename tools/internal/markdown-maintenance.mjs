@@ -275,6 +275,10 @@ function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = 
             if (closed || active || checking) throw Error("REVOKED");
             return authority.sources.length;
           },
+          checkedIndexBytes() {
+            if (closed || active || checking) throw Error("REVOKED");
+            return authority.checkedIndexBytes();
+          },
         }
       : {}),
     scope: authority.scope,

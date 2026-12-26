@@ -44,8 +44,13 @@ and uses local files and anonymous worker pipes only.
    are verified candidates, with no completeness claim. The native status
    details show the last checked restricted Markdown catalogue count, not a
    count of successfully extracted or fully indexed files. Pending, stale,
-   unavailable and failed states clear that aggregate. Index size and full
-   coverage remain unknown; no extra read, scan or polling is introduced.
+   unavailable and failed states clear that aggregate. The status bar tooltip
+   and sidebar show the logical index size at the last successful coordinate
+   and catalogue check. This non-atomic sum includes the database and any
+   SQLite WAL, SHM and journal files present when checked. The size is unknown
+   until verified and clears when the observation becomes stale or invalid.
+   Corpus freshness and completeness remain unverified. Reporting uses the
+   existing file checks without extra reads, scans or polling.
    Only lowercase
    `.md` and supported Properties are included. Hidden paths and other formats
    are excluded. Symlinks, unsafe paths and exceeded limits can block refresh.
@@ -1236,5 +1241,13 @@ size; the status surfaces show complete, empty, partial, pending, failed and
 unsupported Markdown outcomes at that full reconciliation. Verification alone
 retains the observation. Selected refresh, staleness and retirement invalidate
 it; no complete-corpus or present-time coverage is inferred. Other owner modes
-do not emit these counts. Index size remains unknown. No additional read, query,
-scan or polling is introduced.
+do not emit these counts. No additional read, query, scan or polling is introduced.
+
+The restricted ordinary owner also reports logical index bytes from its existing
+validated DB and present SQLite WAL/SHM/journal coordinate observations after a
+successful catalogue verification. Both native surfaces show the last checked
+sum, which is not an atomic filesystem snapshot, allocated disk space, total
+cache size, or corpus coverage. Verification can update the size; a successful
+query retains it. Staleness, unavailable/invalid size, failure or revocation
+clears it. Public and mixed owners leave size unknown. No new stat, read, SQL,
+polling, storage or protocol operation is introduced.

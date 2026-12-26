@@ -99,6 +99,52 @@ test("ordinary host is explicit and refuses hidden, escape, symlink and replaced
   assert.throws(() => bindNamedPilotAuthority(root));
 });
 
+test("restricted checked index size reuses the admitted DB and sidecar stats", async (t) => {
+  const { vault } = folder(t);
+  const root = await enableOrdinary(vault, "Work/Ideas");
+  const path = join(root, "index.sqlite");
+  const paths = ["", "-wal", "-shm", "-journal"].map((suffix) => path + suffix);
+  const oracle = () =>
+    paths.reduce((sum, name) => sum + (lstatSync(name, { throwIfNoEntry: false })?.size ?? 0), 0);
+  const authority = bindNamedPilotAuthority(root);
+  try {
+    assert.equal(authority.checkedIndexBytes(), oracle());
+    const writer = new DatabaseSync(path);
+    try {
+      writer.exec("PRAGMA journal_mode=WAL; CREATE TABLE size_probe (value TEXT);");
+      assert(lstatSync(path + "-wal").size > 0);
+      assert(lstatSync(path + "-shm").size > 0);
+      const expected = oracle();
+      const originalStat = fs.lstatSync;
+      let calls = 0;
+      fs.lstatSync = (name, ...args) => {
+        if (paths.includes(name)) calls++;
+        return originalStat(name, ...args);
+      };
+      syncBuiltinESMExports();
+      try {
+        await authority.verifyAsync();
+        assert.equal(calls, 12, "two existing grant, coordinate and identity checks only");
+        assert.equal(authority.checkedIndexBytes(), expected);
+        assert.equal(calls, 12, "reporting performs no stat");
+      } finally {
+        fs.lstatSync = originalStat;
+        syncBuiltinESMExports();
+      }
+    } finally {
+      writer.close();
+    }
+    authority.verify();
+    assert.equal(authority.checkedIndexBytes(), oracle());
+    rmSync(join(root, "grant.json"));
+    assert.throws(authority.verify, /REVOKED/u);
+    assert.throws(authority.checkedIndexBytes, /REVOKED/u);
+  } finally {
+    authority.close();
+  }
+  assert.throws(authority.checkedIndexBytes, /REVOKED/u);
+});
+
 test("ordinary discovery never reads an outside note after its parent is replaced", async (t) => {
   const { vault, source } = folder(t);
   const nested = join(source, "Nested");
@@ -433,6 +479,7 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     assert.match(status.item.title, /Catalogued Markdown sources at last check: 1;/u);
     assert.match(status.item.title, /Last completed maintenance: Full reconciliation at /u);
     expectCompleteOutcomes(status, 1);
+    assert.match(status.item.title, /logical index size at last check: [1-9][0-9]* bytes/u);
     assert.equal(modal.hits[0].sourcePath, "A.md");
     assert.match(modal.coverage.textContent, /Selected subtree only/u);
     checkReply(root, modal.hits);
@@ -449,6 +496,7 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     writeFileSync(note, body.replace("REQ-17", "EDIT-17"));
     h.handlers.get("modify")({ path: "Work/Ideas/A.md" });
     assert.doesNotMatch(status.item.title, /Catalogued Markdown sources/u);
+    assert.doesNotMatch(status.item.title, /logical index size at last check/u);
     assert.deepEqual(h.modal.hits, []);
     h.modal.input.value = "EDIT-17";
     await h.modal.search();
