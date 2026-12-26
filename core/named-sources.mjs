@@ -62,6 +62,9 @@ export function bindNamedSources(db, scope, coordinates, envelope) {
       !coordinates.id(id) ||
       !coordinates.path(pathKey) ||
       profile !== coordinates.profile(pathKey) ||
+      (coordinates === PRACTICAL_COORDINATES &&
+        scope === "restricted" &&
+        profile !== MD_SCALE_PROFILE) ||
       !DIGEST.test(revision) ||
       !GENERATION.test(generation)
     )

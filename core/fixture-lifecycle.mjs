@@ -112,6 +112,8 @@ export function persistentPracticalView(
 ) {
   if (verifyWrite !== undefined && typeof verifyWrite !== "function")
     throw Error("invalid-write-fence");
+  if (scope === "restricted" && (pdfExtractor !== undefined || docxExtractor !== undefined))
+    throw Error("unavailable-extraction-profile");
   return persistentView(path, scope, PRACTICAL_COORDINATES, {
     onCreate,
     verifyOpen,

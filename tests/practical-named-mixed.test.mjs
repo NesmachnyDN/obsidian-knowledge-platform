@@ -32,7 +32,11 @@ import {
   markdownReference,
 } from "../core/original-reference.mjs";
 import { sourceDigest } from "../core/source-primitives.mjs";
-import { DOCX_PROFILE, MD_SCALE_PROFILE } from "../core/extraction-profile.mjs";
+import {
+  BATCHED_PDF_PROFILE,
+  DOCX_PROFILE,
+  MD_SCALE_PROFILE,
+} from "../core/extraction-profile.mjs";
 import {
   openPracticalNamedReader,
   refreshPracticalNamedMixed,
@@ -702,6 +706,40 @@ test("the measurement owner binds its marked catalogue, token and both maintenan
   } finally {
     next.close();
   }
+});
+
+test("restricted practical core retains 32 MiB and denies binary adapters and persisted binary rows", (t) => {
+  const f = fixture(t);
+  const file = join(f.root, "restricted.sqlite");
+  const id = "11111111-1111-4111-8111-111111111111";
+  const revision = sourceDigest(Buffer.from("synthetic bytes"));
+  const reject = () => assert.fail("binary adapter must not execute");
+  assert.equal(corpusByteLimit(PRACTICAL_COORDINATES, "restricted"), 32 * 1024 ** 2);
+  assert.equal(corpusByteLimit(PRACTICAL_COORDINATES, "public"), 256 * 1024 ** 2);
+  for (const adapters of [{ pdfExtractor: reject }, { docxExtractor: reject }]) {
+    assert.throws(
+      () => persistentPracticalView(file, "restricted", { create: true, ...adapters }),
+      /unavailable-extraction-profile/,
+    );
+    assert.equal(existsSync(file), false);
+  }
+  const writer = persistentPracticalView(file, "public", { create: true, pdfExtractor: reject });
+  try {
+    assert.equal(
+      writer.stage(id, revision, BATCHED_PDF_PROFILE, "admitted.pdf").outcome,
+      "pending",
+    );
+  } finally {
+    writer.close();
+  }
+  const peer = new DatabaseSync(file);
+  try {
+    peer.exec("UPDATE source SET scope='restricted'");
+  } finally {
+    peer.close();
+  }
+  assert.throws(() => readPracticalView(file, "restricted"), /invalid-markdown-index/);
+  assert.throws(() => persistentPracticalView(file, "restricted"), /invalid-markdown-index/);
 });
 
 test("the fixed measurement grant rejects unknown selectors, foreign paths and scope", (t) => {
