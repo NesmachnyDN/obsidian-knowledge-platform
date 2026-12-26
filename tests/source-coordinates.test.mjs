@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { refreshRestrictedPracticalMarkdown } from "../tools/internal/candidate-named-mixed.mjs";
 import {
   MD_PROFILE,
   PDF_PROFILE,
@@ -242,7 +243,7 @@ test("flat and nested path validation preserves UTF-8 byte and component boundar
   assert.equal(MARKDOWN_COORDINATES.path("Folder/Решение.docx"), false);
 });
 
-test("explicit practical grant binds only the scale Markdown inventory and rejects the legacy route", async (t) => {
+function restrictedContext(t) {
   const { root: cache } = context(t);
   const vault = join(cache, "Vault"),
     source = join(vault, "Work/Ideas");
@@ -253,6 +254,11 @@ test("explicit practical grant binds only the scale Markdown inventory and rejec
     if (previous === undefined) delete process.env.XDG_CACHE_HOME;
     else process.env.XDG_CACHE_HOME = previous;
   });
+  return { vault, source };
+}
+
+test("explicit practical grant binds only the scale Markdown inventory and rejects the legacy route", async (t) => {
+  const { vault, source } = restrictedContext(t);
   await assert.rejects(enableOrdinary(vault, "Work/Ideas", "unknown"), /INVALID_GRANT_PROFILE/);
   const limit = MD_SCALE_DESCRIPTOR.maxBytes;
   const medium = Buffer.alloc(MAX_SOURCE_BYTES + 1, 120);
@@ -335,5 +341,68 @@ test("explicit practical grant binds only the scale Markdown inventory and rejec
     assert.throws(() => bind(), /invalid-markdown-catalog/);
   } finally {
     authority.close();
+  }
+});
+
+test("restricted practical full reconciliation retains one owner and rotates the catalogue before publication", async (t) => {
+  const { vault, source } = restrictedContext(t);
+  const name = "large.md";
+  const raw = Buffer.from(("x".repeat(511) + "\n").repeat(150) + "LATE-17\n");
+  writeFileSync(join(source, name), raw);
+  writeFileSync(join(source, "too-big.md"), Buffer.alloc(MD_SCALE_DESCRIPTOR.maxBytes + 1, 120));
+  writeFileSync(join(source, "not-admitted.pdf"), "not admitted");
+  const root = await enableOrdinary(vault, "Work/Ideas", MD_SCALE_PROFILE);
+  const bind = (expected) =>
+    bindNamedPilotAuthority(
+      root,
+      expected,
+      PRACTICAL_COORDINATES,
+      undefined,
+      undefined,
+      MD_SCALE_PROFILE,
+    );
+  const initial = bind();
+  const token = initial.token;
+  initial.close();
+  await assert.rejects(async () => refreshRestrictedPracticalMarkdown(root, undefined), /REVOKED/);
+  const running = refreshRestrictedPracticalMarkdown(root, token);
+  await assert.rejects(refreshRestrictedPracticalMarkdown(root, token), /candidate-writer-busy/);
+  const first = await running;
+  assert.equal(first.changes.processed, 1);
+  assert.equal(first.oversized, 1);
+  assert.notEqual(first.token, token);
+  assert.throws(() => bind(token), /REVOKED/);
+  const peer = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
+  try {
+    assert.deepEqual(
+      { ...peer.prepare("SELECT path_key, scope, profile, outcome, bytes FROM source").get() },
+      {
+        path_key: name,
+        scope: "restricted",
+        profile: MD_SCALE_PROFILE,
+        outcome: "complete",
+        bytes: raw.length,
+      },
+    );
+    assert.equal(
+      peer.prepare("SELECT count(*) AS total FROM evidence WHERE body='LATE-17'").get().total,
+      1,
+    );
+    writeFileSync(join(source, name), Buffer.alloc(MD_SCALE_DESCRIPTOR.maxBytes + 1, 120));
+    const next = await refreshRestrictedPracticalMarkdown(root, first.token);
+    assert.equal(next.oversized, 2);
+    assert.equal(next.changes.removed, 1);
+    assert.equal(peer.prepare("SELECT count(*) AS total FROM source").get().total, 0);
+    assert.equal(peer.prepare("SELECT count(*) AS total FROM evidence").get().total, 0);
+    writeFileSync(join(source, name), raw);
+    const restored = await refreshRestrictedPracticalMarkdown(root, next.token);
+    assert.equal(restored.changes.processed, 1);
+    assert.equal(restored.oversized, 1);
+    assert.equal(
+      peer.prepare("SELECT count(*) AS total FROM evidence WHERE body='LATE-17'").get().total,
+      1,
+    );
+  } finally {
+    peer.close();
   }
 });

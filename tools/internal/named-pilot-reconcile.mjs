@@ -1,9 +1,21 @@
+import { join } from "node:path";
 import { pilotPaths } from "./named-pilot-paths.mjs";
 import { loadCatalog, reconcileCatalog, saveCatalog } from "./markdown-catalog.mjs";
 import { bindSelectedNamedReads, observeNamed } from "../markdown-inventory.mjs";
 import { ordinaryInventory } from "./ordinary-grant.mjs";
-import { MARKDOWN_COORDINATES, bindPracticalEnvelope } from "../../core/source-coordinates.mjs";
-import { BATCHED_PDF_PROFILE, MD_PROFILE } from "../../core/extraction-profile.mjs";
+import {
+  MARKDOWN_COORDINATES,
+  PRACTICAL_COORDINATES,
+  CANDIDATE_CORPUS_BYTES,
+  SCALE_MARKDOWN_COORDINATES,
+  bindPracticalEnvelope,
+} from "../../core/source-coordinates.mjs";
+import {
+  BATCHED_PDF_PROFILE,
+  MD_PROFILE,
+  MD_SCALE_PROFILE,
+  MD_SCALE_DESCRIPTOR,
+} from "../../core/extraction-profile.mjs";
 import { MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
 import { MAX_SOURCE_BYTES } from "../../core/source-primitives.mjs";
 
@@ -13,16 +25,32 @@ export function selectedReads(paths, coordinates) {
     : bindSelectedNamedReads(paths.sources, coordinates);
 }
 
-export function publicationFence(checkOwner, original) {
+export function publicationFence(checkOwner, original, maxBytes = MAX_SOURCE_BYTES) {
   return (preparedPaths) => {
     checkOwner(preparedPaths === true);
     // The inventory binds each original to its observed file stamp and ancestors.
     // Recheck only this transaction's paths after storage.complete, before commit.
     if (Array.isArray(preparedPaths)) {
-      for (const path of preparedPaths) original(path, MAX_SOURCE_BYTES);
+      for (const path of preparedPaths) original(path, maxBytes);
       checkOwner();
     }
   };
+}
+
+// A rotated catalogue retains the prior physical grant, while the current
+// authority owns the new exact catalogue and the prepared source stamps.
+export function restrictedPublicationFence(profile, prior, current, observed) {
+  if (profile !== MD_SCALE_PROFILE) return undefined;
+  return publicationFence(
+    (full) => {
+      const rotated = current();
+      if (rotated) prior.verifyCoordinates();
+      const owner = rotated ?? prior;
+      (full ? owner.verify : owner.checkCoordinates)();
+    },
+    observed.original,
+    MD_SCALE_DESCRIPTOR.maxBytes,
+  );
 }
 
 export function selectionNeedsReconciliation(indexed, byPath, selectedIds) {
@@ -43,7 +71,10 @@ export function finishNamedRefresh(view, plan, observed, authority, changes) {
   return {
     changes,
     summary,
-    ...(authority.envelope === undefined ? {} : { token: authority.token }),
+    ...(authority.envelope === undefined && authority.profile !== MD_SCALE_PROFILE
+      ? {}
+      : { token: authority.token }),
+    ...(authority.profile === MD_SCALE_PROFILE ? { oversized: observed.oversized.size } : {}),
   };
 }
 
@@ -207,10 +238,12 @@ async function replaceCandidateGroups(view, pending, read, replacePdf, signal, c
   return changes;
 }
 
-export function prepareNamedRefresh(root, move, coordinates, envelope, boundSources) {
-  const paths = pilotPaths(root, coordinates === MARKDOWN_COORDINATES);
+export function prepareNamedRefresh(root, move, coordinates, envelope, boundSources, profile) {
+  const paths = pilotPaths(root, profile ?? coordinates === MARKDOWN_COORDINATES);
   const mixed = coordinates !== MARKDOWN_COORDINATES;
-  const previous = boundSources ?? loadCatalog(paths.catalog, coordinates, envelope);
+  const catalogCoordinates =
+    profile === MD_SCALE_PROFILE ? SCALE_MARKDOWN_COORDINATES : coordinates;
+  const previous = boundSources ?? loadCatalog(paths.catalog, catalogCoordinates, envelope);
   const observed = paths.grant
     ? ordinaryInventory(paths.grant, true)
     : observeNamed(
@@ -218,13 +251,13 @@ export function prepareNamedRefresh(root, move, coordinates, envelope, boundSour
         coordinates,
         bindPracticalEnvelope(paths.sources, "public", envelope),
       );
-  const next = reconcileCatalog(previous, observed.files, move, coordinates);
+  const next = reconcileCatalog(previous, observed.files, move, catalogCoordinates);
   const plan = currentPlan(next.sources, observed, coordinates);
-  return { paths, previous, observed, next, plan, mixed, envelope };
+  return { paths, previous, observed, next, plan, mixed, envelope, catalogCoordinates };
 }
 
 export function publishNamedPlan(
-  { paths, previous, observed, next, envelope },
+  { paths, previous, observed, next, envelope, catalogCoordinates },
   indexed,
   move,
   coordinates,
@@ -235,5 +268,75 @@ export function publishNamedPlan(
     throw Error("refresh-before-move");
   observed.verify();
   if (next.changed)
-    return saveCatalog(paths.catalog, next.sources, coordinates, envelope, verifyPrior);
+    return saveCatalog(
+      paths.catalog,
+      next.sources,
+      catalogCoordinates ?? coordinates,
+      envelope,
+      verifyPrior,
+    );
+}
+
+export async function writeCandidatePlan(
+  coordinates,
+  paths,
+  plan,
+  observed,
+  view,
+  indexed,
+  authority,
+  adapters,
+  signal,
+  openBatchedPdfIndex,
+) {
+  let writer;
+  try {
+    const fence = () => {
+      signal?.throwIfAborted();
+      authority.verify();
+      observed.verify();
+    };
+    if (coordinates === PRACTICAL_COORDINATES) {
+      observed.read.observe = (key, max) => {
+        signal?.throwIfAborted();
+        authority.checkCoordinates();
+        const { revision, bytes } = observed.original(key, max);
+        return { revision, bytes };
+      };
+      return await reconcileCandidateIndex(view, indexed, plan, observed.read, undefined, signal);
+    }
+    writer = openBatchedPdfIndex(paths.db, "public", {
+      corpusBytes: CANDIDATE_CORPUS_BYTES,
+      candidateFailure: true,
+      coordinates,
+      fence,
+    });
+    const byId = new Map(plan.sources.map((row) => [row.id, row]));
+    const replacePdf = ({ id, generation }) => {
+      const { pathKey, revision } = byId.get(id);
+      const bytes = Number(observed.files.get(pathKey).stat.size);
+      return writer.replace(
+        id,
+        generation,
+        bytes,
+        (actual, sink, signal) => {
+          if (actual !== revision) throw Error("revision-mismatch");
+          return adapters.batchedPdfExtractor(join(paths.sources, pathKey), actual, sink, signal);
+        },
+        signal,
+      );
+    };
+    const changes = await reconcileCandidateIndex(
+      view,
+      indexed,
+      plan,
+      observed.read,
+      replacePdf,
+      signal,
+    );
+    fence();
+    return changes;
+  } finally {
+    writer?.close();
+  }
 }

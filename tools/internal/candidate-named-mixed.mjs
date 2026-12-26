@@ -1,11 +1,9 @@
 // Inactive synthetic candidate. The owner must establish exclusive writer ownership
 // and complete outer native retirement before acknowledging maintenance.
 import { lstatSync } from "node:fs";
-import { join } from "node:path";
 import {
   CANDIDATE_MIXED_COORDINATES,
   PRACTICAL_COORDINATES,
-  CANDIDATE_CORPUS_BYTES,
   bindPracticalEnvelope,
 } from "../../core/source-coordinates.mjs";
 import {
@@ -30,7 +28,8 @@ import {
   finishNamedRefresh,
   prepareNamedRefresh,
   publishNamedPlan,
-  reconcileCandidateIndex,
+  restrictedPublicationFence,
+  writeCandidatePlan,
 } from "./named-pilot-reconcile.mjs";
 import { openBatchedPdfIndex } from "./batched-pdf-index.mjs";
 import { unchanged } from "../fixture-inventory.mjs";
@@ -58,7 +57,21 @@ async function practicalWrite(operation, root, ...args) {
   }
 }
 
-export const refreshPracticalNamedMixed = (...args) => practicalWrite(refreshNamed, ...args);
+export const refreshPracticalNamedMixed = (root, adapters, move, signal, envelope, expected) =>
+  practicalWrite(refreshNamed, root, adapters, move, signal, envelope, expected);
+export function refreshRestrictedPracticalMarkdown(root, expected, signal) {
+  if (expected === undefined) throw Error("REVOKED");
+  return practicalWrite(
+    refreshNamed,
+    root,
+    undefined,
+    undefined,
+    signal,
+    undefined,
+    expected,
+    MD_SCALE_PROFILE,
+  );
+}
 export const refreshSelectedPracticalMixed = (...args) => practicalWrite(refreshSelected, ...args);
 export const refreshCandidateNamedMixed = (...args) => refreshNamed(coordinates, ...args);
 export const refreshSelectedCandidateMixed = (...args) => refreshSelected(coordinates, ...args);
@@ -70,7 +83,7 @@ function openNamedWriter(
   observed,
   create = false,
   envelope,
-  { onCreate, authority } = {},
+  { onCreate, authority, verifyWrite } = {},
 ) {
   if (coordinates !== PRACTICAL_COORDINATES)
     return persistentCandidateMixedView(paths.db, "public", {
@@ -86,11 +99,12 @@ function openNamedWriter(
       return adapter(original.path, revision, ...args);
     };
   }
-  return persistentPracticalView(paths.db, "public", {
+  return persistentPracticalView(paths.db, paths.scope, {
     create,
     onCreate,
     verifyOpen: authority?.checkCoordinates,
-    envelope: bindPracticalEnvelope(paths.db, "public", envelope),
+    verifyWrite,
+    envelope: bindPracticalEnvelope(paths.db, paths.scope, envelope),
     pdfExtractor: bind(adapters?.batchedPdfExtractor),
     docxExtractor: bind(adapters?.docxExtractor),
   });
@@ -108,7 +122,7 @@ function requireAdapters(sources, adapters) {
     throw Error("unavailable-extraction-profile");
 }
 
-function publishRefreshAuthority(refresh, indexed, move, coordinates, prior) {
+function publishRefreshAuthority(refresh, indexed, move, coordinates, prior, profile) {
   const published = publishNamedPlan(refresh, indexed, move, coordinates, prior?.verify);
   if (prior && !published) {
     prior.verify();
@@ -121,13 +135,23 @@ function publishRefreshAuthority(refresh, indexed, move, coordinates, prior) {
     coordinates,
     refresh.envelope,
     published,
+    profile,
   );
   prior?.verifyCoordinates();
   if (!isDeepStrictEqual(authority.sources, refresh.next.sources)) throw Error("REVOKED");
   return authority;
 }
 
-async function refreshNamed(coordinates, root, adapters, move, signal, envelope, expected) {
+async function refreshNamed(
+  coordinates,
+  root,
+  adapters,
+  move,
+  signal,
+  envelope,
+  expected,
+  profile,
+) {
   signal?.throwIfAborted();
   const bootstrap =
     envelope !== undefined && expected === undefined
@@ -136,7 +160,7 @@ async function refreshNamed(coordinates, root, adapters, move, signal, envelope,
   let prior =
     expected === undefined
       ? undefined
-      : bindNamedPilotAuthority(root, expected, coordinates, envelope);
+      : bindNamedPilotAuthority(root, expected, coordinates, envelope, undefined, profile);
   let view, authority;
   try {
     const refresh = prepareNamedRefresh(
@@ -145,6 +169,7 @@ async function refreshNamed(coordinates, root, adapters, move, signal, envelope,
       coordinates,
       envelope,
       (bootstrap ?? prior)?.sources,
+      profile,
     );
     const { paths, plan, observed } = refresh;
     requireAdapters(plan.sources, adapters);
@@ -158,6 +183,7 @@ async function refreshNamed(coordinates, root, adapters, move, signal, envelope,
           unchanged(stat, lstatSync(paths.db, { bigint: true }));
         };
       });
+    const verifyWrite = restrictedPublicationFence(profile, prior, () => authority, observed);
     view = openNamedWriter(
       paths,
       coordinates,
@@ -165,11 +191,11 @@ async function refreshNamed(coordinates, root, adapters, move, signal, envelope,
       observed,
       envelope === undefined ? !paths.exists : Boolean(bootstrap),
       envelope,
-      { onCreate, authority: prior },
+      { onCreate, authority: prior, verifyWrite },
     );
     prior?.verify();
     const indexed = view.indexedSources();
-    authority = publishRefreshAuthority(refresh, indexed, move, coordinates, prior);
+    authority = publishRefreshAuthority(refresh, indexed, move, coordinates, prior, profile);
     const changes = await writeCandidatePlan(
       coordinates,
       paths,
@@ -180,75 +206,13 @@ async function refreshNamed(coordinates, root, adapters, move, signal, envelope,
       authority,
       adapters,
       signal,
+      openBatchedPdfIndex,
     );
     return finishNamedRefresh(view, plan, observed, authority, changes);
   } finally {
     prior?.close();
     authority?.close();
     view?.close();
-  }
-}
-
-async function writeCandidatePlan(
-  coordinates,
-  paths,
-  plan,
-  observed,
-  view,
-  indexed,
-  authority,
-  adapters,
-  signal,
-) {
-  let writer;
-  try {
-    const fence = () => {
-      signal?.throwIfAborted();
-      authority.verify();
-      observed.verify();
-    };
-    if (coordinates === PRACTICAL_COORDINATES) {
-      observed.read.observe = (key, max) => {
-        signal?.throwIfAborted();
-        authority.checkCoordinates();
-        const { revision, bytes } = observed.original(key, max);
-        return { revision, bytes };
-      };
-      return await reconcileCandidateIndex(view, indexed, plan, observed.read, undefined, signal);
-    }
-    writer = openBatchedPdfIndex(paths.db, "public", {
-      corpusBytes: CANDIDATE_CORPUS_BYTES,
-      candidateFailure: true,
-      coordinates,
-      fence,
-    });
-    const byId = new Map(plan.sources.map((row) => [row.id, row]));
-    const replacePdf = ({ id, generation }) => {
-      const { pathKey, revision } = byId.get(id);
-      const bytes = Number(observed.files.get(pathKey).stat.size);
-      return writer.replace(
-        id,
-        generation,
-        bytes,
-        (actual, sink, signal) => {
-          if (actual !== revision) throw Error("revision-mismatch");
-          return adapters.batchedPdfExtractor(join(paths.sources, pathKey), actual, sink, signal);
-        },
-        signal,
-      );
-    };
-    const changes = await reconcileCandidateIndex(
-      view,
-      indexed,
-      plan,
-      observed.read,
-      replacePdf,
-      signal,
-    );
-    fence();
-    return changes;
-  } finally {
-    writer?.close();
   }
 }
 
@@ -338,6 +302,7 @@ async function refreshSelected(
       authority,
       adapters,
       signal,
+      openBatchedPdfIndex,
     );
     selected.verify();
     authority.verify();
