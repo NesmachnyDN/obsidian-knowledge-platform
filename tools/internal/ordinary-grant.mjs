@@ -1,9 +1,25 @@
-import { lstatSync, realpathSync, mkdirSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  opendirSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve, isAbsolute } from "node:path";
-import { sourceDigest } from "../../core/source-primitives.mjs";
+import {
+  MAX_CORPUS_BYTES,
+  MAX_NAMED_ENTRIES,
+  MAX_SOURCES,
+  MAX_SOURCE_BYTES,
+  sourceDigest,
+} from "../../core/source-primitives.mjs";
 import { MARKDOWN_COORDINATES } from "../../core/source-coordinates.mjs";
 import { exact } from "../../core/evidence-shape.mjs";
-import { readInventoryFile } from "../fixture-inventory.mjs";
+import { digestInventoryFile, readInventoryFile, unchanged } from "../fixture-inventory.mjs";
 
 export function ordinaryRoot(root) {
   return (
@@ -94,10 +110,143 @@ export function readGrant(root) {
     vault: grant.vault,
     subtree: grant.subtree,
     sources: join(grant.vault, grant.subtree),
+    sourceId: grant.sourceId,
     stamp: sourceDigest(
       JSON.stringify([identity(stat), String(stat.ctimeNs), sourceDigest(bytes)]),
     ),
   };
+}
+
+// Linux resolves each child relative to its still-open parent. O_NOFOLLOW
+// applies to the single untrusted component, including on directory opens.
+function withDirectory(path, visit) {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    const stat = fstatSync(fd, { bigint: true });
+    return visit(`/proc/self/fd/${fd}`, stat);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function withSelection(grant, visit) {
+  return withDirectory(grant.sources, (directory, stat) => {
+    if (identity(stat) !== grant.sourceId) throw Error("REVOKED");
+    return visit(directory, stat);
+  });
+}
+
+function rememberDirectory(directories, key, stat, device) {
+  if (stat.dev !== device) throw Error("invalid-markdown-directory");
+  if (directories.has(key)) unchanged(directories.get(key), stat);
+  else directories.set(key, stat);
+}
+
+// Reopen only the requested chain. Keep at most one descriptor per level,
+// even when the catalogue contains thousands of distinct directories.
+function withOriginal(grant, directories, key, visit) {
+  if (!MARKDOWN_COORDINATES.path(key)) throw Error("invalid-markdown-entry");
+  const parts = key.split("/");
+  const name = parts.pop();
+  if (parts.length > 32) throw Error("directory-depth-limit");
+  return withSelection(grant, (root, rootStat) => {
+    function descend(directory, stat, relative, depth) {
+      rememberDirectory(directories, relative, stat, rootStat.dev);
+      if (depth === parts.length) return visit(join(directory, name), rootStat.dev);
+      const part = parts[depth];
+      return withDirectory(join(directory, part), (child, childStat) =>
+        descend(child, childStat, join(relative, part), depth + 1),
+      );
+    }
+    return descend(root, rootStat, "", 0);
+  });
+}
+
+function observeEntries(directory, relative, depth, state) {
+  if (depth > 32) throw Error("directory-depth-limit");
+  const dir = opendirSync(directory, { bufferSize: 256 });
+  try {
+    for (;;) {
+      const entry = dir.readSync();
+      if (!entry) break;
+      if (++state.count > MAX_NAMED_ENTRIES) throw Error("entry-count-limit");
+      const key = join(relative, entry.name);
+      const path = join(directory, entry.name);
+      if (entry.name.startsWith(".")) state.excluded++;
+      else if (entry.name.includes("\ufffd") || entry.isSymbolicLink())
+        throw Error("invalid-markdown-entry");
+      else if (entry.isDirectory()) {
+        if (!MARKDOWN_COORDINATES.path(key + "/x.md")) throw Error("invalid-markdown-directory");
+        withDirectory(path, (child, stat) => {
+          rememberDirectory(state.directories, key, stat, state.device);
+          observeEntries(child, key, depth + 1, state);
+        });
+      } else if (MARKDOWN_COORDINATES.profile(key) !== null) {
+        if (!entry.isFile() || !MARKDOWN_COORDINATES.path(key))
+          throw Error("invalid-markdown-entry");
+        if (state.files.size >= MAX_SOURCES) throw Error("source-count-limit");
+        const limit = Math.min(MAX_SOURCE_BYTES, MAX_CORPUS_BYTES - state.bytes);
+        const { digest, stat } = digestInventoryFile(path, state.device, limit);
+        state.bytes += Number(stat.size);
+        state.files.set(key, { stat, revision: digest });
+      } else state.excluded++;
+    }
+  } finally {
+    dir.closeSync();
+  }
+}
+
+// The ordinary owner uses the shared bounded descriptor reads and inventory
+// stamps for discovery, extraction, selected refresh, search and navigation.
+export function ordinaryInventory(grant, discover = false) {
+  const directories = new Map();
+  const files = new Map();
+  const state = { directories, files, count: 0, excluded: 0, bytes: 0 };
+  withSelection(grant, (directory, stat) => {
+    state.device = stat.dev;
+    directories.set("", stat);
+    if (discover) observeEntries(directory, "", 0, state);
+  });
+  function original(key, max) {
+    const file = files.get(key);
+    if (!file || file.stat.size > BigInt(max)) throw Error("unadmitted-original");
+    withOriginal(grant, directories, key, (path) =>
+      unchanged(file.stat, lstatSync(path, { bigint: true })),
+    );
+    return {
+      path: join(grant.sources, key),
+      revision: file.revision,
+      bytes: Number(file.stat.size),
+    };
+  }
+  function read(key, max) {
+    const expected = files.get(key);
+    if (discover && !expected) throw Error("unadmitted-markdown-path");
+    return withOriginal(grant, directories, key, (path, device) => {
+      const { bytes, stat } = readInventoryFile(path, device, max);
+      if (expected) unchanged(expected.stat, stat);
+      else files.set(key, { stat });
+      return bytes;
+    });
+  }
+  function verify() {
+    for (const [key, stat] of directories) {
+      const path = join(grant.sources, key);
+      if (realpathSync(path) !== path) throw Error("fixture-inventory-changed");
+      unchanged(stat, lstatSync(path, { bigint: true }));
+    }
+    for (const key of files.keys()) original(key, MAX_SOURCE_BYTES);
+  }
+  read.digest = (key) => {
+    if (!files.get(key)?.revision) {
+      if (discover) throw Error("unadmitted-markdown-path");
+      const bytes = read(key, MAX_SOURCE_BYTES);
+      files.get(key).revision = sourceDigest(bytes);
+    }
+    return original(key, MAX_SOURCE_BYTES).revision;
+  };
+  verify();
+  return { ...state, read, original, verify, corpusBytes: MAX_CORPUS_BYTES };
 }
 
 // The trusted local setup command creates an empty restricted index before

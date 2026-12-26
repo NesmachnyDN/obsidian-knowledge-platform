@@ -1,10 +1,17 @@
 import { pilotPaths } from "./named-pilot-paths.mjs";
 import { loadCatalog, reconcileCatalog, saveCatalog } from "./markdown-catalog.mjs";
-import { observeNamed } from "../markdown-inventory.mjs";
+import { bindSelectedNamedReads, observeNamed } from "../markdown-inventory.mjs";
+import { ordinaryInventory } from "./ordinary-grant.mjs";
 import { MARKDOWN_COORDINATES, bindPracticalEnvelope } from "../../core/source-coordinates.mjs";
 import { BATCHED_PDF_PROFILE, MD_PROFILE } from "../../core/extraction-profile.mjs";
 import { MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
 import { MAX_SOURCE_BYTES } from "../../core/source-primitives.mjs";
+
+export function selectedReads(paths, coordinates) {
+  return paths.grant
+    ? ordinaryInventory(paths.grant)
+    : bindSelectedNamedReads(paths.sources, coordinates);
+}
 
 export function publicationFence(checkOwner, original) {
   return (preparedPaths) => {
@@ -204,11 +211,13 @@ export function prepareNamedRefresh(root, move, coordinates, envelope, boundSour
   const paths = pilotPaths(root, coordinates === MARKDOWN_COORDINATES);
   const mixed = coordinates !== MARKDOWN_COORDINATES;
   const previous = boundSources ?? loadCatalog(paths.catalog, coordinates, envelope);
-  const observed = observeNamed(
-    paths.sources,
-    coordinates,
-    bindPracticalEnvelope(paths.sources, "public", envelope),
-  );
+  const observed = paths.grant
+    ? ordinaryInventory(paths.grant, true)
+    : observeNamed(
+        paths.sources,
+        coordinates,
+        bindPracticalEnvelope(paths.sources, "public", envelope),
+      );
   const next = reconcileCatalog(previous, observed.files, move, coordinates);
   const plan = currentPlan(next.sources, observed, coordinates);
   return { paths, previous, observed, next, plan, mixed, envelope };

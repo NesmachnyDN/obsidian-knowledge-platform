@@ -54,6 +54,14 @@ and uses local files and anonymous worker pipes only.
    private per-vault directory before running setup again. Never share or
    transplant cache state between selections.
 
+Ordinary Markdown discovery opens the granted directory and checks its device
+and inode before enumeration. It resolves each child through the open parent
+using Linux `/proc/self/fd` and refuses symbolic links. Extraction, selected
+refresh, verified search and navigation reopen the bounded directory chain
+and check the observed identities. The worker requires accessible procfs.
+The regression swaps an enumerated directory for a link to a same-device
+folder and counts reads of the outside note by device and inode.
+
 The focused `tests/ordinary-local.test.mjs` uses packaged modules, UI doubles
 and real child processes. It checks the copied Node executable against the
 portable worker digest before activation. The test exercises scope, Properties,

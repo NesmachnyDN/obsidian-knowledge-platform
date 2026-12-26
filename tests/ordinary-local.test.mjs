@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
-import { createRequire } from "node:module";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import fs, { createReadStream, Dir, fstatSync, lstatSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { refreshMarkdownPilot, refreshChangedMarkdown } from "../tools/markdown-pilot.mjs";
 import { executeMarkdownMaintenance } from "../tools/internal/markdown-maintenance-operation.mjs";
@@ -97,6 +97,51 @@ test("ordinary host is explicit and refuses hidden, escape, symlink and replaced
   cpSync(root + "-old", root, { recursive: true });
   assert.throws(next.verify, /REVOKED/u);
   assert.throws(() => bindNamedPilotAuthority(root));
+});
+
+test("ordinary discovery never reads an outside note after its parent is replaced", async (t) => {
+  const { vault, source } = folder(t);
+  const nested = join(source, "Nested");
+  const outside = join(vault, "Outside");
+  mkdirSync(nested);
+  mkdirSync(outside);
+  writeFileSync(join(nested, "A.md"), "INSIDE-17");
+  const sentinel = join(outside, "A.md");
+  writeFileSync(sentinel, "OUTSIDE-17");
+  const root = await enableOrdinary(vault, "Work/Ideas");
+  const catalogue = readFileSync(join(root, "identity.json"));
+  const target = lstatSync(sentinel, { bigint: true });
+  const enumerate = Dir.prototype.readSync;
+  const read = fs.readSync;
+  let swapped = false;
+  let outsideReads = 0;
+  t.mock.method(Dir.prototype, "readSync", function () {
+    const entry = enumerate.call(this);
+    if (entry?.name === "A.md" && !swapped) {
+      renameSync(nested, nested + "-old");
+      symlinkSync(outside, nested);
+      swapped = true;
+    }
+    return entry;
+  });
+  t.mock.method(fs, "readSync", (fd, ...args) => {
+    const stat = fstatSync(fd, { bigint: true });
+    if (stat.dev === target.dev && stat.ino === target.ino) outsideReads++;
+    return read(fd, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => refreshMarkdownPilot(root), /fixture-inventory-changed/u);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.equal(swapped, true);
+  assert.equal(outsideReads, 0);
+  assert.deepEqual(readFileSync(join(root, "identity.json")), catalogue);
+  rmSync(nested);
+  renameSync(nested + "-old", nested);
+  assert.equal(refreshMarkdownPilot(root).changes.processed, 1);
 });
 
 // The existing owner checks are deliberately driven from a second SQLite

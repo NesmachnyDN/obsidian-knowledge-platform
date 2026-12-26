@@ -29,20 +29,17 @@ import {
 import { markdownEditorTarget } from "./internal/markdown-editor-target.mjs";
 import { checkedMixedResult, validSearch } from "./fixture-child-protocol.mjs";
 import { runPilotCli } from "./internal/markdown-pilot-cli.mjs";
-import { bindNamedPilotAuthority } from "./internal/named-pilot-authority.mjs";
+import { bindNamedPilotAuthority, withOrdinaryWriter } from "./internal/named-pilot-authority.mjs";
 import { validPaths, reconciliationRequired } from "./internal/markdown-maintenance-protocol.mjs";
 import { loadCatalog } from "./internal/markdown-catalog.mjs";
-import { ordinaryRoot } from "./internal/ordinary-grant.mjs";
+import { ordinaryInventory } from "./internal/ordinary-grant.mjs";
 import { preparePilotFixture } from "./internal/prepare-pilot-fixture.mjs";
-import {
-  bindSelectedNamedReads,
-  observeMarkdown,
-  observeNamedMixed,
-} from "./markdown-inventory.mjs";
+import { observeMarkdown, observeNamedMixed } from "./markdown-inventory.mjs";
 import {
   currentPlan,
   prepareNamedRefresh,
   publicationFence,
+  selectedReads,
   selectionNeedsReconciliation,
   publishNamedPlan,
   reconcileIndex,
@@ -180,21 +177,6 @@ function bindPilotView(root, expected, mixed) {
   };
 }
 
-// Programmatic maintenance may use the already-admitted owner; the CLI binds its own.
-function withOrdinaryWriter(root, admitted, work) {
-  if (
-    admitted &&
-    (!ordinaryRoot(root) || admitted.scope !== "restricted" || admitted.root !== root)
-  )
-    throw Error("REVOKED");
-  const owned = ordinaryRoot(root) && !admitted ? bindNamedPilotAuthority(root) : undefined;
-  try {
-    return work(admitted ?? owned);
-  } finally {
-    owned?.close();
-  }
-}
-
 export function refreshMarkdownPilot(root, move, admitted) {
   return withOrdinaryWriter(root, admitted, (prior) =>
     refreshNamedPilot(root, move, MARKDOWN_COORDINATES, undefined, prior),
@@ -282,7 +264,7 @@ function refreshChangedNamed(root, request, coordinates, adapters, prior) {
     const byPath = new Map(binding.sources.map(({ id, pathKey }) => [pathKey, id]));
     const selectedIds = new Set(request.paths.map((path) => byPath.get(path)));
     if (selectedIds.has(undefined)) return required;
-    const selected = bindSelectedNamedReads(paths.sources, coordinates);
+    const selected = selectedReads(paths, coordinates);
     const verifyWrite = prior && publicationFence(prior.checkCoordinates, selected.original);
     view = mixed
       ? persistentNamedMixedView(paths.db, paths.scope, { ...adapters, create: false })
@@ -328,7 +310,11 @@ function withObservedView(root, consume, coordinates = MARKDOWN_COORDINATES) {
   const mixed = coordinates === MIXED_COORDINATES;
   const catalog = loadCatalog(paths.catalog, coordinates);
   unchanged(stat, lstatSync(paths.catalog, { bigint: true }));
-  const observed = mixed ? observeNamedMixed(paths.sources) : observeMarkdown(paths.sources);
+  const observed = paths.grant
+    ? ordinaryInventory(paths.grant, true)
+    : mixed
+      ? observeNamedMixed(paths.sources)
+      : observeMarkdown(paths.sources);
   const view = mixed
     ? readNamedMixedView(paths.db, paths.scope)
     : readMarkdownView(paths.db, paths.scope);
@@ -400,7 +386,7 @@ function bindVerifiedNamedCandidates(root, sources, coordinates) {
       stamp = pilotIndexStamp(root, ordinaryAllowed);
       verifyIndexOpen(before, stamp);
     }
-    const selected = bindSelectedNamedReads(paths.sources, coordinates);
+    const selected = selectedReads(paths, coordinates);
     const result = view.search(query, selected.read, () => {
       selected.verify();
       verifyAuthority();
@@ -450,7 +436,7 @@ function resolveSelectedMarkdown(root, catalog, reference, project = markdownEdi
   const admitted = catalog.find((row) => row.id === reference.sourceId);
   if (!admitted) throw Error("evidence-unavailable");
   const paths = pilotPaths(root, true);
-  const selected = bindSelectedNamedReads(paths.sources);
+  const selected = selectedReads(paths, MARKDOWN_COORDINATES);
   const view = readMarkdownView(paths.db, paths.scope);
   try {
     const resolved = resolveAtPath(view, reference, admitted.pathKey, selected.read, project);

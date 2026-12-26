@@ -11,6 +11,7 @@ import {
 } from "../../core/source-coordinates.mjs";
 import { unchanged } from "../fixture-inventory.mjs";
 import { pilotLocation, pilotPaths } from "./named-pilot-paths.mjs";
+import { ordinaryRoot } from "./ordinary-grant.mjs";
 import {
   observeCatalog,
   observeCatalogAsync,
@@ -62,6 +63,21 @@ function catalogProfile(mixed) {
     : mixed
       ? MIXED_COORDINATES
       : MARKDOWN_COORDINATES;
+}
+
+// Borrow an admitted owner or bind and retire a local authority for this operation.
+export function withOrdinaryWriter(root, admitted, work) {
+  if (
+    admitted &&
+    (!ordinaryRoot(root) || admitted.scope !== "restricted" || admitted.root !== root)
+  )
+    throw Error("REVOKED");
+  const owned = ordinaryRoot(root) && !admitted ? bindNamedPilotAuthority(root) : undefined;
+  try {
+    return work(admitted ?? owned);
+  } finally {
+    owned?.close();
+  }
 }
 
 export function bindNamedPilotAuthority(root, expected, mixed, envelope, published) {
