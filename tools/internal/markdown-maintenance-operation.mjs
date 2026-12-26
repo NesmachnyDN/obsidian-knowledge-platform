@@ -91,7 +91,7 @@ async function executeCandidate(
   envelope,
 ) {
   if (!validMaintenanceRequest(request, coordinates)) throw Error("BAD_REQUEST");
-  const expected = envelope === undefined ? undefined : request.token;
+  const expected = coordinates === PRACTICAL_COORDINATES ? request.token : undefined;
   const authority = bindNamedPilotAuthority(root, request.token, coordinates, envelope);
   let next;
   try {

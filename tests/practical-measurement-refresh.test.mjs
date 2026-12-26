@@ -156,15 +156,27 @@ function committedRows(path) {
   }
 }
 
-for (const selected of [true, false]) {
-  test(`measurement ${selected ? "selected" : "full"} writer refuses a substituted index`, async (t) => {
-    const f = measurement(t);
-    await f.refresh();
-    const token = f.token();
+for (const [envelope, selected] of [
+  [undefined, true],
+  [undefined, false],
+  [mode, true],
+  [mode, false],
+]) {
+  test(`${envelope ?? "ordinary"} ${selected ? "selected" : "full"} writer refuses a substituted index`, async (t) => {
+    const f = envelope === mode ? measurement(t) : fixture(t);
+    if (envelope === mode) await f.refresh();
+    else {
+      discardDerived(f);
+      await refreshPracticalNamedMixed(f.root);
+    }
+    const owner = bindNamedPilotAuthority(f.root, undefined, coordinates, envelope);
+    const { token } = owner;
+    owner.close();
     const before = committedRows(f.db);
     assert.equal(before.sources.length, 1);
     assert.ok(before.evidence.length > 0);
     const bytes = fs.readFileSync(f.db);
+    const catalogue = fs.readFileSync(f.catalog);
     fs.writeFileSync(join(f.sources, initial), "changed Markdown evidence");
     const stat = fs.lstatSync;
     let opening = false,
@@ -190,12 +202,19 @@ for (const selected of [true, false]) {
     const request = selected
       ? { op: "selected", paths: [initial], token }
       : { op: "reconcile", token };
-    const refresh = executePracticalMixedMaintenance(f.root, request, adapters, undefined, mode);
+    const refresh = executePracticalMixedMaintenance(
+      f.root,
+      request,
+      adapters,
+      undefined,
+      envelope,
+    );
     await assert.rejects(refresh, /REVOKED/);
     assert.ok(swapped);
     assert.deepEqual(committedRows(f.db), before, "replacement generation and evidence changed");
     assert.equal(exec.mock.callCount(), 0, "replacement reached SQLite initialization");
     assert.deepEqual(fs.readFileSync(f.db), bytes);
+    assert.deepEqual(fs.readFileSync(f.catalog), catalogue);
   });
 }
 
