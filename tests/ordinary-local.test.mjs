@@ -424,6 +424,7 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     assert.equal(modal.hits.length, 1);
     assert.equal(status.item.textContent, "OKP: 1 hits");
     assert.match(status.item.title, /Catalogued Markdown sources at last check: 1;/u);
+    assert.match(status.item.title, /Last completed maintenance: Full reconciliation at /u);
     assert.equal(modal.hits[0].sourcePath, "A.md");
     assert.match(modal.coverage.textContent, /Selected subtree only/u);
     checkReply(root, modal.hits);
@@ -445,6 +446,7 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     await h.modal.search();
     assert.equal(h.modal.hits.length, 1);
     assert.match(status.item.title, /Catalogued Markdown sources at last check: 1;/u);
+    assert.match(status.item.title, /Selected refresh: 1 processed, 0 unchanged/u);
     renameSync(note, join(source, "B.md"));
     h.handlers.get("rename")({ path: "Work/Ideas/B.md" });
     await run();

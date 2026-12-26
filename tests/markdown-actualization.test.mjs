@@ -92,3 +92,36 @@ test("unrecognized selected receipt or rejected operation retains full reconcili
   assert.equal(calls.filter((call) => call === "reconcile").length, 3);
   await c.close();
 });
+
+test("owner-local reporting observes actual successful operations, not verification-only checks", async () => {
+  const events = [];
+  const c = bindMarkdownActualization(
+    {
+      async verify() {},
+      async reconcile() {},
+      async selected() {
+        return { status: "updated", changes: { processed: 1, unchanged: 0 } };
+      },
+      cataloguedCount: () => 1,
+      async close() {},
+    },
+    undefined,
+    (...args) => events.push(args),
+  );
+  assert(await c.flush(true));
+  const full = events.at(-1);
+  assert.deepEqual(full.slice(0, 2), ["checked", 1]);
+  assert.equal(full[2].kind, "full");
+  assert(Number.isSafeInteger(full[2].at));
+  assert(await c.flush(false));
+  assert.equal(events.at(-1)[2], undefined);
+  c.hint("modify", path);
+  assert.deepEqual(events.at(-1), ["stale"]);
+  assert(await c.flush(false));
+  const selected = events.at(-1)[2];
+  assert.equal(selected.kind, "selected");
+  assert(Number.isSafeInteger(selected.at));
+  assert.deepEqual(selected.changes, { processed: 1, unchanged: 0 });
+  await c.close();
+  assert.deepEqual(events.at(-1), ["unavailable"]);
+});
