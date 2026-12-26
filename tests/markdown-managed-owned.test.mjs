@@ -7,7 +7,7 @@ import { startObservedMarkdownFixture } from "../tools/fixture-current-client.mj
 import { bindMarkdownMaintenance } from "../tools/internal/markdown-maintenance.mjs";
 import { prepareMarkdownPilot } from "../tools/markdown-pilot.mjs";
 import { registerManagedMarkdownPilot } from "../plugin/synthetic/observed-pilot.cjs";
-import { hostHarness } from "./support/pilot-host-harness.mjs";
+import { hostHarness, searchStringProperty } from "./support/pilot-host-harness.mjs";
 import { initial } from "./support/markdown-pilot.mjs";
 import { registerResourceOwner, cleanupResourceTrial } from "./support/owned-resource-cleanup.mjs";
 
@@ -38,11 +38,7 @@ test(
       const run = h.commands[0].callback;
       await run();
       const modal = h.modal;
-      modal.filter.key.value = "kind";
-      modal.filter.type.value = "string";
-      modal.filter.value.value = "adr";
-      modal.input.value = "REQ-17";
-      await modal.search();
+      await searchStringProperty(modal, "kind", "adr", "REQ-17");
       assert.equal(modal.hits.length, 1);
       const old = modal.hits[0];
       writeFileSync(join(f.sources, initial), "---\nkind: adr\n---\nEDIT-17\n");

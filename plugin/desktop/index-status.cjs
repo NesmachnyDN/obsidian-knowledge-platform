@@ -238,7 +238,7 @@ function registerDesktopStatusPilot(
       ItemView,
       () =>
         registration?.checkAdmission() ??
-        plugin.app.vault.adapter.getBasePath() === join(root, "sources"),
+        plugin.app.vault.adapter.getBasePath() === (operations.vault ?? join(root, "sources")),
     );
   } catch {
     console.error("OKP index status unavailable");

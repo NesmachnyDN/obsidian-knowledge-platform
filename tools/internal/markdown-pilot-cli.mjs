@@ -1,5 +1,6 @@
 import {
   supportedRuntime,
+  validMarkdownPilotRoot,
   checkedMixedResult,
   MAX_REQUEST_BYTES,
 } from "../fixture-child-protocol.mjs";
@@ -55,6 +56,7 @@ function runInput(action, root, input, handlers, expected, envelope) {
 
 function run(args, handlers) {
   const [action, root, from, to] = args;
+  if (root !== undefined && !validMarkdownPilotRoot(root)) throw Error("invalid-arguments");
   if (action === "--prepare-perf-storage-01" && args.length === 1)
     return preparePilotFixture(
       (owned) =>

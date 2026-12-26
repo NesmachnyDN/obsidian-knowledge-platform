@@ -1,3 +1,4 @@
+import { ordinaryRoot } from "./ordinary-grant.mjs";
 import { mixedWriterMode } from "./mixed-pilot-mode.mjs";
 import { spawnOwnedWorker } from "./owned-reader-launch.mjs";
 import { admitPortableWorker, checkPortableWorker } from "./portable-worker.mjs";
@@ -54,7 +55,9 @@ export async function bindPortableMarkdownMaintenance(root, ticket) {
 
 // The same writer slot is held before executable admission starts. A pending
 // old activation cannot be overtaken by a replacement on the same root.
-export async function preparePortableMarkdownMaintenance(root) {
+export async function preparePortableMarkdownMaintenance(root, vault) {
+  if (vault !== undefined)
+    return reservePortableOwner(root, () => admitPortableWorker(root, vault), { vault });
   if (!validMarkdownPilotRoot(root)) throw Error("BAD_REQUEST");
   return reservePortableOwner(root, () => admitPortableWorker(root));
 }
@@ -72,31 +75,33 @@ export async function preparePortableNamedMixedMaintenance(
   const mode = mixedWriterMode(candidate);
   if (mode === PERF_STORAGE_ENVELOPE ? !validToken(expected) : expected !== undefined)
     throw Error("BAD_REQUEST");
-  return reservePortableOwner(
-    root,
-    () => admitPortableWorker(root),
-    mode === "candidate-v8" || mode === PERF_STORAGE_ENVELOPE
-      ? PRACTICAL_COORDINATES
-      : mode
-        ? CANDIDATE_MIXED_COORDINATES
-        : MIXED_COORDINATES,
+  return reservePortableOwner(root, () => admitPortableWorker(root), {
+    coordinates:
+      mode === "candidate-v8" || mode === PERF_STORAGE_ENVELOPE
+        ? PRACTICAL_COORDINATES
+        : mode
+          ? CANDIDATE_MIXED_COORDINATES
+          : MIXED_COORDINATES,
     start,
-    mode === PERF_STORAGE_ENVELOPE ? mode : undefined,
+    envelope: mode === PERF_STORAGE_ENVELOPE ? mode : undefined,
     expected,
-  );
+  });
 }
 
 function launchPortableMarkdown(executable, root) {
-  return spawnOwnedWorker(executable, worker, root, [], {});
+  return spawnOwnedWorker(executable, worker, root, ordinaryRoot(root) ? ["ordinary"] : [], {});
 }
 
 async function reservePortableOwner(
   root,
   admit,
-  coordinates = MARKDOWN_COORDINATES,
-  start = launchPortableMarkdown,
-  envelope,
-  expected,
+  {
+    coordinates = MARKDOWN_COORDINATES,
+    start = launchPortableMarkdown,
+    envelope,
+    expected,
+    vault,
+  } = {},
 ) {
   reserveOwner(root);
   let authority;
@@ -110,6 +115,7 @@ async function reservePortableOwner(
       envelope,
     );
     checkPortableWorker(ticket, root);
+    if (authority.vault !== vault) throw Error("REVOKED");
     const operations = ownedMaintenance(
       root,
       coordinates,
@@ -137,6 +143,7 @@ function reserveOwner(root) {
 }
 
 function bindMaintenance(root, coordinates, start) {
+  if (!validMarkdownPilotRoot(root)) throw Error("BAD_REQUEST");
   reserveOwner(root);
   try {
     const authority = bindNamedPilotAuthority(root, undefined, authorityCoordinates(coordinates));
@@ -250,6 +257,13 @@ function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = 
     ...(mixed ? { mixed: true } : {}),
     ...(coordinates === PRACTICAL_COORDINATES ? { practical: true } : {}),
     sourceRoot: authority.sourceRoot,
+    ...(authority.vault
+      ? {
+          vault: authority.vault,
+          subtree: authority.subtree,
+          checkCoordinates: () => authority.verifyCoordinates(),
+        }
+      : {}),
     scope: authority.scope,
     verify,
     ...(asyncAuthority

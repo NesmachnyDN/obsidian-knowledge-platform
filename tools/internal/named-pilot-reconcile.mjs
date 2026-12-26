@@ -177,7 +177,7 @@ async function replaceCandidateGroups(view, pending, read, replacePdf, signal, c
 }
 
 export function prepareNamedRefresh(root, move, coordinates, envelope, boundSources) {
-  const paths = pilotPaths(root);
+  const paths = pilotPaths(root, coordinates === MARKDOWN_COORDINATES);
   const mixed = coordinates !== MARKDOWN_COORDINATES;
   const previous = boundSources ?? loadCatalog(paths.catalog, coordinates, envelope);
   const observed = observeNamed(

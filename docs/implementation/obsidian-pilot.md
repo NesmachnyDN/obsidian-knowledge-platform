@@ -4,6 +4,61 @@
 
 User interface and host integration. No independent indexing or ingestion authority. Implementation follows P0 runtime decision.
 
+## Ordinary local Markdown pilot (#104)
+
+The Linux x64 desktop entry targets Obsidian 1.16.2. The owner decisions
+[host](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/104#issuecomment-8082863107),
+[scope](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/104#issuecomment-8082906403)
+and [implementation](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/104#issuecomment-8083057284)
+cover this bounded candidate. Use disposable synthetic folders until separate
+host qualification and owner approval. The existing artifact builder packages
+the same Node 22.24.0 / SQLite 3.54.1 worker, locked YAML (ISC), P1 lexical
+index and guarded UI. The ordinary route accepts a normally networked host
+and uses local files and anonymous worker pipes only.
+
+1. From a reviewed clean checkout build and verify the local artifact using
+   `tools/local-plugin.mjs build` with the pinned archive and `verify` with the
+   resulting artifact and digest. With Obsidian closed, place the complete
+   verified `okp-basic-search` directory in the disposable vault's hidden
+   config `plugins` directory. Preserve modes and keep this trusted payload
+   local, immutable and outside sync. The synthetic installer remains fixture-only.
+2. Use the same user and absolute canonical `XDG_CACHE_HOME` (default
+   `$HOME/.cache`) for setup and Obsidian. The existing cache base must be
+   outside the vault. From the artifact directory, explicitly grant one
+   existing visible relative subtree, for example:
+
+   ```bash
+   payload/runtime/node payload/tools/enable-ordinary.mjs /tmp/ExampleVault Work/Ideas
+   ```
+
+   Setup creates a fresh private `okp-basic-search/<SHA-256 of canonical vault path>`
+   directory with an empty restricted index, identity catalog and `grant.json`.
+   Treat all cache files as sensitive. The grant binds the vault, subtree,
+   cache and database identities. Source and cache may be on different devices.
+   Existing cache directories are refused. An absent or invalid grant blocks
+   activation. Use one desktop session and a trusted local filesystem.
+
+3. Enable the plugin and invoke **Search managed OKP Markdown pilot**.
+   First open reconciles the subtree. Edits refresh selected files, structural
+   changes require reopening. A rename can assign a new source ID. Results
+   are verified candidates, with no completeness claim. Only lowercase
+   `.md` and supported Properties are included. Hidden paths and other formats
+   are excluded. Symlinks, unsafe paths and exceeded limits can block refresh.
+   P1 bounds include 64 KiB per note, 32 MiB total, 10,000 notes, 20,000
+   entries, depth 32 and five results. External changes may require a plugin
+   restart for full reconciliation. Original navigation checks current evidence
+   and editor content before selection.
+4. Disable the plugin and close Obsidian before moving the cache or payload.
+   Re-enabling with the intact grant reuses the index. To revoke, remove the
+   grant after retirement. For reselection or recovery, set aside the whole
+   private per-vault directory before running setup again. Never share or
+   transplant cache state between selections.
+
+The focused `tests/ordinary-local.test.mjs` uses the packaged modules, hosted
+UI doubles and controlled in-memory child streams. It exercises scope,
+Properties, navigation, changes and revocation without proving OS process
+transport, installed Obsidian compatibility or operational resource limits.
+
 ## Current entry points and runtime ownership
 
 For the synthetic source-level pilot, `tools/markdown-pilot.mjs` owns the

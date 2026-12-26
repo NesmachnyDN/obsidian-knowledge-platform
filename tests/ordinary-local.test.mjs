@@ -1,0 +1,250 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { join } from "node:path";
+import { createRequire } from "node:module";
+import { executeMarkdownMaintenance } from "../tools/internal/markdown-maintenance-operation.mjs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  writeFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  chmodSync,
+  copyFileSync,
+  cpSync,
+  readFileSync,
+} from "node:fs";
+import {
+  hostHarness,
+  statusHost,
+  ItemView,
+  searchStringProperty,
+} from "./support/pilot-host-harness.mjs";
+import { enableOrdinary } from "../tools/internal/ordinary-grant.mjs";
+import { markdownObservedReply } from "../tools/internal/current-fixture-reply.mjs";
+import { bindNamedPilotAuthority } from "../tools/internal/named-pilot-authority.mjs";
+import { createDesktopPlugin, ordinaryHostAllowed } from "../plugin/desktop/entry.cjs";
+
+function folder(t) {
+  const dir = mkdtempSync("/tmp/okp-local-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const previous = process.env.XDG_CACHE_HOME;
+  process.env.XDG_CACHE_HOME = dir;
+  t.after(() => {
+    if (previous === undefined) delete process.env.XDG_CACHE_HOME;
+    else process.env.XDG_CACHE_HOME = previous;
+  });
+  const vault = join(dir, "Notes");
+  const source = join(vault, "Work/Ideas");
+  mkdirSync(source, { recursive: true, mode: 0o700 });
+  mkdirSync(join(vault, ".obsidian/plugins/okp-basic-search"), { recursive: true, mode: 0o700 });
+  return { vault, source };
+}
+
+test("ordinary host is explicit and refuses hidden, escape, symlink and replaced coordinates", async (t) => {
+  const runtime = { env: {}, type: "renderer", platform: "linux", arch: "x64" };
+  assert.equal(ordinaryHostAllowed("1.16.2", runtime), true);
+  assert.equal(ordinaryHostAllowed("1.16.1", runtime), false);
+  runtime.env.OKP_SYNTHETIC_HOST = "1";
+  assert.equal(ordinaryHostAllowed("1.16.2", runtime), false);
+  const { vault, source } = folder(t);
+  symlinkSync(source, join(vault, "link"));
+  for (const selection of ["", ".obsidian", "../Notes", "Work/../Work", "link", "/Work"])
+    await assert.rejects(enableOrdinary(vault, selection));
+  process.env.XDG_CACHE_HOME = vault;
+  await assert.rejects(enableOrdinary(vault, "Work/Ideas"));
+  process.env.XDG_CACHE_HOME = join(vault, "..");
+  const root = await enableOrdinary(vault, "Work/Ideas");
+  await assert.rejects(enableOrdinary(vault, "Work"));
+  chmodSync(root, 0o755);
+  assert.throws(() => bindNamedPilotAuthority(root));
+  chmodSync(root, 0o700);
+  const grant = join(root, "grant.json");
+  chmodSync(grant, 0o644);
+  assert.throws(() => bindNamedPilotAuthority(root));
+  chmodSync(grant, 0o600);
+  const authority = bindNamedPilotAuthority(root);
+  const token = authority.token;
+  const link = join(source, "outside.md");
+  symlinkSync(join(vault, "link"), link);
+  assert.throws(() => executeMarkdownMaintenance(root, { op: "reconcile", token }));
+  rmSync(link);
+  assert.throws(() =>
+    executeMarkdownMaintenance(root, { op: "selected", paths: ["../outside.md"], token }),
+  );
+  assert.throws(() => executeMarkdownMaintenance(root, { op: "reconcile", token, root: vault }));
+  assert.equal(authority.scope, "restricted");
+  assert.throws(() => bindNamedPilotAuthority(root, undefined, true));
+  renameSync(source, source + "-old");
+  mkdirSync(source);
+  assert.throws(authority.verify, /REVOKED/u);
+  renameSync(source, source + "-new");
+  renameSync(source + "-old", source);
+  const db = join(root, "index.sqlite");
+  const dbAuthority = bindNamedPilotAuthority(root);
+  renameSync(db, db + ".old");
+  copyFileSync(db + ".old", db);
+  assert.throws(dbAuthority.verify, /REVOKED/u);
+  rmSync(db);
+  renameSync(db + ".old", db);
+  const next = bindNamedPilotAuthority(root);
+  renameSync(root, root + "-old");
+  cpSync(root + "-old", root, { recursive: true });
+  assert.throws(next.verify, /REVOKED/u);
+  assert.throws(() => bindNamedPilotAuthority(root));
+});
+
+function checkReply(root, hits) {
+  const binding = bindNamedPilotAuthority(root);
+  const validate = markdownObservedReply(binding.sources, "verified", binding.scope);
+  binding.close();
+  const reply = {
+    v: 1,
+    id: 1,
+    ok: true,
+    result: {
+      basis: "verified-index-candidates",
+      corpusFreshness: "unverified",
+      completeWithinPlan: false,
+      withheld: 0,
+      hits: hits,
+    },
+  };
+  assert.equal(validate(reply, "search", 1, "restricted", 5), true);
+  assert.equal(validate(reply, "search", 1, "public", 5), false);
+  const forged = structuredClone(reply);
+  forged.result.hits[0].sourcePath = "../outside.md";
+  assert.equal(validate(forged, "search", 1, "restricted", 5), false);
+}
+
+test("packaged portable owner uses restricted subtree through modal, worker and editor", async (t) => {
+  const { vault, source } = folder(t);
+  const directory = join(vault, ".obsidian/plugins/okp-basic-search");
+  const payload = join(directory, "payload");
+  const members = readFileSync("tools/pilot-payload.files", "utf8").trim().split("\n");
+  for (const file of members) {
+    mkdirSync(join(payload, file, ".."), { recursive: true, mode: 0o700 });
+    copyFileSync(file, join(payload, file));
+  }
+  cpSync("node_modules/yaml", join(payload, "node_modules/yaml"), { recursive: true });
+  mkdirSync(join(payload, "runtime"));
+  const node = join(payload, "runtime/node");
+  copyFileSync(process.execPath, node);
+  chmodSync(node, 0o500);
+  const require = createRequire(import.meta.url);
+  const h = hostHarness({ sources: vault });
+  const status = statusHost("okp-index-status");
+  h.plugin.addStatusBarItem = status.plugin.addStatusBarItem;
+  h.plugin.registerView = status.plugin.registerView;
+  h.plugin.app.workspace.getLeavesOfType = status.plugin.app.workspace.getLeavesOfType;
+  class FileSystemAdapter {
+    getBasePath() {
+      return vault;
+    }
+    on(...args) {
+      return h.plugin.app.vault.on(...args);
+    }
+  }
+  const previous = process.type;
+  process.type = "renderer";
+  t.after(() => {
+    if (previous === undefined) delete process.type;
+    else process.type = previous;
+  });
+  const Plugin = createDesktopPlugin({
+    Plugin: class {},
+    Modal: h.CaptureModal,
+    ItemView,
+    FileSystemAdapter,
+    apiVersion: "1.16.2",
+  });
+  function instance() {
+    const plugin = Object.assign(new Plugin(), h.plugin);
+    plugin.app.vault.adapter = new FileSystemAdapter();
+    plugin.app.vault.configDir = ".obsidian";
+    plugin.manifest = { id: "okp-basic-search", dir: ".obsidian/plugins/okp-basic-search" };
+    return plugin;
+  }
+  const inactive = instance();
+  await assert.rejects(inactive.onload(), /LOCAL_PILOT_UNAVAILABLE/u);
+  assert.equal(h.commands.length, 0);
+  const { bindOrdinaryMarkdownPilot } = require(
+    join(payload, "tools/internal/portable-markdown-pilot.mjs"),
+  );
+  await assert.rejects(bindOrdinaryMarkdownPilot(vault));
+  const root = await enableOrdinary(vault, "Work/Ideas");
+  const note = join(source, "A.md");
+  const body = "---\nkind: adr\n---\nREQ-17\n";
+  writeFileSync(note, body);
+  chmodSync(note, 0o400);
+  writeFileSync(join(source, ".hidden.md"), body);
+  writeFileSync(join(vault, "outside.md"), body);
+  writeFileSync(join(source, "other.pdf"), body);
+  symlinkSync(note, join(vault, "outside-link"));
+  const plugin = instance();
+  await plugin.onload();
+  try {
+    await assert.rejects(bindOrdinaryMarkdownPilot(vault), /BUSY/u);
+    const run = h.commands[0].callback;
+    await run();
+    const modal = h.modal;
+    await searchStringProperty(modal, "kind", "adr", "REQ-17");
+    assert.equal(modal.hits.length, 1);
+    assert.equal(status.item.textContent, "OKP: 1 hits");
+    assert.equal(modal.hits[0].sourcePath, "A.md");
+    assert.match(modal.coverage.textContent, /Selected subtree only/u);
+    checkReply(root, modal.hits);
+    h.handlers.get("modify")({ path: "outside.md" });
+    assert.equal(modal.hits.length, 1);
+    assert.equal(status.item.textContent, "OKP: 1 hits");
+    await modal.select(modal.hits[0]);
+    assert.equal(h.opened[0].state.file, "Work/Ideas/A.md");
+    assert.equal(h.selected.length, 1);
+    assert.equal(readFileSync(note, "utf8"), body);
+    await run();
+    chmodSync(note, 0o600);
+    writeFileSync(note, body.replace("REQ-17", "EDIT-17"));
+    h.handlers.get("modify")({ path: "Work/Ideas/A.md" });
+    assert.deepEqual(h.modal.hits, []);
+    h.modal.input.value = "EDIT-17";
+    await h.modal.search();
+    assert.equal(h.modal.hits.length, 1);
+    renameSync(note, join(source, "B.md"));
+    h.handlers.get("rename")({ path: "Work/Ideas/B.md" });
+    await run();
+    h.modal.input.value = "EDIT-17";
+    await h.modal.search();
+    assert.equal(h.modal.hits[0].sourcePath, "B.md");
+    rmSync(join(source, "B.md"));
+    h.handlers.get("delete")({ path: "Work/Ideas/B.md" });
+    await run();
+    h.modal.input.value = "EDIT-17";
+    await h.modal.search();
+    assert.deepEqual(h.modal.hits, []);
+  } finally {
+    plugin.onunload();
+    await plugin.retirement;
+  }
+  assert.equal(status.item.removed, true);
+  await h.commands[0].callback();
+  const enabled = instance();
+  await enabled.onload();
+  try {
+    await h.commands[1].callback();
+    writeFileSync(note, body);
+    h.handlers.get("create")({ path: "Work/Ideas/A.md" });
+    await h.commands[1].callback();
+    h.modal.input.value = "REQ-17";
+    await h.modal.search();
+    assert.equal(h.modal.hits.length, 1);
+    const hit = h.modal.hits[0];
+    rmSync(join(root, "grant.json"));
+    await h.modal.select(hit);
+    assert.equal(h.opened.length, 1);
+  } finally {
+    enabled.onunload();
+    await enabled.retirement;
+  }
+  await assert.rejects(bindOrdinaryMarkdownPilot(vault));
+});

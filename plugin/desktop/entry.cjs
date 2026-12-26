@@ -1,5 +1,5 @@
 // Assembled as main.js by the local artifact builder; the factory is not
-// exported by the installed main.js. Development-only synthetic host admission.
+// exported by the installed main.js. Separate synthetic and opt-in desktop routes.
 const { lstatSync, realpathSync } = require("node:fs");
 const { dirname, basename, join, isAbsolute, resolve } = require("node:path");
 const { networkInterfaces } = require("node:os");
@@ -7,7 +7,7 @@ const { networkInterfaces } = require("node:os");
 const PLUGIN_ID = "okp-basic-search";
 
 // The launcher, not this opt-in, provides filesystem/PID/profile isolation.
-// An ordinary desktop session and an unqualified runtime remain denied.
+// Synthetic admission retains the exact isolated host checks.
 function developmentHostAllowed(apiVersion, runtime = process, interfaces = networkInterfaces) {
   return (
     runtime.env.OKP_SYNTHETIC_HOST === "1" &&
@@ -42,14 +42,33 @@ function ownedDirectory(path) {
   return path;
 }
 
-function locate(plugin, FileSystemAdapter) {
+function ordinaryHostAllowed(apiVersion, runtime = process) {
+  return (
+    runtime.env.OKP_SYNTHETIC_HOST === undefined &&
+    runtime.env.OKP_SYNTHETIC_NATIVE_MIXED === undefined &&
+    runtime.type === "renderer" &&
+    runtime.platform === "linux" &&
+    runtime.arch === "x64" &&
+    apiVersion === "1.16.2" &&
+    typeof Promise.withResolvers === "function"
+  );
+}
+
+function locate(plugin, FileSystemAdapter, ordinary) {
   const { vault } = plugin.app;
   if (!(vault.adapter instanceof FileSystemAdapter)) throw Error("INCOMPATIBLE");
   const source = vault.adapter.getBasePath();
-  if (!isAbsolute(source) || resolve(source) !== source || basename(source) !== "sources")
+  if (
+    !isAbsolute(source) ||
+    resolve(source) !== source ||
+    (!ordinary && basename(source) !== "sources")
+  )
     throw Error("INVALID_PILOT_ROOT");
-  const root = dirname(source);
-  if (dirname(root) !== "/tmp" || !/^okp-markdown-pilot-[A-Za-z0-9]+$/u.test(basename(root)))
+  const root = ordinary ? source : dirname(source);
+  if (
+    !ordinary &&
+    (dirname(root) !== "/tmp" || !/^okp-markdown-pilot-[A-Za-z0-9]+$/u.test(basename(root)))
+  )
     throw Error("INVALID_PILOT_ROOT");
   const config = checkedConfigDir(vault.configDir);
   const relative = `${config}/plugins/${PLUGIN_ID}`;
@@ -67,8 +86,9 @@ const nativeBinders = new Map([
   ["perf-storage-01", "bindPortableNativeMeasurementPilot"],
 ]);
 
-function loadPayload(directory, ItemView, env = process.env, Notice) {
+function loadPayload(directory, ItemView, env = process.env, Notice, ordinary = false) {
   const flag = env.OKP_SYNTHETIC_NATIVE_MIXED;
+  if (ordinary && flag !== undefined) throw Error("INVALID_SYNTHETIC_MODE");
   const binder = nativeBinders.get(flag);
   if (flag !== undefined && !binder) throw Error("INVALID_SYNTHETIC_MODE");
   // The fixed mixed factory independently checks mounts and writer ownership.
@@ -77,8 +97,9 @@ function loadPayload(directory, ItemView, env = process.env, Notice) {
   const payload = ownedDirectory(join(directory, "payload"));
   const bind = mixed
     ? require(join(payload, "tools/internal/native-mixed-launcher.mjs"))[binder]
-    : require(join(payload, "tools/internal/portable-markdown-pilot.mjs"))
-        .bindPortableMarkdownPilot;
+    : require(join(payload, "tools/internal/portable-markdown-pilot.mjs"))[
+        ordinary ? "bindOrdinaryMarkdownPilot" : "bindPortableMarkdownPilot"
+      ];
   const expectedRoot = env.OKP_SYNTHETIC_MEASUREMENT_ROOT;
   const expectedToken = env.OKP_SYNTHETIC_MEASUREMENT_TOKEN;
   function bindMeasurement(root) {
@@ -100,7 +121,7 @@ function loadPayload(directory, ItemView, env = process.env, Notice) {
 // supply a different policy or loader.
 function createDesktopPlugin(
   { Plugin, Modal, FileSystemAdapter, ItemView, Notice, apiVersion },
-  admitHost = () => developmentHostAllowed(apiVersion),
+  admitHost = () => developmentHostAllowed(apiVersion) || ordinaryHostAllowed(apiVersion),
   load = loadPayload,
 ) {
   return class OkpBasicSearch extends Plugin {
@@ -114,19 +135,20 @@ function createDesktopPlugin(
       if (this.#retired || this.#owner) throw Error("REVOKED");
       if (admitHost() !== true) throw Error("HOST_NOT_ADMITTED");
       if (this.#retired) throw Error("REVOKED");
-      const location = locate(this, FileSystemAdapter);
+      const ordinary = ordinaryHostAllowed(apiVersion);
+      const location = locate(this, FileSystemAdapter, ordinary);
       if (this.#retired || this.#owner) throw Error("REVOKED");
       // Install the settlement receipt before invoking any loader or bind.
       // Activation failure and verified owner retirement are distinct outcomes.
       this.#owner = Promise.withResolvers();
       void this.#owner.promise.catch(() => {});
-      await this.#activate(location);
+      await this.#activate({ ...location, ordinary });
     }
 
-    async #activate({ root, directory }) {
+    async #activate({ root, directory, ordinary }) {
       let pilot, register;
       try {
-        const payload = load(directory, ItemView, undefined, Notice);
+        const payload = load(directory, ItemView, undefined, Notice, ordinary);
         if (this.#retired) {
           this.#owner.resolve();
           return;
@@ -136,6 +158,7 @@ function createDesktopPlugin(
       } catch (error) {
         // A failed portable bind has released its reserved owner slot.
         this.#owner.resolve();
+        if (ordinary) throw Error("LOCAL_PILOT_UNAVAILABLE");
         throw error;
       }
       if (this.#retired) {
@@ -146,6 +169,7 @@ function createDesktopPlugin(
         this.#dispose = register(Modal, this, root, pilot.start, pilot.operations).dispose;
       } catch (error) {
         await this.#retireOwner(() => error.retirement ?? pilot.operations.close());
+        if (ordinary) throw Error("LOCAL_PILOT_UNAVAILABLE");
         throw error;
       }
       if (this.#retired) await this.#retireOwner(this.#dispose);
@@ -183,6 +207,7 @@ module.exports = {
   createDesktopPlugin,
   loadPayload,
   developmentHostAllowed,
+  ordinaryHostAllowed,
   checkedConfigDir,
   ownedDirectory,
   PLUGIN_ID,

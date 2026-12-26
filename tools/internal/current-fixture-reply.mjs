@@ -171,12 +171,13 @@ export function observedReply(binding) {
   return bindReply(byId, FIXTURE_COORDINATES.basis, "strict", binding.mixed);
 }
 
-// The caller obtains this catalogue from the owning synthetic authority, never
+// The caller obtains this catalogue from the owning named authority, never
 // from a response. Capture its coordinates so later caller mutations cannot
 // broaden admission. Framing and full source freshness remain separate checks.
-export function markdownObservedReply(sources, mode = "strict") {
+export function markdownObservedReply(sources, mode = "strict", scope = "public") {
   checkedMarkdownSearchMode(mode);
-  return namedObservedReply(sources, MARKDOWN_COORDINATES, mode);
+  if (scope !== "public" && scope !== "restricted") throw Error("invalid-scope");
+  return namedObservedReply(sources, MARKDOWN_COORDINATES, mode, scope);
 }
 export function namedMixedObservedReply(sources, mode = "strict") {
   checkedMarkdownSearchMode(mode);
@@ -207,7 +208,7 @@ export function candidateMixedObservedReply(sources, mode = "strict") {
   checkedMarkdownSearchMode(mode);
   return namedObservedReply(sources, CANDIDATE_MIXED_COORDINATES, mode);
 }
-function namedObservedReply(sources, coordinates, mode) {
+function namedObservedReply(sources, coordinates, mode, expectedScope = "public") {
   const rows = validateMarkdownCatalog({ version: 1, sources }, coordinates);
   const byId = new Map(
     rows.map(({ id, pathKey }) => [id, { id, pathKey, extension: extname(pathKey) }]),
@@ -221,7 +222,7 @@ function namedObservedReply(sources, coordinates, mode) {
       : coordinates === MIXED_COORDINATES,
   );
   return (message, op, id, scope, limit) =>
-    scope === "public" &&
+    scope === expectedScope &&
     ["search", "close"].includes(op) &&
     message !== null &&
     typeof message === "object" &&

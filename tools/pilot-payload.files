@@ -37,6 +37,7 @@ plugin/desktop/index-status.cjs
 plugin/synthetic/native-file-handoff.cjs
 plugin/synthetic/observed-pilot.cjs
 plugin/synthetic/observed-search-modal.cjs
+tools/enable-ordinary.mjs
 tools/fixture-child-protocol.mjs
 tools/fixture-current-client.mjs
 tools/fixture-current-worker.mjs
@@ -81,6 +82,7 @@ tools/internal/native-host.mjs
 tools/internal/native-mixed-launcher.mjs
 tools/internal/native-writer-retirement.mjs
 tools/internal/observed-session.mjs
+tools/internal/ordinary-grant.mjs
 tools/internal/owned-reader-launch.mjs
 tools/internal/pdf-batched-wire.mjs
 tools/internal/portable-executable.mjs

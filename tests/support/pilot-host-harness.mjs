@@ -429,3 +429,11 @@ export async function reopenAfterFailure(h, host) {
   await host.modal.search();
   assert.equal(h.item.textContent, "OKP: 0 hits");
 }
+
+export async function searchStringProperty(modal, key, value, query) {
+  modal.filter.key.value = key;
+  modal.filter.type.value = "string";
+  modal.filter.value.value = value;
+  modal.input.value = query;
+  await modal.search();
+}
