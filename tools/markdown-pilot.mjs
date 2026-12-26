@@ -42,6 +42,8 @@ import {
 import {
   currentPlan,
   prepareNamedRefresh,
+  publicationFence,
+  selectionNeedsReconciliation,
   publishNamedPlan,
   reconcileIndex,
   stageAndReplace,
@@ -213,11 +215,11 @@ function refreshNamedPilot(root, move, coordinates, adapters, prior) {
   let rotated;
   const verifyWrite =
     prior &&
-    ((full = false) => {
-      prior.verifyCoordinates();
+    publicationFence((full) => {
+      if (rotated) prior.verifyCoordinates();
       const owner = rotated ?? prior;
       (full ? owner.verify : owner.checkCoordinates)();
-    });
+    }, observed.original);
   const options = { create: !paths.exists };
   const view = mixed
     ? persistentNamedMixedView(paths.db, paths.scope, { ...adapters, ...options })
@@ -266,17 +268,6 @@ export function refreshChangedNamedMixed(root, request, adapters) {
   return refreshChangedNamed(root, request, MIXED_COORDINATES, adapters);
 }
 
-function selectionNeedsReconciliation(indexed, byPath, selectedIds) {
-  return (
-    indexed.length !== byPath.size ||
-    indexed.some(
-      (row) =>
-        byPath.get(row.pathKey) !== row.id ||
-        (row.outcome === "pending" && !selectedIds.has(row.id)),
-    )
-  );
-}
-
 function refreshChangedNamed(root, request, coordinates, adapters, prior) {
   if (!exact(request, ["paths"]) || !validPaths(request.paths, coordinates))
     throw Error("invalid-refresh-hints");
@@ -292,9 +283,10 @@ function refreshChangedNamed(root, request, coordinates, adapters, prior) {
     const selectedIds = new Set(request.paths.map((path) => byPath.get(path)));
     if (selectedIds.has(undefined)) return required;
     const selected = bindSelectedNamedReads(paths.sources, coordinates);
+    const verifyWrite = prior && publicationFence(prior.checkCoordinates, selected.original);
     view = mixed
       ? persistentNamedMixedView(paths.db, paths.scope, { ...adapters, create: false })
-      : persistentMarkdownView(paths.db, paths.scope, { verifyWrite: prior?.checkCoordinates });
+      : persistentMarkdownView(paths.db, paths.scope, { verifyWrite });
     const indexed = view.indexedSources();
     if (selectionNeedsReconciliation(indexed, byPath, selectedIds)) return required;
     const desired = [];

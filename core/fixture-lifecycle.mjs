@@ -391,8 +391,8 @@ function bindExtraction(
             claim.profile,
             claim.pathKey,
           );
-        // Recheck the owner immediately before the enclosing SQL transaction commits.
-        verifyWrite?.();
+        // Only the publication fence receives the prepared group's coordinates.
+        verifyWrite?.(prepared.map(({ claim }) => claim.pathKey));
       },
     );
   }

@@ -58,9 +58,20 @@ The focused `tests/ordinary-local.test.mjs` uses packaged modules, UI doubles
 and real child processes. It checks the copied Node executable against the
 portable worker digest before activation. The test exercises scope, Properties,
 navigation, changes and revocation. The original authority is checked before
-catalogue publication and inside evidence transactions; full and selected
-revocation tests confirm rollback. Installed Obsidian compatibility and
-operational resource limits require separate qualification.
+catalogue publication and inside evidence transactions. Full and selected
+refresh recheck each prepared original and its admitted ancestors after
+writing evidence and before committing. A mismatch rolls back the group
+and releases its matching claims. This check covers at most 16 originals
+and their paths of up to 32 directory levels each. It uses the inventory's
+file and directory stamps without rereading note bodies or scanning the
+whole tree per group. An external change after the final check can still
+race the SQL commit. Verified search checks current original bytes again.
+
+Measure comparable synthetic admission, warm search and high-churn refresh
+on the same pinned runtime and filesystem. Scope the measurement to the
+bounded pilot; broader scaling remains tracked separately. Record elapsed
+time, CPU, peak RSS and any failed operation. Do not equate synthetic
+measurements with installed-host or real-Vault qualification.
 
 ## Current entry points and runtime ownership
 

@@ -101,20 +101,25 @@ test("ordinary host is explicit and refuses hidden, escape, symlink and replaced
 
 // The existing owner checks are deliberately driven from a second SQLite
 // connection: the claim is durable, but new evidence is not yet committed.
-function revokeAtCommit(root, authority, check) {
+function changeAtCommit(root, authority, check, change, groupSize = 1) {
   const db = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
   let checks = 0;
   const guard = () => {
     const { total } = db
       .prepare("SELECT count(*) AS total FROM source WHERE detail LIKE '%fixtureAdmission%'")
       .get();
-    if (total && ++checks === 4) rmSync(join(root, "grant.json"));
+    // Each claim is checked twice during preparation and once at commit.
+    if (total && ++checks === 3 * groupSize + 1) {
+      assert.equal(total, groupSize);
+      change();
+    }
     authority[check]();
   };
   return {
     admitted: { ...authority, [check]: guard },
     verify() {
-      assert.equal(checks, 4);
+      assert.equal(checks, 3 * groupSize + 1);
+      assert.equal(db.prepare("SELECT count(*) AS total FROM source").get().total, groupSize);
       assert.equal(db.prepare("SELECT count(*) AS total FROM evidence").get().total, 0);
       assert.equal(
         db.prepare("SELECT count(*) AS total FROM source WHERE outcome <> 'pending'").get().total,
@@ -163,10 +168,11 @@ for (const selected of [false, true]) {
     }
     writeFileSync(note, "NEW-SYNTHETIC-EVIDENCE");
     const authority = bindNamedPilotAuthority(root);
-    const fence = revokeAtCommit(
+    const fence = changeAtCommit(
       root,
       authority,
       selected ? "checkCoordinates" : "verifyCoordinates",
+      () => rmSync(join(root, "grant.json")),
     );
     try {
       assert.throws(
@@ -183,6 +189,76 @@ for (const selected of [false, true]) {
       authority.close();
     }
   });
+}
+
+async function checkOriginalChange(t, selected, action) {
+  const { vault, source } = folder(t);
+  const root = await enableOrdinary(vault, "Work/Ideas");
+  const nested = join(source, "Nested");
+  mkdirSync(nested);
+  const paths = ["A.md", "Nested/B.md"];
+  const note = join(source, paths[1]);
+  if (selected) {
+    for (const path of paths) writeFileSync(join(source, path), "PREVIOUS-17");
+    refreshMarkdownPilot(root);
+  }
+  writeFileSync(join(source, paths[0]), "STABLE-17");
+  writeFileSync(note, "OBSOLETE-17");
+  const authority = bindNamedPilotAuthority(root);
+  const fence = changeAtCommit(
+    root,
+    authority,
+    selected ? "checkCoordinates" : "verifyCoordinates",
+    () => {
+      if (action === "delete") rmSync(note);
+      else if (action === "edit") writeFileSync(note, "CURRENT-17");
+      else {
+        renameSync(nested, nested + "-old");
+        mkdirSync(nested);
+        copyFileSync(join(nested + "-old", "B.md"), note);
+      }
+    },
+    paths.length,
+  );
+  try {
+    assert.throws(
+      () =>
+        selected
+          ? refreshChangedMarkdown(root, { paths }, fence.admitted)
+          : refreshMarkdownPilot(root, undefined, fence.admitted),
+      action === "delete" ? /ENOENT|fixture-inventory-changed/u : /fixture-inventory-changed/u,
+    );
+    fence.verify();
+    authority.verifyCoordinates();
+  } finally {
+    fence.close();
+    authority.close();
+  }
+  if (action === "replace-parent") rmSync(nested + "-old", { recursive: true });
+  refreshMarkdownPilot(root);
+  const db = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
+  try {
+    const rows = db.prepare("SELECT path_key, rev, outcome FROM source ORDER BY path_key").all();
+    const remaining = action === "delete" ? paths.slice(0, 1) : paths;
+    assert.deepEqual(
+      rows.map((row) => row.path_key),
+      remaining,
+    );
+    for (const row of rows) {
+      assert.equal(row.outcome, "complete");
+      const bytes = readFileSync(join(source, row.path_key));
+      assert.equal(row.rev, createHash("sha256").update(bytes).digest("hex"));
+    }
+  } finally {
+    db.close();
+  }
+}
+
+for (const selected of [false, true]) {
+  for (const action of ["edit", "delete", "replace-parent"]) {
+    test(`ordinary ${selected ? "selected" : "full"} refresh rolls back group on ${action} at commit`, (t) =>
+      checkOriginalChange(t, selected, action));
+  }
 }
 
 function checkReply(root, hits) {

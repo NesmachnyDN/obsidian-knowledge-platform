@@ -4,6 +4,30 @@ import { observeNamed } from "../markdown-inventory.mjs";
 import { MARKDOWN_COORDINATES, bindPracticalEnvelope } from "../../core/source-coordinates.mjs";
 import { BATCHED_PDF_PROFILE, MD_PROFILE } from "../../core/extraction-profile.mjs";
 import { MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
+import { MAX_SOURCE_BYTES } from "../../core/source-primitives.mjs";
+
+export function publicationFence(checkOwner, original) {
+  return (preparedPaths) => {
+    checkOwner(preparedPaths === true);
+    // The inventory binds each original to its observed file stamp and ancestors.
+    // Recheck only this transaction's paths after storage.complete, before commit.
+    if (Array.isArray(preparedPaths)) {
+      for (const path of preparedPaths) original(path, MAX_SOURCE_BYTES);
+      checkOwner();
+    }
+  };
+}
+
+export function selectionNeedsReconciliation(indexed, byPath, selectedIds) {
+  return (
+    indexed.length !== byPath.size ||
+    indexed.some(
+      (row) =>
+        byPath.get(row.pathKey) !== row.id ||
+        (row.outcome === "pending" && !selectedIds.has(row.id)),
+    )
+  );
+}
 
 export function finishNamedRefresh(view, plan, observed, authority, changes) {
   const summary = view.current(plan).summary;
