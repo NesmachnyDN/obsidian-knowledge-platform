@@ -143,11 +143,14 @@ export function bindStaging(
         checkPath(pathKey, coordinates);
         validate(id, revision, profile, pathKey);
       }
-      return transaction(db, () =>
-        targets.map(({ id, revision, profile, pathKey }) =>
+      return transaction(db, () => {
+        const staged = targets.map(({ id, revision, profile, pathKey }) =>
           stageOne(id, revision, profile, pathKey),
-        ),
-      );
+        );
+        // Restricted practical staging must retain the owner through the entire batch.
+        if (coordinates === PRACTICAL_COORDINATES && scope === "restricted") fence();
+        return staged;
+      });
     },
   };
 }

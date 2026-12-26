@@ -341,10 +341,9 @@ function bindPersistentView(
   if (markdown) {
     const mixed = coordinates !== MARKDOWN_COORDINATES;
     view.indexedSources = markdown.indexed;
-    if (!scale) {
+    if (!scale || (practical && scope === "restricted"))
       view[mixed ? "stageMixedMany" : "stageMany"] = staging.stageMany;
-      view[mixed ? "replaceMarkdownMany" : "replaceMany"] = extraction.replaceMany;
-    }
+    if (!scale) view[mixed ? "replaceMarkdownMany" : "replaceMany"] = extraction.replaceMany;
   }
   if (practical) {
     view.current = bindPracticalCoverage(db, storage, scope, coordinates, markdown);
