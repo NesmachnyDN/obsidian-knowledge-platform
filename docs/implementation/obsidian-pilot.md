@@ -1220,3 +1220,11 @@ rendering evidence: the issue's required real 1024×799 Obsidian layout,
 text/control bounds, wrapped height and overflow/clipping witness still needs
 an admitted isolated Obsidian host and remains missing; it is not fabricated
 here.
+
+The owner-local Markdown status projection may show the last observed successful
+maintenance operation (full reconciliation or selected refresh, UTC completion
+time). A verification-only check or query retains that observation without
+inventing a new update time. Selected processed/unchanged counts describe only
+the existing selected maintenance receipt, not indexed corpus coverage. An
+invalid, stale, failed or revoked observation is unknown; no extra scan, index
+read, background polling or persistent statistics are introduced.

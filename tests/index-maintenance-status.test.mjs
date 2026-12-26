@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setImmediate as turn } from "node:timers/promises";
+import statusApi from "../plugin/desktop/index-status.cjs";
+import { ItemView, statusHost, panelText } from "./support/pilot-host-harness.mjs";
+
+const { registerIndexStatus, VIEW_TYPE } = statusApi;
+const first = Date.UTC(2026, 0, 1, 0, 0, 0);
+const second = first + 1000;
+const reply = {
+  basis: "verified-index-candidates",
+  corpusFreshness: "unverified",
+  completeWithinPlan: false,
+  hits: [],
+  withheld: 0,
+};
+
+function setup(t) {
+  const host = statusHost(VIEW_TYPE);
+  const status = registerIndexStatus(host.plugin, ItemView, () => host.admitted);
+  t.after(status.dispose);
+  return { host, status };
+}
+
+test("actual maintenance observation is shared by native surfaces and not advanced by verification", async (t) => {
+  const { host, status } = setup(t);
+  status.state("checked", 2, { kind: "full", at: first });
+  assert.match(host.item.title, /Full reconciliation at 2026-01-01T00:00:00.000Z/u);
+  status.state("checked", 2);
+  status.query(reply, 1);
+  host.item.listeners.get("click")();
+  await turn();
+  for (const surface of [host.item.title, panelText(host.panel)]) {
+    assert.match(surface, /Full reconciliation at 2026-01-01T00:00:00.000Z/u);
+    assert.match(surface, /completeness: unverified/u);
+  }
+  status.state("checked", 2, {
+    kind: "selected",
+    at: second,
+    changes: { processed: 1, unchanged: 1 },
+  });
+  for (const surface of [host.item.title, panelText(host.panel)]) {
+    assert.match(surface, /Selected refresh at 2026-01-01T00:00:01.000Z/u);
+    assert.match(surface, /Selected refresh: 1 processed, 1 unchanged/u);
+  }
+});
+
+test("invalidation and malformed observations never fabricate current maintenance", (t) => {
+  const { host, status } = setup(t);
+  for (const state of ["pending", "checking", "stale", "failed", "unavailable"]) {
+    status.state("checked", 1, { kind: "full", at: first });
+    status.state(state, 1, { kind: "full", at: first });
+    assert.doesNotMatch(host.item.title, /Last completed maintenance:/u);
+    status.query(reply, 1);
+    assert.doesNotMatch(host.item.title, /Last completed maintenance:/u);
+  }
+  for (const observation of [
+    { kind: "full", at: Infinity },
+    { kind: "full", at: -1 },
+    { kind: "other", at: first },
+    { kind: "full", at: 8640000000000001 },
+  ]) {
+    status.state("checked", 1, observation);
+    assert.match(host.item.title, /Last completed maintenance: unknown/u);
+  }
+  for (const changes of [
+    { processed: -1, unchanged: 1 },
+    { processed: 100, unchanged: 0 },
+    undefined,
+  ]) {
+    status.state("checked", 1, { kind: "selected", at: first, changes });
+    assert.match(host.item.title, /Selected refresh counts: unknown/u);
+  }
+  status.state("checked", 1, { kind: "full", at: first });
+  host.admitted = false;
+  status.state("checked", 1);
+  assert.doesNotMatch(host.item.title, /Last completed maintenance:/u);
+});

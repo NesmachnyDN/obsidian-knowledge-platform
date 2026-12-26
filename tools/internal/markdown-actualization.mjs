@@ -25,8 +25,8 @@ export function bindMarkdownActualization(
     else if (full || pending.size) report("stale");
     return false;
   }
-  function checked() {
-    if (operations.cataloguedCount) report("checked", operations.cataloguedCount());
+  function checked(observation) {
+    if (operations.cataloguedCount) report("checked", operations.cataloguedCount(), observation);
     else report("checked");
     return true;
   }
@@ -77,17 +77,20 @@ export function bindMarkdownActualization(
         else await operations.verify();
         verified = true;
         if (!current()) return incomplete();
+        let observation;
         if (!full && pending.size) {
           const result = await operations.selected([...pending], current);
           if (!current()) return incomplete();
           acceptSelected(result);
+          if (result.status === "updated")
+            observation = { kind: "selected", at: Date.now(), changes: result.changes };
         }
-        if (!full) return checked();
+        if (!full) return checked(observation);
         if (!allowFull) return incomplete();
         await operations.reconcile(current);
         if (!current()) return incomplete();
         full = false;
-        return checked();
+        return checked({ kind: "full", at: Date.now() });
       } catch (error) {
         return failed(error, at, current, verified);
       } finally {

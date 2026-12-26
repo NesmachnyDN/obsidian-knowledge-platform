@@ -7,6 +7,7 @@ const {
 } = require("../synthetic/observed-pilot.cjs");
 const { MAX_RESULTS } = require("../../tools/fixture-child-protocol.mjs");
 const { MAX_SOURCES } = require("../../core/source-primitives.mjs");
+const { MAX_MARKDOWN_BATCH } = require("../../core/source-coordinates.mjs");
 
 const VIEW_TYPE = "okp-index-status";
 const LABELS = Object.freeze({
@@ -43,7 +44,7 @@ function queryStats(reply, elapsedMs) {
 }
 
 function description(snapshot) {
-  const { state, query, catalogued } = snapshot;
+  const { state, query, catalogued, maintenance } = snapshot;
   const lines = [
     LABELS[state],
     "Corpus freshness and completeness: unverified",
@@ -51,6 +52,22 @@ function description(snapshot) {
       ? "Source totals and index size: unknown"
       : "Catalogued Markdown sources at last check: " + catalogued + "; index size: unknown",
   ];
+  if (maintenance) {
+    const kind = maintenance.kind === "full" ? "Full reconciliation" : "Selected refresh";
+    lines.push(
+      "Last completed maintenance: " + kind + " at " + new Date(maintenance.at).toISOString(),
+    );
+    if (maintenance.kind === "selected")
+      lines.push(
+        maintenance.changes
+          ? "Selected refresh: " +
+              maintenance.changes.processed +
+              " processed, " +
+              maintenance.changes.unchanged +
+              " unchanged"
+          : "Selected refresh counts: unknown",
+      );
+  } else if (catalogued !== null) lines.push("Last completed maintenance: unknown");
   if (query)
     lines.push(
       "Last verified query: " +
@@ -65,13 +82,56 @@ function description(snapshot) {
   return lines;
 }
 
-function statusSnapshot(state, count, previous) {
+function maintenanceStats(observation) {
+  if (
+    !observation ||
+    !["full", "selected"].includes(observation.kind) ||
+    !Number.isSafeInteger(observation.at) ||
+    observation.at < 0 ||
+    observation.at > 8640000000000000
+  )
+    return null;
+  const { kind, at } = observation;
+  if (kind === "full") return { kind, at };
+  const { processed, unchanged } = observation.changes ?? {};
+  const valid =
+    [processed, unchanged].every((n) => Number.isSafeInteger(n) && n >= 0) &&
+    processed + unchanged > 0 &&
+    processed + unchanged <= MAX_MARKDOWN_BATCH;
+  return { kind, at, changes: valid ? { processed, unchanged } : null };
+}
+
+function statusSnapshot(state, count, previous, observation) {
   if (!Object.hasOwn(LABELS, state)) state = "unavailable";
   const catalogued =
     state === "checked" && Number.isSafeInteger(count) && count >= 0 && count <= MAX_SOURCES
       ? count
       : null;
-  return { state, query: state === previous.state ? previous.query : null, catalogued };
+  const maintenance =
+    catalogued === null
+      ? null
+      : observation === undefined
+        ? previous.state === "checked"
+          ? previous.maintenance
+          : null
+        : maintenanceStats(observation);
+  return {
+    state,
+    query: state === previous.state ? previous.query : null,
+    catalogued,
+    maintenance,
+  };
+}
+
+function querySnapshot(reply, elapsedMs, previous) {
+  const query = queryStats(reply, elapsedMs);
+  const retain = query && previous.state === "checked";
+  return {
+    state: query ? "checked" : "unavailable",
+    query,
+    catalogued: retain ? previous.catalogued : null,
+    maintenance: retain ? previous.maintenance : null,
+  };
 }
 
 function registerIndexStatus(plugin, ItemView, admitted) {
@@ -110,10 +170,11 @@ function registerIndexStatus(plugin, ItemView, admitted) {
   }
 
   function render(
-    value = snapshot ?? { state: "pending", query: null, catalogued: null },
+    value = snapshot ?? { state: "pending", query: null, catalogued: null, maintenance: null },
     openedView,
   ) {
-    if (!admitted()) value = { state: "unavailable", query: null, catalogued: null };
+    if (!admitted())
+      value = { state: "unavailable", query: null, catalogued: null, maintenance: null };
     if (isDeepStrictEqual(snapshot, value)) {
       openedView?.render(value);
       return;
@@ -139,7 +200,7 @@ function registerIndexStatus(plugin, ItemView, admitted) {
   function dispose() {
     if (disposed) return;
     disposed = true;
-    snapshot = { state: "unavailable", query: null, catalogued: null };
+    snapshot = { state: "unavailable", query: null, catalogued: null, maintenance: null };
     if (item) {
       item.textContent = "OKP: unavailable";
       item.title = "";
@@ -222,16 +283,11 @@ function registerIndexStatus(plugin, ItemView, admitted) {
   }
 
   return {
-    state(state, count) {
-      update(statusSnapshot(state, count, snapshot));
+    state(state, count, observation) {
+      update(statusSnapshot(state, count, snapshot, observation));
     },
     query(reply, elapsedMs) {
-      const query = queryStats(reply, elapsedMs);
-      update({
-        state: query ? "checked" : "unavailable",
-        query,
-        catalogued: query && snapshot.state === "checked" ? snapshot.catalogued : null,
-      });
+      update(querySnapshot(reply, elapsedMs, snapshot));
     },
     dispose,
   };
