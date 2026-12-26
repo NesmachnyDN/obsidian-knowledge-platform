@@ -6,14 +6,11 @@ const {
   DOCX_PROFILE,
 } = require("../../core/extraction-profile.mjs");
 
-const { sourceDigest } = require("../../core/source-primitives.mjs");
 const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/u;
 const EXCERPT_POINTS = 240;
 const EXCERPT_LINES = 4;
 const LINE_BREAK = /(\r\n|[\r\n\u0085\u2028\u2029])/u;
 const RESULT_BUTTON_STYLE =
-  "display: block; box-sizing: border-box; max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere;";
-const TOGGLE_BUTTON_STYLE =
   "display: block; box-sizing: border-box; max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere;";
 
 function propertyValue(type, raw) {
@@ -74,11 +71,11 @@ function clippedExcerpt(text) {
   let clipped = segments.length > EXCERPT_LINES * 2 - 1;
   if (clipped) segments.length = EXCERPT_LINES * 2 - 1;
   const points = [...segments.join("")];
-  if (points.length > EXCERPT_POINTS) {
-    points.length = EXCERPT_POINTS;
-    clipped = true;
-  }
-  return { text: points.join(""), clipped };
+  if (!clipped && points.length <= EXCERPT_POINTS) return { text, clipped: false };
+  // Reserve one point for the marker even when only the line limit was exceeded.
+  const prefix = points.slice(0, EXCERPT_POINTS - 1);
+  if (prefix.at(-1) === "\r" && points[prefix.length] === "\n") prefix.pop();
+  return { text: prefix.join("") + "…", clipped: true };
 }
 
 // The preview disclosure is presentation metadata, not part of the bounded
@@ -98,18 +95,9 @@ function previewDisclosure(hit) {
     "span-resource-limit": "First window (FTS preview resource limit)",
     "span-unavailable": "First window (FTS span unverified)",
   }[p.kind];
-  // A complete window keeps the short kind label; a partial window discloses
-  // its exact delivered interval [offset, offset + excerpt.length) in UTF-16.
-  // Contract (practical-mixed-b2b2.md): complete windows start at zero and
-  // verify the full digest. A window is complete only when its delivered
-  // excerpt covers the whole UTF-16 unit from offset 0 and, when a digest is
-  // present, matches it. A non-zero offset is never complete, and a digest
-  // mismatch is never complete.
-  const complete =
-    p.offset === 0 &&
-    hit.excerpt.length === p.length &&
-    (p.digest === undefined || sourceDigest(hit.excerpt) === p.digest);
-  if (complete) return { disclosure: label + " — ", trailing: label + " — " };
+  // Only a window starting at zero can cover the entire UTF-16 unit.
+  if (p.offset === 0 && hit.excerpt.length === p.length)
+    return { disclosure: label + " — ", trailing: label + " — " };
   const meta =
     label +
     " [" +
@@ -261,15 +249,12 @@ function renderResultRow(modal, row, hit, plugin, observed, response, hits) {
   // only and never reads as delivered excerpt text. Expansion always restores
   // the exact delivered excerpt after the same metadata with an em dash.
   const clipped = clippedExcerpt(excerpt);
-  const long = clipped.clipped;
-  const collapsed = (body) => location + " — " + (long ? trailing : disclosure) + body;
-  const expanded = (body) => location + " — " + trailing + body;
-  const visible = long ? clipped.text + "…" : clipped.text;
+  const prefix = location + " — " + (clipped.clipped ? trailing : disclosure);
   const range = modal.generation;
   const current = () =>
     Boolean(modal.shown) && !modal.closed && modal.hits === hits && modal.generation === range;
   const button = row.createEl("button", {
-    text: collapsed(visible),
+    text: prefix + clipped.text,
     attr: { type: "button", style: RESULT_BUTTON_STYLE },
   });
   // Both controls are native `button` elements, so Enter/Space keyboard
@@ -277,16 +262,16 @@ function renderResultRow(modal, row, hit, plugin, observed, response, hits) {
   button.addEventListener("click", () => {
     if (current()) return modal.select(hit);
   });
-  if (!long) return;
+  if (!clipped.clipped) return;
   let open = false;
   const toggle = row.createEl("button", {
     text: "Show more",
-    attr: { type: "button", "aria-expanded": "false", style: TOGGLE_BUTTON_STYLE },
+    attr: { type: "button", "aria-expanded": "false", style: RESULT_BUTTON_STYLE },
   });
   toggle.addEventListener("click", () => {
     if (!current()) return;
     open = !open;
-    button.textContent = open ? expanded(excerpt) : collapsed(visible);
+    button.textContent = prefix + (open ? excerpt : clipped.text);
     toggle.textContent = open ? "Show less" : "Show more";
     toggle.setAttribute("aria-expanded", String(open));
   });

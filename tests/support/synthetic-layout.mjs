@@ -27,16 +27,15 @@ export function inlineStyle(style) {
   );
 }
 
-// Wrap by code point (wide glyphs or unbreakable tokens can only add lines).
-// Each explicit line break starts a new paragraph; an empty paragraph still
-// occupies one rendered line. Returns the rendered line count.
+// Estimate fixed cells after normal whitespace collapse. This omits font
+// shaping, word boundaries and host CSS. It cannot establish rendered bounds.
+function cellCount(text) {
+  const collapsed = text.replace(/[ \t\r\n]+/gu, " ").replace(/^ | $/gu, "");
+  return [...collapsed].length;
+}
+
 export function wrapCount(text, unitsPerLine) {
-  let lines = 0;
-  for (const paragraph of text.split(/\r\n|[\r\n\u0085\u2028\u2029]/u)) {
-    const points = [...paragraph].length;
-    lines += points ? Math.ceil(points / unitsPerLine) : 1;
-  }
-  return lines;
+  return Math.max(1, Math.ceil(cellCount(text) / unitsPerLine));
 }
 
 // Compute a deterministic content box for `text`. `max-width: 100%` and
@@ -51,14 +50,16 @@ export function measureWrapped(text, { style, width, height }) {
   if (declared["max-width"] !== undefined && declared["max-width"] !== "100%")
     throw Error("UNBOUNDED_WIDTH");
   const units = Math.max(1, Math.floor(width / METRICS.cellWidth));
-  const lines = wrapCount(text, units);
+  const cells = cellCount(text);
+  const lines = Math.max(1, Math.ceil(cells / units));
   const boxHeight = lines * METRICS.lineHeight;
+  const boxWidth = Math.min(cells, units) * METRICS.cellWidth;
   return {
     units,
     lines,
     height: boxHeight,
-    width: Math.min(width, units * METRICS.cellWidth),
-    overViewport: height !== undefined && boxHeight > height,
+    width: boxWidth,
+    overViewport: boxWidth > width || (height !== undefined && boxHeight > height),
   };
 }
 

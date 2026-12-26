@@ -31,43 +31,58 @@ test("fixed oracle: 240 code points and four-line boundaries keep the 1258 case"
   const rows = modal.results.children;
 
   const rowText = (index) => rows[index].children[0].textContent;
-  assert.equal(rowText(0), "g01.md:1 — " + ascii240);
-  assert.equal(rows[0].children.length, 1);
-  assert.equal(rowText(1), "g02.md:1 — " + ascii240 + "…");
-  assert.equal(rows[1].children[1].attr["aria-expanded"], "false");
-  assert.equal(rowText(2), "g04.md:1 — " + fourLines);
-  assert.equal(rows[2].children.length, 1);
-  assert.equal(rowText(3), "g05.md:1 — " + fourLines + "…");
-  assert.equal(rows[3].children.length, 2);
-  assert.equal(rowText(4), "g06.md:1 — " + emoji240);
-  assert.equal(rows[4].children.length, 1);
-  assert.equal(rowText(5), "g07.md:1 — " + emoji240 + "…");
-  assert.equal(rows[5].children.length, 2);
-  assert.equal(rowText(6), "g03.md:1 — " + "x".repeat(240) + "…");
-  assert.equal(rows[6].children.length, 2);
-  assert.equal(rows[6].children[0].textContent.split("\n").length, 1);
-
-  await rows[1].children[1].handlers.click();
-  assert.equal(rowText(1), "g02.md:1 — " + ascii241);
-  await rows[1].children[1].handlers.click();
-  assert.equal(rowText(1), "g02.md:1 — " + ascii240 + "…");
-
-  await rows[3].children[1].handlers.click();
-  assert.equal(rowText(3), "g05.md:1 — " + fiveLines);
-  await rows[3].children[1].handlers.click();
-  assert.equal(rowText(3), "g05.md:1 — " + fourLines + "…");
-
-  await rows[5].children[1].handlers.click();
-  assert.equal(rowText(5), "g07.md:1 — " + emoji241);
-  await rows[5].children[1].handlers.click();
-  assert.equal(rowText(5), "g07.md:1 — " + emoji240 + "…");
-
-  await rows[6].children[1].handlers.click();
-  assert.equal(rowText(6), "g03.md:1 — " + multiline1258.excerpt);
-  assert.equal(rowText(6).split("\n").length, 5);
-  await rows[6].children[1].handlers.click();
-  assert.equal(rowText(6), "g03.md:1 — " + "x".repeat(240) + "…");
+  const expected = [
+    ["g01.md:1 — ", ascii240],
+    ["g02.md:1 — ", "a".repeat(239) + "…", ascii241],
+    ["g04.md:1 — ", fourLines],
+    ["g05.md:1 — ", fourLines + "…", fiveLines],
+    ["g06.md:1 — ", emoji240],
+    ["g07.md:1 — ", "😀".repeat(120) + "y".repeat(119) + "…", emoji241],
+    ["g03.md:1 — ", "x".repeat(239) + "…", multiline1258.excerpt],
+  ];
+  assert.equal(rows.length, expected.length);
+  for (const [index, [prefix, compact, full]] of expected.entries()) {
+    const [button, toggle] = rows[index].children;
+    assert.equal(rows[index].children.length, full === undefined ? 1 : 2);
+    assert.equal(rowText(index), prefix + compact);
+    const displayedExcerpt = button.textContent.slice(prefix.length);
+    assert.ok(Array.from(displayedExcerpt).length <= 240);
+    assert.equal(button.attr["aria-expanded"], undefined);
+    assert.equal(button.attr["aria-controls"], undefined);
+    if (full === undefined) continue;
+    assert.equal(toggle.attr["aria-expanded"], "false");
+    await toggle.handlers.click();
+    assert.equal(rowText(index), prefix + full);
+    assert.equal(toggle.attr["aria-expanded"], "true");
+    if (index === 6) assert.equal(rowText(index).split("\n").length, 5);
+    await toggle.handlers.click();
+    assert.equal(rowText(index), prefix + compact);
+    assert.equal(toggle.attr["aria-expanded"], "false");
+    assert.equal(toggle.textContent, "Show more");
+  }
   assert.equal(rowText(6).split("\n").length, 1);
+});
+
+test("fixed oracle: line clipping reserves the marker and preserves CRLF pairs", async () => {
+  const four = "a\nb\nc\n" + "z".repeat(234);
+  const cases = [
+    [four + "\ne", "a\nb\nc\n" + "z".repeat(233) + "…"],
+    ["a".repeat(238) + "\r\nb", "a".repeat(238) + "…"],
+    ["a".repeat(238) + "😀bc", "a".repeat(238) + "😀…"],
+  ];
+  const { modal } = setup(async () =>
+    cases.map(([excerpt]) => ({ sourceId: "edge", line: 1, excerpt })),
+  );
+  modal.input.value = "fixed";
+  await modal.search();
+  for (const [index, [full, compact]] of cases.entries()) {
+    const [button, toggle] = modal.results.children[index].children;
+    assert.equal(button.textContent, "edge.md:1 — " + compact);
+    await toggle.handlers.click();
+    assert.equal(button.textContent, "edge.md:1 — " + full);
+    await toggle.handlers.click();
+    assert.equal(button.textContent, "edge.md:1 — " + compact);
+  }
 });
 
 test("fixed oracle: logical line separators preserve exact delivered text", async () => {
