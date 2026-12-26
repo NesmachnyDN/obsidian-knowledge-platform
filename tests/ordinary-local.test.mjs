@@ -524,6 +524,46 @@ function expectCompleteOutcomes(status, count) {
   );
 }
 
+function prepareOrdinarySources(vault, source, note, body) {
+  writeFileSync(note, body);
+  chmodSync(note, 0o400);
+  writeFileSync(join(source, ".hidden.md"), body);
+  writeFileSync(join(vault, "outside.md"), body);
+  writeFileSync(join(source, "other.pdf"), body);
+  writeFileSync(join(source, "oversize.md"), Buffer.alloc(MAX_SOURCE_BYTES + 1, 32));
+  symlinkSync(note, join(vault, "outside-link"));
+}
+
+async function openAfterExplicitRefresh(h, status, run, refresh) {
+  await Promise.all([refresh(), refresh(), run()]);
+  assert.equal(h.modal, undefined, "explicit refresh does not open search");
+  expectCompleteOutcomes(status, 1);
+  await run();
+  return h.modal;
+}
+
+async function exerciseExplicitRefresh(h, status, source, run, refresh, modal) {
+  const oversized = join(source, "oversize.md");
+  writeFileSync(oversized, "READMITTED-17\n");
+  await refresh();
+  assert.equal(h.modal, modal, "refresh retires old search without a new modal");
+  assert.deepEqual(modal.hits, []);
+  assert.match(status.item.title, /Catalogued Markdown sources at last check: 2;/u);
+  assert.match(status.item.title, /Markdown excluded over 64 KiB at full reconciliation: 0/u);
+  await run();
+  h.modal.input.value = "READMITTED-17";
+  await h.modal.search();
+  assert.equal(h.modal.hits[0].sourcePath, "oversize.md");
+  writeFileSync(oversized, Buffer.alloc(MAX_SOURCE_BYTES + 1, 32));
+  await refresh();
+  expectCompleteOutcomes(status, 1);
+  await run();
+  h.modal.input.value = "READMITTED-17";
+  await h.modal.search();
+  assert.deepEqual(h.modal.hits, []);
+  await searchStringProperty(h.modal, "kind", "adr", "REQ-17");
+}
+
 test("packaged portable owner uses restricted subtree through modal, worker and editor", async (t) => {
   const { vault, source } = folder(t);
   const { payload, node } = preparePortablePayload(vault);
@@ -571,13 +611,7 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
   const root = await enableOrdinary(vault, "Work/Ideas");
   const note = join(source, "A.md");
   const body = "---\nkind: adr\n---\nREQ-17\n";
-  writeFileSync(note, body);
-  chmodSync(note, 0o400);
-  writeFileSync(join(source, ".hidden.md"), body);
-  writeFileSync(join(vault, "outside.md"), body);
-  writeFileSync(join(source, "other.pdf"), body);
-  writeFileSync(join(source, "oversize.md"), Buffer.alloc(MAX_SOURCE_BYTES + 1, 32));
-  symlinkSync(note, join(vault, "outside-link"));
+  prepareOrdinarySources(vault, source, note, body);
   const { PORTABLE_NODE_SHA256, admitPortableWorker } = require(
     join(payload, "tools/internal/portable-worker.mjs"),
   );
@@ -598,8 +632,8 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
   try {
     await assert.rejects(bindOrdinaryMarkdownPilot(vault), /BUSY/u);
     const run = h.commands[0].callback;
-    await run();
-    const modal = h.modal;
+    const refresh = h.commands[1].callback;
+    const modal = await openAfterExplicitRefresh(h, status, run, refresh);
     await searchStringProperty(modal, "kind", "adr", "REQ-17");
     assert.equal(modal.hits.length, 1);
     assert.equal(status.item.textContent, "OKP: 1 hits");
@@ -610,11 +644,12 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     assert.equal(modal.hits[0].sourcePath, "A.md");
     assert.match(modal.coverage.textContent, /Selected subtree only/u);
     checkReply(root, modal.hits);
+    await exerciseExplicitRefresh(h, status, source, run, refresh, modal);
     h.handlers.get("modify")({ path: "outside.md" });
-    assert.equal(modal.hits.length, 1);
+    assert.equal(h.modal.hits.length, 1);
     assert.equal(status.item.textContent, "OKP: 1 hits");
     assert.match(status.item.title, /Catalogued Markdown sources at last check: 1;/u);
-    await modal.select(modal.hits[0]);
+    await h.modal.select(h.modal.hits[0]);
     assert.equal(h.opened[0].state.file, "Work/Ideas/A.md");
     assert.equal(h.selected.length, 1);
     assert.equal(readFileSync(note, "utf8"), body);
@@ -656,10 +691,10 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
   const enabled = instance();
   await enabled.onload();
   try {
-    await h.commands[1].callback();
+    await h.commands[2].callback();
     writeFileSync(note, body);
     h.handlers.get("create")({ path: "Work/Ideas/A.md" });
-    await h.commands[1].callback();
+    await h.commands[2].callback();
     h.modal.input.value = "REQ-17";
     await h.modal.search();
     assert.equal(h.modal.hits.length, 1);

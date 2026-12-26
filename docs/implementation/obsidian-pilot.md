@@ -64,8 +64,14 @@ and uses local files and anonymous worker pipes only.
    Symlinks, hardlinks, unsafe paths and aggregate limit violations still block
    refresh. P1 bounds include 64 KiB per admitted note, 32 MiB admitted bytes,
    10,000 Markdown entries including oversized exclusions, 20,000 entries,
-   depth 32 and five results. External changes may require a plugin
-   restart for full reconciliation. Original navigation checks current evidence
+   depth 32 and five results. If external changes were not observed or a
+   previously oversized note has shrunk, invoke **Refresh OKP Markdown index**
+   from the command palette or **Refresh Markdown index** from the OKP index
+   sidebar. This explicitly reconciles the selected subtree without opening
+   search; it closes any owned search modal and drains the old reader first.
+   Concurrent maintenance is not duplicated, and an intervening change can
+   leave the result stale. Check the maintenance receipt before searching.
+   Original navigation checks current evidence
    and editor content before selection.
 4. Disable the plugin and close Obsidian before moving the cache or payload.
    Re-enabling with the intact grant reuses the index. To revoke, remove the

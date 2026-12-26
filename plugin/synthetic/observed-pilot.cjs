@@ -96,7 +96,7 @@ function registerManagedPilot(Modal, plugin, root, start, operations, binary, st
     maintenance.selection = operations.subtree;
     maintenance.check = operations.checkCoordinates;
   }
-  const { dispose, notify, checkAdmission, search } = registerOwnedPilot(
+  const { dispose, notify, checkAdmission, search, refresh } = registerOwnedPilot(
     Modal,
     plugin,
     vaultRoot,
@@ -106,12 +106,12 @@ function registerManagedPilot(Modal, plugin, root, start, operations, binary, st
     status,
   );
   // The projection checks admission without reporting back to itself.
-  return { dispose, checkAdmission, search, uncertain: () => notify("uncertain") };
+  return { dispose, checkAdmission, search, refresh, uncertain: () => notify("uncertain") };
 }
 
 // Registration may fail after the host retains a callback. Revoke admission
 // before exposing the failure; the owner must await the existing retirement.
-function registerPilotCallbacks(plugin, { mixed, managed, callback }, notify, dispose) {
+function registerPilotCallbacks(plugin, { mixed, managed, callback, refresh }, notify, dispose) {
   try {
     plugin.addCommand({
       id: mixed
@@ -126,6 +126,12 @@ function registerPilotCallbacks(plugin, { mixed, managed, callback }, notify, di
           : "Search observed OKP synthetic pilot",
       callback,
     });
+    if (refresh)
+      plugin.addCommand({
+        id: "refresh-ordinary-markdown-index",
+        name: "Refresh OKP Markdown index",
+        callback: refresh,
+      });
     for (const event of ["modify", "create", "delete", "rename"])
       plugin.registerEvent(plugin.app.vault.on(event, (file) => notify(event, file?.path)));
   } catch (cause) {
@@ -261,6 +267,58 @@ function invalidateOpening(opening, maintenance, disposed) {
   if (!disposed) maintenance.hint("uncertain");
 }
 
+function canPrepare(opening, admitted, owned, active, refreshOnly) {
+  return !opening && admitted() && (refreshOnly || !owned || (active?.closed && !active.busy));
+}
+
+function invalidateForRefresh(maintenance, active) {
+  maintenance.hint("uncertain");
+  active?.invalidate();
+  active?.close();
+}
+
+function registerOwnedActions(
+  plugin,
+  { mixed, maintenance, prepare, open, notify, dispose, admitted },
+) {
+  const managed = Boolean(maintenance);
+  const callbacks = {
+    mixed,
+    managed,
+    callback: managed ? () => prepare() : open,
+    refresh: maintenance?.selection ? () => prepare(true) : undefined,
+  };
+  registerPilotCallbacks(plugin, callbacks, notify, dispose);
+  return {
+    notify,
+    dispose,
+    checkAdmission: () => admitted(false),
+    search: callbacks.callback,
+    refresh: callbacks.refresh,
+  };
+}
+
+async function openManaged(start, current, own, publish, retireStartup) {
+  let session;
+  try {
+    session = await start(current);
+  } catch (error) {
+    if (!current() && error?.message === "REVOKED") return;
+    throw error;
+  }
+  own(session);
+  if (!current()) {
+    await retireStartup(session);
+    return;
+  }
+  try {
+    publish(session);
+  } catch (error) {
+    await retireStartup(session);
+    throw error;
+  }
+}
+
 function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary, status) {
   const mixed = Boolean(binary);
   const { app } = plugin;
@@ -311,37 +369,19 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
       throw error;
     }
   }
-  async function openManaged(current) {
-    let session;
-    try {
-      session = await start(current);
-    } catch (error) {
-      if (!current() && error?.message === "REVOKED") return;
-      throw error;
-    }
-    owned = session;
-    if (!current()) {
-      await retireStartup(session);
-      return;
-    }
-    try {
-      publish(session);
-    } catch (error) {
-      await retireStartup(session);
-      throw error;
-    }
-  }
-  async function prepare() {
-    if (opening || !admitted() || (owned && (!active?.closed || active.busy))) return;
+  async function prepare(refreshOnly = false) {
+    if (!canPrepare(opening, admitted, owned, active, refreshOnly)) return;
     const settled = Promise.withResolvers();
     const attempt = { invalidated: false, done: settled.promise };
     opening = attempt;
     const current = () => admitted() && !attempt.invalidated;
     try {
       clearReceipt();
+      if (refreshOnly) invalidateForRefresh(maintenance, active);
       if (owned) await releaseClosedPilot(owned, active, release);
       const ready = current() && (await maintenance.flush(true, current));
-      if (current() && ready) await openManaged(current);
+      if (current() && ready && !refreshOnly)
+        await openManaged(start, current, (session) => (owned = session), publish, retireStartup);
     } catch (error) {
       status?.state(error?.message === "REVOKED" ? "unavailable" : "failed");
       throw Error("PILOT_UNAVAILABLE");
@@ -405,11 +445,17 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
     }
     return closing;
   }
-  const managed = Boolean(maintenance);
-  const callbacks = { mixed, managed, callback: managed ? prepare : open };
-  registerPilotCallbacks(plugin, callbacks, notify, dispose);
+  const actions = registerOwnedActions(plugin, {
+    mixed,
+    maintenance,
+    prepare,
+    open,
+    notify,
+    dispose,
+    admitted,
+  });
   registered = true;
-  return { notify, dispose, checkAdmission: () => admitted(false), search: callbacks.callback };
+  return actions;
 }
 
 module.exports = {
