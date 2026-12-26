@@ -26,7 +26,8 @@ export function bindMarkdownActualization(
     return false;
   }
   function checked() {
-    report("checked");
+    if (operations.cataloguedCount) report("checked", operations.cataloguedCount());
+    else report("checked");
     return true;
   }
   function acceptSelected(result) {

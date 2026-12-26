@@ -262,6 +262,12 @@ function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = 
           vault: authority.vault,
           subtree: authority.subtree,
           checkCoordinates: () => authority.verifyCoordinates(),
+          // The coordinator reads this only after a successful current flush.
+          // Reuse the already verified identity catalogue; no extra I/O.
+          cataloguedCount() {
+            if (closed || active || checking) throw Error("REVOKED");
+            return authority.sources.length;
+          },
         }
       : {}),
     scope: authority.scope,

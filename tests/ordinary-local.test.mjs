@@ -418,6 +418,7 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     await searchStringProperty(modal, "kind", "adr", "REQ-17");
     assert.equal(modal.hits.length, 1);
     assert.equal(status.item.textContent, "OKP: 1 hits");
+    assert.match(status.item.title, /Catalogued Markdown sources at last check: 1;/u);
     assert.equal(modal.hits[0].sourcePath, "A.md");
     assert.match(modal.coverage.textContent, /Selected subtree only/u);
     checkReply(root, modal.hits);
@@ -432,6 +433,7 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     chmodSync(note, 0o600);
     writeFileSync(note, body.replace("REQ-17", "EDIT-17"));
     h.handlers.get("modify")({ path: "Work/Ideas/A.md" });
+    assert.doesNotMatch(status.item.title, /Catalogued Markdown sources/u);
     assert.deepEqual(h.modal.hits, []);
     h.modal.input.value = "EDIT-17";
     await h.modal.search();
@@ -448,6 +450,7 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     h.modal.input.value = "EDIT-17";
     await h.modal.search();
     assert.deepEqual(h.modal.hits, []);
+    assert.match(status.item.title, /Catalogued Markdown sources at last check: 0;/u);
   } finally {
     plugin.onunload();
     await plugin.retirement;

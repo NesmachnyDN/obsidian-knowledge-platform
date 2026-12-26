@@ -82,6 +82,28 @@ test("compact status reflects existing lifecycle without implying corpus complet
   assert.equal(item.renders, renders + 1);
 });
 
+test("catalogued scope count is bounded, query-local independent and cleared on invalidation", (t) => {
+  const { status, item } = harness(t);
+  for (const n of [0, 1, 10000]) {
+    status.state("checked", n);
+    assert.ok(item.title.includes("Catalogued Markdown sources at last check: " + n + ";"));
+    status.query(reply(), 3);
+    assert.ok(item.title.includes("Catalogued Markdown sources at last check: " + n + ";"));
+    assert.match(item.title, /completeness: unverified/u);
+  }
+  for (const invalid of [-1, 10001, 1.5, "1", undefined]) {
+    status.state("checked", invalid);
+    assert.match(item.title, /Source totals and index size: unknown/u);
+  }
+  for (const state of ["pending", "checking", "stale", "failed", "unavailable"]) {
+    status.state("checked", 7);
+    status.state(state, 7);
+    assert.doesNotMatch(item.title, /Catalogued Markdown sources/u);
+    status.query(reply(), 3);
+    assert.doesNotMatch(item.title, /Catalogued Markdown sources/u);
+  }
+});
+
 test("unknown or nonverified response cannot populate index or last-query counts", (t) => {
   const { status, item } = harness(t);
   for (const [value, elapsed] of [

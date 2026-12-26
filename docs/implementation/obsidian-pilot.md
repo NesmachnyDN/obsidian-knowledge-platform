@@ -41,7 +41,12 @@ and uses local files and anonymous worker pipes only.
 3. Enable the plugin and invoke **Search managed OKP Markdown pilot**.
    First open reconciles the subtree. Edits refresh selected files, structural
    changes require reopening. A rename can assign a new source ID. Results
-   are verified candidates, with no completeness claim. Only lowercase
+   are verified candidates, with no completeness claim. The native status
+   details show the last checked restricted Markdown catalogue count, not a
+   count of successfully extracted or fully indexed files. Pending, stale,
+   unavailable and failed states clear that aggregate. Index size and full
+   coverage remain unknown; no extra read, scan or polling is introduced.
+   Only lowercase
    `.md` and supported Properties are included. Hidden paths and other formats
    are excluded. Symlinks, unsafe paths and exceeded limits can block refresh.
    P1 bounds include 64 KiB per note, 32 MiB total, 10,000 notes, 20,000
