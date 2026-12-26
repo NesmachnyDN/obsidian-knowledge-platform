@@ -391,34 +391,40 @@ test("batched PDF lexical baseline preserves original row and locator boundaries
     }),
     true,
   );
-  for (const [query, index] of [
-    ["quiet harbor", 0],
-    ["wrapped", 1],
-    ["service", 2],
-    ["inter-", 3],
-    ["operability", 4],
-    ["left", 5],
-    ["right", 6],
-    ["end", 7],
-    ["start", 8],
+  for (const [query, indices] of [
+    ["quiet harbor", [0]],
+    ["quiet", [0]],
+    ["wrapped", [1]],
+    ["cloud", [1]],
+    ["service", [2]],
+    ["inter-", [3]],
+    ["operability", [4]],
+    ["left", [5]],
+    ["column", [5, 6]],
+    ["right", [6]],
+    ["end", [7]],
+    ["page", [7, 8]],
+    ["start", [8]],
   ]) {
-    const [page, line, excerpt, box] = gold[index];
-    const hits = reader.search(query);
-    assert.equal(hits.length, 1, query);
-    const hit = hits[0];
-    assert.equal(hit.sourceId, "g02");
-    assert.equal(hit.revision, revision);
-    assert.equal(hit.profile, profile);
-    assert.equal(hit.id, `p${page}l${line}`);
-    assert.equal(hit.excerpt, excerpt);
-    assert.deepEqual(hit.locator, {
-      kind: "pdf-page",
-      page,
-      line,
-      startWord: 0,
-      endWord: excerpt.split(" ").length,
-      box,
+    const expected = indices.map((index) => {
+      const [page, line, excerpt, box] = gold[index];
+      return {
+        sourceId: "g02",
+        revision,
+        profile,
+        id: `p${page}l${line}`,
+        excerpt,
+        locator: {
+          kind: "pdf-page",
+          page,
+          line,
+          startWord: 0,
+          endWord: excerpt.split(" ").length,
+          box,
+        },
+      };
     });
+    assert.deepEqual(reader.search(query), expected, query);
   }
   for (const query of [
     "cloud service",
@@ -430,7 +436,9 @@ test("batched PDF lexical baseline preserves original row and locator boundaries
   ]) {
     assert.deepEqual(reader.search(query), [], query);
   }
-  assert.equal(reader.search("repeat")[0].sourceId, "g01");
+  assert.deepEqual(reader.search("repeat"), [
+    { sourceId: "g01", revision, id: "m1", start: 0, end: 6, line: 1, excerpt: "repeat" },
+  ]);
   const other = readBatchedPdfIndex(file, "restricted", FIXTURE_COORDINATES);
   try {
     assert.deepEqual(other.search("quiet harbor"), []);
