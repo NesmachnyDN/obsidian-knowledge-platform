@@ -4,6 +4,7 @@ import { lstatSync } from "node:fs";
 import {
   CANDIDATE_MIXED_COORDINATES,
   PRACTICAL_COORDINATES,
+  SCALE_MARKDOWN_COORDINATES,
   bindPracticalEnvelope,
 } from "../../core/source-coordinates.mjs";
 import {
@@ -30,6 +31,9 @@ import {
   publishNamedPlan,
   restrictedPublicationFence,
   writeCandidatePlan,
+  selectedRefreshReads,
+  captureSelectedFiles,
+  selectionNeedsReconciliation,
 } from "./named-pilot-reconcile.mjs";
 import { openBatchedPdfIndex } from "./batched-pdf-index.mjs";
 import { unchanged } from "../fixture-inventory.mjs";
@@ -72,7 +76,21 @@ export function refreshRestrictedPracticalMarkdown(root, expected, signal) {
     MD_SCALE_PROFILE,
   );
 }
-export const refreshSelectedPracticalMixed = (...args) => practicalWrite(refreshSelected, ...args);
+export const refreshSelectedPracticalMixed = (root, paths, adapters, signal, envelope, expected) =>
+  practicalWrite(refreshSelected, root, paths, adapters, signal, envelope, expected);
+export function refreshSelectedRestrictedPracticalMarkdown(root, paths, expected, signal) {
+  if (expected === undefined) throw Error("REVOKED");
+  return practicalWrite(
+    refreshSelected,
+    root,
+    paths,
+    undefined,
+    signal,
+    undefined,
+    expected,
+    MD_SCALE_PROFILE,
+  );
+}
 export const refreshCandidateNamedMixed = (...args) => refreshNamed(coordinates, ...args);
 export const refreshSelectedCandidateMixed = (...args) => refreshSelected(coordinates, ...args);
 
@@ -216,21 +234,10 @@ async function refreshNamed(
   }
 }
 
-function bindOwnerAuthority(root, coordinates, envelope, expected) {
-  if (envelope !== undefined && expected === undefined) throw Error("REVOKED");
-  return bindNamedPilotAuthority(root, expected, coordinates, envelope);
-}
-
-function selectedRefreshReads(root, coordinates, authority, requested) {
-  if (authority.envelope === undefined) return bindSelectedNamedReads(root, coordinates);
-  const observed = observeNamed(
-    root,
-    coordinates,
-    bindPracticalEnvelope(root, authority.scope, authority.envelope),
-  );
-  authority.verify();
-  if (requested.some((path) => !observed.files.has(path))) return null;
-  return { ...observed, stat: (path) => observed.files.get(path)?.stat };
+function bindOwnerAuthority(root, coordinates, envelope, expected, profile) {
+  if ((envelope !== undefined || profile !== undefined) && expected === undefined)
+    throw Error("REVOKED");
+  return bindNamedPilotAuthority(root, expected, coordinates, envelope, undefined, profile);
 }
 
 async function refreshSelected(
@@ -241,27 +248,37 @@ async function refreshSelected(
   signal,
   envelope,
   expected,
+  profile,
 ) {
   signal?.throwIfAborted();
-  if (!validPaths(pathsRequested, coordinates)) throw Error("invalid-refresh-hints");
+  if (
+    !validPaths(
+      pathsRequested,
+      profile === MD_SCALE_PROFILE ? SCALE_MARKDOWN_COORDINATES : coordinates,
+    )
+  )
+    throw Error("invalid-refresh-hints");
   const required = reconciliationRequired();
-  const authority = bindOwnerAuthority(root, coordinates, envelope, expected);
+  const authority = bindOwnerAuthority(root, coordinates, envelope, expected, profile);
   let view;
   try {
-    const paths = pilotPaths(root);
+    const paths = pilotPaths(root, profile);
     const byPath = new Map(authority.sources.map(({ id, pathKey }) => [pathKey, id]));
     if (pathsRequested.some((path) => !byPath.has(path))) return required;
-    const selected = selectedRefreshReads(paths.sources, coordinates, authority, pathsRequested);
+    const selected = selectedRefreshReads(paths, coordinates, authority, pathsRequested);
     if (!selected) return required;
-    view = openNamedWriter(paths, coordinates, adapters, selected, false, envelope, { authority });
+    const verifyWrite = restrictedPublicationFence(profile, authority, () => undefined, selected);
+    view = openNamedWriter(paths, coordinates, adapters, selected, false, envelope, {
+      authority,
+      verifyWrite,
+    });
     authority.verify();
     const indexed = view.indexedSources();
     if (
-      indexed.length !== byPath.size ||
-      indexed.some(
-        (row) =>
-          byPath.get(row.pathKey) !== row.id ||
-          (row.outcome === "pending" && !pathsRequested.includes(row.pathKey)),
+      selectionNeedsReconciliation(
+        indexed,
+        byPath,
+        new Set(pathsRequested.map((path) => byPath.get(path))),
       )
     )
       return required;
@@ -270,19 +287,8 @@ async function refreshSelected(
         indexed.filter((row) => pathsRequested.includes(row.pathKey)),
         adapters,
       );
-    const files = new Map();
-    try {
-      for (const path of pathsRequested) {
-        const captured = selected.files?.get(path);
-        files.set(
-          path,
-          captured ?? { revision: selected.read.digest(path), stat: selected.stat(path) },
-        );
-      }
-    } catch (error) {
-      if (error.code === "ENOENT") return required;
-      throw error;
-    }
+    const files = captureSelectedFiles(selected, pathsRequested, Boolean(paths.grant));
+    if (!files) return required;
     const plan = {
       sources: indexed.map(({ id, pathKey, profile, revision }) => ({
         id,

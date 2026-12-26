@@ -25,6 +25,37 @@ export function selectedReads(paths, coordinates) {
     : bindSelectedNamedReads(paths.sources, coordinates);
 }
 
+export function selectedRefreshReads(paths, coordinates, authority, requested) {
+  if (authority.envelope === undefined) return selectedReads(paths, coordinates);
+  const observed = observeNamed(
+    paths.sources,
+    coordinates,
+    bindPracticalEnvelope(paths.sources, authority.scope, authority.envelope),
+  );
+  authority.verify();
+  if (requested.some((path) => !observed.files.has(path))) return null;
+  return { ...observed, stat: (path) => observed.files.get(path)?.stat };
+}
+
+export function captureSelectedFiles(selected, requested, ordinary) {
+  const files = new Map();
+  try {
+    for (const path of requested) {
+      let captured = selected.files?.get(path);
+      if (!captured) {
+        const revision = selected.read.digest(path);
+        captured = { revision, stat: selected.files?.get(path)?.stat ?? selected.stat(path) };
+      }
+      files.set(path, captured);
+    }
+  } catch (error) {
+    if (error.code === "ENOENT" || (ordinary && error.message === "evidence-unavailable"))
+      return null;
+    throw error;
+  }
+  return files;
+}
+
 export function publicationFence(checkOwner, original, maxBytes = MAX_SOURCE_BYTES) {
   return (preparedPaths) => {
     checkOwner(preparedPaths === true);

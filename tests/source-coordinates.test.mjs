@@ -3,7 +3,10 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { refreshRestrictedPracticalMarkdown } from "../tools/internal/candidate-named-mixed.mjs";
+import {
+  refreshRestrictedPracticalMarkdown,
+  refreshSelectedRestrictedPracticalMarkdown,
+} from "../tools/internal/candidate-named-mixed.mjs";
 import {
   MD_PROFILE,
   PDF_PROFILE,
@@ -388,7 +391,28 @@ test("restricted practical full reconciliation retains one owner and rotates the
       peer.prepare("SELECT count(*) AS total FROM evidence WHERE body='LATE-17'").get().total,
       1,
     );
+    const edited = Buffer.concat([raw, Buffer.from("SELECTED-18\n")]);
+    writeFileSync(join(source, name), edited);
+    const selected = await refreshSelectedRestrictedPracticalMarkdown(root, [name], first.token);
+    assert.equal(selected.status, "updated");
+    assert.equal(selected.changes.processed, 1);
+    assert.equal(
+      peer.prepare("SELECT count(*) AS total FROM evidence WHERE body='SELECTED-18'").get().total,
+      1,
+    );
+    assert.equal(
+      (await refreshSelectedRestrictedPracticalMarkdown(root, ["new.md"], first.token)).status,
+      "reconciliation-required",
+    );
+    await assert.rejects(
+      refreshSelectedRestrictedPracticalMarkdown(root, ["not-admitted.pdf"], first.token),
+      /invalid-refresh-hints/,
+    );
     writeFileSync(join(source, name), Buffer.alloc(MD_SCALE_DESCRIPTOR.maxBytes + 1, 120));
+    assert.equal(
+      (await refreshSelectedRestrictedPracticalMarkdown(root, [name], first.token)).status,
+      "reconciliation-required",
+    );
     const next = await refreshRestrictedPracticalMarkdown(root, first.token);
     assert.equal(next.oversized, 2);
     assert.equal(next.changes.removed, 1);
