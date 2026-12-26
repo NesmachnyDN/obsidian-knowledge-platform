@@ -22,7 +22,12 @@ import {
 function coordinates(root, allowOrdinary) {
   const paths = pilotPaths(root, allowOrdinary);
   if (!paths.exists) throw Error("invalid-pilot-coordinate");
-  return [paths.root, paths.sources, paths.db].map(pathIdentity).concat(paths.grant?.stamp ?? []);
+  return {
+    identities: [paths.root, paths.sources, paths.db]
+      .map(pathIdentity)
+      .concat(paths.grant?.stamp ?? []),
+    indexBytes: paths.indexBytes,
+  };
 }
 
 function identity({ dev, ino }) {
@@ -81,7 +86,7 @@ export function withOrdinaryWriter(root, admitted, work) {
 }
 
 export function bindNamedPilotAuthority(root, expected, mixed, envelope, published) {
-  const before = coordinates(root, !mixed && envelope === undefined);
+  const { identities: before } = coordinates(root, !mixed && envelope === undefined);
   const initial = observeCatalog(join(root, "identity.json"), catalogProfile(mixed), envelope);
   if (published) {
     unchanged(published.stat, initial.stat);
@@ -93,7 +98,7 @@ export function bindNamedPilotAuthority(root, expected, mixed, envelope, publish
 }
 
 export async function bindNamedPilotAuthorityAsync(root, expected, mixed, envelope) {
-  const before = coordinates(root, !mixed && envelope === undefined);
+  const { identities: before } = coordinates(root, !mixed && envelope === undefined);
   const initial = await observeCatalogAsync(
     join(root, "identity.json"),
     catalogProfile(mixed),
@@ -128,28 +133,31 @@ function bindObservedAuthority(root, expected, mixed, before, initial, envelope)
   );
   if (expected !== undefined && token !== expected) throw Error("REVOKED");
   let retired = false,
-    checking = false;
+    checking = false,
+    indexBytes = null;
   function retire() {
     retired = true;
+    indexBytes = null;
   }
   function verifyCoordinates() {
     if (retired) throw Error("REVOKED");
     try {
       const current = coordinates(root, Boolean(grant));
-      if (before.every((value, i) => value === current[i])) return;
+      if (before.every((value, i) => value === current.identities[i])) return current.indexBytes;
     } catch {
       failed();
     }
     failed();
   }
   function checkCoordinates() {
-    verifyCoordinates();
+    const bytes = verifyCoordinates();
     unchanged(initial.stat, lstatSync(catalog, { bigint: true }));
+    return bytes;
   }
   function checkFingerprint(actual) {
     unchanged(initial.stat, actual.stat);
     if (initial.digest !== actual.digest) throw Error("REVOKED");
-    checkCoordinates();
+    return checkCoordinates();
   }
   function failed() {
     retire();
@@ -160,7 +168,7 @@ function bindObservedAuthority(root, expected, mixed, before, initial, envelope)
     if (checking) throw Error("BUSY");
     try {
       checkCoordinates();
-      checkFingerprint(catalogFingerprint(catalog));
+      indexBytes = checkFingerprint(catalogFingerprint(catalog));
     } catch {
       failed();
     }
@@ -171,7 +179,7 @@ function bindObservedAuthority(root, expected, mixed, before, initial, envelope)
     checking = true;
     try {
       checkCoordinates();
-      checkFingerprint(await catalogFingerprintAsync(catalog));
+      indexBytes = checkFingerprint(await catalogFingerprintAsync(catalog));
     } catch {
       failed();
     } finally {
@@ -181,7 +189,17 @@ function bindObservedAuthority(root, expected, mixed, before, initial, envelope)
   return {
     sourceRoot: sources,
     scope,
-    ...(grant ? { root, vault: grant.vault, subtree: grant.subtree } : {}),
+    ...(grant
+      ? {
+          root,
+          vault: grant.vault,
+          subtree: grant.subtree,
+          checkedIndexBytes() {
+            if (retired || checking) throw Error("REVOKED");
+            return indexBytes;
+          },
+        }
+      : {}),
     token,
     envelope,
     verifyCoordinates,

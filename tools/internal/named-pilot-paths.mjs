@@ -41,11 +41,18 @@ export function pilotLocation(root, allowOrdinary = false) {
 export function pilotPaths(root, allowOrdinary = false) {
   const location = pilotLocation(root, allowOrdinary);
   const { db, device } = location;
-  const exists = Boolean(ownedStat(db, device, false, true));
+  const main = ownedStat(db, device, false, true);
+  let bytes = main?.size ?? 0;
   for (const suffix of ["-wal", "-shm", "-journal"]) {
-    if (ownedStat(db + suffix, device, false, true) && !exists) throw Error("orphan-index-sidecar");
+    const sidecar = ownedStat(db + suffix, device, false, true);
+    if (sidecar && !main) throw Error("orphan-index-sidecar");
+    bytes += sidecar?.size ?? 0;
   }
-  return { ...location, exists };
+  const indexBytes =
+    location.scope === "restricted" && main && Number.isSafeInteger(bytes) && bytes >= 0
+      ? bytes
+      : null;
+  return { ...location, exists: Boolean(main), indexBytes };
 }
 
 // SQLite's data_version cannot detect a file replaced underneath an open

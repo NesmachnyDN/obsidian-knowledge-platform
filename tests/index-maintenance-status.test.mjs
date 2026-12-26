@@ -103,3 +103,31 @@ test("invalidation and malformed observations never fabricate current maintenanc
   status.state("checked", 1);
   assert.doesNotMatch(host.item.title, /Last completed maintenance:/u);
 });
+
+test("logical index bytes are refreshed only from checked owner observations", async (t) => {
+  const { host, status } = setup(t);
+  status.state("checked", 2, { kind: "full", at: first, outcomes: counts }, 4096);
+  status.query(reply, 1);
+  host.item.listeners.get("click")();
+  await turn();
+  for (const surface of [host.item.title, panelText(host.panel)])
+    assert.match(surface, /logical index size at last check: 4096 bytes.*non-atomic/u);
+  status.state("checked", 2, undefined, 8192);
+  assert.match(host.item.title, /8192 bytes/u);
+  for (const bytes of [undefined, -1, 1.5, Infinity, Number.MAX_SAFE_INTEGER + 1, "4096"]) {
+    status.state("checked", 2, undefined, bytes);
+    assert.match(host.item.title, /index size: unknown/u);
+  }
+  for (const state of ["pending", "checking", "stale", "failed", "unavailable"]) {
+    status.state("checked", 2, undefined, 4096);
+    status.state(state, 2, undefined, 4096);
+    status.query(reply, 1);
+    assert.doesNotMatch(host.item.title, /logical index size at last check/u);
+  }
+  status.state("checked", undefined, undefined, 4096);
+  assert.match(host.item.title, /Source totals and index size: unknown/u);
+  status.state("checked", 2, undefined, 4096);
+  host.admitted = false;
+  status.state("checked", 2, undefined, 4096);
+  assert.doesNotMatch(host.item.title, /logical index size at last check/u);
+});

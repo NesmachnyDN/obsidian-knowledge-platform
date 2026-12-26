@@ -26,7 +26,13 @@ export function bindMarkdownActualization(
     return false;
   }
   function checked(observation) {
-    if (operations.cataloguedCount) report("checked", operations.cataloguedCount(), observation);
+    if (operations.cataloguedCount)
+      report(
+        "checked",
+        operations.cataloguedCount(),
+        observation,
+        operations.checkedIndexBytes?.(),
+      );
     else report("checked");
     return true;
   }

@@ -1236,5 +1236,13 @@ size; the status surfaces show complete, empty, partial, pending, failed and
 unsupported Markdown outcomes at that full reconciliation. Verification alone
 retains the observation. Selected refresh, staleness and retirement invalidate
 it; no complete-corpus or present-time coverage is inferred. Other owner modes
-do not emit these counts. Index size remains unknown. No additional read, query,
-scan or polling is introduced.
+do not emit these counts. No additional read, query, scan or polling is introduced.
+
+The restricted ordinary owner also reports logical index bytes from its existing
+validated DB and present SQLite WAL/SHM/journal coordinate observations after a
+successful catalogue verification. Both native surfaces show the last checked
+sum, which is not an atomic filesystem snapshot, allocated disk space, total
+cache size, or corpus coverage. Verification can update the size; a successful
+query retains it. Staleness, unavailable/invalid size, failure or revocation
+clears it. Public and mixed owners leave size unknown. No new stat, read, SQL,
+polling, storage or protocol operation is introduced.
