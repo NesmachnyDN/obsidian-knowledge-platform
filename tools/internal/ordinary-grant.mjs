@@ -18,6 +18,11 @@ import {
   sourceDigest,
 } from "../../core/source-primitives.mjs";
 import { MARKDOWN_COORDINATES } from "../../core/source-coordinates.mjs";
+import {
+  MD_PROFILE,
+  MD_SCALE_PROFILE,
+  MD_SCALE_DESCRIPTOR,
+} from "../../core/extraction-profile.mjs";
 import { exact } from "../../core/evidence-shape.mjs";
 import { digestInventoryFile, readInventoryFile, unchanged } from "../fixture-inventory.mjs";
 
@@ -89,7 +94,14 @@ function selection(root, vault, subtree) {
   };
 }
 
-export function readGrant(root) {
+function profileLimit(profile) {
+  if (profile === MD_PROFILE) return MAX_SOURCE_BYTES;
+  if (profile === MD_SCALE_PROFILE) return MD_SCALE_DESCRIPTOR.maxBytes;
+  throw Error("INVALID_GRANT_PROFILE");
+}
+
+export function readGrant(root, profile = MD_PROFILE) {
+  profileLimit(profile);
   if (!ordinaryRoot(root)) throw Error("INVALID_CACHE");
   directory(dirname(root), true);
   directory(root, true);
@@ -100,6 +112,7 @@ export function readGrant(root) {
     throw Error("INVALID_GRANT");
   const grant = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   const expected = selection(root, grant.vault, grant.subtree);
+  if (profile === MD_SCALE_PROFILE) expected.profile = profile;
   if (
     !exact(grant, [...Object.keys(expected), "dbId"]) ||
     Object.keys(expected).some((key) => expected[key] !== grant[key]) ||
@@ -111,6 +124,7 @@ export function readGrant(root) {
     subtree: grant.subtree,
     sources: join(grant.vault, grant.subtree),
     sourceId: grant.sourceId,
+    profile,
     stamp: sourceDigest(
       JSON.stringify([identity(stat), String(stat.ctimeNs), sourceDigest(bytes)]),
     ),
@@ -194,12 +208,12 @@ function observeEntries(directory, relative, depth, state) {
 
 function observeMarkdownEntry(path, key, state) {
   if (state.files.size + state.oversized.size >= MAX_SOURCES) throw Error("source-count-limit");
-  const limit = Math.min(MAX_SOURCE_BYTES, MAX_CORPUS_BYTES - state.bytes);
+  const limit = Math.min(state.maxSourceBytes, MAX_CORPUS_BYTES - state.bytes);
   const { digest, stat, oversized } = digestInventoryFile(
     path,
     state.device,
     limit,
-    MAX_SOURCE_BYTES,
+    state.maxSourceBytes,
   );
   if (oversized) {
     state.oversized.set(key, stat);
@@ -216,7 +230,8 @@ export function ordinaryInventory(grant, discover = false) {
   const directories = new Map();
   const files = new Map();
   const oversized = new Map();
-  const state = { directories, files, oversized, count: 0, excluded: 0, bytes: 0 };
+  const maxSourceBytes = profileLimit(grant.profile ?? MD_PROFILE);
+  const state = { directories, files, oversized, maxSourceBytes, count: 0, excluded: 0, bytes: 0 };
   withSelection(grant, (directory, stat) => {
     state.device = stat.dev;
     directories.set("", stat);
@@ -238,7 +253,12 @@ export function ordinaryInventory(grant, discover = false) {
     const expected = files.get(key);
     if (discover && !expected) throw Error("unadmitted-markdown-path");
     return withOriginal(grant, directories, key, (path, device) => {
-      const result = readInventoryFile(path, device, max, discover ? undefined : MAX_SOURCE_BYTES);
+      const result = readInventoryFile(
+        path,
+        device,
+        Math.min(max, maxSourceBytes),
+        discover ? undefined : maxSourceBytes,
+      );
       const { stat } = result;
       if (expected) unchanged(expected.stat, stat);
       if (oversized.has(key)) unchanged(oversized.get(key), stat);
@@ -256,7 +276,7 @@ export function ordinaryInventory(grant, discover = false) {
       if (realpathSync(path) !== path) throw Error("fixture-inventory-changed");
       unchanged(stat, lstatSync(path, { bigint: true }));
     }
-    for (const key of files.keys()) original(key, MAX_SOURCE_BYTES);
+    for (const key of files.keys()) original(key, maxSourceBytes);
     for (const [key, stat] of oversized)
       withOriginal(grant, directories, key, (path) =>
         unchanged(stat, lstatSync(path, { bigint: true })),
@@ -265,10 +285,10 @@ export function ordinaryInventory(grant, discover = false) {
   read.digest = (key) => {
     if (!files.get(key)?.revision) {
       if (discover) throw Error("unadmitted-markdown-path");
-      const bytes = read(key, MAX_SOURCE_BYTES);
+      const bytes = read(key, maxSourceBytes);
       files.get(key).revision = sourceDigest(bytes);
     }
-    return original(key, MAX_SOURCE_BYTES).revision;
+    return original(key, maxSourceBytes).revision;
   };
   verify();
   return { ...state, read, original, verify, corpusBytes: MAX_CORPUS_BYTES };
@@ -276,7 +296,8 @@ export function ordinaryInventory(grant, discover = false) {
 
 // The trusted local setup command creates an empty restricted index before
 // publishing the grant. Existing cache state is never adopted or overwritten.
-export async function enableOrdinary(vault, subtree) {
+export async function enableOrdinary(vault, subtree, profile = MD_PROFILE) {
+  profileLimit(profile);
   const root = cacheRoot(vault);
   directory(vault);
   selectedDirectory(vault, subtree);
@@ -290,10 +311,15 @@ export async function enableOrdinary(vault, subtree) {
   directory(parent, true);
   mkdirSync(root, { mode: 0o700 });
   const grant = selection(root, vault, subtree);
-  const { persistentMarkdownView } = await import("../../core/fixture-lifecycle.mjs");
+  const { persistentMarkdownView, persistentPracticalView } =
+    await import("../../core/fixture-lifecycle.mjs");
   const { saveCatalog } = await import("./markdown-catalog.mjs");
   const db = join(root, "index.sqlite");
-  persistentMarkdownView(db, "restricted", { create: true }).close();
+  // The practical profile is explicit and incompatible with the legacy grant.
+  // No CLI or host selector is enabled until the complete path is qualified.
+  const view = profile === MD_SCALE_PROFILE ? persistentPracticalView : persistentMarkdownView;
+  view(db, "restricted", { create: true }).close();
+  if (profile === MD_SCALE_PROFILE) grant.profile = profile;
   saveCatalog(join(root, "identity.json"), []);
   grant.dbId = identity(lstatSync(db, { bigint: true }));
   writeFileSync(join(root, "grant.json"), JSON.stringify(grant), { flag: "wx", mode: 0o600 });

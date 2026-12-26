@@ -32,7 +32,8 @@ import {
   ItemView,
   searchStringProperty,
 } from "./support/pilot-host-harness.mjs";
-import { enableOrdinary } from "../tools/internal/ordinary-grant.mjs";
+import { enableOrdinary, readGrant } from "../tools/internal/ordinary-grant.mjs";
+import { MD_SCALE_PROFILE } from "../core/extraction-profile.mjs";
 import { markdownObservedReply } from "../tools/internal/current-fixture-reply.mjs";
 import { bindNamedPilotAuthority } from "../tools/internal/named-pilot-authority.mjs";
 import { createDesktopPlugin, loadPayload, ordinaryHostAllowed } from "../plugin/desktop/entry.cjs";
@@ -67,6 +68,7 @@ test("ordinary host is explicit and refuses hidden, escape, symlink and replaced
   await assert.rejects(enableOrdinary(vault, "Work/Ideas"));
   process.env.XDG_CACHE_HOME = join(vault, "..");
   const root = await enableOrdinary(vault, "Work/Ideas");
+  assert.throws(() => readGrant(root, MD_SCALE_PROFILE), /REVOKED/);
   await assert.rejects(enableOrdinary(vault, "Work"));
   chmodSync(root, 0o755);
   assert.throws(() => bindNamedPilotAuthority(root));

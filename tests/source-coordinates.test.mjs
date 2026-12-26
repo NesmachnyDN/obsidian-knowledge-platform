@@ -3,10 +3,18 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { MD_PROFILE, PDF_PROFILE } from "../core/extraction-profile.mjs";
+import {
+  MD_PROFILE,
+  PDF_PROFILE,
+  MD_SCALE_PROFILE,
+  MD_SCALE_DESCRIPTOR,
+} from "../core/extraction-profile.mjs";
 import { persistentFixtureView, persistentMarkdownView } from "../core/fixture-lifecycle.mjs";
 import { sourceDigest } from "../core/lexical.mjs";
 import { MARKDOWN_COORDINATES, MIXED_COORDINATES } from "../core/source-coordinates.mjs";
+import { MAX_SOURCE_BYTES, MAX_CORPUS_BYTES } from "../core/source-primitives.mjs";
+import { enableOrdinary, ordinaryInventory, readGrant } from "../tools/internal/ordinary-grant.mjs";
+import { bindNamedPilotAuthority } from "../tools/internal/named-pilot-authority.mjs";
 
 const A = "8fa3b79d-87d1-4d49-89ae-42ddf058e11a";
 const B = "fb7af17f-7e55-4c26-bd25-9a9d92ad758c";
@@ -224,4 +232,42 @@ test("flat and nested path validation preserves UTF-8 byte and component boundar
   assert(MIXED_COORDINATES.path("Folder/Решение.docx"));
   assert.equal(MARKDOWN_COORDINATES.path("Решение.pdf"), false);
   assert.equal(MARKDOWN_COORDINATES.path("Folder/Решение.docx"), false);
+});
+
+test("explicit practical grant binds only the scale Markdown inventory and rejects the legacy route", async (t) => {
+  const { root: cache } = context(t);
+  const vault = join(cache, "Vault"),
+    source = join(vault, "Work/Ideas");
+  mkdirSync(source, { recursive: true, mode: 0o700 });
+  const previous = process.env.XDG_CACHE_HOME;
+  process.env.XDG_CACHE_HOME = cache;
+  t.after(() => {
+    if (previous === undefined) delete process.env.XDG_CACHE_HOME;
+    else process.env.XDG_CACHE_HOME = previous;
+  });
+  await assert.rejects(enableOrdinary(vault, "Work/Ideas", "unknown"), /INVALID_GRANT_PROFILE/);
+  const limit = MD_SCALE_DESCRIPTOR.maxBytes;
+  const medium = Buffer.alloc(MAX_SOURCE_BYTES + 1, 120);
+  const boundary = Buffer.alloc(limit, 120);
+  writeFileSync(join(source, "medium.md"), medium);
+  writeFileSync(join(source, "boundary.md"), boundary);
+  writeFileSync(join(source, "oversize.md"), Buffer.alloc(limit + 1, 120));
+  writeFileSync(join(source, "ignored.pdf"), "not admitted");
+  const root = await enableOrdinary(vault, "Work/Ideas", MD_SCALE_PROFILE);
+  assert.throws(() => readGrant(root), /REVOKED/);
+  assert.throws(() => bindNamedPilotAuthority(root));
+  const grant = readGrant(root, MD_SCALE_PROFILE);
+  assert.equal(grant.profile, MD_SCALE_PROFILE);
+  const inventory = ordinaryInventory(grant, true);
+  assert.deepEqual([...inventory.files.keys()].sort(), ["boundary.md", "medium.md"]);
+  assert.deepEqual([...inventory.oversized.keys()], ["oversize.md"]);
+  assert.equal(inventory.excluded, 2);
+  assert.equal(inventory.bytes, medium.length + boundary.length);
+  assert.equal(inventory.corpusBytes, MAX_CORPUS_BYTES);
+  assert.deepEqual(inventory.read("boundary.md", limit), boundary);
+  assert.throws(() => inventory.read("ignored.pdf", limit));
+  const selected = ordinaryInventory(grant);
+  assert.deepEqual(selected.read("medium.md", limit), medium);
+  assert.throws(() => selected.read("oversize.md", limit), /evidence-unavailable/);
+  assert.throws(() => selected.read("ignored.pdf", limit));
 });
