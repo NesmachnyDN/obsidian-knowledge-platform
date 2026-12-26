@@ -1,7 +1,7 @@
 import { mixedReaderMode, searchEnvelope } from "./mixed-pilot-mode.mjs";
-// Named synthetic parent: authority and owned transport only, no storage.
+// Named parent: authority and owned transport only, no storage.
 import { fileURLToPath } from "node:url";
-import { supportedRuntime } from "../fixture-child-protocol.mjs";
+import { supportedRuntime, validMarkdownPilotRoot } from "../fixture-child-protocol.mjs";
 import {
   checkedMarkdownSearchMode,
   isNamedMixedSearchMode,
@@ -120,6 +120,7 @@ async function startPortableNamedReader(root, ticket, expected, mode, current) {
 }
 
 function startNamedReader(root, mode, launch) {
+  if (!validMarkdownPilotRoot(root)) throw Error("BAD_REQUEST");
   let binding;
   try {
     binding = bindNamedPilotAuthority(root, undefined, mixedSearchCoordinates(mode));

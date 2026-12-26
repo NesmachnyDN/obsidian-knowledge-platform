@@ -1,8 +1,9 @@
-// Host-side preparation only. A future admitted host owns registration/unload.
+// Host-side preparation only. The admitted host owns registration/unload.
 import {
   startPortableMarkdownFixture,
   startPortableNamedMixedFixture,
 } from "./named-pilot-reader.mjs";
+import { cacheRoot } from "./ordinary-grant.mjs";
 import {
   preparePortableMarkdownMaintenance,
   preparePortableNamedMixedMaintenance,
@@ -237,6 +238,12 @@ export function bindSerializedPortablePilot(operations, launch) {
       }
     },
   };
+}
+
+export async function bindOrdinaryMarkdownPilot(vault) {
+  const root = cacheRoot(vault);
+  const prepared = await preparePortableMarkdownMaintenance(root, vault);
+  return bindPortablePilot(root, prepared, false);
 }
 
 export async function bindPortableMarkdownPilot(root) {

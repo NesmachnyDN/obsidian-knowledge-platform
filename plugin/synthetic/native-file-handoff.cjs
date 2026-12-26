@@ -1,4 +1,6 @@
+const { isDeepStrictEqual } = require("node:util");
 const {
+  MD_SCALE_PROFILE,
   BATCHED_PDF_PROFILE,
   PDF_PROFILE,
   DOCX_PROFILE,
@@ -193,7 +195,133 @@ function nativeMixedHandoff(app, original, current, verify, signal) {
   return handoff(app, original, current, verify, signal);
 }
 
+const BINARY_OPEN_MS = 1000;
+
+function matchesBinaryView(view, original, hit) {
+  return (
+    view?.path === original.path &&
+    view.profile === original.profile &&
+    view.revision === hit.revision &&
+    typeof view.select === "function"
+  );
+}
+
+// Observe invalid asynchronous returns without accepting or waiting for them.
+function observeRejectedReturn(value) {
+  void new Promise((resolve) => resolve(value)).catch(() => {});
+}
+
+// Trusted host lease: retirement synchronously acknowledges revocation and
+// cleanup, including any late completion. No active opener survives an ack.
+function checkedBinaryLease(lease, quarantine) {
+  let retired = false,
+    ready,
+    release;
+  function retire() {
+    if (retired) return;
+    retired = true;
+    try {
+      const ack = release.call(lease);
+      if (ack === true) return;
+      observeRejectedReturn(ack);
+    } catch {
+      // A thrown retirement cannot acknowledge cleanup.
+    }
+    quarantine();
+  }
+  try {
+    try {
+      ready = lease?.ready;
+    } finally {
+      // Capture retirement even when reading readiness fails; never re-read it.
+      release = lease?.retire;
+    }
+    if (typeof ready?.then !== "function" || typeof release !== "function")
+      throw Error("BAD_OPENER");
+    return { ready, retire };
+  } catch {
+    observeRejectedReturn(ready);
+    observeRejectedReturn(lease);
+    retire();
+    throw Error("BAD_OPENER");
+  }
+}
+
+async function navigateBinary(original, hit, current, verify, openBinary, signal, quarantine) {
+  signal.throwIfAborted();
+  const deadline = performance.now() + BINARY_OPEN_MS;
+  const { ready, retire } = checkedBinaryLease(
+    openBinary({ path: original.path, profile: original.profile }),
+    quarantine,
+  );
+  let selected = false;
+  const cancelled = Promise.withResolvers();
+  const stop = () => {
+    retire();
+    cancelled.reject(Error("REVOKED"));
+  };
+  const timer = setTimeout(stop, Math.max(0, deadline - performance.now()));
+  signal.addEventListener("abort", stop, { once: true });
+  if (signal.aborted) stop();
+  try {
+    const view = await Promise.race([ready, cancelled.promise]);
+    clearTimeout(timer);
+    if (performance.now() >= deadline) throw Error("TIMEOUT");
+    await verify();
+    if (!current() || signal.aborted || !matchesBinaryView(view, original, hit))
+      throw Error("MISMATCH");
+    view.select(original.locator);
+    selected = true;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
+    if (!selected) retire();
+  }
+}
+
+async function navigateOriginal(app, session, hit, current, recheck, binary) {
+  const check = async () => {
+    if (!current()) throw Error("REVOKED");
+    const target = await session.original(hit, current);
+    if (!current()) throw Error("REVOKED");
+    return target;
+  };
+  const original = await check();
+  if (!current()) throw Error("REVOKED");
+  const verify = async () => {
+    await recheck();
+    const latest = await check();
+    if (!current() || !isDeepStrictEqual(original, latest)) throw Error("MISMATCH");
+  };
+  if (original.profile && original.profile !== MD_SCALE_PROFILE) {
+    if (!binary) throw Error("MISMATCH");
+    if (binary.nativeHandoff)
+      return nativeMixedHandoff(app, original, current, verify, binary.signal);
+    await navigateBinary(
+      original,
+      hit,
+      current,
+      verify,
+      binary.open,
+      binary.signal,
+      binary.quarantine,
+    );
+    return;
+  }
+  if (original.profile === MD_SCALE_PROFILE) await verify();
+  const leaf = app.workspace.getLeaf(false);
+  if (!current()) throw Error("REVOKED");
+  await leaf.setViewState({
+    type: "markdown",
+    state: { file: original.path, mode: "source" },
+    active: true,
+  });
+  await verify();
+  return selectMarkdownOriginal(leaf, original, hit.excerpt, current, hit.preview);
+}
+
 module.exports = {
+  navigateOriginal,
   selectMarkdownOriginal,
   nativePdfHandoff,
   nativeDocxHandoff,

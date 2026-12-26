@@ -11,6 +11,7 @@ import {
 } from "../../core/source-coordinates.mjs";
 import { unchanged } from "../fixture-inventory.mjs";
 import { pilotLocation, pilotPaths } from "./named-pilot-paths.mjs";
+import { ordinaryRoot } from "./ordinary-grant.mjs";
 import {
   observeCatalog,
   observeCatalogAsync,
@@ -18,10 +19,10 @@ import {
   catalogFingerprintAsync,
 } from "./markdown-catalog.mjs";
 
-function coordinates(root) {
-  const paths = pilotPaths(root);
+function coordinates(root, allowOrdinary) {
+  const paths = pilotPaths(root, allowOrdinary);
   if (!paths.exists) throw Error("invalid-pilot-coordinate");
-  return [paths.root, paths.sources, paths.db].map(pathIdentity);
+  return [paths.root, paths.sources, paths.db].map(pathIdentity).concat(paths.grant?.stamp ?? []);
 }
 
 function identity({ dev, ino }) {
@@ -64,8 +65,23 @@ function catalogProfile(mixed) {
       : MARKDOWN_COORDINATES;
 }
 
+// Borrow an admitted owner or bind and retire a local authority for this operation.
+export function withOrdinaryWriter(root, admitted, work) {
+  if (
+    admitted &&
+    (!ordinaryRoot(root) || admitted.scope !== "restricted" || admitted.root !== root)
+  )
+    throw Error("REVOKED");
+  const owned = ordinaryRoot(root) && !admitted ? bindNamedPilotAuthority(root) : undefined;
+  try {
+    return work(admitted ?? owned);
+  } finally {
+    owned?.close();
+  }
+}
+
 export function bindNamedPilotAuthority(root, expected, mixed, envelope, published) {
-  const before = coordinates(root);
+  const before = coordinates(root, !mixed && envelope === undefined);
   const initial = observeCatalog(join(root, "identity.json"), catalogProfile(mixed), envelope);
   if (published) {
     unchanged(published.stat, initial.stat);
@@ -77,7 +93,7 @@ export function bindNamedPilotAuthority(root, expected, mixed, envelope, publish
 }
 
 export async function bindNamedPilotAuthorityAsync(root, expected, mixed, envelope) {
-  const before = coordinates(root);
+  const before = coordinates(root, !mixed && envelope === undefined);
   const initial = await observeCatalogAsync(
     join(root, "identity.json"),
     catalogProfile(mixed),
@@ -89,14 +105,14 @@ export async function bindNamedPilotAuthorityAsync(root, expected, mixed, envelo
 }
 
 function bindObservedAuthority(root, expected, mixed, before, initial, envelope) {
-  const catalog = join(root, "identity.json");
+  const { catalog, scope, sources, grant } = pilotPaths(root, !mixed && envelope === undefined);
   const stamp = ["dev", "ino", "size", "mtimeNs", "ctimeNs"].map((key) =>
     String(initial.stat[key]),
   );
   const token = sourceDigest(
     JSON.stringify([
       root,
-      "public",
+      scope,
       before,
       stamp,
       initial.digest,
@@ -117,8 +133,14 @@ function bindObservedAuthority(root, expected, mixed, before, initial, envelope)
     retired = true;
   }
   function verifyCoordinates() {
-    if (retired || coordinates(root).some((value, i) => value !== before[i]))
-      throw Error("REVOKED");
+    if (retired) throw Error("REVOKED");
+    try {
+      const current = coordinates(root, Boolean(grant));
+      if (before.every((value, i) => value === current[i])) return;
+    } catch {
+      failed();
+    }
+    failed();
   }
   function checkCoordinates() {
     verifyCoordinates();
@@ -157,8 +179,9 @@ function bindObservedAuthority(root, expected, mixed, before, initial, envelope)
     }
   }
   return {
-    sourceRoot: join(root, "sources"),
-    scope: "public",
+    sourceRoot: sources,
+    scope,
+    ...(grant ? { root, vault: grant.vault, subtree: grant.subtree } : {}),
     token,
     envelope,
     verifyCoordinates,

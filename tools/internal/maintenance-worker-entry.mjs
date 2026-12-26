@@ -1,3 +1,4 @@
+import { ordinaryRoot } from "./ordinary-grant.mjs";
 import {
   MAX_REQUEST_BYTES,
   MAX_RESPONSE_BYTES,
@@ -8,7 +9,7 @@ import { encodeFrame, frameReader } from "./fixture-stdio-frames.mjs";
 
 // One request, admitted only after EOF. No source work for malformed/extra frames.
 // The trusted caller fixes the executor before any frame is read.
-export function serveMaintenance(root, execute) {
+export function serveMaintenance(root, execute, ordinary = false) {
   let request,
     received = 0,
     finished = false,
@@ -21,7 +22,7 @@ export function serveMaintenance(root, execute) {
   if (!supportedRuntime()) {
     finish({ error: "INCOMPATIBLE" });
     process.stdin.destroy();
-  } else if (!validMarkdownPilotRoot(root)) {
+  } else if (ordinary ? !ordinaryRoot(root) : !validMarkdownPilotRoot(root)) {
     finish({ error: "BAD_REQUEST" });
     process.stdin.destroy();
   } else {

@@ -1,4 +1,4 @@
-// Dedicated public synthetic pilot. The host and the real Vault are not admitted.
+// Shared named Markdown operations for synthetic and explicitly granted roots.
 import { lstatSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -29,18 +29,18 @@ import {
 import { markdownEditorTarget } from "./internal/markdown-editor-target.mjs";
 import { checkedMixedResult, validSearch } from "./fixture-child-protocol.mjs";
 import { runPilotCli } from "./internal/markdown-pilot-cli.mjs";
-import { bindNamedPilotAuthority } from "./internal/named-pilot-authority.mjs";
+import { bindNamedPilotAuthority, withOrdinaryWriter } from "./internal/named-pilot-authority.mjs";
 import { validPaths, reconciliationRequired } from "./internal/markdown-maintenance-protocol.mjs";
 import { loadCatalog } from "./internal/markdown-catalog.mjs";
+import { ordinaryInventory } from "./internal/ordinary-grant.mjs";
 import { preparePilotFixture } from "./internal/prepare-pilot-fixture.mjs";
-import {
-  bindSelectedNamedReads,
-  observeMarkdown,
-  observeNamedMixed,
-} from "./markdown-inventory.mjs";
+import { observeMarkdown, observeNamedMixed } from "./markdown-inventory.mjs";
 import {
   currentPlan,
   prepareNamedRefresh,
+  publicationFence,
+  selectedReads,
+  selectionNeedsReconciliation,
   publishNamedPlan,
   reconcileIndex,
   stageAndReplace,
@@ -177,8 +177,10 @@ function bindPilotView(root, expected, mixed) {
   };
 }
 
-export function refreshMarkdownPilot(root, move) {
-  return refreshNamedPilot(root, move, MARKDOWN_COORDINATES);
+export function refreshMarkdownPilot(root, move, admitted) {
+  return withOrdinaryWriter(root, admitted, (prior) =>
+    refreshNamedPilot(root, move, MARKDOWN_COORDINATES, undefined, prior),
+  );
 }
 
 // Programmatic trusted synthetic adapter only. No binary parser is launched here.
@@ -186,26 +188,41 @@ export function refreshNamedMixedPilot(root, adapters, move) {
   return refreshNamedPilot(root, move, MIXED_COORDINATES, adapters);
 }
 
-function refreshNamedPilot(root, move, coordinates, adapters) {
-  const { paths, previous, observed, next, plan, mixed } = prepareNamedRefresh(
-    root,
-    move,
-    coordinates,
-  );
+function refreshNamedPilot(root, move, coordinates, adapters, prior) {
+  prior?.verify();
+  const refresh = prepareNamedRefresh(root, move, coordinates, undefined, prior?.sources);
+  const { paths, observed, plan, mixed } = refresh;
   if (mixed) requireAdapters(plan.sources, adapters);
+  prior?.verify();
+  let rotated;
+  const verifyWrite =
+    prior &&
+    publicationFence((full) => {
+      if (rotated) prior.verifyCoordinates();
+      const owner = rotated ?? prior;
+      (full ? owner.verify : owner.checkCoordinates)();
+    }, observed.original);
   const options = { create: !paths.exists };
   const view = mixed
-    ? persistentNamedMixedView(paths.db, "public", { ...adapters, ...options })
-    : persistentMarkdownView(paths.db, "public", options);
+    ? persistentNamedMixedView(paths.db, paths.scope, { ...adapters, ...options })
+    : persistentMarkdownView(paths.db, paths.scope, { ...options, verifyWrite });
   try {
     const indexed = view.indexedSources();
-    publishNamedPlan({ paths, previous, observed, next }, indexed, move, coordinates);
+    const published = publishNamedPlan(refresh, indexed, move, coordinates, prior?.verify);
+    if (prior && published) {
+      prior.verifyCoordinates();
+      rotated = bindNamedPilotAuthority(root, undefined, false, undefined, published);
+      if (!isDeepStrictEqual(rotated.sources, refresh.next.sources)) throw Error("REVOKED");
+    }
+    verifyWrite?.();
     const changes = reconcileIndex(view, indexed, plan, observed.read);
     const summary = view.current(plan).summary;
     observed.verify();
+    verifyWrite?.(true);
     return { changes, summary };
   } finally {
     view.close();
+    rotated?.close();
   }
 }
 
@@ -222,8 +239,10 @@ function requireAdapters(sources, adapters) {
 
 // A known-path hint schedules work; it does not prove that the rest of the
 // physical corpus is unchanged. Structural/uncertain state needs full refresh.
-export function refreshChangedMarkdown(root, request) {
-  return refreshChangedNamed(root, request, MARKDOWN_COORDINATES);
+export function refreshChangedMarkdown(root, request, admitted) {
+  return withOrdinaryWriter(root, admitted, (prior) =>
+    refreshChangedNamed(root, request, MARKDOWN_COORDINATES, undefined, prior),
+  );
 }
 
 // Programmatic trusted synthetic adapter; no new native execution authority.
@@ -231,33 +250,27 @@ export function refreshChangedNamedMixed(root, request, adapters) {
   return refreshChangedNamed(root, request, MIXED_COORDINATES, adapters);
 }
 
-function refreshChangedNamed(root, request, coordinates, adapters) {
+function refreshChangedNamed(root, request, coordinates, adapters, prior) {
   if (!exact(request, ["paths"]) || !validPaths(request.paths, coordinates))
     throw Error("invalid-refresh-hints");
-  const paths = pilotPaths(root);
+  const paths = pilotPaths(root, coordinates === MARKDOWN_COORDINATES);
   const required = reconciliationRequired();
   if (!paths.exists) return required;
   const mixed = coordinates === MIXED_COORDINATES;
-  const binding = bindNamedPilotAuthority(root, undefined, mixed);
+  const binding = prior ?? bindNamedPilotAuthority(root, undefined, mixed);
   let view;
   try {
+    binding.verify();
     const byPath = new Map(binding.sources.map(({ id, pathKey }) => [pathKey, id]));
     const selectedIds = new Set(request.paths.map((path) => byPath.get(path)));
     if (selectedIds.has(undefined)) return required;
-    const selected = bindSelectedNamedReads(paths.sources, coordinates);
+    const selected = selectedReads(paths, coordinates);
+    const verifyWrite = prior && publicationFence(prior.checkCoordinates, selected.original);
     view = mixed
-      ? persistentNamedMixedView(paths.db, "public", { ...adapters, create: false })
-      : persistentMarkdownView(paths.db, "public");
+      ? persistentNamedMixedView(paths.db, paths.scope, { ...adapters, create: false })
+      : persistentMarkdownView(paths.db, paths.scope, { verifyWrite });
     const indexed = view.indexedSources();
-    if (
-      indexed.length !== byPath.size ||
-      indexed.some(
-        (row) =>
-          byPath.get(row.pathKey) !== row.id ||
-          (row.outcome === "pending" && !selectedIds.has(row.id)),
-      )
-    )
-      return required;
+    if (selectionNeedsReconciliation(indexed, byPath, selectedIds)) return required;
     const desired = [];
     try {
       for (const pathKey of request.paths)
@@ -284,7 +297,7 @@ function refreshChangedNamed(root, request, coordinates, adapters) {
       binding.verify();
     } finally {
       view?.close();
-      binding.close();
+      if (!prior) binding.close();
     }
   }
 }
@@ -292,20 +305,24 @@ function refreshChangedNamed(root, request, coordinates, adapters) {
 // A read operation has one authoritative catalogue observation, one source
 // observation and one canonical view. Recheck authority before returning data.
 function withObservedView(root, consume, coordinates = MARKDOWN_COORDINATES) {
-  const paths = pilotPaths(root);
+  const paths = pilotPaths(root, coordinates === MARKDOWN_COORDINATES);
   const stat = lstatSync(paths.catalog, { bigint: true });
   const mixed = coordinates === MIXED_COORDINATES;
   const catalog = loadCatalog(paths.catalog, coordinates);
   unchanged(stat, lstatSync(paths.catalog, { bigint: true }));
-  const observed = mixed ? observeNamedMixed(paths.sources) : observeMarkdown(paths.sources);
+  const observed = paths.grant
+    ? ordinaryInventory(paths.grant, true)
+    : mixed
+      ? observeNamedMixed(paths.sources)
+      : observeMarkdown(paths.sources);
   const view = mixed
-    ? readNamedMixedView(paths.db, "public")
-    : readMarkdownView(paths.db, "public");
+    ? readNamedMixedView(paths.db, paths.scope)
+    : readMarkdownView(paths.db, paths.scope);
   try {
     const result = consume(view, catalog, observed);
     observed.verify();
     unchanged(stat, lstatSync(paths.catalog, { bigint: true }));
-    pilotPaths(root);
+    pilotPaths(root, coordinates === MARKDOWN_COORDINATES);
     return result;
   } finally {
     view.close();
@@ -349,6 +366,7 @@ export function resolveNamedMixedPilot(root, reference, projectMarkdown = markdo
 
 // Explicitly incomplete candidates, even when every selected original verifies.
 function bindVerifiedNamedCandidates(root, sources, coordinates) {
+  const ordinaryAllowed = coordinates === MARKDOWN_COORDINATES;
   let view, stamp;
   function close() {
     view?.close();
@@ -356,23 +374,23 @@ function bindVerifiedNamedCandidates(root, sources, coordinates) {
     stamp = undefined;
   }
   function verifyCoordinates() {
-    if (view) verifyIndexCoordinates(stamp, pilotIndexStamp(root));
+    if (view) verifyIndexCoordinates(stamp, pilotIndexStamp(root, ordinaryAllowed));
   }
   function search(query, verifyAuthority) {
-    const before = pilotIndexStamp(root);
+    const before = pilotIndexStamp(root, ordinaryAllowed);
     if (view) verifyIndexCoordinates(stamp, before);
     if (view && !isDeepStrictEqual(before, stamp)) close();
-    const paths = pilotPaths(root);
+    const paths = pilotPaths(root, ordinaryAllowed);
     if (!view) {
-      view = readAdmittedNamedCandidates(paths.db, "public", coordinates, sources);
-      stamp = pilotIndexStamp(root);
+      view = readAdmittedNamedCandidates(paths.db, paths.scope, coordinates, sources);
+      stamp = pilotIndexStamp(root, ordinaryAllowed);
       verifyIndexOpen(before, stamp);
     }
-    const selected = bindSelectedNamedReads(paths.sources, coordinates);
+    const selected = selectedReads(paths, coordinates);
     const result = view.search(query, selected.read, () => {
       selected.verify();
       verifyAuthority();
-      verifyIndexStamp(stamp, pilotIndexStamp(root));
+      verifyIndexStamp(stamp, pilotIndexStamp(root, ordinaryAllowed));
     });
     return {
       basis: "verified-index-candidates",
@@ -417,9 +435,9 @@ function resolveSelectedMarkdown(root, catalog, reference, project = markdownEdi
     throw Error("invalid-evidence-reference");
   const admitted = catalog.find((row) => row.id === reference.sourceId);
   if (!admitted) throw Error("evidence-unavailable");
-  const paths = pilotPaths(root);
-  const selected = bindSelectedNamedReads(paths.sources);
-  const view = readMarkdownView(paths.db, "public");
+  const paths = pilotPaths(root, true);
+  const selected = selectedReads(paths, MARKDOWN_COORDINATES);
+  const view = readMarkdownView(paths.db, paths.scope);
   try {
     const resolved = resolveAtPath(view, reference, admitted.pathKey, selected.read, project);
     selected.verify();

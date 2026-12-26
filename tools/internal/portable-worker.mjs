@@ -1,5 +1,6 @@
-// Current trusted synthetic payload, not the historical mounted host witness.
+// Trusted local payload for the fixed portable worker.
 // The caller cannot supply a path, executable, environment or worker script.
+import { ordinaryRoot, cacheRoot } from "./ordinary-grant.mjs";
 import { fileURLToPath } from "node:url";
 import { validMarkdownPilotRoot } from "../fixture-child-protocol.mjs";
 import { checkedMarkdownSearchMode, isNamedMixedSearchMode } from "./current-fixture-reply.mjs";
@@ -13,9 +14,10 @@ export const PORTABLE_NODE_SHA256 =
 const READER = fileURLToPath(new URL("../markdown-read-worker.mjs", import.meta.url));
 const admitted = new WeakMap();
 
-export async function admitPortableWorker(root) {
+export async function admitPortableWorker(root, vault) {
   if (process.platform !== "linux" || process.arch !== "x64") throw Error("INCOMPATIBLE");
-  if (!validMarkdownPilotRoot(root)) throw Error("BAD_REQUEST");
+  if (vault === undefined ? !validMarkdownPilotRoot(root) : cacheRoot(vault) !== root)
+    throw Error("BAD_REQUEST");
   const verify = await admitExecutable(NODE, PORTABLE_NODE_SHA256);
   const ticket = Object.freeze({});
   admitted.set(ticket, { root, verify });
@@ -43,5 +45,11 @@ export function spawnPortableNamedMixedReader(ticket, root, token, mode = "named
 function spawnFixedReader(ticket, root, mode, token) {
   const executable = checkPortableWorker(ticket, root);
   if (!validToken(token)) throw Error("BAD_REQUEST");
-  return spawnOwnedWorker(executable, READER, root, [mode, token]);
+  if (ordinaryRoot(root) && mode !== "verified") throw Error("BAD_REQUEST");
+  return spawnOwnedWorker(
+    executable,
+    READER,
+    root,
+    ordinaryRoot(root) ? [mode, token, "ordinary"] : [mode, token],
+  );
 }

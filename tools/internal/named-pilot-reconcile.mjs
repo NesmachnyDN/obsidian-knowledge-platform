@@ -1,9 +1,40 @@
 import { pilotPaths } from "./named-pilot-paths.mjs";
 import { loadCatalog, reconcileCatalog, saveCatalog } from "./markdown-catalog.mjs";
-import { observeNamed } from "../markdown-inventory.mjs";
+import { bindSelectedNamedReads, observeNamed } from "../markdown-inventory.mjs";
+import { ordinaryInventory } from "./ordinary-grant.mjs";
 import { MARKDOWN_COORDINATES, bindPracticalEnvelope } from "../../core/source-coordinates.mjs";
 import { BATCHED_PDF_PROFILE, MD_PROFILE } from "../../core/extraction-profile.mjs";
 import { MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
+import { MAX_SOURCE_BYTES } from "../../core/source-primitives.mjs";
+
+export function selectedReads(paths, coordinates) {
+  return paths.grant
+    ? ordinaryInventory(paths.grant)
+    : bindSelectedNamedReads(paths.sources, coordinates);
+}
+
+export function publicationFence(checkOwner, original) {
+  return (preparedPaths) => {
+    checkOwner(preparedPaths === true);
+    // The inventory binds each original to its observed file stamp and ancestors.
+    // Recheck only this transaction's paths after storage.complete, before commit.
+    if (Array.isArray(preparedPaths)) {
+      for (const path of preparedPaths) original(path, MAX_SOURCE_BYTES);
+      checkOwner();
+    }
+  };
+}
+
+export function selectionNeedsReconciliation(indexed, byPath, selectedIds) {
+  return (
+    indexed.length !== byPath.size ||
+    indexed.some(
+      (row) =>
+        byPath.get(row.pathKey) !== row.id ||
+        (row.outcome === "pending" && !selectedIds.has(row.id)),
+    )
+  );
+}
 
 export function finishNamedRefresh(view, plan, observed, authority, changes) {
   const summary = view.current(plan).summary;
@@ -177,14 +208,16 @@ async function replaceCandidateGroups(view, pending, read, replacePdf, signal, c
 }
 
 export function prepareNamedRefresh(root, move, coordinates, envelope, boundSources) {
-  const paths = pilotPaths(root);
+  const paths = pilotPaths(root, coordinates === MARKDOWN_COORDINATES);
   const mixed = coordinates !== MARKDOWN_COORDINATES;
   const previous = boundSources ?? loadCatalog(paths.catalog, coordinates, envelope);
-  const observed = observeNamed(
-    paths.sources,
-    coordinates,
-    bindPracticalEnvelope(paths.sources, "public", envelope),
-  );
+  const observed = paths.grant
+    ? ordinaryInventory(paths.grant, true)
+    : observeNamed(
+        paths.sources,
+        coordinates,
+        bindPracticalEnvelope(paths.sources, "public", envelope),
+      );
   const next = reconcileCatalog(previous, observed.files, move, coordinates);
   const plan = currentPlan(next.sources, observed, coordinates);
   return { paths, previous, observed, next, plan, mixed, envelope };

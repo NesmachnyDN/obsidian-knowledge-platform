@@ -46,7 +46,7 @@ export function bindMarkdownObservedChild(
   const session = bindFramedFixtureChild(child, binding.scope, {
     ...options,
     ...(ownedOriginal ? { markdownOriginal: markdownOriginalProtocol } : {}),
-    validateReply: markdownObservedReply(binding.sources, mode),
+    validateReply: markdownObservedReply(binding.sources, mode, binding.scope),
     resultOf: (message) => message.result,
   });
   return {

@@ -1,3 +1,4 @@
+import { ordinaryRoot } from "./internal/ordinary-grant.mjs";
 import {
   MAX_REQUEST_BYTES,
   MAX_RESPONSE_BYTES,
@@ -10,7 +11,7 @@ import { isPracticalSearchMode, isNamedMixedSearchMode } from "./internal/mixed-
 
 import { MAX_ORIGINAL_REPLY_BYTES } from "./internal/markdown-original-protocol.mjs";
 
-// A fixed standalone synthetic child, not an Obsidian host entrypoint.
+// Fixed reader. Ordinary grants permit verified Markdown only.
 const [, , root, mode, token] = process.argv;
 const error = startupError();
 const bind = error
@@ -29,8 +30,13 @@ else bind(channel, root, mode, token, true);
 function startupError() {
   if (!supportedRuntime()) return "INCOMPATIBLE";
   if (
-    process.argv.length !== 5 ||
-    !validMarkdownPilotRoot(root) ||
+    !(
+      (process.argv.length === 5 && validMarkdownPilotRoot(root)) ||
+      (process.argv.length === 6 &&
+        process.argv[5] === "ordinary" &&
+        mode === "verified" &&
+        ordinaryRoot(root))
+    ) ||
     (!["strict", "verified"].includes(mode) && !isNamedMixedSearchMode(mode)) ||
     !/^[a-f0-9]{64}$/u.test(token)
   )

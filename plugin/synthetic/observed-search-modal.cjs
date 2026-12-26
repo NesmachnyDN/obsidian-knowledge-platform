@@ -187,6 +187,9 @@ function createObservedSearchModal(Modal, app, session, navigate, dismissed, pre
         )
           throw Error("MISMATCH");
         return (
+          (session.scope === "restricted"
+            ? "Selected subtree only. Unsupported files and partial notes may be missing. "
+            : "") +
           "Verified candidates only — corpus freshness and completeness unverified. Withheld: " +
           response.withheld +
           ". Empty results are not exhaustive."

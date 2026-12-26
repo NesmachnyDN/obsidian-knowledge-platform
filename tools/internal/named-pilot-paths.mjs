@@ -1,8 +1,9 @@
-// Owned synthetic root and sidecar admission; shared by all named pilot operations.
+// Owned root and sidecar admission; shared by all named pilot operations.
 import { lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { validMarkdownPilotRoot } from "../fixture-child-protocol.mjs";
+import { ordinaryRoot, readGrant } from "./ordinary-grant.mjs";
 
 function ownedStat(path, device, directory, optional = false) {
   let stat;
@@ -23,31 +24,34 @@ function ownedStat(path, device, directory, optional = false) {
   return stat;
 }
 
-export function pilotLocation(root) {
-  if (!validMarkdownPilotRoot(root)) throw Error("invalid-pilot-root");
+export function pilotLocation(root, allowOrdinary = false) {
+  if (!validMarkdownPilotRoot(root) && !(allowOrdinary && ordinaryRoot(root)))
+    throw Error("invalid-pilot-root");
   const device = lstatSync(root).dev;
   ownedStat(root, device, true);
-  const sources = join(root, "sources"),
+  const grant = ordinaryRoot(root) ? readGrant(root) : undefined;
+  const sources = grant?.sources ?? join(root, "sources"),
     catalog = join(root, "identity.json"),
     db = join(root, "index.sqlite");
-  ownedStat(sources, device, true);
+  if (!grant) ownedStat(sources, device, true);
   ownedStat(catalog, device, false);
-  return { root, sources, catalog, db, device };
+  return { root, sources, catalog, db, device, grant, scope: grant ? "restricted" : "public" };
 }
 
-export function pilotPaths(root) {
-  const { sources, catalog, db, device } = pilotLocation(root);
+export function pilotPaths(root, allowOrdinary = false) {
+  const location = pilotLocation(root, allowOrdinary);
+  const { db, device } = location;
   const exists = Boolean(ownedStat(db, device, false, true));
   for (const suffix of ["-wal", "-shm", "-journal"]) {
     if (ownedStat(db + suffix, device, false, true) && !exists) throw Error("orphan-index-sidecar");
   }
-  return { root, sources, catalog, db, exists };
+  return { ...location, exists };
 }
 
 // SQLite's data_version cannot detect a file replaced underneath an open
 // connection, or raw writes bypassing SQLite. Observe all physical files.
-export function pilotIndexStamp(root) {
-  const { db, exists } = pilotPaths(root);
+export function pilotIndexStamp(root, allowOrdinary = false) {
+  const { db, exists } = pilotPaths(root, allowOrdinary);
   if (!exists) throw Error("REVOKED");
   return ["", "-wal", "-shm", "-journal"].map((suffix) => {
     const stat = lstatSync(db + suffix, { bigint: true, throwIfNoEntry: false });

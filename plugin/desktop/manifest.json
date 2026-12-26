@@ -3,7 +3,7 @@
   "name": "Obsidian Knowledge Platform — Basic Search",
   "version": "0.1.0",
   "minAppVersion": "1.15.1",
-  "description": "Local synthetic Markdown search pilot; host activation requires separate qualification.",
+  "description": "Local Markdown and Properties search pilot with explicit private subtree grant.",
   "author": "OKP contributors",
   "isDesktopOnly": true
 }
