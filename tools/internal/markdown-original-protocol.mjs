@@ -2,7 +2,12 @@
 import { resolvePracticalTarget } from "./practical-presentation.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { MAX_SOURCE_BYTES, sourceDigest } from "../../core/source-primitives.mjs";
-import { BATCHED_PDF_PROFILE, PDF_PROFILE, DOCX_PROFILE } from "../../core/extraction-profile.mjs";
+import {
+  BATCHED_PDF_PROFILE,
+  PDF_PROFILE,
+  DOCX_PROFILE,
+  MD_SCALE_PROFILE,
+} from "../../core/extraction-profile.mjs";
 import {
   evidenceReference,
   markdownReference,
@@ -178,9 +183,23 @@ export const practicalMixedOriginalProtocol = Object.freeze({
   },
 });
 
-export function bindPracticalOriginal(reader) {
-  return bindLatestOriginal(practicalMixedOriginalProtocol, evidenceReference, (hit) => ({
-    original: resolvePracticalTarget(reader, evidenceReference(hit), hit).target,
-    hitDigest: sourceDigest(JSON.stringify(hit)),
-  }));
+export const restrictedPracticalOriginalProtocol = Object.freeze({
+  ...practicalMixedOriginalProtocol,
+  validRequest(message) {
+    return (
+      message?.input?.profile === MD_SCALE_PROFILE &&
+      practicalMixedOriginalProtocol.validRequest(message)
+    );
+  },
+});
+
+export function bindPracticalOriginal(reader, restricted = false) {
+  return bindLatestOriginal(
+    restricted ? restrictedPracticalOriginalProtocol : practicalMixedOriginalProtocol,
+    evidenceReference,
+    (hit) => ({
+      original: resolvePracticalTarget(reader, evidenceReference(hit), hit).target,
+      hitDigest: sourceDigest(JSON.stringify(hit)),
+    }),
+  );
 }

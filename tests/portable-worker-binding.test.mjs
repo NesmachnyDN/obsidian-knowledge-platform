@@ -98,6 +98,7 @@ test("portable runtime exposes no unmanaged maintenance launcher", () => {
     "checkPortableWorker",
     "spawnPortableNamedMixedReader",
     "spawnPortableReader",
+    "spawnPortableRestrictedPracticalReader",
   ]);
 });
 
@@ -128,6 +129,19 @@ test("invalid roots and forged portable capabilities do not launch anything", as
     );
   for (const ticket of [undefined, {}, Object.freeze({})]) {
     assert.throws(() => checkPortableWorker(ticket, root), /INCOMPATIBLE/u);
+    assert.throws(
+      () => portableWorker.spawnPortableRestrictedPracticalReader(ticket, root, "a".repeat(64)),
+      /BAD_REQUEST/u,
+    );
+    assert.throws(
+      () =>
+        portableWorker.spawnPortableRestrictedPracticalReader(
+          ticket,
+          "/tmp/okp-basic-search/" + "a".repeat(64),
+          "a".repeat(64),
+        ),
+      /INCOMPATIBLE/u,
+    );
     await assert.rejects(startPortableMarkdownFixture(root, ticket), /INCOMPATIBLE/u);
     await assert.rejects(startPortableNamedMixedFixture(root, ticket), /INCOMPATIBLE/u);
     await assert.rejects(

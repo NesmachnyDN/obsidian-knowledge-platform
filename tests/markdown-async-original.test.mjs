@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { test } from "node:test";
@@ -8,11 +8,15 @@ import { sourceDigest } from "../core/lexical.mjs";
 import {
   actualRuntime,
   MAX_REQUEST_BYTES,
+  MAX_RESPONSE_BYTES,
   validRequest,
 } from "../tools/fixture-child-protocol.mjs";
 import { fixturePipe } from "../tools/internal/fixture-stdio-channel.mjs";
 import { encodeFrame, frameReader } from "../tools/internal/fixture-stdio-frames.mjs";
-import { bindMarkdownObservedChild } from "../tools/internal/markdown-observed-session.mjs";
+import {
+  bindMarkdownObservedChild,
+  bindNamedMixedObservedChild,
+} from "../tools/internal/markdown-observed-session.mjs";
 import { bindMarkdownReadChannel } from "../tools/internal/markdown-read-channel.mjs";
 import { bindObservedSession } from "../tools/internal/observed-session.mjs";
 import {
@@ -26,7 +30,7 @@ import { bindMarkdownPilotAuthority, refreshMarkdownPilot } from "../tools/markd
 import { fixture, initial, q } from "./support/markdown-pilot.mjs";
 
 // Real framing and canonical resolution, synthetic in-process transport only.
-function framed(t, f, mode) {
+function framed(t, f, mode, suppliedBinding) {
   const child = new EventEmitter();
   const input = new PassThrough();
   child.stdin = new Writable({
@@ -40,7 +44,7 @@ function framed(t, f, mode) {
     input,
     child.stdout,
     MAX_REQUEST_BYTES,
-    MAX_ORIGINAL_REPLY_BYTES,
+    suppliedBinding ? MAX_RESPONSE_BYTES : MAX_ORIGINAL_REPLY_BYTES,
     true,
   );
   let closed = false;
@@ -51,17 +55,20 @@ function framed(t, f, mode) {
   });
   child.kill = () => channel.disconnect();
   t.after(child.kill);
-  const binding = bindMarkdownPilotAuthority(f.root);
+  const binding = suppliedBinding ?? bindMarkdownPilotAuthority(f.root);
   // No parent original resolver may run on this route.
   binding.original = binding.originalVerified = () => assert.fail("synchronous fallback");
   t.after(binding.close);
-  const session = bindMarkdownObservedChild(
-    child,
-    binding,
-    { expectedRuntime: actualRuntime() },
-    mode,
-    true,
-  );
+  const session = suppliedBinding
+    ? bindNamedMixedObservedChild(
+        child,
+        binding,
+        { expectedRuntime: actualRuntime() },
+        false,
+        "verified",
+        mode,
+      )
+    : bindMarkdownObservedChild(child, binding, { expectedRuntime: actualRuntime() }, mode, true);
   setImmediate(() => bindMarkdownReadChannel(channel, f.root, mode, binding.token, true));
   return session;
 }
@@ -433,4 +440,58 @@ test("legacy synchronous navigation accepts the first search after a second sear
   pending.resolve(result);
   assert.deepEqual(await first, result);
   assert.deepEqual(session.original(hit), hit);
+});
+
+test("restricted practical framed reader verifies late preview and compact original", async (t) => {
+  const { enableOrdinary } = await import("../tools/internal/ordinary-grant.mjs");
+  const { MD_SCALE_PROFILE } = await import("../core/extraction-profile.mjs");
+  const { PRACTICAL_COORDINATES } = await import("../core/source-coordinates.mjs");
+  const { bindNamedPilotAuthority } = await import("../tools/internal/named-pilot-authority.mjs");
+  const { refreshRestrictedPracticalMarkdown } =
+    await import("../tools/internal/candidate-named-mixed.mjs");
+  const { RESTRICTED_PRACTICAL_MODE } = await import("../tools/internal/mixed-pilot-mode.mjs");
+  const base = mkdtempSync("/tmp/okp-framed-restricted-");
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const old = process.env.XDG_CACHE_HOME;
+  process.env.XDG_CACHE_HOME = base;
+  t.after(() => {
+    if (old === undefined) delete process.env.XDG_CACHE_HOME;
+    else process.env.XDG_CACHE_HOME = old;
+  });
+  const vault = join(base, "Vault"),
+    sources = join(vault, "Notes");
+  mkdirSync(sources, { recursive: true, mode: 0o700 });
+  const file = join(sources, initial.split("/").at(-1));
+  writeFileSync(file, ("x".repeat(511) + "\n").repeat(150) + "LATE-17\n");
+  const root = await enableOrdinary(vault, "Notes", MD_SCALE_PROFILE);
+  const bind = (expected) =>
+    bindNamedPilotAuthority(
+      root,
+      expected,
+      PRACTICAL_COORDINATES,
+      undefined,
+      undefined,
+      MD_SCALE_PROFILE,
+    );
+  const first = bind();
+  const token = first.token;
+  first.close();
+  const receipt = await refreshRestrictedPracticalMarkdown(root, token);
+  const session = framed(t, { root }, RESTRICTED_PRACTICAL_MODE, bind(receipt.token));
+  await session.ready;
+  assert.equal(session.scope, "restricted");
+  assert.notEqual(session.mixed, true);
+  const result = await session.search(q("LATE-17"));
+  assert.equal(result.completeWithinPlan, false);
+  assert.equal(result.hits.length, 1);
+  const hit = result.hits[0];
+  assert.equal(hit.start, 76800);
+  assert.equal(hit.preview.kind, "fts-match");
+  const original = await session.original(hit);
+  assert.equal(original.profile, MD_SCALE_PROFILE);
+  assert.deepEqual(original.from, { line: 150, ch: 0 });
+  assert.equal(typeof original.editorDigest, "string");
+  writeFileSync(file, "changed");
+  await assert.rejects(session.original(hit), /BAD_REQUEST|REVOKED/);
+  await session.close();
 });

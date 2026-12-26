@@ -1,5 +1,7 @@
 import { PERF_STORAGE_ENVELOPE } from "../../core/source-coordinates.mjs";
 
+export const RESTRICTED_PRACTICAL_MODE = "ordinary-practical-markdown-verified";
+
 // Values supplied only by the synthetic launcher. Retain the boolean v5/v6 API.
 export function mixedWriterMode(selection) {
   if (selection === false) return null;
@@ -28,6 +30,7 @@ export function searchEnvelope(mode) {
 }
 export function isPracticalSearchMode(mode) {
   return (
+    mode === RESTRICTED_PRACTICAL_MODE ||
     Boolean(searchEnvelope(mode)) ||
     mode === "practical-mixed" ||
     mode === "practical-mixed-verified"
@@ -37,7 +40,7 @@ export function isNamedMixedSearchMode(mode) {
   return (
     mode === "named-mixed" ||
     mode === "named-mixed-verified" ||
-    isPracticalSearchMode(mode) ||
+    (isPracticalSearchMode(mode) && mode !== RESTRICTED_PRACTICAL_MODE) ||
     isCandidateMixedSearchMode(mode)
   );
 }
@@ -46,6 +49,7 @@ export function isCandidateMixedSearchMode(mode) {
 }
 export function isVerifiedSearchMode(mode) {
   return (
+    mode === RESTRICTED_PRACTICAL_MODE ||
     mode === PERF_STORAGE_ENVELOPE + "-verified" ||
     mode === "verified" ||
     mode === "practical-mixed-verified" ||
