@@ -9,9 +9,12 @@ import {
   MIXED_COORDINATES,
   CANDIDATE_MIXED_COORDINATES,
   PRACTICAL_COORDINATES,
+  SCALE_MARKDOWN_COORDINATES,
 } from "../../core/source-coordinates.mjs";
 import {
   refreshPracticalNamedMixed,
+  refreshRestrictedPracticalMarkdown,
+  refreshSelectedRestrictedPracticalMarkdown,
   refreshSelectedPracticalMixed,
   refreshCandidateNamedMixed,
   refreshSelectedCandidateMixed,
@@ -22,6 +25,24 @@ import { bindNamedPilotAuthority } from "./named-pilot-authority.mjs";
 // Called only after runtime admission by the fixed Markdown worker.
 export function executeMarkdownMaintenance(root, request) {
   return executeNamedMaintenance(root, request, MARKDOWN_COORDINATES);
+}
+
+// The fixed restricted worker admits only scale Markdown paths and grants.
+export async function executeRestrictedPracticalMaintenance(root, request) {
+  if (!validMaintenanceRequest(request, SCALE_MARKDOWN_COORDINATES)) throw Error("BAD_REQUEST");
+  if (request.op === "selected") {
+    const result = await refreshSelectedRestrictedPracticalMarkdown(
+      root,
+      request.paths,
+      request.token,
+    );
+    return { token: request.token, result };
+  }
+  const receipt = await refreshRestrictedPracticalMarkdown(root, request.token);
+  return {
+    token: receipt.token,
+    result: { outcomes: receipt.summary.outcomes, oversized: receipt.oversized },
+  };
 }
 
 // Only a trusted, already-admitted mixed executor may supply binary adapters.

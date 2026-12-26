@@ -3,6 +3,11 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import {
+  executeMarkdownMaintenance,
+  executeRestrictedPracticalMaintenance,
+} from "../tools/internal/markdown-maintenance-operation.mjs";
+import { validMaintenanceReply } from "../tools/internal/markdown-maintenance-protocol.mjs";
 import { evidenceReference } from "../core/original-reference.mjs";
 import {
   refreshRestrictedPracticalMarkdown,
@@ -371,6 +376,16 @@ test("restricted practical full reconciliation retains one owner and rotates the
   const token = initial.token;
   initial.close();
   await assert.rejects(async () => refreshRestrictedPracticalMarkdown(root, undefined), /REVOKED/);
+  const request = { op: "reconcile", token };
+  assert.throws(() => executeMarkdownMaintenance(root, request), /REVOKED/);
+  await assert.rejects(
+    executeRestrictedPracticalMaintenance(root, { ...request, profile: MD_SCALE_PROFILE }),
+    /BAD_REQUEST/,
+  );
+  await assert.rejects(
+    executeRestrictedPracticalMaintenance(root, { op: "selected", token, paths: ["ignored.pdf"] }),
+    /BAD_REQUEST/,
+  );
   const running = refreshRestrictedPracticalMarkdown(root, token);
   await assert.rejects(refreshRestrictedPracticalMarkdown(root, token), /candidate-writer-busy/);
   const first = await running;
@@ -423,9 +438,11 @@ test("restricted practical full reconciliation retains one owner and rotates the
     );
     const edited = Buffer.concat([raw, Buffer.from("SELECTED-18\n")]);
     writeFileSync(join(source, name), edited);
-    const selected = await refreshSelectedRestrictedPracticalMarkdown(root, [name], first.token);
-    assert.equal(selected.status, "updated");
-    assert.equal(selected.changes.processed, 1);
+    const selectedRequest = { op: "selected", token: first.token, paths: [name] };
+    const selected = await executeRestrictedPracticalMaintenance(root, selectedRequest);
+    assert(validMaintenanceReply(selected, selectedRequest, true));
+    assert.equal(selected.result.status, "updated");
+    assert.equal(selected.result.changes.processed, 1);
     assert.equal(
       peer.prepare("SELECT count(*) AS total FROM evidence WHERE body='SELECTED-18'").get().total,
       1,
@@ -449,9 +466,12 @@ test("restricted practical full reconciliation retains one owner and rotates the
     assert.equal(peer.prepare("SELECT count(*) AS total FROM source").get().total, 0);
     assert.equal(peer.prepare("SELECT count(*) AS total FROM evidence").get().total, 0);
     writeFileSync(join(source, name), raw);
-    const restored = await refreshRestrictedPracticalMarkdown(root, next.token);
-    assert.equal(restored.changes.processed, 1);
-    assert.equal(restored.oversized, 1);
+    const reconcile = { op: "reconcile", token: next.token };
+    const restored = await executeRestrictedPracticalMaintenance(root, reconcile);
+    assert(validMaintenanceReply(restored, reconcile, true));
+    assert.notEqual(restored.token, next.token);
+    assert.equal(restored.result.outcomes.complete, 1);
+    assert.equal(restored.result.oversized, 1);
     assert.equal(
       peer.prepare("SELECT count(*) AS total FROM evidence WHERE body='LATE-17'").get().total,
       1,
