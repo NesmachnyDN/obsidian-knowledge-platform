@@ -178,26 +178,33 @@ function emptySnapshot(state) {
   return { state, query: null, catalogued: null, maintenance: null, indexBytes: null };
 }
 
-function renderSearchButton(view, search, current) {
-  const button = view.contentEl.createEl("button", { text: "Search OKP" });
+function renderActionButton(view, key, text, action, current) {
+  const button = view.contentEl.createEl("button", { text });
   button.addEventListener("click", async () => {
     try {
-      if (view.searchButton !== button || !view.contentEl.contains(button) || !current()) return;
-      await search();
+      if (view[key] !== button || !view.contentEl.contains(button) || !current()) return;
+      await action();
     } catch {
-      // Search owns failure state and retirement; do not expose raw errors.
-      console.error("OKP search unavailable");
+      // The managed owner handles failure state and retirement; no raw errors.
+      console.error("OKP index action unavailable");
     }
   });
   return button;
 }
 
-function renderStatusPanel(view, value, disposed, search, current) {
+function renderStatusPanel(view, value, disposed, search, refresh, current) {
   // Keep the mounted action outside the changing observations so native
   // keyboard focus is not lost when a lifecycle or query snapshot changes.
   if (disposed || !view.metrics) {
     view.contentEl.empty();
-    view.searchButton = !disposed && search ? renderSearchButton(view, search, current) : undefined;
+    view.searchButton =
+      !disposed && search
+        ? renderActionButton(view, "searchButton", "Search OKP", search, current)
+        : undefined;
+    view.refreshButton =
+      !disposed && refresh
+        ? renderActionButton(view, "refreshButton", "Refresh Markdown index", refresh, current)
+        : undefined;
     view.metrics = view.contentEl.createEl("div", { text: "" });
   }
   view.metrics.empty();
@@ -207,7 +214,7 @@ function renderStatusPanel(view, value, disposed, search, current) {
   }
 }
 
-function registerIndexStatus(plugin, ItemView, admitted, search) {
+function registerIndexStatus(plugin, ItemView, admitted, search, refresh) {
   const workspace = plugin.app.workspace;
   const views = new Set();
   let snapshot,
@@ -234,6 +241,7 @@ function registerIndexStatus(plugin, ItemView, admitted, search) {
     async onClose() {
       views.delete(this);
       this.searchButton = undefined;
+      this.refreshButton = undefined;
       this.metrics = undefined;
       this.contentEl.empty();
       update(snapshot);
@@ -244,6 +252,7 @@ function registerIndexStatus(plugin, ItemView, admitted, search) {
         value,
         disposed,
         search,
+        refresh,
         () => !disposed && views.has(this) && ownsView(this.leaf) && this.leaf.view === this,
       );
     }
@@ -390,6 +399,7 @@ function registerDesktopStatusPilot(
         registration?.checkAdmission() ??
         plugin.app.vault.adapter.getBasePath() === (operations.vault ?? join(root, "sources")),
       () => registration?.search(),
+      operations.scope === "restricted" ? () => registration?.refresh() : undefined,
     );
   } catch {
     console.error("OKP index status unavailable");

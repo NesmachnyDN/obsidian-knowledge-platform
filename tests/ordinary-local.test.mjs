@@ -35,7 +35,7 @@ import {
 import { enableOrdinary } from "../tools/internal/ordinary-grant.mjs";
 import { markdownObservedReply } from "../tools/internal/current-fixture-reply.mjs";
 import { bindNamedPilotAuthority } from "../tools/internal/named-pilot-authority.mjs";
-import { createDesktopPlugin, ordinaryHostAllowed } from "../plugin/desktop/entry.cjs";
+import { createDesktopPlugin, loadPayload, ordinaryHostAllowed } from "../plugin/desktop/entry.cjs";
 
 function folder(t) {
   const dir = mkdtempSync("/tmp/okp-local-");
@@ -524,10 +524,70 @@ function expectCompleteOutcomes(status, count) {
   );
 }
 
-test("packaged portable owner uses restricted subtree through modal, worker and editor", async (t) => {
-  const { vault, source } = folder(t);
-  const { payload, node } = preparePortablePayload(vault);
-  const require = createRequire(import.meta.url);
+function prepareOrdinarySources(vault, source, note, body) {
+  writeFileSync(note, body);
+  chmodSync(note, 0o400);
+  writeFileSync(join(source, ".hidden.md"), body);
+  writeFileSync(join(vault, "outside.md"), body);
+  writeFileSync(join(source, "other.pdf"), body);
+  writeFileSync(join(source, "oversize.md"), Buffer.alloc(MAX_SOURCE_BYTES + 1, 32));
+  symlinkSync(note, join(vault, "outside-link"));
+}
+
+async function openAfterExplicitRefresh(h, status, run, refresh) {
+  await Promise.all([refresh(), refresh(), run()]);
+  assert.equal(h.modal, undefined, "explicit refresh does not open search");
+  expectCompleteOutcomes(status, 1);
+  await run();
+  return h.modal;
+}
+
+async function exerciseExplicitRefresh(host, source, run, refresh, modal) {
+  const { h, status, reconciliationCount, getReaderExit } = host;
+  const oversized = join(source, "oversize.md");
+  const entered = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  h.afterOpen = () => {
+    entered.resolve();
+    return release.promise;
+  };
+  const selecting = modal.select(modal.hits[0]);
+  await entered.promise;
+  const before = reconciliationCount();
+  writeFileSync(oversized, "READMITTED-17\n");
+  const refreshing = refresh();
+  try {
+    await getReaderExit();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(modal.closed, true);
+    assert.deepEqual(modal.hits, []);
+    assert.equal(reconciliationCount(), before, "reader exit alone must not admit reconciliation");
+  } finally {
+    release.resolve();
+    h.afterOpen = async () => {};
+    await Promise.all([selecting, refreshing]);
+  }
+  assert.deepEqual(h.selected, []);
+  assert.equal(reconciliationCount(), before + 1);
+  assert.equal(h.modal, modal, "refresh retires old search without a new modal");
+  assert.deepEqual(modal.hits, []);
+  assert.match(status.item.title, /Catalogued Markdown sources at last check: 2;/u);
+  assert.match(status.item.title, /Markdown excluded over 64 KiB at full reconciliation: 0/u);
+  await run();
+  h.modal.input.value = "READMITTED-17";
+  await h.modal.search();
+  assert.equal(h.modal.hits[0].sourcePath, "oversize.md");
+  writeFileSync(oversized, Buffer.alloc(MAX_SOURCE_BYTES + 1, 32));
+  await refresh();
+  expectCompleteOutcomes(status, 1);
+  await run();
+  h.modal.input.value = "READMITTED-17";
+  await h.modal.search();
+  assert.deepEqual(h.modal.hits, []);
+  await searchStringProperty(h.modal, "kind", "adr", "REQ-17");
+}
+
+function createOrdinaryHost(t, vault) {
   const h = hostHarness({ sources: vault });
   const status = statusHost("okp-index-status");
   h.plugin.addStatusBarItem = status.plugin.addStatusBarItem;
@@ -547,13 +607,40 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     if (previous === undefined) delete process.type;
     else process.type = previous;
   });
-  const Plugin = createDesktopPlugin({
-    Plugin: class {},
-    Modal: h.CaptureModal,
-    ItemView,
-    FileSystemAdapter,
-    apiVersion: "1.16.2",
-  });
+  let reconciliations = 0,
+    readerExit;
+  function countReconciliations(...args) {
+    const loaded = loadPayload(...args);
+    return {
+      ...loaded,
+      async bind(root) {
+        const pilot = await loaded.bind(root);
+        const { start } = pilot;
+        pilot.start = async (...args) => {
+          const session = await start(...args);
+          readerExit = session.exited;
+          return session;
+        };
+        const { reconcile } = pilot.operations;
+        pilot.operations.reconcile = (current) => {
+          reconciliations++;
+          return reconcile(current);
+        };
+        return pilot;
+      },
+    };
+  }
+  const Plugin = createDesktopPlugin(
+    {
+      Plugin: class {},
+      Modal: h.CaptureModal,
+      ItemView,
+      FileSystemAdapter,
+      apiVersion: "1.16.2",
+    },
+    undefined,
+    countReconciliations,
+  );
   function instance() {
     const plugin = Object.assign(new Plugin(), h.plugin);
     plugin.app.vault.adapter = new FileSystemAdapter();
@@ -561,6 +648,21 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     plugin.manifest = { id: "okp-basic-search", dir: ".obsidian/plugins/okp-basic-search" };
     return plugin;
   }
+  return {
+    h,
+    status,
+    instance,
+    reconciliationCount: () => reconciliations,
+    getReaderExit: () => readerExit,
+  };
+}
+
+test("packaged portable owner uses restricted subtree through modal, worker and editor", async (t) => {
+  const { vault, source } = folder(t);
+  const { payload, node } = preparePortablePayload(vault);
+  const require = createRequire(import.meta.url);
+  const host = createOrdinaryHost(t, vault);
+  const { h, status, instance, reconciliationCount } = host;
   const inactive = instance();
   await assert.rejects(inactive.onload(), /LOCAL_PILOT_UNAVAILABLE/u);
   assert.equal(h.commands.length, 0);
@@ -571,13 +673,7 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
   const root = await enableOrdinary(vault, "Work/Ideas");
   const note = join(source, "A.md");
   const body = "---\nkind: adr\n---\nREQ-17\n";
-  writeFileSync(note, body);
-  chmodSync(note, 0o400);
-  writeFileSync(join(source, ".hidden.md"), body);
-  writeFileSync(join(vault, "outside.md"), body);
-  writeFileSync(join(source, "other.pdf"), body);
-  writeFileSync(join(source, "oversize.md"), Buffer.alloc(MAX_SOURCE_BYTES + 1, 32));
-  symlinkSync(note, join(vault, "outside-link"));
+  prepareOrdinarySources(vault, source, note, body);
   const { PORTABLE_NODE_SHA256, admitPortableWorker } = require(
     join(payload, "tools/internal/portable-worker.mjs"),
   );
@@ -598,10 +694,14 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
   try {
     await assert.rejects(bindOrdinaryMarkdownPilot(vault), /BUSY/u);
     const run = h.commands[0].callback;
-    await run();
-    const modal = h.modal;
+    const refresh = h.commands[1].callback;
+    const modal = await openAfterExplicitRefresh(h, status, run, refresh);
+    assert.equal(reconciliationCount(), 1, "opening reuses the explicit refresh");
     await searchStringProperty(modal, "kind", "adr", "REQ-17");
     assert.equal(modal.hits.length, 1);
+    await modal.search();
+    assert.equal(modal.hits.length, 1);
+    assert.equal(reconciliationCount(), 1, "repeated searches need no reconciliation");
     assert.equal(status.item.textContent, "OKP: 1 hits");
     assert.match(status.item.title, /Catalogued Markdown sources at last check: 1;/u);
     assert.match(status.item.title, /Last completed maintenance: Full reconciliation at /u);
@@ -610,12 +710,13 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     assert.equal(modal.hits[0].sourcePath, "A.md");
     assert.match(modal.coverage.textContent, /Selected subtree only/u);
     checkReply(root, modal.hits);
+    await exerciseExplicitRefresh(host, source, run, refresh, modal);
     h.handlers.get("modify")({ path: "outside.md" });
-    assert.equal(modal.hits.length, 1);
+    assert.equal(h.modal.hits.length, 1);
     assert.equal(status.item.textContent, "OKP: 1 hits");
     assert.match(status.item.title, /Catalogued Markdown sources at last check: 1;/u);
-    await modal.select(modal.hits[0]);
-    assert.equal(h.opened[0].state.file, "Work/Ideas/A.md");
+    await h.modal.select(h.modal.hits[0]);
+    assert.equal(h.opened[1].state.file, "Work/Ideas/A.md");
     assert.equal(h.selected.length, 1);
     assert.equal(readFileSync(note, "utf8"), body);
     await run();
@@ -647,6 +748,25 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     assert.deepEqual(h.modal.hits, []);
     assert.match(status.item.title, /Catalogued Markdown sources at last check: 0;/u);
     expectCompleteOutcomes(status, 0);
+    const emptyModal = h.modal;
+    const beforeRefresh = reconciliationCount();
+    const added = join(source, "Added.md");
+    writeFileSync(added, "ADDED-17\n");
+    await refresh();
+    assert.equal(reconciliationCount(), beforeRefresh + 1);
+    assert.equal(h.modal, emptyModal, "refresh from checked empty state opens no modal");
+    assert.equal(emptyModal.closed, true);
+    assert.match(status.item.title, /Catalogued Markdown sources at last check: 1;/u);
+    assert.match(status.item.title, /Last completed maintenance: Full reconciliation at /u);
+    expectCompleteOutcomes(status, 1);
+    await run();
+    assert.notEqual(h.modal, emptyModal);
+    h.modal.input.value = "ADDED-17";
+    await h.modal.search();
+    assert.equal(h.modal.hits.length, 1);
+    assert.equal(h.modal.hits[0].sourcePath, "Added.md");
+    assert.equal(reconciliationCount(), beforeRefresh + 1);
+    rmSync(added);
   } finally {
     plugin.onunload();
     await plugin.retirement;
@@ -656,10 +776,10 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
   const enabled = instance();
   await enabled.onload();
   try {
-    await h.commands[1].callback();
+    await h.commands[2].callback();
     writeFileSync(note, body);
     h.handlers.get("create")({ path: "Work/Ideas/A.md" });
-    await h.commands[1].callback();
+    await h.commands[2].callback();
     h.modal.input.value = "REQ-17";
     await h.modal.search();
     assert.equal(h.modal.hits.length, 1);
@@ -667,7 +787,7 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     assert.match(status.item.title, /Catalogued Markdown sources at last check: 1;/u);
     rmSync(join(root, "grant.json"));
     await h.modal.select(hit);
-    assert.equal(h.opened.length, 1);
+    assert.equal(h.opened.length, 2);
     assert.match(status.item.title, /Source totals and index size: unknown/u);
     assert.doesNotMatch(status.item.title, /Catalogued Markdown sources/u);
   } finally {

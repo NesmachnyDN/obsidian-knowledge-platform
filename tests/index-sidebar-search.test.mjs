@@ -150,3 +150,57 @@ test("sidebar groups canonical observations without replacing the mounted action
     false,
   );
 });
+
+test("ordinary explicit refresh is single-flight, independent of search and fenced with its view", async (t) => {
+  const release = Promise.withResolvers();
+  let reconcile = () => release.promise;
+  const f = desktopFixture(true, true, () => reconcile());
+  const registration = f.register();
+  t.after(async () => {
+    release.resolve();
+    await registration.dispose();
+  });
+  f.h.item.listeners.get("click")();
+  await turn();
+  const view = f.h.panel;
+  const refresh = view.refreshButton;
+  assert.equal(refresh.text, "Refresh Markdown index");
+  assert.equal(f.commands[1].id, "refresh-ordinary-markdown-index");
+  const click = refresh.listeners.get("click");
+  const refreshing = click();
+  await turn();
+  assert.deepEqual(f.calls, ["verify", "reconcile"]);
+  await Promise.all([f.commands[1].callback(), f.commands[0].callback(), click()]);
+  assert.equal(view.refreshButton, refresh);
+  assert.deepEqual(f.calls, ["verify", "reconcile"]);
+  release.resolve();
+  await refreshing;
+  assert.equal(f.h.item.textContent, "OKP: search");
+  await f.commands[1].callback();
+  assert.deepEqual(f.calls, ["verify", "reconcile", "verify", "reconcile"]);
+  reconcile = () => {
+    throw Error("synthetic refusal");
+  };
+  await assert.rejects(f.commands[1].callback(), /PILOT_UNAVAILABLE/u);
+  assert.equal(f.h.item.textContent, "OKP: error");
+  const interrupted = Promise.withResolvers();
+  reconcile = () => interrupted.promise;
+  const pending = f.commands[1].callback();
+  await turn();
+  f.events.get("modify")({ path: "sources/changed.md" });
+  interrupted.resolve();
+  await pending;
+  assert.equal(f.h.item.textContent, "OKP: changes");
+  const expected = Array.from({ length: 4 }, () => ["verify", "reconcile"]).flat();
+  assert.deepEqual(f.calls, expected);
+  view.refreshButton.remove();
+  await click();
+  assert.deepEqual(f.calls, expected);
+  f.revoke();
+  await f.commands[1].callback();
+  assert.equal(f.h.item.textContent, "OKP: unavailable");
+  assert.deepEqual(f.calls, expected);
+  await registration.dispose();
+  await f.commands[1].callback();
+  assert.deepEqual(f.calls, [...expected, "close"]);
+});

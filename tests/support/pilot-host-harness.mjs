@@ -284,10 +284,12 @@ export function statusHost(viewType) {
 
 const { registerDesktopStatusPilot, VIEW_TYPE } = statusApi;
 
-export function desktopFixture(support = true) {
+export function desktopFixture(support = true, restricted = false, reconcile) {
   const h = statusHost(VIEW_TYPE);
   const root = "/tmp/okp-markdown-pilot-StatusTest";
-  let sourceRoot = root + "/sources";
+  const sourceRoot = root + "/sources";
+  const vaultRoot = restricted ? root : sourceRoot;
+  let admittedRoot = vaultRoot;
   const events = new Map(),
     commands = [],
     calls = [];
@@ -296,7 +298,7 @@ export function desktopFixture(support = true) {
     registerEvent: (ref) => assert(events.has(ref)),
   });
   h.plugin.app.vault = {
-    adapter: { getBasePath: () => sourceRoot },
+    adapter: { getBasePath: () => admittedRoot },
     on(name, callback) {
       events.set(name, callback);
       return name;
@@ -307,8 +309,9 @@ export function desktopFixture(support = true) {
       throw Error("status unavailable");
     };
   const ops = {
-    scope: "public",
+    scope: restricted ? "restricted" : "public",
     sourceRoot,
+    ...(restricted ? { vault: root, subtree: "sources", checkCoordinates() {} } : {}),
     verify() {
       calls.push("verify");
     },
@@ -317,6 +320,7 @@ export function desktopFixture(support = true) {
     },
     reconcile() {
       calls.push("reconcile");
+      if (reconcile) return reconcile();
       throw Error("synthetic maintenance failure");
     },
     close() {
@@ -340,7 +344,7 @@ export function desktopFixture(support = true) {
     calls,
     register,
     revoke: () => {
-      sourceRoot = "/tmp/not-admitted";
+      admittedRoot = "/tmp/not-admitted";
     },
   };
 }
