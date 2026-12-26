@@ -30,6 +30,9 @@ export function bindMarkdownActualization(
     else report("checked");
     return true;
   }
+  function fullObservation(receipt) {
+    return { kind: "full", at: Date.now(), outcomes: receipt?.outcomes };
+  }
   function acceptSelected(result) {
     if (result.status === "reconciliation-required") requireFull();
     else if (result.status === "updated") pending.clear();
@@ -87,10 +90,10 @@ export function bindMarkdownActualization(
         }
         if (!full) return checked(observation);
         if (!allowFull) return incomplete();
-        await operations.reconcile(current);
+        const receipt = await operations.reconcile(current);
         if (!current()) return incomplete();
         full = false;
-        return checked({ kind: "full", at: Date.now() });
+        return checked(fullObservation(receipt));
       } catch (error) {
         return failed(error, at, current, verified);
       } finally {

@@ -20,6 +20,7 @@ import {
 import { ownMaintenanceChild } from "./markdown-maintenance-child.mjs";
 import {
   reconciliationRequired,
+  validMaintenanceOutcomes,
   validPaths,
   validToken,
 } from "./markdown-maintenance-protocol.mjs";
@@ -221,6 +222,7 @@ function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = 
       const child = start();
       operation.child = ownMaintenanceChild(child, request, {
         cancelled: !dispatchAllowed(current),
+        ordinary: authority.vault !== undefined,
         ...(coordinates === CANDIDATE_MIXED_COORDINATES || coordinates === PRACTICAL_COORDINATES
           ? { timeoutMs: 240_000 }
           : {}),
@@ -239,6 +241,11 @@ function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = 
         try {
           if (closed) throw Error("CLOSED");
           authority.verifyCoordinates();
+          if (
+            next.vault !== undefined &&
+            !validMaintenanceOutcomes(reply.result?.outcomes, next.sources.length)
+          )
+            throw Error("BAD_RESPONSE");
         } catch (error) {
           next.close();
           throw error;

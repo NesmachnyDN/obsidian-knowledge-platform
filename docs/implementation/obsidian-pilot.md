@@ -1228,3 +1228,13 @@ inventing a new update time. Selected processed/unchanged counts describe only
 the existing selected maintenance receipt, not indexed corpus coverage. An
 invalid, stale, failed or revoked observation is unknown; no extra scan, index
 read, background polling or persistent statistics are introduced.
+
+The same ordinary-owner full reconciliation already computes scoped outcomes
+from the canonical current-plan summary. Its existing maintenance reply carries
+only the six bounded aggregate counts, accepted against the rebound catalogue
+size; the status surfaces show complete, empty, partial, pending, failed and
+unsupported Markdown outcomes at that full reconciliation. Verification alone
+retains the observation. Selected refresh, staleness and retirement invalidate
+it; no complete-corpus or present-time coverage is inferred. Other owner modes
+do not emit these counts. Index size remains unknown. No additional read, query,
+scan or polling is introduced.

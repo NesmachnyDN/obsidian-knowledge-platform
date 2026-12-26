@@ -8,6 +8,9 @@ const {
 const { MAX_RESULTS } = require("../../tools/fixture-child-protocol.mjs");
 const { MAX_SOURCES } = require("../../core/source-primitives.mjs");
 const { MAX_MARKDOWN_BATCH } = require("../../core/source-coordinates.mjs");
+const {
+  validMaintenanceOutcomes,
+} = require("../../tools/internal/markdown-maintenance-protocol.mjs");
 
 const VIEW_TYPE = "okp-index-status";
 const LABELS = Object.freeze({
@@ -57,6 +60,12 @@ function description(snapshot) {
     lines.push(
       "Last completed maintenance: " + kind + " at " + new Date(maintenance.at).toISOString(),
     );
+    if (maintenance.kind === "full" && maintenance.outcomes) {
+      const { complete, empty, partial, pending, failed, unsupported } = maintenance.outcomes;
+      lines.push(
+        `Markdown outcomes at full reconciliation: ${complete} complete, ${empty} empty, ${partial} partial, ${pending} pending, ${failed} failed, ${unsupported} unsupported`,
+      );
+    } else lines.push("Markdown outcomes at full reconciliation: unknown");
     if (maintenance.kind === "selected")
       lines.push(
         maintenance.changes
@@ -82,7 +91,7 @@ function description(snapshot) {
   return lines;
 }
 
-function maintenanceStats(observation) {
+function maintenanceStats(observation, catalogued) {
   if (
     !observation ||
     !["full", "selected"].includes(observation.kind) ||
@@ -92,7 +101,12 @@ function maintenanceStats(observation) {
   )
     return null;
   const { kind, at } = observation;
-  if (kind === "full") return { kind, at };
+  if (kind === "full") {
+    const outcomes = validMaintenanceOutcomes(observation.outcomes, catalogued)
+      ? { ...observation.outcomes }
+      : null;
+    return { kind, at, outcomes };
+  }
   const { processed, unchanged } = observation.changes ?? {};
   const valid =
     [processed, unchanged].every((n) => Number.isSafeInteger(n) && n >= 0) &&
@@ -114,7 +128,7 @@ function statusSnapshot(state, count, previous, observation) {
         ? previous.state === "checked"
           ? previous.maintenance
           : null
-        : maintenanceStats(observation);
+        : maintenanceStats(observation, catalogued);
   return {
     state,
     query: state === previous.state ? previous.query : null,

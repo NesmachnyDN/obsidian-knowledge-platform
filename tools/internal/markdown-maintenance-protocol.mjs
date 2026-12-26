@@ -1,4 +1,6 @@
 import { MARKDOWN_COORDINATES, MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
+import { MAX_SOURCES } from "../../core/source-primitives.mjs";
+import { CURRENT_OUTCOMES } from "../../core/coverage-contract.mjs";
 import {
   exact,
   sizeWithin,
@@ -30,12 +32,31 @@ export function validMaintenanceRequest(request, coordinates = MARKDOWN_COORDINA
       (request.op === "selected" && validPaths(request.paths, coordinates)))
   );
 }
-export function validMaintenanceReply(reply, request) {
+// Full ordinary-owner reconciliation has already computed these scoped counts.
+export function validMaintenanceOutcomes(counts, expected) {
+  if (!exact(counts, CURRENT_OUTCOMES)) return false;
+  const values = CURRENT_OUTCOMES.map((key) => counts[key]);
+  if (!values.every((n) => Number.isSafeInteger(n) && n >= 0 && n <= MAX_SOURCES)) return false;
+  const total = values.reduce((sum, n) => sum + n, 0);
+  return total <= MAX_SOURCES && (expected === undefined || total === expected);
+}
+
+function validFullResult(result, ordinary) {
+  return ordinary
+    ? exact(result, ["outcomes"]) && validMaintenanceOutcomes(result.outcomes)
+    : result === null;
+}
+
+export function validMaintenanceReply(reply, request, ordinary = false) {
   if (!sizeWithin(reply, MAX_RESPONSE_BYTES)) return false;
   if (exact(reply, ["error"]))
     return ["INCOMPATIBLE", "BAD_REQUEST", "MAINTENANCE_FAILED"].includes(reply.error);
   if (!exact(reply, ["token", "result"]) || !validToken(reply.token)) return false;
-  if (request.op === "reconcile") return reply.result === null;
+  if (request.op === "reconcile") return validFullResult(reply.result, ordinary);
+  return validSelectedResult(reply, request);
+}
+
+function validSelectedResult(reply, request) {
   const r = reply.result;
   if (
     reply.token !== request.token ||

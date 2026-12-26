@@ -95,10 +95,13 @@ test("unrecognized selected receipt or rejected operation retains full reconcili
 
 test("owner-local reporting observes actual successful operations, not verification-only checks", async () => {
   const events = [];
+  const outcomes = { complete: 1, empty: 0, partial: 0, pending: 0, failed: 0, unsupported: 0 };
   const c = bindMarkdownActualization(
     {
       async verify() {},
-      async reconcile() {},
+      async reconcile() {
+        return { outcomes };
+      },
       async selected() {
         return { status: "updated", changes: { processed: 1, unchanged: 0 } };
       },
@@ -112,6 +115,7 @@ test("owner-local reporting observes actual successful operations, not verificat
   const full = events.at(-1);
   assert.deepEqual(full.slice(0, 2), ["checked", 1]);
   assert.equal(full[2].kind, "full");
+  assert.deepEqual(full[2].outcomes, outcomes);
   assert(Number.isSafeInteger(full[2].at));
   assert(await c.flush(false));
   assert.equal(events.at(-1)[2], undefined);

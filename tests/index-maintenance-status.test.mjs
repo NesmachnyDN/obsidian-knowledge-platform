@@ -7,6 +7,7 @@ import { ItemView, statusHost, panelText } from "./support/pilot-host-harness.mj
 const { registerIndexStatus, VIEW_TYPE } = statusApi;
 const first = Date.UTC(2026, 0, 1, 0, 0, 0);
 const second = first + 1000;
+const counts = { complete: 1, empty: 1, partial: 0, pending: 0, failed: 0, unsupported: 0 };
 const reply = {
   basis: "verified-index-candidates",
   corpusFreshness: "unverified",
@@ -24,7 +25,7 @@ function setup(t) {
 
 test("actual maintenance observation is shared by native surfaces and not advanced by verification", async (t) => {
   const { host, status } = setup(t);
-  status.state("checked", 2, { kind: "full", at: first });
+  status.state("checked", 2, { kind: "full", at: first, outcomes: counts });
   assert.match(host.item.title, /Full reconciliation at 2026-01-01T00:00:00.000Z/u);
   status.state("checked", 2);
   status.query(reply, 1);
@@ -33,6 +34,7 @@ test("actual maintenance observation is shared by native surfaces and not advanc
   for (const surface of [host.item.title, panelText(host.panel)]) {
     assert.match(surface, /Full reconciliation at 2026-01-01T00:00:00.000Z/u);
     assert.match(surface, /completeness: unverified/u);
+    assert.match(surface, /1 complete, 1 empty, 0 partial, 0 pending, 0 failed, 0 unsupported/u);
   }
   status.state("checked", 2, {
     kind: "selected",
@@ -42,7 +44,32 @@ test("actual maintenance observation is shared by native surfaces and not advanc
   for (const surface of [host.item.title, panelText(host.panel)]) {
     assert.match(surface, /Selected refresh at 2026-01-01T00:00:01.000Z/u);
     assert.match(surface, /Selected refresh: 1 processed, 1 unchanged/u);
+    assert.match(surface, /Markdown outcomes at full reconciliation: unknown/u);
   }
+});
+
+test("full outcome counts must match the admitted catalogue and never persist after staleness", (t) => {
+  const { host, status } = setup(t);
+  const zero = Object.fromEntries(Object.keys(counts).map((key) => [key, 0]));
+  status.state("checked", 0, { kind: "full", at: first, outcomes: zero });
+  assert.match(
+    host.item.title,
+    /0 complete, 0 empty, 0 partial, 0 pending, 0 failed, 0 unsupported/u,
+  );
+  for (const outcomes of [
+    counts,
+    { ...zero, failed: -1 },
+    { ...zero, private: "path" },
+    undefined,
+  ]) {
+    status.state("checked", 0, { kind: "full", at: first, outcomes });
+    assert.match(host.item.title, /Markdown outcomes at full reconciliation: unknown/u);
+  }
+  status.state("checked", 2, { kind: "full", at: first, outcomes: counts });
+  status.state("stale", 2);
+  assert.doesNotMatch(host.item.title, /1 complete/u);
+  status.query(reply, 1);
+  assert.doesNotMatch(host.item.title, /1 complete/u);
 });
 
 test("invalidation and malformed observations never fabricate current maintenance", (t) => {
