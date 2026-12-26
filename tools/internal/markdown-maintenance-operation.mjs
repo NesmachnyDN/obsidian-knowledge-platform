@@ -50,13 +50,17 @@ function executeNamedMaintenance(root, request, coordinates, adapters) {
       authority.verify();
       return { token: authority.token, result };
     }
-    if (mixed) refreshNamedMixedPilot(root, adapters);
-    else
-      refreshMarkdownPilot(root, undefined, authority.vault === undefined ? undefined : authority);
+    const ordinary = authority.vault !== undefined;
+    const receipt = mixed
+      ? refreshNamedMixedPilot(root, adapters)
+      : refreshMarkdownPilot(root, undefined, ordinary ? authority : undefined);
     authority.verifyCoordinates();
     next = bind(root);
     authority.verifyCoordinates();
-    return { token: next.token, result: null };
+    return {
+      token: next.token,
+      result: ordinary ? { outcomes: receipt.summary.outcomes } : null,
+    };
   } finally {
     next?.close();
     authority.close();

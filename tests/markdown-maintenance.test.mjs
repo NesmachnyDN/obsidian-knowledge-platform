@@ -12,6 +12,7 @@ import { executeMarkdownMaintenance } from "../tools/internal/markdown-maintenan
 import {
   validMaintenanceRequest,
   validMaintenanceReply,
+  validMaintenanceOutcomes,
   reconciliationRequired,
 } from "../tools/internal/markdown-maintenance-protocol.mjs";
 import { encodeFrame, frameReader } from "../tools/internal/fixture-stdio-frames.mjs";
@@ -87,6 +88,28 @@ test("reply validation preserves exact selected coverage and counts", () => {
     { token, result: "x".repeat(MAX_RESPONSE_BYTES) },
   ])
     assert.equal(validMaintenanceReply(value, request), false);
+});
+test("ordinary-only full outcome receipt has exactly bounded scoped counters", () => {
+  const request = { op: "reconcile", token };
+  const outcomes = { complete: 3, empty: 1, partial: 1, pending: 0, failed: 1, unsupported: 0 };
+  const full = { token, result: { outcomes } };
+  assert(validMaintenanceReply(full, request, true));
+  assert(validMaintenanceOutcomes(outcomes, 6));
+  assert.equal(validMaintenanceOutcomes(outcomes, 5), false);
+  assert.equal(validMaintenanceReply(full, request), false);
+  assert.equal(validMaintenanceReply({ token, result: null }, request, true), false);
+  for (const bad of [
+    { ...outcomes, sourcePath: "private" },
+    { ...outcomes, complete: undefined },
+    { ...outcomes, complete: -1 },
+    { ...outcomes, complete: 1.5 },
+    { ...outcomes, complete: 10000 },
+  ]) {
+    assert.equal(validMaintenanceReply({ token, result: { outcomes: bad } }, request, true), false);
+  }
+  assert(
+    validMaintenanceOutcomes(Object.fromEntries(Object.keys(outcomes).map((key) => [key, 0])), 0),
+  );
 });
 test("successful reply does not settle until actual child close", async (t) => {
   const { child, operation, send } = childHarness(t);

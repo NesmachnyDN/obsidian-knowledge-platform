@@ -345,6 +345,13 @@ function preparePortablePayload(vault) {
   return { payload, node };
 }
 
+function expectCompleteOutcomes(status, count) {
+  assert.match(
+    status.item.title,
+    new RegExp(`${count} complete, 0 empty, 0 partial, 0 pending, 0 failed, 0 unsupported`, "u"),
+  );
+}
+
 test("packaged portable owner uses restricted subtree through modal, worker and editor", async (t) => {
   const { vault, source } = folder(t);
   const { payload, node } = preparePortablePayload(vault);
@@ -425,6 +432,7 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     assert.equal(status.item.textContent, "OKP: 1 hits");
     assert.match(status.item.title, /Catalogued Markdown sources at last check: 1;/u);
     assert.match(status.item.title, /Last completed maintenance: Full reconciliation at /u);
+    expectCompleteOutcomes(status, 1);
     assert.equal(modal.hits[0].sourcePath, "A.md");
     assert.match(modal.coverage.textContent, /Selected subtree only/u);
     checkReply(root, modal.hits);
@@ -447,6 +455,7 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     assert.equal(h.modal.hits.length, 1);
     assert.match(status.item.title, /Catalogued Markdown sources at last check: 1;/u);
     assert.match(status.item.title, /Selected refresh: 1 processed, 0 unchanged/u);
+    assert.match(status.item.title, /Markdown outcomes at full reconciliation: unknown/u);
     renameSync(note, join(source, "B.md"));
     h.handlers.get("rename")({ path: "Work/Ideas/B.md" });
     await run();
@@ -461,6 +470,7 @@ test("packaged portable owner uses restricted subtree through modal, worker and 
     await h.modal.search();
     assert.deepEqual(h.modal.hits, []);
     assert.match(status.item.title, /Catalogued Markdown sources at last check: 0;/u);
+    expectCompleteOutcomes(status, 0);
   } finally {
     plugin.onunload();
     await plugin.retirement;
