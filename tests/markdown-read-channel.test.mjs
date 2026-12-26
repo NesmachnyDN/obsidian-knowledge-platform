@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { actualRuntime, MAX_RESPONSE_BYTES, VERSION } from "../tools/fixture-child-protocol.mjs";
 import { bindOwnedFixtureChild } from "../tools/internal/fixture-child-session.mjs";
-import { markdownObservedReply } from "../tools/internal/current-fixture-reply.mjs";
+import {
+  restrictedPracticalObservedReply,
+  markdownObservedReply,
+} from "../tools/internal/current-fixture-reply.mjs";
 import { bindMarkdownReadChannel } from "../tools/internal/markdown-read-channel.mjs";
 import { loadCatalog, saveCatalog } from "../tools/internal/markdown-catalog.mjs";
 import {
@@ -251,4 +254,65 @@ test("verified reply policy denies mode confusion, forged completeness and candi
   const p = peer(t, f.root);
   bindMarkdownReadChannel(p.worker, f.root, "unknown");
   assert.deepEqual(p.replies, [{ v: VERSION, id: 0, ok: false, error: "BAD_REQUEST" }]);
+});
+
+test("restricted practical channel validates late projected evidence and compact original", async (t) => {
+  const { enableOrdinary } = await import("../tools/internal/ordinary-grant.mjs");
+  const { MD_SCALE_PROFILE } = await import("../core/extraction-profile.mjs");
+  const { PRACTICAL_COORDINATES } = await import("../core/source-coordinates.mjs");
+  const { bindNamedPilotAuthority } = await import("../tools/internal/named-pilot-authority.mjs");
+  const { refreshRestrictedPracticalMarkdown } =
+    await import("../tools/internal/candidate-named-mixed.mjs");
+  const { RESTRICTED_PRACTICAL_MODE } = await import("../tools/internal/mixed-pilot-mode.mjs");
+  const { evidenceReference } = await import("../core/original-reference.mjs");
+  const { checkedPracticalTarget } = await import("../tools/internal/practical-presentation.mjs");
+  const base = mkdtempSync("/tmp/okp-read-restricted-");
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const old = process.env.XDG_CACHE_HOME;
+  process.env.XDG_CACHE_HOME = base;
+  t.after(() => {
+    if (old === undefined) delete process.env.XDG_CACHE_HOME;
+    else process.env.XDG_CACHE_HOME = old;
+  });
+  const vault = join(base, "Vault"),
+    sources = join(vault, "Notes");
+  mkdirSync(sources, { recursive: true, mode: 0o700 });
+  const file = join(sources, "A.md");
+  writeFileSync(file, ("x".repeat(511) + "\n").repeat(150) + "LATE-17\n");
+  const root = await enableOrdinary(vault, "Notes", MD_SCALE_PROFILE);
+  const bind = (expected) =>
+    bindNamedPilotAuthority(
+      root,
+      expected,
+      PRACTICAL_COORDINATES,
+      undefined,
+      undefined,
+      MD_SCALE_PROFILE,
+    );
+  const first = bind();
+  const token = first.token;
+  first.close();
+  const receipt = await refreshRestrictedPracticalMarkdown(root, token);
+  const binding = bind(receipt.token);
+  t.after(binding.close);
+  const p = peer(t, root);
+  bindMarkdownReadChannel(p.worker, root, RESTRICTED_PRACTICAL_MODE, receipt.token, true);
+  assert.equal(p.replies[0].ready, true);
+  p.worker.emit("message", { v: VERSION, id: 1, op: "search", input: q("LATE-17") });
+  const reply = p.replies.at(-1),
+    validate = restrictedPracticalObservedReply(binding.sources);
+  assert(validate(reply, "search", 1, "restricted", 5));
+  assert.equal(validate(reply, "search", 1, "public", 5), false);
+  const hit = reply.result.hits[0];
+  assert.equal(hit.start, 76800);
+  assert.equal(hit.preview.kind, "fts-match");
+  const ref = evidenceReference(hit);
+  p.worker.emit("message", { v: VERSION, id: 2, op: "original", input: ref });
+  const original = checkedPracticalTarget(p.replies.at(-1).target, hit);
+  assert.equal(original.profile, MD_SCALE_PROFILE);
+  assert.deepEqual(original.from, { line: 150, ch: 0 });
+  assert.equal(typeof original.editorDigest, "string");
+  writeFileSync(file, "changed");
+  p.worker.emit("message", { v: VERSION, id: 3, op: "original", input: ref });
+  assert.equal(p.replies.at(-1).ok, false);
 });
