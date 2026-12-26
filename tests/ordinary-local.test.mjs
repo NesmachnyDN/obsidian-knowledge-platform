@@ -27,7 +27,12 @@ import {
   cpSync,
   readFileSync,
 } from "node:fs";
-import { createOrdinaryHost, searchStringProperty } from "./support/pilot-host-harness.mjs";
+import {
+  checkPracticalRetirement,
+  createOrdinaryHost,
+  preparePortablePayload,
+  searchStringProperty,
+} from "./support/pilot-host-harness.mjs";
 import {
   enableOrdinary,
   readGrant,
@@ -503,22 +508,6 @@ function checkReply(root, hits) {
   assert.equal(validate(forged, "search", 1, "restricted", 5), false);
 }
 
-function preparePortablePayload(vault) {
-  const directory = join(vault, ".obsidian/plugins/okp-basic-search");
-  const payload = join(directory, "payload");
-  const members = readFileSync("tools/pilot-payload.files", "utf8").trim().split("\n");
-  for (const file of members) {
-    mkdirSync(join(payload, file, ".."), { recursive: true, mode: 0o700 });
-    copyFileSync(file, join(payload, file));
-  }
-  cpSync("node_modules/yaml", join(payload, "node_modules/yaml"), { recursive: true });
-  mkdirSync(join(payload, "runtime"));
-  const node = join(payload, "runtime/node");
-  copyFileSync(process.execPath, node);
-  chmodSync(node, 0o500);
-  return { payload, node };
-}
-
 function expectCompleteOutcomes(status, count) {
   assert.match(status.item.title, /Markdown excluded over 64 KiB at full reconciliation: 1/u);
   assert.match(
@@ -736,8 +725,13 @@ test("packaged practical grant uses large Markdown through fixed workers and des
   const host = createOrdinaryHost(t, vault);
   const { h, status, instance } = host;
   const note = join(source, "A.md");
-  const prefix = ("x".repeat(511) + "\n").repeat(150);
-  const body = prefix + "LATE-17\n";
+  const prefix = "---\nflag: true\n---\n" + ("x".repeat(511) + "\n").repeat(2045);
+  const suffix = " Привет 😀 LATE-17";
+  const padding = MD_SCALE_DESCRIPTOR.maxBytes - Buffer.byteLength(prefix + suffix + "\n");
+  const line = "x".repeat(padding) + suffix;
+  const lineNo = prefix.split("\n").length - 1;
+  const body = prefix + line + "\n";
+  assert.equal(Buffer.byteLength(body), 1024 ** 2);
   writeFileSync(note, body);
   writeFileSync(join(source, "over.md"), Buffer.alloc(MD_SCALE_DESCRIPTOR.maxBytes + 1, 120));
   writeFileSync(join(vault, "outside.md"), "LATE-17");
@@ -759,13 +753,29 @@ test("packaged practical grant uses large Markdown through fixed workers and des
     assert.match(status.item.title, /Markdown excluded over 1 MiB at full reconciliation: 1/u);
     assert.match(status.item.title, /Catalogued Markdown sources at last check: 1;/u);
     await h.commands[0].callback();
+    const { filter } = h.modal;
+    filter.key.value = "flag";
+    filter.type.value = "boolean";
+    filter.value.value = "false";
     h.modal.input.value = "LATE-17";
     await h.modal.search();
+    assert.deepEqual(h.modal.hits, []);
+    filter.value.value = "true";
+    await h.modal.search();
     assert.equal(h.modal.hits.length, 1);
-    assert.equal(h.modal.hits[0].start, 76800);
-    await h.modal.select(h.modal.hits[0]);
+    const hit = h.modal.hits[0];
+    assert.equal(hit.start, Buffer.byteLength(prefix));
+    assert.equal(hit.end, 1024 ** 2 - 1);
+    assert.equal(hit.preview.kind, "fts-match");
+    assert.equal(hit.preview.length, line.length);
+    assert.equal(hit.preview.offset, line.length - 512);
+    assert.equal(hit.excerpt, line.slice(-512));
+    assert.equal(hit.preview.digest, createHash("sha256").update(line).digest("hex"));
+    await h.modal.select(hit);
+    assert.equal(h.leaf.view.editor.getSelection(), line);
+    assert.deepEqual(h.selected.at(-1).to, { line: lineNo, ch: line.length });
     assert.equal(h.opened.at(-1).state.file, "Work/Ideas/A.md");
-    assert.deepEqual(h.selected.at(-1).from, { line: 150, ch: 0 });
+    assert.deepEqual(h.selected.at(-1).from, { line: lineNo, ch: 0 });
     assert.equal(readFileSync(note, "utf8"), body);
     await h.commands[0].callback();
     writeFileSync(note, prefix + "UPDATED-17\n");
@@ -774,6 +784,7 @@ test("packaged practical grant uses large Markdown through fixed workers and des
     await h.modal.search();
     assert.equal(h.modal.hits.length, 1);
     assert.match(status.item.title, /Selected refresh: 1 processed, 0 unchanged/u);
+    await checkPracticalRetirement(host);
   } finally {
     plugin.onunload();
     await plugin.retirement;

@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import fs, {
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -268,6 +278,78 @@ function restrictedContext(t) {
   return { vault, source };
 }
 
+function practicalToken(root) {
+  const authority = bindNamedPilotAuthority(
+    root,
+    undefined,
+    PRACTICAL_COORDINATES,
+    undefined,
+    undefined,
+    MD_SCALE_PROFILE,
+  );
+  authority.close();
+  return authority.token;
+}
+
+function checkWarmReads(t, reader, source, expected) {
+  const identities = new Map(
+    ["dense.md", "other.md"].map((name) => {
+      const { dev, ino } = lstatSync(join(source, name), { bigint: true });
+      return [`${dev}:${ino}`, name];
+    }),
+  );
+  const read = fs.readSync;
+  const bytes = new Map();
+  t.mock.method(fs, "readSync", (fd, ...args) => {
+    const { dev, ino } = fstatSync(fd, { bigint: true });
+    const name = identities.get(`${dev}:${ino}`);
+    const count = read(fd, ...args);
+    if (name) bytes.set(name, (bytes.get(name) ?? 0) + count);
+    return count;
+  });
+  syncBuiltinESMExports();
+  try {
+    for (let i = 0; i < 3; i++) {
+      bytes.clear();
+      assert.deepEqual(reader.search(query).hits, expected);
+      assert.deepEqual([...bytes], [["dense.md", MAX_SOURCE_BYTES + 1]]);
+    }
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+}
+
+test("restricted practical dense boundary verifies only the matching original per warm query", async (t) => {
+  const { vault, source } = restrictedContext(t);
+  const tail = "Привет 😀 TOKEN\nTOKEN";
+  const prefix = "x\n".repeat(16382);
+  const padding = MAX_SOURCE_BYTES + 1 - Buffer.byteLength(prefix + tail);
+  const body = prefix + "x".repeat(padding) + tail;
+  assert.equal(Buffer.byteLength(body), 65537);
+  writeFileSync(join(source, "dense.md"), body);
+  writeFileSync(join(source, "other.md"), "Unrelated admitted material");
+  const root = await enableOrdinary(vault, "Work/Ideas", MD_SCALE_PROFILE);
+  const receipt = await refreshRestrictedPracticalMarkdown(root, practicalToken(root));
+  assert.equal(receipt.summary.outcomes.complete, 2);
+  const reader = openRestrictedPracticalMarkdownReader(root, receipt.token);
+  try {
+    const { hits } = reader.search(query);
+    assert.equal(hits.length, 2);
+    const last = hits.find((hit) => hit.id === "h16384");
+    assert.equal(last.line, 16384);
+    assert.equal(last.start, 65532);
+    assert.equal(last.end, 65537);
+    assert.equal(last.excerpt, "TOKEN");
+    const { original } = reader.resolve(evidenceReference(last));
+    assert.deepEqual(original.from, { line: 16383, ch: 0 });
+    assert.deepEqual(original.to, { line: 16383, ch: 5 });
+    checkWarmReads(t, reader, source, hits);
+  } finally {
+    reader.close();
+  }
+});
+
 test("explicit practical grant binds only the scale Markdown inventory and rejects the legacy route", async (t) => {
   const { vault, source } = restrictedContext(t);
   await assert.rejects(enableOrdinary(vault, "Work/Ideas", "unknown"), /INVALID_GRANT_PROFILE/);
@@ -354,6 +436,73 @@ test("explicit practical grant binds only the scale Markdown inventory and rejec
     authority.close();
   }
 });
+
+for (const selected of [false, true]) {
+  test(`restricted practical ${selected ? "selected" : "full"} publication rolls back a replaced original`, async (t) => {
+    const { vault, source } = restrictedContext(t);
+    const path = join(source, "Race.md");
+    const root = await enableOrdinary(vault, "Work/Ideas", MD_SCALE_PROFILE);
+    let token = practicalToken(root);
+    if (selected) {
+      writeFileSync(path, "PREVIOUS-17");
+      token = (await refreshRestrictedPracticalMarkdown(root, token)).token;
+    }
+    const prepared = "OBSOLETE-17 " + "x".repeat(MAX_SOURCE_BYTES);
+    writeFileSync(path, prepared);
+    const peer = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
+    try {
+      const state = peer.prepare("SELECT outcome, detail FROM source");
+      const evidence = peer.prepare("SELECT body FROM evidence");
+      const statements = Object.getPrototypeOf(state);
+      const run = statements.run;
+      let swapped = false;
+      // Interleave after the real evidence insert while the peer still sees the durable claim.
+      t.mock.method(statements, "run", function (...args) {
+        const result = run.apply(this, args);
+        if (!swapped && /\bINSERT\s+INTO\s+evidence\b/iu.test(this.sourceSQL)) {
+          assert.match(state.get().detail, /fixtureAdmission/u);
+          assert.deepEqual(evidence.all(), []);
+          renameSync(path, path + ".old");
+          writeFileSync(path, "CURRENT-17");
+          swapped = true;
+        }
+        return result;
+      });
+      try {
+        const writing = selected
+          ? refreshSelectedRestrictedPracticalMarkdown(root, ["Race.md"], token)
+          : refreshRestrictedPracticalMarkdown(root, token);
+        await assert.rejects(writing, /fixture-inventory-changed/u);
+      } finally {
+        t.mock.restoreAll();
+      }
+      assert.equal(swapped, true);
+      assert.deepEqual({ ...state.get() }, { outcome: "pending", detail: "{}" });
+      assert.deepEqual(evidence.all(), []);
+      const current = practicalToken(root);
+      if (selected) assert.equal(current, token);
+      else assert.notEqual(current, token);
+      const retry = selected
+        ? await refreshSelectedRestrictedPracticalMarkdown(root, ["Race.md"], current)
+        : await refreshRestrictedPracticalMarkdown(root, current);
+      assert.equal(retry.changes.processed, 1);
+      assert.equal(state.get().outcome, "complete");
+      assert.deepEqual(
+        evidence.all().map((row) => row.body),
+        ["CURRENT-17"],
+      );
+      const reader = openRestrictedPracticalMarkdownReader(root, selected ? current : retry.token);
+      try {
+        assert.deepEqual(reader.search({ ...query, term: "OBSOLETE-17" }).hits, []);
+        assert.equal(reader.search({ ...query, term: "CURRENT-17" }).hits.length, 1);
+      } finally {
+        reader.close();
+      }
+    } finally {
+      peer.close();
+    }
+  });
+}
 
 test("restricted practical full reconciliation retains one owner and rotates the catalogue before publication", async (t) => {
   const { vault, source } = restrictedContext(t);

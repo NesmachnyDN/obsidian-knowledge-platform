@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdirSync, copyFileSync, cpSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
 import { createDesktopPlugin, loadPayload } from "../../plugin/desktop/entry.cjs";
@@ -455,6 +455,48 @@ export async function searchStringProperty(modal, key, value, query) {
   await modal.search();
 }
 
+export async function checkPracticalRetirement(host) {
+  const { h, getReaderExit, reconciliationCount } = host;
+  const modal = h.modal;
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  h.afterOpen = () => {
+    entered.resolve();
+    return release.promise;
+  };
+  const selecting = modal.select(modal.hits[0]);
+  const before = reconciliationCount();
+  const selections = h.selected.length;
+  const exited = getReaderExit();
+  let refreshing;
+  try {
+    await Promise.race([
+      entered.promise,
+      selecting.then(() => assert.fail("navigation did not block")),
+    ]);
+    refreshing = h.commands[1].callback();
+    await exited;
+    await turn();
+    assert.equal(modal.closed, true);
+    assert.deepEqual(modal.hits, []);
+    assert.equal(reconciliationCount(), before);
+    await h.commands[0].callback();
+    assert.equal(h.modal, modal);
+  } finally {
+    release.resolve();
+    h.afterOpen = async () => {};
+    await Promise.all([selecting, refreshing]);
+  }
+  assert.equal(h.selected.length, selections);
+  assert.equal(reconciliationCount(), before + 1);
+  await h.commands[0].callback();
+  assert.notEqual(h.modal, modal);
+  assert.notEqual(getReaderExit(), exited);
+  h.modal.input.value = "UPDATED-17";
+  await h.modal.search();
+  assert.equal(h.modal.hits.length, 1);
+}
+
 export function createOrdinaryHost(t, vault) {
   const h = hostHarness({ sources: vault });
   const status = statusHost("okp-index-status");
@@ -523,4 +565,20 @@ export function createOrdinaryHost(t, vault) {
     reconciliationCount: () => reconciliations,
     getReaderExit: () => readerExit,
   };
+}
+
+export function preparePortablePayload(vault) {
+  const directory = join(vault, ".obsidian/plugins/okp-basic-search");
+  const payload = join(directory, "payload");
+  const members = readFileSync("tools/pilot-payload.files", "utf8").trim().split("\n");
+  for (const file of members) {
+    mkdirSync(join(payload, file, ".."), { recursive: true, mode: 0o700 });
+    copyFileSync(file, join(payload, file));
+  }
+  cpSync("node_modules/yaml", join(payload, "node_modules/yaml"), { recursive: true });
+  mkdirSync(join(payload, "runtime"));
+  const node = join(payload, "runtime/node");
+  copyFileSync(process.execPath, node);
+  chmodSync(node, 0o500);
+  return { payload, node };
 }
