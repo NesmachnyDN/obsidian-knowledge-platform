@@ -567,6 +567,28 @@ export function createOrdinaryHost(t, vault) {
   };
 }
 
+export async function refreshDiscovery(root, profile) {
+  if (!profile) {
+    const { refreshMarkdownPilot } = await import("../../tools/markdown-pilot.mjs");
+    return refreshMarkdownPilot(root);
+  }
+  const { refreshRestrictedPracticalMarkdown } =
+    await import("../../tools/internal/candidate-named-mixed.mjs");
+  const { bindNamedPilotAuthority } =
+    await import("../../tools/internal/named-pilot-authority.mjs");
+  const { PRACTICAL_COORDINATES } = await import("../../core/source-coordinates.mjs");
+  const owner = bindNamedPilotAuthority(
+    root,
+    undefined,
+    PRACTICAL_COORDINATES,
+    undefined,
+    undefined,
+    profile,
+  );
+  owner.close();
+  return refreshRestrictedPracticalMarkdown(root, owner.token);
+}
+
 export function preparePortablePayload(vault) {
   const directory = join(vault, ".obsidian/plugins/okp-basic-search");
   const payload = join(directory, "payload");

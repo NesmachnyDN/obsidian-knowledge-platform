@@ -31,6 +31,7 @@ import {
   checkPracticalRetirement,
   createOrdinaryHost,
   preparePortablePayload,
+  refreshDiscovery,
   searchStringProperty,
 } from "./support/pilot-host-harness.mjs";
 import {
@@ -160,7 +161,13 @@ test("restricted checked index size reuses the admitted DB and sidecar stats", a
   assert.throws(authority.checkedIndexBytes, /REVOKED/u);
 });
 
-test("ordinary discovery never reads an outside note after its parent is replaced", async (t) => {
+for (const profile of [undefined, MD_SCALE_PROFILE]) {
+  const mode = profile ? "practical" : "legacy";
+  test(`ordinary ${mode} discovery never reads an outside note after its parent is replaced`, (t) =>
+    checkDiscoverySwap(t, profile));
+}
+
+async function checkDiscoverySwap(t, profile) {
   const { vault, source } = folder(t);
   const nested = join(source, "Nested");
   const outside = join(vault, "Outside");
@@ -169,8 +176,9 @@ test("ordinary discovery never reads an outside note after its parent is replace
   writeFileSync(join(nested, "A.md"), "INSIDE-17");
   const sentinel = join(outside, "A.md");
   writeFileSync(sentinel, "OUTSIDE-17");
-  const root = await enableOrdinary(vault, "Work/Ideas");
+  const root = await enableOrdinary(vault, "Work/Ideas", profile);
   const catalogue = readFileSync(join(root, "identity.json"));
+  const refresh = () => refreshDiscovery(root, profile);
   const target = lstatSync(sentinel, { bigint: true });
   const enumerate = Dir.prototype.readSync;
   const read = fs.readSync;
@@ -192,7 +200,7 @@ test("ordinary discovery never reads an outside note after its parent is replace
   });
   syncBuiltinESMExports();
   try {
-    assert.throws(() => refreshMarkdownPilot(root), /fixture-inventory-changed/u);
+    await assert.rejects(refresh(), /fixture-inventory-changed/u);
   } finally {
     t.mock.restoreAll();
     syncBuiltinESMExports();
@@ -202,8 +210,8 @@ test("ordinary discovery never reads an outside note after its parent is replace
   assert.deepEqual(readFileSync(join(root, "identity.json")), catalogue);
   rmSync(nested);
   renameSync(nested + "-old", nested);
-  assert.equal(refreshMarkdownPilot(root).changes.processed, 1);
-});
+  assert.equal((await refresh()).changes.processed, 1);
+}
 
 test("ordinary oversized Markdown is omitted without body reads, retired on growth and readmitted on shrink", async (t) => {
   const { vault, source } = folder(t);

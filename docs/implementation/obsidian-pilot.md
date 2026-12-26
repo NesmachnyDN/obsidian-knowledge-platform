@@ -124,6 +124,25 @@ bounded pilot; broader scaling remains tracked separately. Record elapsed
 time, CPU, peak RSS and any failed operation. Do not equate synthetic
 measurements with installed-host or real-Vault qualification.
 
+### Synthetic comparison for #186
+
+Use the pinned Node 22.24.0 / SQLite 3.54.1 worker and the same local
+filesystem for all three cases. Run each case in a fresh process with a
+fresh private synthetic cache. The shared workload uses 16 notes of 48 KiB
+for both grants. The practical-only workload uses 16 notes of 1 MiB. Each
+note has an ASCII padding line and a unique final marker. Replace every
+marker with an equal-length marker before one selected refresh of all 16
+paths. Use the fixed portable owner and its verified reader. Measure initial
+full reconciliation, 100 warm searches after one unmeasured warmup, and
+selected refresh including reader retirement and replacement. Check one
+exact hit per query and verify the old marker disappears after refresh.
+
+Record per-phase elapsed time and aggregate user/system CPU for the owner
+and workers, plus peak RSS with the sampling method and any failures.
+Report runtime, filesystem, case and trial separately. A parent-only CPU
+or RSS measurement omits the worker. Keep the copied-file host evidence
+separate from this synthetic comparison.
+
 ## Current entry points and runtime ownership
 
 For the synthetic source-level pilot, `tools/markdown-pilot.mjs` owns the
