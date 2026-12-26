@@ -42,16 +42,34 @@ test("sidebar search delegates explicitly, fences replaced controls and retires 
   await current.listeners.get("click")();
   assert.equal(calls, 2);
   const owned = host.panel;
+  const { leaf } = owned;
+  const retainedClick = current.listeners.get("click");
+  leaf.view = new ItemView(leaf);
+  await retainedClick();
+  assert.equal(calls, 2, "foreign replacement fences the original before close");
+
+  await leaf.setViewState({ type: VIEW_TYPE, active: false });
+  const replacement = leaf.view;
+  assert.notEqual(replacement, owned);
+  await retainedClick();
+  assert.equal(calls, 2, "same-registration replacement fences the original before close");
+  await button(replacement).listeners.get("click")();
+  assert.equal(calls, 3);
+
   await owned.onClose();
-  await current.listeners.get("click")();
-  assert.equal(calls, 2);
-  owned.leaf.view = new ItemView(owned.leaf);
+  await retainedClick();
+  assert.equal(calls, 3);
+  const replacementClick = button(replacement).listeners.get("click");
+  await replacement.onClose();
+  await replacementClick();
+  assert.equal(calls, 3);
+  leaf.view = new ItemView(leaf);
   const fresh = await reveal(host);
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
   status.dispose();
   await fresh.listeners.get("click")();
-  assert.equal(calls, 2);
-  assert.equal(owned.leaf.detached, false);
+  assert.equal(calls, 3);
+  assert.equal(leaf.detached, false);
 });
 
 test("both desktop entry points use the same guarded maintenance and revoked scope does no work", async (t) => {

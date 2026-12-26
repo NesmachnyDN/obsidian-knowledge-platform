@@ -213,7 +213,7 @@ function registerIndexStatus(plugin, ItemView, admitted, search) {
           ? renderSearchButton(
               this,
               search,
-              () => !disposed && views.has(this) && ownsView(this.leaf),
+              () => !disposed && views.has(this) && ownsView(this.leaf) && this.leaf.view === this,
             )
           : undefined;
     }
