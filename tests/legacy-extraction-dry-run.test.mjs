@@ -330,6 +330,44 @@ function wireMember(blocks) {
   return input;
 }
 
+// Fixed reference vector independently calculated using Python 3.12
+// json.dumps(sort_keys=True, ensure_ascii=False, separators=(",", ":")),
+// hashlib.sha256 and hmac.sha256 from the pinned donor wire specification.
+test("legacy Docling wire reference vector agrees with independently fixed bytes", () => {
+  const vector = item(
+    entry("docs/a.docx", {
+      identity: { profileId: "docling-docx-2.151.1" },
+      status: "empty",
+      source: { blocks: [] },
+    }),
+  );
+  const header = manifest([vector]);
+  assert.equal(
+    vector.metadata.key,
+    "e92c302bda5369305504e8252c659fc295db7436b26f2185d0976aa4f6e44bff",
+  );
+  assert.equal(
+    JSON.parse(vector.bytes.toString()).mac,
+    "10eef68b0137d993c11a09338c1d94122fa9f2610b529edad813f865c008279c",
+  );
+  assert.equal(
+    sha(vector.bytes),
+    "fd90bad88a2e1e286ee66b275c9308b630b56f73d5a6f2161c3a050d05c7b065",
+  );
+  assert.equal(vector.bytes.length, 1168);
+  assert.equal(
+    JSON.parse(header.toString()).mac,
+    "5660b5449897ea76aa136565d32b41a1024d7a6676369631a8eeff9cdee85805",
+  );
+  assert.equal(sha(header), "b195a83aa2fbaf560aa6bdf0266f305eda024707b4c039f50d745733a815b3c6");
+  assert.equal(header.length, 468);
+  assert.equal(inspectLegacyDryRun(fixture([vector]).input).counts.identityMismatch, 1);
+  assert.equal(
+    sign('{"10":0,"2":1,"\ue000":2,"𐀀":3}'),
+    "7e7d8269d18570bb57bf48895ac1bebdb1c7d9b696860e95d5462453c731b500",
+  );
+});
+
 test("signed wire bytes require scalar key order, including integer-looking keys", () => {
   const ordered = wireMember('[{"10":0,"2":1,"\ue000":2,"𐀀":3}]');
   assert.equal(inspectLegacyDryRun(ordered).counts.incomplete, 1);

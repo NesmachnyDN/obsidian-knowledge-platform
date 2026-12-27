@@ -66,7 +66,36 @@ Each HMAC-SHA256 signs the literal UTF-8 body with 32 bytes of value 7.
 The filename binds the source key and SHA-256 of the entire member envelope.
 The ordering vector places `10` before `2` and U+E000 before U+10000.
 The deliberately unknown block tests authentication independently of
-coverage. Comparison against the pinned donor source remains outstanding.
+coverage. The pinned local Git source was compared read-only, with these boundaries:
+
+- `advanced/protocol.ts` `canonical`, `compareCodepoints`, `scalarString`
+  and `advanced/storage.ts` `parseCanonical`: UTF-8 scalar order, finite
+  numbers, no normalization, exact canonical bytes; scalar/integer-key
+  ordering and noncanonical negative vectors cover the adapted encoder.
+- `standalone/attachment-cache-storage.ts` `auth`, `pathKey`, `payloadHash`,
+  `validateManifest`, `entry` and `standalone/shared.ts` `practicalSources`:
+  HMAC of canonical body, source HMAC prefix, payload hash, root binding,
+  file name, manifest field/count/byte limits; duplicate file names cannot
+  pass the unique source-key plus file-name binding. The donor 66 MiB member
+  cap is 64 MiB response plus 2 MiB envelope allowance.
+- `standalone/attachment-extraction.ts` `AttachmentIdentity`,
+  `CachedExtraction`, `cached`, `strictReply` and
+  `advanced/extraction-protocol.ts` `parseExtractionFrame`, protocol 5:
+  compare identity fields and source/reply coordinates. The current tool
+  intentionally does not implement full legacy block, retry, or locator
+  parsing, and makes no reusable-evidence determination. A synthetic exact
+  OKP identity is not a valid historical Docling producer profile; all real
+  mismatched producer IDs remain mismatched. Empty-only classification is
+  provisional, not proof of document coverage.
+
+The independently frozen vector uses Python 3.12 standard-library
+`json.dumps(sort_keys=True, ensure_ascii=False, separators=(",", ":"))`,
+`hashlib.sha256` and `hmac` on a synthetic empty Docling DOCX reply.
+It checks source-key, member and manifest MACs, byte sizes and SHA-256
+against the JavaScript fixture and verifies identity mismatch against the
+current profile. The independent scalar-order MAC is also frozen. This
+is a wire authentication oracle, not a claim that the synthetic source
+is a real DOCX or that its extraction/navigation is valid.
 
 Tests use only synthetic authenticated wire fixtures and a bounded
 in-memory reader, with independent expected dispositions, no app launch
