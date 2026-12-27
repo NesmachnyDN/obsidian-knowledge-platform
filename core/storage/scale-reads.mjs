@@ -101,7 +101,7 @@ function verifyScaleMetadataBounds(db, mixed, scope, envelope, owner) {
 
 function verifyBoundScaleEvidence(db, mixed, owner) {
   owner?.signal?.throwIfAborted();
-  verifyScaleEvidenceMetadata(db, owner?.signal);
+  verifyScaleEvidenceMetadata(db, owner?.signal, mixed);
   owner?.signal?.throwIfAborted();
   if (mixed) return verifyPracticalRows(db, bindScaleReads(db, true), owner);
 }
@@ -143,16 +143,17 @@ export function verifyScaleSourceMetadata(db) {
   }
 }
 
-function verifyScaleEvidenceMetadata(db, signal) {
+function verifyScaleEvidenceMetadata(db, signal, mixed) {
   const { maxUnits } = MD_SCALE_DESCRIPTOR;
   // Comparing the original unit bytes to their canonical ASCII construction
   // catches malformed UTF-8, NUL suffixes, noncanonical numbers and aliases.
   // lineEvidence retains each entire nonblank line. Line one starts at byte zero;
   // between adjacent physical lines only the one- or two-byte delimiter is absent.
   const ordinal = "CAST(substr(e.unit,2) AS INTEGER)";
+  const range = mixed ? "e.rowid BETWEEN ? AND ? AND " : "";
   const bad = db.prepare(`SELECT 1 FROM evidence e LEFT JOIN source s ON s.id=e.source
     LEFT JOIN evidence p ON p.source=e.source AND p.unit='h'||(${ordinal}-1)
-    WHERE e.rowid BETWEEN ? AND ? AND (s.id IS NULL OR (s.profile=? AND (typeof(e.unit)<>'text' OR octet_length(e.unit)>6
+    WHERE ${range}(s.id IS NULL OR (s.profile=? AND (typeof(e.unit)<>'text' OR octet_length(e.unit)>6
     OR ${ordinal} NOT BETWEEN 1 AND ?
     OR CAST(e.unit AS BLOB)<>CAST('h'||${ordinal} AS BLOB)
     OR e.locator IS NOT NULL OR e.label IS NOT NULL OR typeof(e.body)<>'text'
@@ -161,6 +162,19 @@ function verifyScaleEvidenceMetadata(db, signal) {
     OR (e.line=1 AND e.start<>0) OR octet_length(e.body)<>e.end-e.start OR s.outcome NOT IN ('complete','partial')
     OR (${ordinal}>1 AND (p.rowid IS NULL OR p.rowid>=e.rowid OR e.start<=p.end OR e.line<=p.line
     OR e.line-p.line>e.start-p.end OR (e.line=p.line+1 AND e.start-p.end>2)))))) LIMIT 1`);
+  // The bounded v7 inventory uses one range proof and one grouped proof per snapshot.
+  // The v8 owner needs cooperative checks across an unrestricted source count.
+  if (!mixed) {
+    const aggregate = db.prepare(`SELECT 1 FROM evidence e JOIN source s ON s.id=e.source
+    WHERE s.profile=? GROUP BY e.source HAVING count(*)>? OR sum(octet_length(e.body))>s.bytes
+    OR max(${ordinal})<>count(*) LIMIT 1`);
+    if (
+      bad.get(MD_SCALE_DESCRIPTOR.profile, maxUnits) ||
+      aggregate.get(MD_SCALE_DESCRIPTOR.profile, maxUnits)
+    )
+      throw Error("invalid-scale-evidence");
+    return;
+  }
   if (invalidEvidencePage(db, signal, bad, MD_SCALE_DESCRIPTOR.profile, maxUnits))
     throw Error("invalid-scale-evidence");
 
