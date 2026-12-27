@@ -19,6 +19,10 @@ import {
   observeCatalogAsync,
   catalogFingerprint,
   catalogFingerprintAsync,
+  restrictedCatalogFingerprint,
+  restrictedCatalogFingerprintAsync,
+  observeRestrictedCatalogEntries,
+  observeRestrictedCatalogEntriesAsync,
 } from "./markdown-catalog.mjs";
 
 function coordinates(root, allowOrdinary) {
@@ -98,6 +102,40 @@ export function withOrdinaryWriter(root, admitted, work) {
   }
 }
 
+// Streaming authorities retain only the descriptor fingerprint and count.
+// The worker separately proves global uniqueness on its owned connection.
+export function bindRestrictedAuthority(root, expected, published) {
+  const { identities } = coordinates(root, MD_SCALE_PROFILE);
+  const initial = observeRestrictedCatalogEntries(join(root, "identity.json"), () => {});
+  if (published) {
+    unchanged(published.stat, initial.stat);
+    if (published.digest !== initial.digest) throw Error("REVOKED");
+  }
+  const authority = bindStreamed(root, expected, identities, initial);
+  authority.verify();
+  return authority;
+}
+
+export async function bindRestrictedAuthorityAsync(root, expected) {
+  const { identities } = coordinates(root, MD_SCALE_PROFILE);
+  const initial = await observeRestrictedCatalogEntriesAsync(join(root, "identity.json"), () => {});
+  const authority = bindStreamed(root, expected, identities, initial);
+  await authority.verifyAsync();
+  return authority;
+}
+
+function bindStreamed(root, expected, identities, initial) {
+  return bindObservedAuthority(
+    root,
+    expected,
+    PRACTICAL_COORDINATES,
+    identities,
+    initial,
+    undefined,
+    MD_SCALE_PROFILE,
+  );
+}
+
 export function bindNamedPilotAuthority(root, expected, mixed, envelope, published, profile) {
   const admission = ordinaryAdmission(mixed, envelope, profile);
   const { identities: before } = coordinates(root, admission);
@@ -154,6 +192,9 @@ function bindObservedAuthority(
   admission = false,
 ) {
   const { catalog, scope, sources, grant } = pilotPaths(root, admission);
+  const streamed = initial.sources === undefined;
+  const fingerprint = streamed ? restrictedCatalogFingerprint : catalogFingerprint;
+  const fingerprintAsync = streamed ? restrictedCatalogFingerprintAsync : catalogFingerprintAsync;
   const stamp = ["dev", "ino", "size", "mtimeNs", "ctimeNs"].map((key) =>
     String(initial.stat[key]),
   );
@@ -212,18 +253,39 @@ function bindObservedAuthority(
     if (checking) throw Error("BUSY");
     try {
       checkCoordinates();
-      indexBytes = checkFingerprint(catalogFingerprint(catalog));
+      indexBytes = checkFingerprint(fingerprint(catalog));
     } catch {
       failed();
     }
   }
-  async function verifyAsync() {
+  async function verifyHits(hits) {
+    // At most the bounded reply's coordinates are retained. Reject aliases
+    // of either coordinate, including a second occurrence later in the file.
+    const ids = new Map(),
+      paths = new Set();
+    for (const { sourceId, sourcePath } of hits) {
+      if (ids.has(sourceId) && ids.get(sourceId).path !== sourcePath) throw Error("REVOKED");
+      ids.set(sourceId, { path: sourcePath, seen: false });
+      paths.add(sourcePath);
+    }
+    const observed = await observeRestrictedCatalogEntriesAsync(catalog, ({ id, pathKey }) => {
+      const match = ids.get(id);
+      if (!match && !paths.has(pathKey)) return;
+      if (!match || match.path !== pathKey || match.seen) throw Error("REVOKED");
+      match.seen = true;
+    });
+    if ([...ids.values()].some((row) => !row.seen)) throw Error("REVOKED");
+    return checkFingerprint(observed);
+  }
+  async function verifyAsync(hits) {
     if (retired) throw Error("REVOKED");
     if (checking) throw Error("BUSY");
     checking = true;
     try {
       checkCoordinates();
-      indexBytes = checkFingerprint(await catalogFingerprintAsync(catalog));
+      indexBytes = hits
+        ? await verifyHits(hits)
+        : checkFingerprint(await fingerprintAsync(catalog));
     } catch {
       failed();
     } finally {
@@ -249,7 +311,9 @@ function bindObservedAuthority(
     envelope,
     verifyCoordinates,
     checkCoordinates,
-    sources: Object.freeze(initial.sources.map((row) => Object.freeze(row))),
+    ...(streamed
+      ? { count: initial.count, checkFingerprint, verifyHits: (hits) => verifyAsync(hits) }
+      : { sources: Object.freeze(initial.sources.map((row) => Object.freeze(row))) }),
     verify,
     verifyAsync,
     close: retire,

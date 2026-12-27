@@ -27,6 +27,7 @@ import {
 } from "./storage/lexical-storage.mjs";
 import {
   MARKDOWN_COORDINATES,
+  MAX_MARKDOWN_BATCH,
   guardedCoordinates,
   SCALE_MARKDOWN_COORDINATES,
   PRACTICAL_COORDINATES,
@@ -34,6 +35,8 @@ import {
   CANDIDATE_CORPUS_BYTES,
   corpusByteLimit,
   checkedPracticalEnvelope,
+  checkedRestrictedOwner,
+  checkOwnerConnection,
   BATCHED_PDF_SOURCE_BYTES,
 } from "./source-coordinates.mjs";
 import { MAX_SOURCE_BYTES } from "./source-primitives.mjs";
@@ -45,7 +48,8 @@ const GENERATION = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 
 // One strict named-source index policy for both metadata reconciliation and current
 // coverage. The latter runs in the same read transaction as eligible search.
-export function bindNamedSources(db, scope, coordinates, envelope) {
+export function bindNamedSources(db, scope, coordinates, envelope, owner) {
+  checkOwnerConnection(db, owner);
   corpusByteLimit(coordinates, scope, envelope);
   const columns = "id,path_key AS pathKey,rev AS revision,profile,outcome,generation";
   const indexedSql = `SELECT ${columns} FROM source WHERE scope=? ORDER BY id LIMIT ?`;
@@ -55,10 +59,17 @@ export function bindNamedSources(db, scope, coordinates, envelope) {
       ? "CASE WHEN outcome IN ('failed','partial') THEN detail END AS detail"
       : "detail";
   const coverage = db.prepare(`SELECT ${columns},${detail} FROM source WHERE scope=? LIMIT ?`);
+  const restricted = coordinates === PRACTICAL_COORDINATES && scope === "restricted";
+  const page =
+    restricted &&
+    db.prepare(
+      `SELECT ${columns},${detail} FROM source WHERE scope=? AND id>? ORDER BY id LIMIT ?`,
+    );
+  const one = restricted && db.prepare(`SELECT ${columns} FROM source WHERE scope=? AND id=?`);
   const foreign = db.prepare("SELECT 1 FROM source WHERE scope<>? LIMIT 1");
   function checkRow(count, id, pathKey, revision, profile, generation) {
     if (
-      count > MAX_SOURCES ||
+      (!owner && count > MAX_SOURCES) ||
       !coordinates.id(id) ||
       !coordinates.path(pathKey) ||
       profile !== coordinates.profile(pathKey) ||
@@ -90,7 +101,7 @@ export function bindNamedSources(db, scope, coordinates, envelope) {
     checkScopeAndBudget();
     let count = 0;
     for (const row of scale
-      ? scaleRows(db, scope, coordinates === PRACTICAL_COORDINATES, envelope)
+      ? scaleRows(db, scope, coordinates === PRACTICAL_COORDINATES, envelope, owner)
       : query.iterate(scope, MAX_SOURCES + 1)) {
       checkRow(++count, row.id, row.pathKey, row.revision, row.profile, row.generation);
       yield row;
@@ -158,9 +169,36 @@ export function bindNamedSources(db, scope, coordinates, envelope) {
       throw error;
     }
   }
+  function visitIndexed(visit) {
+    return readSnapshot(() => {
+      let after = "";
+      for (;;) {
+        const rows = page.all(scope, after, MAX_MARKDOWN_BATCH);
+        if (!rows.length) return;
+        after = rows.at(-1).id;
+        for (const row of rows) visit(row);
+      }
+    });
+  }
   return {
+    owner,
     verifyWrite,
     readSnapshot,
+    ...(restricted
+      ? {
+          indexedPage: (after) => readSnapshot(() => page.all(scope, after, MAX_MARKDOWN_BATCH)),
+          indexedBatch: (ids) => {
+            if (
+              !Array.isArray(ids) ||
+              ids.length > MAX_MARKDOWN_BATCH ||
+              !ids.every(coordinates.id)
+            )
+              throw Error("invalid-markdown-batch");
+            return readSnapshot(() => ids.map((id) => one.get(scope, id)));
+          },
+          visitIndexed,
+        }
+      : {}),
     indexed: () =>
       scale
         ? readSnapshot(() => [...checked(indexed, projectScaleIdentityRows)])
@@ -176,8 +214,9 @@ export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, co
   const version = db.prepare("PRAGMA data_version");
   return (admitted, query, readSource, verifyOriginals, withSpan = false) => {
     if (
-      !(admitted instanceof Map) ||
-      admitted.size > MAX_SOURCES ||
+      (markdown.owner
+        ? admitted !== markdown.owner.admission
+        : !(admitted instanceof Map) || admitted.size > MAX_SOURCES) ||
       !exact(query, ["term", "predicate", "limit"])
     )
       throw Error("invalid-candidate-request");
@@ -193,6 +232,7 @@ export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, co
           entry.scope === scope &&
           (practical ? admitted.get(entry.id) === entry.pathKey : eligible.has(entry.id)),
         coordinates,
+        markdown.owner,
       );
       const candidates = reader.search(query.term, query.predicate, query.limit, withSpan);
       if (version.get().data_version !== current) throw Error("evidence-unavailable");
@@ -275,21 +315,38 @@ export function namedStorageOpener(coordinates) {
   return openLexicalStorage;
 }
 
-export function readNamedView(path, scope, coordinates, admission, practicalOwner = false, grant) {
-  const envelope = checkedPracticalEnvelope(path, scope, grant);
-  corpusByteLimit(coordinates, scope, envelope);
+function validateNamedReadPath(path, scope) {
   if (!["public", "restricted"].includes(scope)) throw Error("invalid-scope");
   if (typeof path !== "string" || !path.endsWith(".sqlite") || !lstatSync(path).isFile())
     throw Error("invalid-fixture-db-path");
+}
+
+export function readNamedView(
+  path,
+  scope,
+  coordinates,
+  admission,
+  practicalOwner = false,
+  grant,
+  restrictedGrant,
+) {
+  const owner = checkedRestrictedOwner(path, scope, coordinates, restrictedGrant);
+  if (owner && (!practicalOwner || admission !== undefined))
+    throw Error("invalid-restricted-owner");
+  const envelope = checkedPracticalEnvelope(path, scope, grant);
+  corpusByteLimit(coordinates, scope, envelope);
+  validateNamedReadPath(path, scope);
   const candidate = coordinates === CANDIDATE_MIXED_COORDINATES;
   const scale = guardedCoordinates(coordinates);
   const opener = namedStorageOpener(coordinates);
   const db = opener(path, false, {
     readOnly: true,
+    verifyOpen: owner?.authority.checkCoordinates,
   });
   try {
     verifyNamedReadStorage(db, scope);
-    const markdown = bindNamedSources(db, scope, coordinates, envelope);
+    owner?.attach(db);
+    const markdown = bindNamedSources(db, scope, coordinates, envelope, owner);
     const mdOnly = coordinates === MARKDOWN_COORDINATES;
     const storage = bindStorage(db, scale);
     if (scale) {
@@ -363,7 +420,9 @@ export function bindPracticalCoverage(db, storage, scope, coordinates, markdown)
 function bindPracticalNamedReads(db, storage, scope, coordinates, markdown) {
   const read = lexicalReader(storage, (entry) => entry.scope === scope, coordinates);
   return {
-    current: bindPracticalCoverage(db, storage, scope, coordinates, markdown),
+    ...(markdown.owner
+      ? {}
+      : { current: bindPracticalCoverage(db, storage, scope, coordinates, markdown) }),
     resolve: bindOriginalResolver(db, storage, read, undefined, coordinates, markdown.readSnapshot),
     verifiedCandidates: bindVerifiedCandidates(
       db,

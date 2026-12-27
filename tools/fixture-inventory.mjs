@@ -147,13 +147,27 @@ export function digestInventoryFile(path, device, maxBytes, skipAbove) {
   return checkedInventoryFile(path, device, maxBytes, digestFixtureFile, skipAbove);
 }
 
-export async function digestInventoryFileAsync(path, device, maxBytes, collectBytes = false) {
+// A trusted synchronous observer consumes the same bounded digest chunks.
+// Chunks are borrowed only during the callback; no bytes may be retained.
+export function visitInventoryFile(path, device, maxBytes, visit) {
+  return checkedInventoryFile(path, device, maxBytes, (file, max, verify) =>
+    digestFixtureFile(file, max, verify, visit),
+  );
+}
+
+export async function digestInventoryFileAsync(
+  path,
+  device,
+  maxBytes,
+  collectBytes = false,
+  visit,
+) {
   const { stat, limit, verify } = inventoryFile(path, device, maxBytes);
   try {
     return finishInventoryFile(
       path,
       stat,
-      await digestFixtureFileAsync(path, limit, verify, collectBytes),
+      await digestFixtureFileAsync(path, limit, verify, collectBytes, visit),
     );
   } catch (error) {
     inventoryReadFailed(error);

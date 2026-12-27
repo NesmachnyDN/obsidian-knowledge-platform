@@ -33,6 +33,7 @@ import {
   CANDIDATE_MIXED_COORDINATES,
   corpusByteLimit,
   checkedPracticalEnvelope,
+  checkedRestrictedOwner,
 } from "./source-coordinates.mjs";
 import {
   bindPracticalCoverage,
@@ -124,6 +125,16 @@ export function persistentPracticalView(
     docxExtractor,
   });
 }
+export function persistentRestrictedOwner(path, grant, verifyWrite) {
+  const owner = checkedRestrictedOwner(path, "restricted", PRACTICAL_COORDINATES, grant);
+  if (!owner || typeof verifyWrite !== "function") throw Error("invalid-restricted-owner");
+  return persistentView(path, "restricted", PRACTICAL_COORDINATES, {
+    owner,
+    verifyOpen: owner.authority.checkCoordinates,
+    verifyWrite,
+  });
+}
+
 export function readPracticalView(path, scope, envelope) {
   return readNamedView(path, scope, PRACTICAL_COORDINATES, undefined, false, envelope);
 }
@@ -185,6 +196,7 @@ function persistentView(
     onCreate,
     verifyOpen,
     verifyWrite,
+    owner,
   } = {},
 ) {
   corpusByteLimit(coordinates, scope, envelope);
@@ -198,8 +210,10 @@ function persistentView(
   let db;
   try {
     db = opener(path, create, { onCreate, verifyOpen });
+    owner?.attach(db);
     const view = bindPersistentView(db, scope, coordinates, {
       create,
+      owner,
       boundWriter,
       envelope,
       pdfExtractor,
@@ -219,12 +233,14 @@ function bindPersistentView(
   db,
   scope,
   coordinates,
-  { create, boundWriter, pdfExtractor, docxExtractor, envelope, verifyWrite },
+  { create, boundWriter, pdfExtractor, docxExtractor, envelope, verifyWrite, owner },
 ) {
   const bindingFence = bindFixtureWriter(db, scope, create, boundWriter);
   const scale = guardedCoordinates(coordinates);
   const storage = bindStorage(db, scale);
-  const markdown = coordinates.profile ? bindNamedSources(db, scope, coordinates, envelope) : null;
+  const markdown = coordinates.profile
+    ? bindNamedSources(db, scope, coordinates, envelope, owner)
+    : null;
   if (scale) markdown.readSnapshot(() => {});
   else if (coordinates !== MARKDOWN_COORDINATES) markdown?.verifyWrite();
   function fence() {
@@ -258,6 +274,8 @@ function bindPersistentView(
     boundWriter,
     pdfExtractor,
     docxExtractor,
+    owner,
+    verifyWrite,
   });
   const practical = coordinates === PRACTICAL_COORDINATES;
   const extraction = practical
@@ -266,6 +284,7 @@ function bindPersistentView(
           pdfExtractor,
           docxExtractor,
           readSnapshot: markdown.readSnapshot,
+          owner,
           scope,
           envelope,
           verifyWrite,
@@ -338,18 +357,28 @@ function bindPersistentView(
     revoke,
     close: () => db.close(),
   };
-  if (markdown) {
-    const mixed = coordinates !== MARKDOWN_COORDINATES;
-    view.indexedSources = markdown.indexed;
-    if (!scale || (practical && scope === "restricted"))
-      view[mixed ? "stageMixedMany" : "stageMany"] = staging.stageMany;
-    if (!scale) view[mixed ? "replaceMarkdownMany" : "replaceMany"] = extraction.replaceMany;
-  }
+  if (markdown) bindNamedWrites(view, markdown, staging, extraction, coordinates, scope);
   if (practical) {
-    view.current = bindPracticalCoverage(db, storage, scope, coordinates, markdown);
+    if (!owner) view.current = bindPracticalCoverage(db, storage, scope, coordinates, markdown);
     return ownedPracticalView(view);
   }
   return view;
+}
+
+function bindNamedWrites(view, markdown, staging, extraction, coordinates, scope) {
+  const scale = guardedCoordinates(coordinates);
+  const practical = coordinates === PRACTICAL_COORDINATES;
+
+  const mixed = coordinates !== MARKDOWN_COORDINATES;
+  if (!markdown.owner) view.indexedSources = markdown.indexed;
+  if (practical && scope === "restricted") {
+    view.indexedPage = markdown.indexedPage;
+    view.indexedBatch = markdown.indexedBatch;
+    view.visitIndexed = markdown.visitIndexed;
+  }
+  if (!scale || (practical && scope === "restricted"))
+    view[mixed ? "stageMixedMany" : "stageMany"] = staging.stageMany;
+  if (!scale) view[mixed ? "replaceMarkdownMany" : "replaceMany"] = extraction.replaceMany;
 }
 
 function readForProfile(profile) {

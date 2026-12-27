@@ -74,10 +74,11 @@ function guardAuthority(binding, retired, revoke) {
         failed();
       }
     },
-    async verifyAsync() {
+    async verifyAsync(hits) {
       checkActive();
       try {
-        await binding.verifyAsync();
+        if (hits && binding.verifyHits) await binding.verifyHits(hits);
+        else await binding.verifyAsync();
       } catch {
         failed();
       }
@@ -212,7 +213,13 @@ export function bindObservedSession(
           await verifyAsync();
           current(at, admitted);
         } else verify();
-        const result = await session.search(request).finally(asyncAuthority ? verifyAsync : verify);
+        let result;
+        try {
+          result = await session.search(request);
+        } finally {
+          if (asyncAuthority) await verifyAsync(result?.hits);
+          else verify();
+        }
         current(at, admitted);
         if (original) latest = structuredClone(result.hits);
         return result;

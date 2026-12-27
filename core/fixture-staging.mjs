@@ -15,6 +15,7 @@ import {
   PRACTICAL_COORDINATES,
   CANDIDATE_MIXED_COORDINATES,
   MAX_MARKDOWN_BATCH,
+  checkOwnerConnection,
   isNamedSourceId,
 } from "./source-coordinates.mjs";
 import { transaction } from "./storage/lexical-storage.mjs";
@@ -82,15 +83,17 @@ export function bindStaging(
   db,
   storage,
   fence,
-  { scope, coordinates, boundWriter, pdfExtractor, docxExtractor },
+  { scope, coordinates, boundWriter, pdfExtractor, docxExtractor, owner, verifyWrite },
 ) {
+  checkOwnerConnection(db, owner);
   const count = db.prepare("SELECT count(*) AS total FROM source");
   function validate(id, revision, profile, pathKey) {
     if (pathKey !== undefined) checkPath(pathKey, coordinates);
     checkSourceId(id, coordinates);
     if (
-      !(coordinates === CANDIDATE_MIXED_COORDINATES && profile === BATCHED_PDF_PROFILE) &&
-      !available(profile, pdfExtractor, docxExtractor, coordinates)
+      (owner && profile !== MD_SCALE_PROFILE) ||
+      (!(coordinates === CANDIDATE_MIXED_COORDINATES && profile === BATCHED_PDF_PROFILE) &&
+        !available(profile, pdfExtractor, docxExtractor, coordinates))
     )
       throw Error("unavailable-extraction-profile");
     if (typeof revision !== "string" || !DIGEST.test(revision)) throw Error("invalid-revision");
@@ -115,7 +118,7 @@ export function bindStaging(
       coordinates,
     });
     if (source?.rev === revision) return { generation: source.generation, outcome: source.outcome };
-    if (!source && count.get().total >= MAX_SOURCES) throw Error("source-count-limit");
+    if (!owner && !source && count.get().total >= MAX_SOURCES) throw Error("source-count-limit");
     const generation = randomUUID();
     storage.stage(id, revision, scope, generation, profile, target);
     return { generation, outcome: "pending" };
@@ -149,6 +152,7 @@ export function bindStaging(
         );
         // Restricted practical staging must retain the owner through the entire batch.
         if (coordinates === PRACTICAL_COORDINATES && scope === "restricted") fence();
+        if (owner) verifyWrite(targets.map(({ pathKey }) => pathKey));
         return staged;
       });
     },

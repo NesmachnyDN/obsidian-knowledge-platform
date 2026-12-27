@@ -1,4 +1,5 @@
 import { MARKDOWN_COORDINATES, MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
+import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 import { MAX_SOURCES } from "../../core/source-primitives.mjs";
 import { CURRENT_OUTCOMES } from "../../core/coverage-contract.mjs";
 import {
@@ -33,42 +34,48 @@ export function validMaintenanceRequest(request, coordinates = MARKDOWN_COORDINA
   );
 }
 // Full ordinary-owner reconciliation has already computed these scoped counts.
-export function validMaintenanceOutcomes(counts, expected) {
-  if (!exact(counts, CURRENT_OUTCOMES)) return false;
-  const values = CURRENT_OUTCOMES.map((key) => counts[key]);
-  if (!values.every((n) => Number.isSafeInteger(n) && n >= 0 && n <= MAX_SOURCES)) return false;
-  const total = values.reduce((sum, n) => sum + n, 0);
-  return total <= MAX_SOURCES && (expected === undefined || total === expected);
+function countLimit(profile) {
+  return profile === MD_SCALE_PROFILE ? Number.MAX_SAFE_INTEGER : MAX_SOURCES;
 }
 
-export function validMaintenanceOversized(oversized, catalogued) {
+export function validMaintenanceOutcomes(counts, expected, profile) {
+  const limit = countLimit(profile);
+  if (!exact(counts, CURRENT_OUTCOMES)) return false;
+  const values = CURRENT_OUTCOMES.map((key) => counts[key]);
+  if (!values.every((n) => Number.isSafeInteger(n) && n >= 0 && n <= limit)) return false;
+  const total = values.reduce((sum, n) => sum + n, 0);
+  return total <= limit && (expected === undefined || total === expected);
+}
+
+export function validMaintenanceOversized(oversized, catalogued, profile) {
   return (
     Number.isSafeInteger(oversized) &&
     oversized >= 0 &&
     Number.isSafeInteger(catalogued) &&
     catalogued >= 0 &&
-    oversized + catalogued <= MAX_SOURCES
+    oversized + catalogued <= countLimit(profile)
   );
 }
 
-function validFullResult(result, ordinary) {
+function validFullResult(result, ordinary, profile) {
   if (!ordinary) return result === null;
+  const practical = profile === MD_SCALE_PROFILE;
+  const keys = practical ? ["outcomes", "oversized", "unsupported"] : ["outcomes", "oversized"];
+  if (!exact(result, keys) || !validMaintenanceOutcomes(result.outcomes, undefined, profile))
+    return false;
+  const total = Object.values(result.outcomes).reduce((a, b) => a + b, 0);
   return (
-    exact(result, ["outcomes", "oversized"]) &&
-    validMaintenanceOutcomes(result.outcomes) &&
-    validMaintenanceOversized(
-      result.oversized,
-      Object.values(result.outcomes).reduce((a, b) => a + b, 0),
-    )
+    validMaintenanceOversized(result.oversized, total, profile) &&
+    (!practical || validMaintenanceOversized(result.unsupported, result.oversized + total, profile))
   );
 }
 
-export function validMaintenanceReply(reply, request, ordinary = false) {
+export function validMaintenanceReply(reply, request, ordinary = false, profile) {
   if (!sizeWithin(reply, MAX_RESPONSE_BYTES)) return false;
   if (exact(reply, ["error"]))
     return ["INCOMPATIBLE", "BAD_REQUEST", "MAINTENANCE_FAILED"].includes(reply.error);
   if (!exact(reply, ["token", "result"]) || !validToken(reply.token)) return false;
-  if (request.op === "reconcile") return validFullResult(reply.result, ordinary);
+  if (request.op === "reconcile") return validFullResult(reply.result, ordinary, profile);
   return validSelectedResult(reply, request);
 }
 

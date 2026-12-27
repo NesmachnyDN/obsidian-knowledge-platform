@@ -29,35 +29,39 @@ import {
   isVerifiedSearchMode,
 } from "./current-fixture-reply.mjs";
 
+function bindPracticalReadChannel(channel, root, mode, expected, ownedOriginal, fixedWorker) {
+  if (!ownedOriginal || !validToken(expected)) throw Error("BAD_REQUEST");
+  const restricted = mode === RESTRICTED_PRACTICAL_MODE;
+  const reader = restricted
+    ? openRestrictedPracticalMarkdownReader(root, expected, fixedWorker)
+    : openPracticalNamedReader(root, expected, searchEnvelope(mode));
+  const semantics = isVerifiedSearchMode(mode) ? "verified" : "strict";
+  return bindTrustedReadWorker(
+    channel,
+    actualRuntime(),
+    undefined,
+    {
+      search: (term, predicate, limit) =>
+        presentPractical(reader.search({ term, predicate, limit }, semantics, true)),
+      close: reader.close,
+    },
+    (result) => ({ result }),
+    bindPracticalOriginal(reader, restricted),
+  );
+}
+
 export function bindMarkdownReadChannel(
   channel,
   root,
   mode = "strict",
   expected,
   ownedOriginal = false,
+  fixedWorker = false,
 ) {
   let view, original;
   try {
-    if (isPracticalSearchMode(mode)) {
-      if (!ownedOriginal || !validToken(expected)) throw Error("BAD_REQUEST");
-      const restricted = mode === RESTRICTED_PRACTICAL_MODE;
-      const reader = restricted
-        ? openRestrictedPracticalMarkdownReader(root, expected)
-        : openPracticalNamedReader(root, expected, searchEnvelope(mode));
-      const semantics = isVerifiedSearchMode(mode) ? "verified" : "strict";
-      return bindTrustedReadWorker(
-        channel,
-        actualRuntime(),
-        undefined,
-        {
-          search: (term, predicate, limit) =>
-            presentPractical(reader.search({ term, predicate, limit }, semantics, true)),
-          close: reader.close,
-        },
-        (result) => ({ result }),
-        bindPracticalOriginal(reader, restricted),
-      );
-    }
+    if (isPracticalSearchMode(mode))
+      return bindPracticalReadChannel(channel, root, mode, expected, ownedOriginal, fixedWorker);
     const mixed = isNamedMixedSearchMode(mode);
     if (!mixed) checkedMarkdownSearchMode(mode);
     const candidate = isCandidateMixedSearchMode(mode);

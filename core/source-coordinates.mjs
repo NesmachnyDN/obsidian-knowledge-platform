@@ -3,6 +3,7 @@ import {
   BATCHED_PDF_PROFILE,
   PDF_PROFILE,
   MD_SCALE_DESCRIPTOR,
+  MD_SCALE_PROFILE,
   sourceProfile,
 } from "./extraction-profile.mjs";
 import { BATCHED_PDF_DESCRIPTOR } from "./evidence-locator.mjs";
@@ -125,4 +126,52 @@ export function checkedPracticalEnvelope(path, scope, grant) {
 
 export function guardedCoordinates(coordinates) {
   return coordinates === PRACTICAL_COORDINATES || coordinates === SCALE_MARKDOWN_COORDINATES;
+}
+
+// Issued only inside the trusted owner after physical grant and catalogue
+// admission. The connection hook is private to the owner, never an IPC option.
+const restrictedOwners = new WeakMap();
+const attachedOwners = new WeakMap();
+
+export function checkOwnerConnection(db, owner) {
+  if (owner !== undefined && attachedOwners.get(owner) !== db)
+    throw Error("invalid-restricted-owner");
+}
+
+export function bindRestrictedOwner(path, authority, attach) {
+  if (
+    authority.scope !== "restricted" ||
+    authority.profile !== MD_SCALE_PROFILE ||
+    path !== authority.root + "/index.sqlite" ||
+    typeof attach !== "function"
+  )
+    throw Error("invalid-restricted-owner");
+  authority.verify();
+  const grant = Object.freeze({});
+  const owner = {
+    path,
+    authority,
+    attach(db) {
+      if (attachedOwners.has(owner)) throw Error("invalid-restricted-owner");
+      owner.admission = attach(db);
+      attachedOwners.set(owner, db);
+    },
+  };
+  restrictedOwners.set(grant, owner);
+  return grant;
+}
+
+export function checkedRestrictedOwner(path, scope, coordinates, grant) {
+  if (grant === undefined) return undefined;
+  const owner = restrictedOwners.get(grant);
+  if (
+    !owner ||
+    owner.path !== path ||
+    scope !== "restricted" ||
+    coordinates !== PRACTICAL_COORDINATES
+  )
+    throw Error("invalid-restricted-owner");
+  restrictedOwners.delete(grant);
+  owner.authority.verify();
+  return owner;
 }

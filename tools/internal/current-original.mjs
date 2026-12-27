@@ -69,8 +69,10 @@ export function bindCurrentOriginal(binding) {
 
 export function resolveNamedOriginal(view, catalog, paths, coordinates, reference, project) {
   if (coordinates === PRACTICAL_COORDINATES) reference = checkedReference(reference, coordinates);
-  const entry = catalog.find(({ id }) => id === reference?.sourceId);
-  if (!entry || coordinates.profile(entry.pathKey) !== (reference.profile ?? MD_PROFILE))
+  const entry = Array.isArray(catalog)
+    ? catalog.find(({ id }) => id === reference?.sourceId)
+    : { pathKey: catalog.get(reference?.sourceId) };
+  if (!entry?.pathKey || coordinates.profile(entry.pathKey) !== (reference.profile ?? MD_PROFILE))
     throw Error("evidence-unavailable");
   const selected = selectedReads(paths, coordinates);
   let bytes;

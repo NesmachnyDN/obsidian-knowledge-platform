@@ -1,6 +1,7 @@
 import { DOCX_STORAGE_BYTES } from "../docx-scale-evidence.mjs";
 import { MAX_SOURCES } from "../source-primitives.mjs";
 import {
+  checkOwnerConnection,
   corpusByteLimit,
   PRACTICAL_COORDINATES,
   SCALE_MARKDOWN_COORDINATES,
@@ -54,7 +55,8 @@ function readSourceText(row, limits) {
 
 // MD proof scans metadata. The mixed proof additionally checks bounded binary
 // evidence on first use and after peer commits. Neither proof opens originals.
-function verifyScaleMetadataBounds(db, mixed, scope, envelope) {
+function verifyScaleMetadataBounds(db, mixed, scope, envelope, owner) {
+  checkOwnerConnection(db, owner);
   const limit = corpusByteLimit(
     mixed ? PRACTICAL_COORDINATES : SCALE_MARKDOWN_COORDINATES,
     scope,
@@ -66,7 +68,7 @@ function verifyScaleMetadataBounds(db, mixed, scope, envelope) {
         `typeof(${field})<>'text' OR octet_length(${field})>${limit} OR instr(${field},char(0))`,
     )
     .join(" OR ");
-  const profiles = mixed ? V8_PROFILES : [MD_SCALE_DESCRIPTOR];
+  const profiles = mixed && !owner ? V8_PROFILES : [MD_SCALE_DESCRIPTOR];
   const compatible = profiles
     .map(() => "(profile=? AND substr(path_key,-length(?))=? AND bytes<=?)")
     .join(" OR ");
@@ -88,25 +90,30 @@ function verifyScaleMetadataBounds(db, mixed, scope, envelope) {
   const totals = db
     .prepare("SELECT count(*) AS sources,coalesce(sum(bytes),0) AS bytes FROM source")
     .get();
-  if (totals.sources > MAX_SOURCES || !Number.isSafeInteger(totals.bytes) || totals.bytes > limit)
+  if (
+    !Number.isSafeInteger(totals.sources) ||
+    !Number.isSafeInteger(totals.bytes) ||
+    (!owner && (totals.sources > MAX_SOURCES || totals.bytes > limit))
+  )
     throw Error("invalid-scale-index");
   verifyScaleEvidenceMetadata(db);
-  if (mixed) verifyPracticalRows(db, bindScaleReads(db, true));
+  if (mixed) verifyPracticalRows(db, bindScaleReads(db, true), owner);
 }
 
 // Bounded identity rows, consumed by the existing named-source proof/inventory.
-export function* scaleIdentityRows(db, scope, mixed = false, envelope) {
-  verifyScaleMetadataBounds(db, mixed, scope, envelope);
-  yield* projectScaleIdentityRows(db, scope, mixed);
+export function* scaleIdentityRows(db, scope, mixed = false, envelope, owner) {
+  verifyScaleMetadataBounds(db, mixed, scope, envelope, owner);
+  yield* projectScaleIdentityRows(db, scope, mixed, envelope, owner);
 }
 
 // Only use the projection inside an already validated snapshot.
-export function* projectScaleIdentityRows(db, scope, mixed = false) {
+export function* projectScaleIdentityRows(db, scope, mixed = false, _envelope, owner) {
+  checkOwnerConnection(db, owner);
   const limits = mixed ? MIXED_IDENTITY_LIMITS : SCALE_IDENTITY_LIMITS;
   const query = db.prepare(
     `SELECT ${textColumns(limits)} FROM source WHERE (? IS NULL OR scope=?) ORDER BY id LIMIT ?`,
   );
-  for (const row of query.iterate(scope, scope, MAX_SOURCES + 1)) {
+  for (const row of query.iterate(scope, scope, owner ? -1 : MAX_SOURCES + 1)) {
     const {
       id,
       path_key,

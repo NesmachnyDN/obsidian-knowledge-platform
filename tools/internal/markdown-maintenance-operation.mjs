@@ -12,6 +12,7 @@ import {
   SCALE_MARKDOWN_COORDINATES,
 } from "../../core/source-coordinates.mjs";
 import {
+  maintainRestrictedMarkdown,
   refreshPracticalNamedMixed,
   refreshRestrictedPracticalMarkdown,
   refreshSelectedRestrictedPracticalMarkdown,
@@ -28,20 +29,24 @@ export function executeMarkdownMaintenance(root, request) {
 }
 
 // The fixed restricted worker admits only scale Markdown paths and grants.
-export async function executeRestrictedPracticalMaintenance(root, request) {
+export async function executeRestrictedPracticalMaintenance(root, request, fixedWorker = false) {
   if (!validMaintenanceRequest(request, SCALE_MARKDOWN_COORDINATES)) throw Error("BAD_REQUEST");
   if (request.op === "selected") {
-    const result = await refreshSelectedRestrictedPracticalMarkdown(
-      root,
-      request.paths,
-      request.token,
-    );
+    const result = fixedWorker
+      ? await maintainRestrictedMarkdown(root, request.token, request.paths)
+      : await refreshSelectedRestrictedPracticalMarkdown(root, request.paths, request.token);
     return { token: request.token, result };
   }
-  const receipt = await refreshRestrictedPracticalMarkdown(root, request.token);
+  const receipt = fixedWorker
+    ? await maintainRestrictedMarkdown(root, request.token)
+    : await refreshRestrictedPracticalMarkdown(root, request.token);
   return {
     token: receipt.token,
-    result: { outcomes: receipt.summary.outcomes, oversized: receipt.oversized },
+    result: {
+      outcomes: receipt.summary.outcomes,
+      oversized: receipt.oversized,
+      ...(fixedWorker ? { unsupported: receipt.unsupported } : {}),
+    },
   };
 }
 

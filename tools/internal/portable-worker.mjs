@@ -60,5 +60,6 @@ function spawnFixedReader(ticket, root, mode, token) {
     ordinaryRoot(root)
       ? [mode, token, restricted ? "ordinary-practical-markdown" : "ordinary"]
       : [mode, token],
+    restricted ? { TMPDIR: root, SQLITE_TMPDIR: root } : undefined,
   );
 }

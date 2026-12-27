@@ -3,7 +3,11 @@ import { MD_SCALE_PROFILE, BATCHED_PDF_PROFILE } from "./extraction-profile.mjs"
 import { checkedDocxScaleExcerptBytes } from "./docx-scale-evidence.mjs";
 import { descriptorForPath } from "./practical-profiles.mjs";
 import { checkedScaleRead, sourceDigest } from "./source-primitives.mjs";
-import { corpusByteLimit, PRACTICAL_COORDINATES } from "./source-coordinates.mjs";
+import {
+  checkOwnerConnection,
+  corpusByteLimit,
+  PRACTICAL_COORDINATES,
+} from "./source-coordinates.mjs";
 import { publishPdfUnits } from "./storage/pdf-publication.mjs";
 import { transaction } from "./storage/lexical-storage.mjs";
 
@@ -21,15 +25,17 @@ export function bindPracticalPublication(
   db,
   storage,
   admission,
-  { pdfExtractor, docxExtractor, readSnapshot, scope, envelope, verifyWrite },
+  { pdfExtractor, docxExtractor, readSnapshot, scope, envelope, verifyWrite, owner },
 ) {
+  checkOwnerConnection(db, owner);
   const limit = corpusByteLimit(PRACTICAL_COORDINATES, scope, envelope);
   const sum = db.prepare("SELECT coalesce(sum(bytes),0) AS total FROM source");
   function budget(bytes) {
-    if (bytes > limit - sum.get().total) throw Error("corpus-byte-limit");
+    if (!owner && bytes > limit - sum.get().total) throw Error("corpus-byte-limit");
   }
   async function publish(id, generation, claim, read, signal) {
     const { profile, revision, scope, pathKey } = claim;
+    if (owner && profile !== MD_SCALE_PROFILE) throw Error("unavailable-extraction-profile");
     const descriptor = descriptorForPath(pathKey);
     function eligible() {
       signal?.throwIfAborted();

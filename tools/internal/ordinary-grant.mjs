@@ -7,6 +7,7 @@ import {
   openSync,
   opendirSync,
   realpathSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve, isAbsolute } from "node:path";
@@ -17,7 +18,7 @@ import {
   MAX_SOURCE_BYTES,
   sourceDigest,
 } from "../../core/source-primitives.mjs";
-import { MARKDOWN_COORDINATES } from "../../core/source-coordinates.mjs";
+import { MARKDOWN_COORDINATES, MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
 import {
   MD_PROFILE,
   MD_SCALE_PROFILE,
@@ -164,7 +165,8 @@ function withSelection(grant, visit) {
 
 function rememberDirectory(directories, key, stat, device) {
   if (stat.dev !== device) throw Error("invalid-markdown-directory");
-  if (directories.has(key)) unchanged(directories.get(key), stat);
+  const expected = directories.get(key);
+  if (expected) unchanged(expected, stat);
   else directories.set(key, stat);
 }
 
@@ -188,34 +190,112 @@ function withOriginal(grant, directories, key, visit) {
   });
 }
 
-function observeEntries(directory, relative, depth, state) {
+// A single descriptor-bound walk serves the bounded legacy inventory and
+// the incremental practical observer. A visitor never owns a directory fd.
+function walkEntries(directory, relative, depth, visitor, signal) {
   if (depth > 32) throw Error("directory-depth-limit");
   const dir = opendirSync(directory, { bufferSize: 256 });
   try {
     for (;;) {
+      signal?.throwIfAborted();
       const entry = dir.readSync();
       if (!entry) break;
-      if (++state.count > MAX_NAMED_ENTRIES) throw Error("entry-count-limit");
+      visitor.entry?.();
       const key = join(relative, entry.name);
       const path = join(directory, entry.name);
-      if (entry.name.startsWith(".")) state.excluded++;
+      if (entry.name.startsWith(".")) visitor.excluded(key, "hidden");
       else if (entry.name.includes("\ufffd") || entry.isSymbolicLink())
         throw Error("invalid-markdown-entry");
       else if (entry.isDirectory()) {
         if (!MARKDOWN_COORDINATES.path(key + "/x.md")) throw Error("invalid-markdown-directory");
         withDirectory(path, (child, stat) => {
-          rememberDirectory(state.directories, key, stat, state.device);
-          observeEntries(child, key, depth + 1, state);
+          visitor.directory(key, stat);
+          walkEntries(child, key, depth + 1, visitor, signal);
+          unchanged(stat, statSync(child, { bigint: true }));
         });
       } else if (MARKDOWN_COORDINATES.profile(key) !== null) {
         if (!entry.isFile() || !MARKDOWN_COORDINATES.path(key))
           throw Error("invalid-markdown-entry");
-        observeMarkdownEntry(path, key, state);
-      } else state.excluded++;
+        visitor.markdown(path, key);
+      } else visitor.excluded(key, "unsupported");
     }
   } finally {
     dir.closeSync();
   }
+}
+
+function observeEntries(directory, relative, depth, state) {
+  walkEntries(directory, relative, depth, {
+    entry() {
+      if (++state.count > MAX_NAMED_ENTRIES) throw Error("entry-count-limit");
+    },
+    excluded() {
+      state.excluded++;
+    },
+    directory: (key, stat) => rememberDirectory(state.directories, key, stat, state.device),
+    markdown: (path, key) => observeMarkdownEntry(path, key, state),
+  });
+}
+
+// Restricted practical observation only. The caller must checkpoint or spool
+// these bounded records and independently revalidate the retained stamps and
+// grant before any catalogue/coverage publication; a completed walk alone is
+// NOT a whole-corpus snapshot or evidence admission. No original bytes escape.
+export function visitRestrictedPracticalInventory(root, expected, visit, signal) {
+  if (typeof visit !== "function") throw Error("invalid-inventory-visitor");
+  function checkGrant() {
+    signal?.throwIfAborted();
+    const grant = readGrant(root, MD_SCALE_PROFILE);
+    if (grant.stamp !== expected) throw Error("REVOKED");
+    return grant;
+  }
+  const grant = checkGrant();
+  const maxBytes = MD_SCALE_DESCRIPTOR.maxBytes;
+  let sinceCheck = MAX_MARKDOWN_BATCH;
+  function emit(record) {
+    signal?.throwIfAborted();
+    if (visit(Object.freeze(record))?.then) throw Error("invalid-inventory-visitor");
+    signal?.throwIfAborted();
+  }
+  withSelection(grant, (directory, rootStat) => {
+    const device = rootStat.dev;
+    function observeDirectory(pathKey, stat) {
+      if (stat.dev !== device) throw Error("invalid-markdown-directory");
+      emit({ kind: "directory", pathKey, stat: Object.freeze(stat) });
+    }
+    observeDirectory("", rootStat);
+    walkEntries(
+      directory,
+      "",
+      0,
+      {
+        entry() {
+          // Bound observation between grant checks even when all entries are excluded.
+          if (sinceCheck === MAX_MARKDOWN_BATCH) {
+            checkGrant();
+            sinceCheck = 0;
+          }
+          sinceCheck++;
+        },
+        excluded: (pathKey, reason) => emit({ kind: "excluded", pathKey, reason }),
+        directory: observeDirectory,
+        markdown(path, pathKey) {
+          const { digest, stat, oversized } = digestInventoryFile(path, device, maxBytes, maxBytes);
+          emit(
+            oversized
+              ? { kind: "oversized", pathKey, stat: Object.freeze(stat) }
+              : { kind: "observed", pathKey, revision: digest, stat: Object.freeze(stat) },
+          );
+          unchanged(stat, lstatSync(path, { bigint: true }));
+        },
+      },
+      signal,
+    );
+    unchanged(rootStat, statSync(directory, { bigint: true }));
+    if (realpathSync(grant.sources) !== grant.sources) throw Error("fixture-inventory-changed");
+    unchanged(rootStat, lstatSync(grant.sources, { bigint: true }));
+    checkGrant();
+  });
 }
 
 function observeMarkdownEntry(path, key, state) {
@@ -238,16 +318,14 @@ function observeMarkdownEntry(path, key, state) {
 
 // The ordinary owner uses the shared bounded descriptor reads and inventory
 // stamps for discovery, extraction, selected refresh, search and navigation.
-export function ordinaryInventory(grant, discover = false) {
-  const directories = new Map();
-  const files = new Map();
-  const oversized = new Map();
+export function ordinaryInventory(grant, discover = false, snapshot) {
+  const { directories = new Map(), files = new Map(), oversized = new Map() } = snapshot ?? {};
   const maxSourceBytes = profileLimit(grant.profile ?? MD_PROFILE);
   const state = { directories, files, oversized, maxSourceBytes, count: 0, excluded: 0, bytes: 0 };
   withSelection(grant, (directory, stat) => {
     state.device = stat.dev;
-    directories.set("", stat);
-    if (discover) observeEntries(directory, "", 0, state);
+    rememberDirectory(directories, "", stat, stat.dev);
+    if (discover && !snapshot) observeEntries(directory, "", 0, state);
   });
   function original(key, max) {
     const file = files.get(key);
@@ -263,7 +341,7 @@ export function ordinaryInventory(grant, discover = false) {
   }
   function read(key, max) {
     const expected = files.get(key);
-    if (discover && !expected) throw Error("unadmitted-markdown-path");
+    if ((discover || snapshot) && !expected) throw Error("unadmitted-markdown-path");
     return withOriginal(grant, directories, key, (path, device) => {
       const result = readInventoryFile(
         path,
@@ -284,25 +362,31 @@ export function ordinaryInventory(grant, discover = false) {
   }
   function verify() {
     for (const [key, stat] of directories) {
+      snapshot?.check();
       const path = join(grant.sources, key);
       if (realpathSync(path) !== path) throw Error("fixture-inventory-changed");
       unchanged(stat, lstatSync(path, { bigint: true }));
     }
-    for (const key of files.keys()) original(key, maxSourceBytes);
-    for (const [key, stat] of oversized)
+    for (const key of files.keys()) {
+      snapshot?.check();
+      original(key, maxSourceBytes);
+    }
+    for (const [key, stat] of oversized) {
+      snapshot?.check();
       withOriginal(grant, directories, key, (path) =>
         unchanged(stat, lstatSync(path, { bigint: true })),
       );
+    }
   }
   read.digest = (key) => {
     if (!files.get(key)?.revision) {
-      if (discover) throw Error("unadmitted-markdown-path");
+      if (discover || snapshot) throw Error("unadmitted-markdown-path");
       const bytes = read(key, maxSourceBytes);
       files.get(key).revision = sourceDigest(bytes);
     }
     return original(key, maxSourceBytes).revision;
   };
-  verify();
+  if (!snapshot) verify();
   return { ...state, read, original, verify, corpusBytes: MAX_CORPUS_BYTES };
 }
 

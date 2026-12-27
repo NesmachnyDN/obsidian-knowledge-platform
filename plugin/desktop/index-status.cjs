@@ -84,6 +84,8 @@ function statusSections(snapshot) {
               " at full reconciliation: " +
               maintenance.oversized,
       );
+      if (maintenance.unsupported !== undefined)
+        lines.push("Unsupported files excluded at full reconciliation: " + maintenance.unsupported);
     } else lines.push("Markdown outcomes at full reconciliation: unknown");
     if (maintenance.kind === "selected")
       lines.push(
@@ -116,7 +118,25 @@ function description(snapshot) {
   return statusSections(snapshot).flatMap(({ lines }) => lines);
 }
 
-function maintenanceStats(observation, catalogued) {
+function fullMaintenanceStats(observation, catalogued, profile) {
+  const { kind, at } = observation;
+  const outcomes = validMaintenanceOutcomes(observation.outcomes, catalogued, profile)
+    ? { ...observation.outcomes }
+    : null;
+  const oversized =
+    outcomes && validMaintenanceOversized(observation.oversized, catalogued, profile)
+      ? observation.oversized
+      : null;
+  const unsupported =
+    profile === MD_SCALE_PROFILE &&
+    oversized !== null &&
+    validMaintenanceOversized(observation.unsupported, oversized + catalogued, profile)
+      ? observation.unsupported
+      : undefined;
+  return { kind, at, outcomes, oversized, ...(unsupported === undefined ? {} : { unsupported }) };
+}
+
+function maintenanceStats(observation, catalogued, profile) {
   if (
     !observation ||
     !["full", "selected"].includes(observation.kind) ||
@@ -126,16 +146,7 @@ function maintenanceStats(observation, catalogued) {
   )
     return null;
   const { kind, at } = observation;
-  if (kind === "full") {
-    const outcomes = validMaintenanceOutcomes(observation.outcomes, catalogued)
-      ? { ...observation.outcomes }
-      : null;
-    const oversized =
-      outcomes && validMaintenanceOversized(observation.oversized, catalogued)
-        ? observation.oversized
-        : null;
-    return { kind, at, outcomes, oversized };
-  }
+  if (kind === "full") return fullMaintenanceStats(observation, catalogued, profile);
   const { processed, unchanged } = observation.changes ?? {};
   const valid =
     [processed, unchanged].every((n) => Number.isSafeInteger(n) && n >= 0) &&
@@ -147,7 +158,10 @@ function maintenanceStats(observation, catalogued) {
 function statusSnapshot(state, count, previous, observation, bytes) {
   if (!Object.hasOwn(LABELS, state)) state = "unavailable";
   const catalogued =
-    state === "checked" && Number.isSafeInteger(count) && count >= 0 && count <= MAX_SOURCES
+    state === "checked" &&
+    Number.isSafeInteger(count) &&
+    count >= 0 &&
+    (previous.profile === MD_SCALE_PROFILE || count <= MAX_SOURCES)
       ? count
       : null;
   const maintenance =
@@ -157,7 +171,7 @@ function statusSnapshot(state, count, previous, observation, bytes) {
         ? previous.state === "checked"
           ? previous.maintenance
           : null
-        : maintenanceStats(observation, catalogued);
+        : maintenanceStats(observation, catalogued, previous.profile);
   return {
     state,
     query: state === previous.state ? previous.query : null,

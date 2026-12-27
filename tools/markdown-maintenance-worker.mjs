@@ -11,6 +11,8 @@ const admitted =
   process.argv.length === 3 || (process.argv.length === 4 && (mode === "ordinary" || practical));
 serveMaintenance(
   admitted ? process.argv[2] : undefined,
-  practical ? executeRestrictedPracticalMaintenance : executeMarkdownMaintenance,
+  practical
+    ? (root, request) => executeRestrictedPracticalMaintenance(root, request, true)
+    : executeMarkdownMaintenance,
   process.argv.length === 4,
 );

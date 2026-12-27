@@ -42,6 +42,7 @@ export function bindMarkdownActualization(
       at: Date.now(),
       outcomes: receipt?.outcomes,
       oversized: receipt?.oversized,
+      ...(operations.profile ? { unsupported: receipt?.unsupported } : {}),
     };
   }
   function acceptSelected(result) {
