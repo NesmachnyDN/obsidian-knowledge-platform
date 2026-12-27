@@ -147,7 +147,20 @@ export function retainIndexWal(root) {
     reader.exec("BEGIN");
     reader.prepare("SELECT count(*) FROM source").get();
     withDatabase(root, "index.sqlite", false, (db) => {
-      db.exec("UPDATE source SET detail=detail");
+      const { id, generation } = db
+        .prepare("SELECT id,generation FROM source ORDER BY id LIMIT 1")
+        .get();
+      // A no-op UPDATE can produce no WAL frames. Force two real commits while
+      // the older read snapshot remains pinned, then leave canonical data exact.
+      const fixed = "00000000-0000-4000-8000-000000000001";
+      const temporary = generation === fixed ? "00000000-0000-4000-8000-000000000002" : fixed;
+      const replace = db.prepare("UPDATE source SET generation=? WHERE id=?");
+      assert.equal(replace.run(temporary, id).changes, 1);
+      assert.equal(replace.run(generation, id).changes, 1);
+      assert.equal(
+        db.prepare("SELECT generation FROM source WHERE id=?").get(id).generation,
+        generation,
+      );
     });
     assert.ok(statSync(join(root, "index.sqlite-wal")).size > 0);
     return () => reader.close();
