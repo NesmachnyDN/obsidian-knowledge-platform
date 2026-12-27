@@ -2,6 +2,7 @@ import { BATCHED_PDF_PROFILE } from "../extraction-profile.mjs";
 import {
   certifiedPdfFailureReceipt,
   certifiedPdfReceipt,
+  certifiedPdfReplayReceipt,
   checkedBatch,
   checkedTerminal,
 } from "../pdf-batched-wire.mjs";
@@ -21,14 +22,31 @@ export async function publishPdfUnits(
   extract,
   signal,
   candidateFailure,
+  replayClaim,
 ) {
   db.exec("SAVEPOINT provisional_pdf");
-  const receipt = await stageExtraction(storage, id, revision, extract, signal, candidateFailure);
+  const receipt = await stageExtraction(
+    storage,
+    id,
+    revision,
+    extract,
+    signal,
+    candidateFailure,
+    replayClaim,
+  );
   if (receipt.outcome === "failed") db.exec("ROLLBACK TO provisional_pdf");
   db.exec("RELEASE provisional_pdf");
   return receipt;
 }
-async function stageExtraction(storage, id, revision, extract, signal, candidateFailure) {
+async function stageExtraction(
+  storage,
+  id,
+  revision,
+  extract,
+  signal,
+  candidateFailure,
+  replayClaim,
+) {
   const totals = { pages: 0, units: 0, excerpt_bytes: 0 };
   let batches = 0;
   let discarded = 0;
@@ -42,7 +60,10 @@ async function stageExtraction(storage, id, revision, extract, signal, candidate
         sameIdentity(event, revision, "batch");
         if (++batches > 125) throw Error("pdf-batch-limit");
         const checked = checkedBatch(event, totals);
-        for (const unit of checked.units) storage.insertUnit(id, PROFILE, unit);
+        for (const unit of checked.units) {
+          if (replayClaim) signal?.throwIfAborted();
+          storage.insertUnit(id, PROFILE, unit);
+        }
       } catch (error) {
         stageFailed = true;
         throw error;
@@ -55,6 +76,7 @@ async function stageExtraction(storage, id, revision, extract, signal, candidate
   try {
     const receipt = await extract(revision, sink, signal);
     if (
+      !replayClaim &&
       candidateFailure &&
       !stageFailed &&
       discarded === 1 &&
@@ -63,8 +85,10 @@ async function stageExtraction(storage, id, revision, extract, signal, candidate
       sameIdentity(receipt, revision, "terminal");
       return checkedTerminal(receipt, totals, true);
     }
-    if (stageFailed || discarded || !certifiedPdfReceipt(receipt, sink.stage))
-      throw Error("invalid-pdf-publication-receipt");
+    const certified = replayClaim
+      ? certifiedPdfReplayReceipt(receipt, sink.stage, replayClaim)
+      : certifiedPdfReceipt(receipt, sink.stage);
+    if (stageFailed || discarded || !certified) throw Error("invalid-pdf-publication-receipt");
     sameIdentity(receipt, revision, "terminal");
     return checkedTerminal(receipt, totals);
   } finally {

@@ -72,10 +72,14 @@ Collect operator feedback before further optimization. The initial #187 scope is
 Markdown full-copy pilot scope after corresponding actual-copy/host validation,
 with other formats explicitly unsupported or deferred.
 
-Complete active #196 mixed-corpus qualification, then reconcile and independently
-accept #195 authenticated replay, with all existing quality, resource, authority,
-CI and post-merge gates. These are prerequisites for their approved representative
-onboarding scope, not for bounded feedback on already accepted functions.
+The source-tree scopes of [#196](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/196#issuecomment-8132130002)
+(restricted mixed copied-corpus owner) and [#195](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/195#issuecomment-8133138305)
+(authenticated public synthetic current-profile replay) are independently
+accepted in that order, including protected merge and post-merge CI.
+Actual producer custody, native host enrollment, restricted copied-source
+binary qualification, compatible migration and representative resource and
+recovery checks remain due within the approved representative onboarding
+scope. These do not block bounded feedback on already accepted functions.
 Keep #104 production admission independent; neither pilot authorizes working
 Vault activation. No new runtime service, second index, or paid fallback.
 

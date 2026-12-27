@@ -9,7 +9,6 @@ import {
   BATCHED_PDF_PROFILE,
 } from "./extraction-profile.mjs";
 import { closeSync, lstatSync, openSync, unlinkSync } from "node:fs";
-
 import { MAX_SOURCES, checkedRead, sourceDigest } from "./lexical.mjs";
 import {
   bindCorpusCommit,
@@ -20,7 +19,11 @@ import {
 import { bindFixtureMaintenance } from "./storage/fixture-repair.mjs";
 import { bindFixtureAdmission, hasPendingClaim } from "./fixture-admission.mjs";
 import { bindFixtureWriter } from "./storage/shared-fixture-binding.mjs";
-import { bindPracticalPublication, ownedPracticalView } from "./practical-publication.mjs";
+import {
+  bindPracticalPublication,
+  ownedPracticalView,
+  replayAdapters,
+} from "./practical-publication.mjs";
 import { checkedScaleRead } from "./source-primitives.mjs";
 import { checkedMarkdownScale, parseMarkdown } from "./markdown.mjs";
 import {
@@ -42,7 +45,6 @@ import {
   readNamedView,
   namedStorageOpener,
 } from "./named-sources.mjs";
-
 import {
   available,
   checkSourceId,
@@ -106,30 +108,33 @@ export function persistentCandidateMixedView(path, scope, { create = false, docx
   return persistentView(path, scope, CANDIDATE_MIXED_COORDINATES, { create, docxExtractor });
 }
 
-export function persistentPracticalView(
-  path,
-  scope,
-  { create = false, pdfExtractor, docxExtractor, envelope, onCreate, verifyOpen, verifyWrite } = {},
-) {
+export function persistentPracticalView(path, scope, options = {}) {
+  const { pdfExtractor, docxExtractor, envelope, verifyWrite, syntheticReplay } = options;
   if (verifyWrite !== undefined && typeof verifyWrite !== "function")
     throw Error("invalid-write-fence");
   if (scope === "restricted" && (pdfExtractor !== undefined || docxExtractor !== undefined))
     throw Error("unavailable-extraction-profile");
+  const adapters =
+    syntheticReplay === undefined
+      ? { pdfExtractor, docxExtractor }
+      : replayAdapters(scope, syntheticReplay, pdfExtractor, docxExtractor, envelope);
   return persistentView(path, scope, PRACTICAL_COORDINATES, {
-    onCreate,
-    verifyOpen,
+    onCreate: options.onCreate,
+    verifyOpen: options.verifyOpen,
     verifyWrite,
     envelope: checkedPracticalEnvelope(path, scope, envelope),
-    create,
-    pdfExtractor,
-    docxExtractor,
+    create: options.create,
+    ...adapters,
   });
 }
-export function persistentRestrictedOwner(path, grant, verifyWrite, verifyCleanup) {
+export function persistentRestrictedOwner(path, grant, verifyWrite, verifyCleanup, adapters) {
   const owner = checkedRestrictedOwner(path, "restricted", PRACTICAL_COORDINATES, grant);
   if (!owner?.lease || typeof verifyWrite !== "function" || typeof verifyCleanup !== "function")
     throw Error("invalid-restricted-owner");
+  if (owner.mixed !== Boolean(adapters)) throw Error("unavailable-extraction-profile");
   return persistentView(path, "restricted", PRACTICAL_COORDINATES, {
+    pdfExtractor: adapters?.batchedPdfExtractor,
+    docxExtractor: adapters?.docxExtractor,
     owner,
     verifyOpen: owner.authority.checkCoordinates,
     verifyWrite,
@@ -185,11 +190,8 @@ export function readAdmittedNamedCandidates(path, scope, coordinates, sources) {
   };
 }
 
-function persistentView(
-  path,
-  scope,
-  coordinates,
-  {
+function persistentView(path, scope, coordinates, options = {}) {
+  const {
     create = false,
     boundWriter,
     pdfExtractor,
@@ -197,11 +199,11 @@ function persistentView(
     envelope,
     onCreate,
     verifyOpen,
+    owner,
     verifyWrite,
     verifyCleanup,
-    owner,
-  } = {},
-) {
+    replay,
+  } = options;
   corpusByteLimit(coordinates, scope, envelope);
   checkExtractor(pdfExtractor, boundWriter, "pdf");
   checkExtractor(docxExtractor, boundWriter, "docx");
@@ -214,7 +216,7 @@ function persistentView(
   try {
     db = opener(path, create, { onCreate, verifyOpen });
     owner?.attach(db);
-    const view = bindPersistentView(db, scope, coordinates, {
+    return bindPersistentView(db, scope, coordinates, replay, {
       create,
       owner,
       boundWriter,
@@ -224,7 +226,6 @@ function persistentView(
       verifyWrite,
       verifyCleanup,
     });
-    return view;
   } catch (error) {
     db?.close();
     if (create && !candidate) unlinkSync(path);
@@ -237,6 +238,7 @@ function bindPersistentView(
   db,
   scope,
   coordinates,
+  replay,
   { create, boundWriter, pdfExtractor, docxExtractor, envelope, verifyWrite, verifyCleanup, owner },
 ) {
   const bindingFence = bindFixtureWriter(db, scope, create, boundWriter);
@@ -286,12 +288,12 @@ function bindPersistentView(
   );
   const practical = coordinates === PRACTICAL_COORDINATES;
   const guardClaims = practical && scope === "restricted" && Boolean(owner || verifyWrite);
+  const extractors = { pdfExtractor, docxExtractor };
   const staging = bindStaging(db, storage, fence, {
     scope,
     coordinates,
     boundWriter,
-    pdfExtractor,
-    docxExtractor,
+    ...extractors,
     owner,
     verifyWrite,
     guardClaims,
@@ -299,8 +301,8 @@ function bindPersistentView(
   const extraction = practical
     ? {
         replace: bindPracticalPublication(db, storage, admission, {
-          pdfExtractor,
-          docxExtractor,
+          replay,
+          ...extractors,
           readSnapshot: markdown.readSnapshot,
           owner,
           scope,
@@ -310,8 +312,7 @@ function bindPersistentView(
       }
     : bindExtraction(db, storage, admission, {
         scope,
-        pdfExtractor,
-        docxExtractor,
+        ...extractors,
         corpusBytes: corpusByteLimit(coordinates, scope),
         verifyWrite,
       });
