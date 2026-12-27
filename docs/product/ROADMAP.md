@@ -60,6 +60,29 @@ decisions and qualification.
 
 ## Immediate delivery sequence
 
+[Owner-approved Product Value First correction (2026-12-27)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/104#issuecomment-8125439104):
+keep limited feedback and representative onboarding as distinct delivery tracks.
+Do not wait for mixed-corpus qualification or legacy migration to offer the
+already independently accepted Markdown/Properties search and original
+navigation in a separate Obsidian instance on explicitly authorized copies.
+Use the exact sealed accepted artifact, private profile/cache, no working Vault
+mount or access, no egress, reversible stop and truthful scope disclosure.
+Collect operator feedback before further optimization. The initial #187 scope is
+14 authorized Markdown copies; expand only to the independently accepted #192
+Markdown full-copy pilot scope after corresponding actual-copy/host validation,
+with other formats explicitly unsupported or deferred.
+
+The source-tree scopes of [#196](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/196#issuecomment-8132130002)
+(restricted mixed copied-corpus owner) and [#195](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/195#issuecomment-8133138305)
+(authenticated public synthetic current-profile replay) are independently
+accepted in that order, including protected merge and post-merge CI.
+Actual producer custody, native host enrollment, restricted copied-source
+binary qualification, compatible migration and representative resource and
+recovery checks remain due within the approved representative onboarding
+scope. These do not block bounded feedback on already accepted functions.
+Keep #104 production admission independent; neither pilot authorizes working
+Vault activation. No new runtime service, second index, or paid fallback.
+
 [Owner clarification (2026-12-26)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/104#issuecomment-8082863107): use the officially installed ZenBook host, not a hypothetical future version. Prioritize a limited, opt-in Markdown/Properties pilot in ordinary Obsidian, with read-only originals, one existing search authority, a private local cache and reversible disable/recovery. Reuse accepted P1 evidence and repeat only affected checks. Implement the ordinary local owner path before further bespoke synthetic infrastructure. A newer upstream patch alone is not evidence of an applicable security defect; assess concrete relevant advisories and the actual runtime. Preserve explicit actual-data scope, privacy, resource and correctness checks and independent acceptance. #134 remains required for representative deployment, not a prerequisite for implementing or qualifying this limited pilot. No real-data activation is implied.
 
 [Owner-approved reset](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-7646389185):
@@ -115,7 +138,8 @@ The functional candidate acceptance under the revised budget, exact carry-forwar
 
 Owner-approved 2026-12-27: [LEGACY-MIGRATION-01 (#188)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/188).
 Prioritize deterministic reuse of compatible retained extraction/evidence before
-bulk indexing of the owner's knowledge base. Inventory and verify source revision,
+representative onboarding and bulk mixed-format indexing of the owner's knowledge
+base. As clarified in [#188](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/188#issuecomment-8125439549), this does not block limited feedback on the already accepted separate-copy Markdown/Properties pilot. Inventory and verify source revision,
 extractor/profile/version/options, coverage, provenance and locators; reject stale,
 unknown, incomplete or unauthorized input. Import through the existing canonical
 admission and coordinated evidence writer, rebuild FTS5 from accepted evidence,
