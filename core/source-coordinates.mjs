@@ -89,6 +89,7 @@ export const PRACTICAL_COORDINATES = Object.freeze({
   path: (path) => isNamedPath(path, descriptorForPath(path)),
   basis: "trusted-practical-mixed-plan",
 });
+export const COPIED_CORPUS_PROFILE = "restricted-copied-mixed-v8";
 export const PERF_STORAGE_ENVELOPE = "perf-storage-01";
 export function corpusByteLimit(coordinates, scope, envelope) {
   if (envelope !== undefined) {
@@ -138,21 +139,24 @@ export function checkOwnerConnection(db, owner) {
     throw Error("invalid-restricted-owner");
 }
 
-export function bindRestrictedOwner(path, authority, attach, lease, signal) {
+export function bindRestrictedOwner(path, authority, attach, lease, signal, initialProof, scan) {
   if (
     authority.scope !== "restricted" ||
-    authority.profile !== MD_SCALE_PROFILE ||
+    ![MD_SCALE_PROFILE, COPIED_CORPUS_PROFILE].includes(authority.profile) ||
     path !== authority.root + "/index.sqlite" ||
     typeof attach !== "function"
   )
     throw Error("invalid-restricted-owner");
-  authority.verify();
+  authority.verify(scan);
   const grant = Object.freeze({});
   const owner = {
     path,
     authority,
+    scan,
+    mixed: authority.profile === COPIED_CORPUS_PROFILE,
     lease,
     signal,
+    initialProof: lease && authority.profile === COPIED_CORPUS_PROFILE ? initialProof : undefined,
     attach(db) {
       if (attachedOwners.has(owner)) throw Error("invalid-restricted-owner");
       owner.admission = attach(db);
@@ -174,6 +178,6 @@ export function checkedRestrictedOwner(path, scope, coordinates, grant) {
   )
     throw Error("invalid-restricted-owner");
   restrictedOwners.delete(grant);
-  owner.authority.verify();
+  owner.authority.verify(owner.scan);
   return owner;
 }

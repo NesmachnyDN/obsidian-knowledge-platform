@@ -9,7 +9,7 @@ import {
 import { MD_SCALE_DESCRIPTOR, SCALE_DETAIL_BYTES } from "../extraction-profile.mjs";
 import { V8_PROFILES } from "../practical-profiles.mjs";
 import { admitsHighlight } from "../highlight-work.mjs";
-import { verifyPracticalRows } from "./practical-proof.mjs";
+import { invalidEvidencePage, verifyPracticalRows } from "./practical-proof.mjs";
 const SCALE_IDENTITY_LIMITS = Object.freeze({
   id: 36,
   path_key: 1024,
@@ -68,7 +68,7 @@ function verifyScaleMetadataBounds(db, mixed, scope, envelope, owner) {
         `typeof(${field})<>'text' OR octet_length(${field})>${limit} OR instr(${field},char(0))`,
     )
     .join(" OR ");
-  const profiles = mixed && !owner ? V8_PROFILES : [MD_SCALE_DESCRIPTOR];
+  const profiles = mixed && (!owner || owner.mixed) ? V8_PROFILES : [MD_SCALE_DESCRIPTOR];
   const compatible = profiles
     .map(() => "(profile=? AND substr(path_key,-length(?))=? AND bytes<=?)")
     .join(" OR ");
@@ -96,31 +96,32 @@ function verifyScaleMetadataBounds(db, mixed, scope, envelope, owner) {
     (!owner && (totals.sources > MAX_SOURCES || totals.bytes > limit))
   )
     throw Error("invalid-scale-index");
-  verifyBoundScaleEvidence(db, mixed, owner);
+  return verifyBoundScaleEvidence(db, mixed, owner);
 }
 
 function verifyBoundScaleEvidence(db, mixed, owner) {
   owner?.signal?.throwIfAborted();
-  verifyScaleEvidenceMetadata(db);
+  verifyScaleEvidenceMetadata(db, owner?.signal, mixed);
   owner?.signal?.throwIfAborted();
-  if (mixed) verifyPracticalRows(db, bindScaleReads(db, true), owner);
+  if (mixed) return verifyPracticalRows(db, bindScaleReads(db, true), owner);
 }
 
 // Bounded identity rows, consumed by the existing named-source proof/inventory.
 export function* scaleIdentityRows(db, scope, mixed = false, envelope, owner) {
-  verifyScaleMetadataBounds(db, mixed, scope, envelope, owner);
-  yield* projectScaleIdentityRows(db, scope, mixed, envelope, owner);
+  const initial = verifyScaleMetadataBounds(db, mixed, scope, envelope, owner);
+  yield* projectScaleIdentityRows(db, scope, mixed, envelope, owner, initial);
 }
 
 // Only use the projection inside an already validated snapshot.
-export function* projectScaleIdentityRows(db, scope, mixed = false, _envelope, owner) {
+export function* projectScaleIdentityRows(db, scope, mixed = false, _envelope, owner, initial) {
   checkOwnerConnection(db, owner);
   const limits = mixed ? MIXED_IDENTITY_LIMITS : SCALE_IDENTITY_LIMITS;
   const query = db.prepare(
     `SELECT ${textColumns(limits)} FROM source WHERE (? IS NULL OR scope=?) ORDER BY id LIMIT ?`,
   );
   for (const row of query.iterate(scope, scope, owner ? -1 : MAX_SOURCES + 1)) {
-    owner?.signal?.throwIfAborted();
+    if (initial) initial.checkIdentityWindow();
+    else owner?.signal?.throwIfAborted();
     const {
       id,
       path_key,
@@ -133,6 +134,7 @@ export function* projectScaleIdentityRows(db, scope, mixed = false, _envelope, o
     if (scope !== null && storedScope !== scope) throw Error("invalid-scale-index");
     yield { id, pathKey: path_key, revision: rev, profile, outcome, generation };
   }
+  initial?.identityPressure(false);
 }
 
 export function verifyScaleSourceMetadata(db) {
@@ -141,16 +143,17 @@ export function verifyScaleSourceMetadata(db) {
   }
 }
 
-function verifyScaleEvidenceMetadata(db) {
+function verifyScaleEvidenceMetadata(db, signal, mixed) {
   const { maxUnits } = MD_SCALE_DESCRIPTOR;
   // Comparing the original unit bytes to their canonical ASCII construction
   // catches malformed UTF-8, NUL suffixes, noncanonical numbers and aliases.
   // lineEvidence retains each entire nonblank line. Line one starts at byte zero;
   // between adjacent physical lines only the one- or two-byte delimiter is absent.
   const ordinal = "CAST(substr(e.unit,2) AS INTEGER)";
+  const range = mixed ? "e.rowid BETWEEN ? AND ? AND " : "";
   const bad = db.prepare(`SELECT 1 FROM evidence e LEFT JOIN source s ON s.id=e.source
     LEFT JOIN evidence p ON p.source=e.source AND p.unit='h'||(${ordinal}-1)
-    WHERE s.id IS NULL OR (s.profile=? AND (typeof(e.unit)<>'text' OR octet_length(e.unit)>6
+    WHERE ${range}(s.id IS NULL OR (s.profile=? AND (typeof(e.unit)<>'text' OR octet_length(e.unit)>6
     OR ${ordinal} NOT BETWEEN 1 AND ?
     OR CAST(e.unit AS BLOB)<>CAST('h'||${ordinal} AS BLOB)
     OR e.locator IS NOT NULL OR e.label IS NOT NULL OR typeof(e.body)<>'text'
@@ -158,15 +161,34 @@ function verifyScaleEvidenceMetadata(db) {
     OR e.start<0 OR e.end<=e.start OR e.end>s.bytes OR e.line<${ordinal} OR e.line>e.start+1
     OR (e.line=1 AND e.start<>0) OR octet_length(e.body)<>e.end-e.start OR s.outcome NOT IN ('complete','partial')
     OR (${ordinal}>1 AND (p.rowid IS NULL OR p.rowid>=e.rowid OR e.start<=p.end OR e.line<=p.line
-    OR e.line-p.line>e.start-p.end OR (e.line=p.line+1 AND e.start-p.end>2))))) LIMIT 1`);
-  const aggregate = db.prepare(`SELECT 1 FROM evidence e JOIN source s ON s.id=e.source
+    OR e.line-p.line>e.start-p.end OR (e.line=p.line+1 AND e.start-p.end>2)))))) LIMIT 1`);
+  // The bounded v7 inventory uses one range proof and one grouped proof per snapshot.
+  // The v8 owner needs cooperative checks across an unrestricted source count.
+  if (!mixed) {
+    const aggregate = db.prepare(`SELECT 1 FROM evidence e JOIN source s ON s.id=e.source
     WHERE s.profile=? GROUP BY e.source HAVING count(*)>? OR sum(octet_length(e.body))>s.bytes
     OR max(${ordinal})<>count(*) LIMIT 1`);
-  if (
-    bad.get(MD_SCALE_DESCRIPTOR.profile, maxUnits) ||
-    aggregate.get(MD_SCALE_DESCRIPTOR.profile, maxUnits)
-  )
+    if (
+      bad.get(MD_SCALE_DESCRIPTOR.profile, maxUnits) ||
+      aggregate.get(MD_SCALE_DESCRIPTOR.profile, maxUnits)
+    )
+      throw Error("invalid-scale-evidence");
+    return;
+  }
+  if (invalidEvidencePage(db, signal, bad, MD_SCALE_DESCRIPTOR.profile, maxUnits))
     throw Error("invalid-scale-evidence");
+
+  // Aggregate each Markdown source independently. The extra row proves overflow
+  // even for a damaged index. Never group the entire evidence table in one call.
+  const aggregate = db.prepare(`SELECT count(*) AS units, sum(octet_length(e.body)) AS bytes,
+    max(${ordinal}) AS last FROM (SELECT unit,body FROM evidence WHERE source=? LIMIT ?) e`);
+  for (const source of db.prepare("SELECT id,bytes,profile FROM source ORDER BY id").iterate()) {
+    signal?.throwIfAborted();
+    if (source.profile !== MD_SCALE_DESCRIPTOR.profile) continue;
+    const { units, bytes, last } = aggregate.get(source.id, maxUnits + 1);
+    if (units > maxUnits || bytes > source.bytes || (units && last !== units))
+      throw Error("invalid-scale-evidence");
+  }
 }
 
 export const MATCH_ROWS = `FROM lexical JOIN evidence ON evidence.rowid=lexical.rowid
@@ -219,7 +241,7 @@ export function bindScaleReads(db, mixed = false) {
     CAST(x'ff' AS TEXT),CAST(x'fe' AS TEXT)) AS BLOB) AS marked
     FROM lexical WHERE rowid=CAST(? AS INTEGER) AND lexical MATCH ?`);
   const budget = db.prepare(
-    "SELECT count(*) AS units, coalesce(sum(octet_length(body)),0) AS bytes FROM evidence WHERE source=?",
+    "SELECT count(*) AS units, coalesce(sum(octet_length(body)),0) AS bytes FROM (SELECT body FROM evidence WHERE source=? LIMIT ?)",
   );
   function evidence(row) {
     if (!row) return undefined;
@@ -235,7 +257,7 @@ export function bindScaleReads(db, mixed = false) {
     };
   }
   function* rows(id, bytes, descriptor = MD_SCALE_DESCRIPTOR) {
-    const count = budget.get(id);
+    const count = budget.get(id, descriptor.maxUnits + 1);
     if (
       !Number.isSafeInteger(bytes) ||
       bytes < 0 ||

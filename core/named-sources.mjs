@@ -46,6 +46,10 @@ import { exact } from "./evidence-shape.mjs";
 const DIGEST = /^[0-9a-f]{64}$/u;
 const GENERATION = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 
+function restrictedProfileDenied(restricted, owner, profile) {
+  return restricted && !owner?.mixed && profile !== MD_SCALE_PROFILE;
+}
+
 // One strict named-source index policy for both metadata reconciliation and current
 // coverage. The latter runs in the same read transaction as eligible search.
 export function bindNamedSources(db, scope, coordinates, envelope, owner) {
@@ -73,9 +77,7 @@ export function bindNamedSources(db, scope, coordinates, envelope, owner) {
       !coordinates.id(id) ||
       !coordinates.path(pathKey) ||
       profile !== coordinates.profile(pathKey) ||
-      (coordinates === PRACTICAL_COORDINATES &&
-        scope === "restricted" &&
-        profile !== MD_SCALE_PROFILE) ||
+      restrictedProfileDenied(restricted, owner, profile) ||
       !DIGEST.test(revision) ||
       !GENERATION.test(generation)
     )
@@ -153,11 +155,13 @@ export function bindNamedSources(db, scope, coordinates, envelope, owner) {
   }
   function readSnapshot(work) {
     const before = version.get().data_version;
+    let verified = false;
     try {
       const result = transaction(
         db,
         () => {
           verifyWrite();
+          verified = true;
           return work();
         },
         true,
@@ -165,7 +169,10 @@ export function bindNamedSources(db, scope, coordinates, envelope, owner) {
       if (version.get().data_version !== before) throw Error("evidence-unavailable");
       return result;
     } catch (error) {
-      validatedVersion = undefined;
+      // A rolled-back read callback (including work-window expiry) does not
+      // invalidate a successful same-version proof. Guarded claim cleanup
+      // can reuse it without starting new, expired validation work.
+      if (!verified || version.get().data_version !== before) validatedVersion = undefined;
       throw error;
     }
   }

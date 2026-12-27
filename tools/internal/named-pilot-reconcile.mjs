@@ -4,6 +4,8 @@ import { loadCatalog, reconcileCatalog, saveCatalog } from "./markdown-catalog.m
 import { bindSelectedNamedReads, observeNamed } from "../markdown-inventory.mjs";
 import { ordinaryInventory } from "./ordinary-grant.mjs";
 import {
+  BATCHED_PDF_SOURCE_BYTES,
+  COPIED_CORPUS_PROFILE,
   MARKDOWN_COORDINATES,
   PRACTICAL_COORDINATES,
   CANDIDATE_CORPUS_BYTES,
@@ -18,6 +20,23 @@ import {
 } from "../../core/extraction-profile.mjs";
 import { MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
 import { MAX_SOURCE_BYTES } from "../../core/source-primitives.mjs";
+
+export function bindOriginalExtractor(adapter, lookup, required = false) {
+  if (!adapter && !required) return undefined;
+  if (typeof adapter !== "function") throw Error("unavailable-extraction-profile");
+  return (key, revision, ...args) => {
+    const original = lookup(key);
+    if (original.revision !== revision) throw Error("revision-mismatch");
+    return adapter(original.path, revision, ...args);
+  };
+}
+
+export function bindRequiredOriginalExtractors(adapters, lookup) {
+  return {
+    batchedPdfExtractor: bindOriginalExtractor(adapters.batchedPdfExtractor, lookup, true),
+    docxExtractor: bindOriginalExtractor(adapters.docxExtractor, lookup, true),
+  };
+}
 
 export function selectedReads(paths, coordinates) {
   return paths.grant
@@ -78,7 +97,7 @@ export function restrictedPublicationFence(
   checkStorage,
   verifyLease,
 ) {
-  if (profile !== MD_SCALE_PROFILE) return undefined;
+  if (![MD_SCALE_PROFILE, COPIED_CORPUS_PROFILE].includes(profile)) return undefined;
   const verify = publicationFence(
     (full) => {
       const rotated = current();
@@ -87,7 +106,7 @@ export function restrictedPublicationFence(
       (full ? owner.verify : owner.checkCoordinates)();
     },
     observed.original,
-    MD_SCALE_DESCRIPTOR.maxBytes,
+    profile === COPIED_CORPUS_PROFILE ? BATCHED_PDF_SOURCE_BYTES : MD_SCALE_DESCRIPTOR.maxBytes,
   );
   return (preparedPaths) => {
     verifyLease?.();

@@ -11,6 +11,7 @@ metamodel language. Specify actual interfaces with the first consumer scenario.
 - [MD-SCALE-01 slice B1](md-scale-slice-b1.md): inactive v7 canonical Markdown candidate and one-note characterization.
 - [Practical mixed B2a](practical-mixed-b2a.md) covers inactive v8 publication and committed reads across the three scale profiles.
 - [Practical mixed B2b2](practical-mixed-b2b2.md) describes the explicitly selected synthetic installed route and bounded display.
+- [Restricted copied corpus](restricted-copied-corpus.md) covers the source-tree mixed owner and legacy exclusions.
 - [KMM integration](kmm-integration.md): pinned cross-project boundary.
 - P1a contracts: bounded fixture CLI, lifecycle, pre-extraction admission and
   child interface. Their stated approval/status applies to the specific slice,

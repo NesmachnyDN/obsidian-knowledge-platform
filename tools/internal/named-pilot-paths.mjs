@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { validMarkdownPilotRoot } from "../fixture-child-protocol.mjs";
 import { ordinaryRoot, readGrant } from "./ordinary-grant.mjs";
+import { COPIED_CORPUS_PROFILE } from "../../core/source-coordinates.mjs";
 import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 
 function ownedStat(path, device, directory, optional = false) {
@@ -26,9 +27,9 @@ function ownedStat(path, device, directory, optional = false) {
 }
 
 export function pilotLocation(root, allowOrdinary = false) {
-  const practical = allowOrdinary === MD_SCALE_PROFILE;
+  const practical = [MD_SCALE_PROFILE, COPIED_CORPUS_PROFILE].includes(allowOrdinary);
   if (
-    ![false, true, MD_SCALE_PROFILE].includes(allowOrdinary) ||
+    ![false, true, MD_SCALE_PROFILE, COPIED_CORPUS_PROFILE].includes(allowOrdinary) ||
     (practical && !ordinaryRoot(root)) ||
     (!validMarkdownPilotRoot(root) && !(allowOrdinary && ordinaryRoot(root)))
   )
@@ -36,7 +37,7 @@ export function pilotLocation(root, allowOrdinary = false) {
   const device = lstatSync(root).dev;
   ownedStat(root, device, true);
   const grant = ordinaryRoot(root)
-    ? readGrant(root, practical ? MD_SCALE_PROFILE : undefined)
+    ? readGrant(root, practical ? allowOrdinary : undefined)
     : undefined;
   const sources = grant?.sources ?? join(root, "sources"),
     catalog = join(root, "identity.json"),

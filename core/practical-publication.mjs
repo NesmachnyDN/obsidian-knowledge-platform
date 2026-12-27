@@ -35,7 +35,8 @@ export function bindPracticalPublication(
   }
   async function publish(id, generation, claim, read, signal) {
     const { profile, revision, scope, pathKey } = claim;
-    if (owner && profile !== MD_SCALE_PROFILE) throw Error("unavailable-extraction-profile");
+    if (owner && !owner.mixed && profile !== MD_SCALE_PROFILE)
+      throw Error("unavailable-extraction-profile");
     const descriptor = descriptorForPath(pathKey);
     function eligible() {
       signal?.throwIfAborted();
