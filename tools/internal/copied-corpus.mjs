@@ -1,0 +1,76 @@
+import { COPIED_CORPUS_PROFILE, PRACTICAL_COORDINATES } from "../../core/source-coordinates.mjs";
+import { enableOrdinary } from "./ordinary-grant.mjs";
+import { bindRestrictedAuthority } from "./named-pilot-authority.mjs";
+import { isDeepStrictEqual } from "node:util";
+import { evidenceReference } from "../../core/original-reference.mjs";
+import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
+import { copiedCorpusReader, writeCopiedCorpus } from "./candidate-named-mixed.mjs";
+import { discoverCopied } from "./copied-discovery.mjs";
+import {
+  restrictedWorkBudget,
+  validMaintenanceRequest,
+  validToken,
+} from "./markdown-maintenance-protocol.mjs";
+
+// Trusted local owner only. No launcher, IPC selector or synthetic enrollment.
+export async function prepareCopiedCorpus(vault, subtree) {
+  const root = await enableOrdinary(vault, subtree, COPIED_CORPUS_PROFILE);
+  const authority = bindRestrictedAuthority(root, undefined, undefined, COPIED_CORPUS_PROFILE);
+  try {
+    return { root, token: authority.token };
+  } finally {
+    authority.close();
+  }
+}
+
+export function maintainCopiedCorpus(root, request, adapters, signal) {
+  if (!validMaintenanceRequest(request, PRACTICAL_COORDINATES)) throw Error("BAD_REQUEST");
+  if (!adapters) throw Error("unavailable-extraction-profile");
+  const paths = request.paths?.slice();
+  const budget = restrictedWorkBudget();
+  const work = {
+    get aborted() {
+      return signal?.aborted ?? false;
+    },
+    addEventListener(...args) {
+      signal?.addEventListener(...args);
+    },
+    removeEventListener(...args) {
+      signal?.removeEventListener(...args);
+    },
+    throwIfAborted() {
+      signal?.throwIfAborted();
+      budget.throwIfAborted();
+    },
+  };
+  return writeCopiedCorpus(root, request.token, paths, work, adapters, discoverCopied);
+}
+
+export function openCopiedCorpusReader(root, token) {
+  if (!validToken(token)) throw Error("REVOKED");
+  const { reader, grant } = copiedCorpusReader(root, token);
+  function resolve(reference) {
+    const { hit, original } = reader.resolve(reference);
+    return { hit, original: { ...original, path: grant.subtree + "/" + original.path } };
+  }
+  return {
+    search: reader.search,
+    resolve,
+    close: reader.close,
+    // The host supplies the exact bound vault and one native dispatch function.
+    async handoff(hit, host, signal) {
+      const expected = structuredClone(hit);
+      const reference = evidenceReference(expected);
+      function verify() {
+        signal.throwIfAborted();
+        if (!host.current() || host.vault !== grant.vault) throw Error("REVOKED");
+        const resolved = resolve(reference);
+        if (!isDeepStrictEqual(resolved.hit, expected)) throw Error("evidence-unavailable");
+        return resolved.original;
+      }
+      const original = verify();
+      if (original.profile === MD_SCALE_PROFILE) throw Error("invalid-native-target");
+      return host.open(original, verify, signal);
+    },
+  };
+}

@@ -127,11 +127,14 @@ export function persistentPracticalView(path, scope, options = {}) {
     ...adapters,
   });
 }
-export function persistentRestrictedOwner(path, grant, verifyWrite, verifyCleanup) {
+export function persistentRestrictedOwner(path, grant, verifyWrite, verifyCleanup, adapters) {
   const owner = checkedRestrictedOwner(path, "restricted", PRACTICAL_COORDINATES, grant);
   if (!owner?.lease || typeof verifyWrite !== "function" || typeof verifyCleanup !== "function")
     throw Error("invalid-restricted-owner");
+  if (owner.mixed !== Boolean(adapters)) throw Error("unavailable-extraction-profile");
   return persistentView(path, "restricted", PRACTICAL_COORDINATES, {
+    pdfExtractor: adapters?.batchedPdfExtractor,
+    docxExtractor: adapters?.docxExtractor,
     owner,
     verifyOpen: owner.authority.checkCoordinates,
     verifyWrite,

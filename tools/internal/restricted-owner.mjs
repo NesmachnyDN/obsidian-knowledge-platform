@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 import {
+  COPIED_CORPUS_PROFILE,
   bindRestrictedOwner,
   MAX_MARKDOWN_BATCH,
   PRACTICAL_COORDINATES,
@@ -9,7 +10,7 @@ import {
 import { persistentRestrictedOwner } from "../../core/fixture-lifecycle.mjs";
 import { readNamedView } from "../../core/named-sources.mjs";
 import { pilotIndexStamp, pilotPaths } from "./named-pilot-paths.mjs";
-import { bindRestrictedAuthority } from "./named-pilot-authority.mjs";
+import { bindRestrictedAuthority, publishedRecoveryToken } from "./named-pilot-authority.mjs";
 import { ordinaryInventory, visitRestrictedPracticalInventory } from "./ordinary-grant.mjs";
 import {
   loadRestrictedCatalogRows,
@@ -18,7 +19,11 @@ import {
   restrictedIdentities,
   saveRestrictedCatalog,
 } from "./markdown-catalog.mjs";
-import { restrictedPublicationFence, selectedReads } from "./named-pilot-reconcile.mjs";
+import {
+  bindRequiredOriginalExtractors,
+  restrictedPublicationFence,
+  selectedReads,
+} from "./named-pilot-reconcile.mjs";
 import { openRestrictedLease } from "./restricted-lease.mjs";
 import {
   bindWalPressure,
@@ -34,11 +39,15 @@ import {
   validPaths,
   validToken,
 } from "./markdown-maintenance-protocol.mjs";
-
-import { decodeStat, encodeStat, openDiscoveryCheckpoint } from "./restricted-discovery.mjs";
-
-// Only metadata is spooled. All three projections share the same bounded
-// keyset walk; the root directory has the empty path key.
+import {
+  decodeStat,
+  encodeStat,
+  openDiscoveryCheckpoint,
+  initialValidation,
+  validationSnapshot,
+  verifyOpenedCatalogue,
+} from "./restricted-discovery.mjs";
+// The root directory has the empty path key.
 function snapshotRows(db, checkpoint) {
   db.exec(`CREATE TEMP TABLE okp_owner_snapshot(
     path_key TEXT PRIMARY KEY NOT NULL, kind TEXT NOT NULL, stamp TEXT NOT NULL, revision TEXT
@@ -96,8 +105,6 @@ function snapshotRows(db, checkpoint) {
 function observe(db, paths, prior, checkpoint, signal, memo) {
   const snapshot = snapshotRows(db, checkpoint);
   const identities = restrictedIdentities(prior);
-  // An empty catalogue has no lookups. A stable catalogue already has a
-  // sealed proof, so avoid rebuilding its UUID table on every retry.
   let desired = identities.size ? undefined : prepareDesiredRows(prior);
   let count = 0,
     excluded = 0,
@@ -120,6 +127,7 @@ function observe(db, paths, prior, checkpoint, signal, memo) {
     },
     signal,
     memo,
+    paths.grant.profile,
   );
   changed ||= count !== identities.size;
   if (changed && !desired) {
@@ -143,8 +151,6 @@ function observe(db, paths, prior, checkpoint, signal, memo) {
 function pageBudget(db, root, writing) {
   privateTempRoot(root);
   const available = checkStorageHeadroom(root);
-  // Quarter allowances for TEMP, main growth and durable discovery scratch;
-  // the remainder covers catalogue replacement, journals/WAL and the reserve.
   db.exec("PRAGMA main.cache_size=-2048; PRAGMA temp_store=FILE");
   if (writing) {
     db.exec("PRAGMA wal_autocheckpoint=256; PRAGMA journal_size_limit=0");
@@ -176,40 +182,144 @@ async function resumeKnown({ paths, memo, token, proof, publish, view, signal })
   }
   return resumed;
 }
-
-function openRestrictedReadView(path, grant) {
-  return readNamedView(
-    path,
-    "restricted",
-    PRACTICAL_COORDINATES,
-    undefined,
-    true,
-    undefined,
-    grant,
-  );
+function closeOwnerResources(view, memo, active, prior, lease) {
+  try {
+    view?.close();
+  } finally {
+    try {
+      memo?.close();
+    } finally {
+      try {
+        active?.close();
+        prior?.close();
+      } finally {
+        lease?.close();
+      }
+    }
+  }
+}
+function bindVersionFence(db) {
+  const version = db.prepare("PRAGMA data_version");
+  const initial = version.get().data_version;
+  return () => {
+    if (version.get().data_version !== initial) throw Error("evidence-unavailable");
+  };
+}
+function pauseDiscovery(memo, token, mixedWriter, prior, active, resumed) {
+  if (!mixedWriter && prior.count && active === prior && !resumed) memo.advance(token, "");
+  else memo.flush();
 }
 
-// The hook runs only during the guarded open. The raw connection stays
-// inside this owner. Closing the view also retires all connection-local TEMP.
-function openOwner(root, token, signal, writing, selected) {
+function ownerOperations(options, session) {
+  const { root, profile, paths, prior, view, proof, checkpoint, mixedWriter, signal, memo } =
+    options;
+  const { token, discoverCopied, connection, close, checkIdentity, leaseRecoveryCheck } = options;
+  function recoveryToken() {
+    if (!session.published) return undefined;
+    leaseRecoveryCheck();
+    return publishedRecoveryToken(root, session.published, prior);
+  }
+  function publish(observed, discovery) {
+    function verifyPrior() {
+      if (mixedWriter) memo.verifyCatalogue(prior, "publish-pressure", checkpoint);
+      else prior.verify();
+      if (discovery?.verifyPrior) {
+        if (!discovery.completionRetry) discovery.verifyPrior();
+      } else observed.verify();
+      checkpoint();
+    }
+    if (discovery?.changed) {
+      const published = saveRestrictedCatalog(paths.catalog, discovery.desired, verifyPrior);
+      prior.verifyCoordinates();
+      session.published = published;
+      const scan = mixedWriter ? checkpoint : undefined;
+      session.active = bindRestrictedAuthority(root, undefined, published, profile, scan);
+      session.published = undefined;
+      prior.verifyCoordinates();
+    } else verifyPrior();
+    session.originals = observed;
+    session.fence = restrictedPublicationFence(
+      profile,
+      prior,
+      () => session.active,
+      observed,
+      checkStorageHeadroom,
+    );
+    if (!mixedWriter) return session.active;
+    return {
+      token: session.active.token,
+      root,
+      verify: () => memo.verifyCatalogue(session.active, "finish-pressure", checkpoint),
+    };
+  }
+  return {
+    paths,
+    view,
+    proof,
+    prior,
+    publish,
+    checkpoint,
+    async discover() {
+      if (!mixedWriter && signal && prior.count)
+        session.resumed = await resumeKnown({ paths, memo, token, proof, publish, view, signal });
+      session.preparing = true;
+      const discovery = mixedWriter
+        ? discoverCopied(paths.grant, proof, token, memo, checkpoint, signal, () =>
+            validationSnapshot(root, session.active.token),
+          )
+        : observe(connection, paths, proof, checkpoint, signal, memo);
+      memo.flush();
+      const authority = mixedWriter
+        ? discovery.publish(() => publish(discovery.observed, discovery), recoveryToken)
+        : publish(discovery.observed, discovery);
+      if (mixedWriter && discovery.changed) discovery.rotated(authority.token);
+      session.preparing = false;
+      return { ...discovery, authority };
+    },
+    close,
+    retireDiscovery() {
+      memo?.retire();
+    },
+    pausedToken() {
+      if (mixedWriter && session.published) return recoveryToken();
+      checkIdentity();
+      if (!mixedWriter) session.active.verify();
+      if (session.preparing)
+        pauseDiscovery(memo, token, mixedWriter, prior, session.active, session.resumed);
+      return session.active.token;
+    },
+  };
+}
+
+function openOwner(root, token, signal, writing, selected, profile, adapters, discoverCopied) {
+  const coordinates =
+    profile === COPIED_CORPUS_PROFILE ? PRACTICAL_COORDINATES : SCALE_MARKDOWN_COORDINATES;
+  const session = { preparing: false, resumed: false };
   if (!validToken(token)) throw Error("REVOKED");
-  const prior = bindRestrictedAuthority(root, token);
-  let active = prior,
+  const mixedWriter = writing && profile === COPIED_CORPUS_PROFILE;
+  let admitting = mixedWriter,
+    prior,
+    paths,
     view,
     proof,
     connection,
-    preparing = false,
-    resumed = false,
-    fence,
     checkVersion,
     checkWal,
     lease,
     memo;
-  function checkIdentity() {
+  function leaseRecoveryCheck() {
     checkVersion?.();
     lease?.verify();
-    if (active !== prior) prior.verifyCoordinates();
-    active.checkCoordinates();
+  }
+  function checkIdentity() {
+    leaseRecoveryCheck();
+    if (!session.active) {
+      if (pilotPaths(root, profile).grant.stamp !== paths.grant.stamp) throw Error("REVOKED");
+      return;
+    }
+    // During atomic rotation only the new binding/recovery path checks the catalogue.
+    if (session.published || session.active !== prior) prior.verifyCoordinates();
+    if (!session.published) session.active.checkCoordinates();
   }
   function checkpoint() {
     signal?.throwIfAborted();
@@ -217,50 +327,51 @@ function openOwner(root, token, signal, writing, selected) {
     checkStorageHeadroom(root);
     checkWal?.();
   }
-  function close() {
-    try {
-      view?.close();
-    } finally {
-      try {
-        memo?.close();
-      } finally {
-        try {
-          active.close();
-          prior.close();
-        } finally {
-          lease?.close();
-        }
-      }
-    }
-  }
+  const close = () => closeOwnerResources(view, memo, session.active, prior, lease);
   try {
-    const paths = pilotPaths(root, MD_SCALE_PROFILE);
+    paths = pilotPaths(root, profile);
     if (writing) {
       checkpoint();
-      lease = openRestrictedLease(root);
+      lease = openRestrictedLease(root, profile);
       checkWal = bindWalPressure(root, checkStorageHeadroom(root));
+      if (mixedWriter) memo = openDiscoveryCheckpoint(root, lease, checkIdentity, coordinates);
     }
+    const scan = mixedWriter ? checkpoint : undefined;
+    session.active = bindRestrictedAuthority(root, token, undefined, profile, scan);
+    prior = session.active;
+    const before = mixedWriter ? validationSnapshot(root, token) : null;
     const grant = bindRestrictedOwner(
       paths.db,
       prior,
       (db) => {
-        const version = db.prepare("PRAGMA data_version");
-        const initial = version.get().data_version;
-        checkVersion = () => {
-          if (version.get().data_version !== initial) throw Error("evidence-unavailable");
-        };
+        checkVersion = bindVersionFence(db);
         const budget = pageBudget(db, root, writing);
-        const loaded = loadRestrictedCatalogRows(paths.catalog, db, root, budget, checkpoint);
+        const loaded = loadRestrictedCatalogRows(
+          paths.catalog,
+          db,
+          root,
+          budget,
+          checkpoint,
+          coordinates,
+        );
         prior.checkFingerprint(loaded.observed);
         proof = loaded.proof;
-        if (writing && !selected) {
-          memo = openDiscoveryCheckpoint(root, lease, checkIdentity);
+        if (!mixedWriter && writing && !selected) {
+          memo = openDiscoveryCheckpoint(root, lease, checkIdentity, coordinates);
           connection = db;
         }
         return proof;
       },
       lease,
       signal,
+      mixedWriter
+        ? () => {
+            memo.catalogPressure(token, false);
+            admitting = false;
+            return initialValidation(root, token, before, memo, signal, checkIdentity);
+          }
+        : undefined,
+      scan,
     );
     if (writing) {
       view = persistentRestrictedOwner(
@@ -268,122 +379,121 @@ function openOwner(root, token, signal, writing, selected) {
         grant,
         (keys) => {
           checkpoint();
-          fence(keys);
+          session.fence(keys);
         },
         checkIdentity,
+        adapters &&
+          bindRequiredOriginalExtractors(adapters, (key) => {
+            checkpoint();
+            return session.originals.original(key, coordinates.maxBytes(key));
+          }),
       );
     } else {
-      view = openRestrictedReadView(paths.db, grant);
-    }
-    prior.verify();
-    checkpoint();
-    function publish(observed, discovery) {
-      function verifyPrior() {
-        observed.verify();
-        prior.verify();
-        checkpoint();
-      }
-      if (discovery?.changed) {
-        const published = saveRestrictedCatalog(paths.catalog, discovery.desired, verifyPrior);
-        prior.verifyCoordinates();
-        active = bindRestrictedAuthority(root, undefined, published);
-        prior.verifyCoordinates();
-      } else verifyPrior();
-      fence = restrictedPublicationFence(
-        MD_SCALE_PROFILE,
-        prior,
-        () => active,
-        observed,
-        checkStorageHeadroom,
+      view = readNamedView(
+        paths.db,
+        "restricted",
+        PRACTICAL_COORDINATES,
+        undefined,
+        true,
+        undefined,
+        grant,
       );
-      return active;
     }
-    return {
-      paths,
-      view,
-      proof,
-      prior,
-      publish,
-      checkpoint,
-      async discover() {
-        if (signal && prior.count)
-          resumed = await resumeKnown({ paths, memo, token, proof, publish, view, signal });
-        preparing = true;
-        const discovery = observe(connection, paths, proof, checkpoint, signal, memo);
-        memo.flush();
-        const authority = publish(discovery.observed, discovery);
-        preparing = false;
-        return { ...discovery, authority };
+    verifyOpenedCatalogue(prior, memo, scan);
+    checkpoint();
+    return ownerOperations(
+      {
+        root,
+        profile,
+        paths,
+        prior,
+        view,
+        proof,
+        checkpoint,
+        mixedWriter,
+        signal,
+        memo,
+        token,
+        discoverCopied,
+        connection,
+        close,
+        checkIdentity,
+        leaseRecoveryCheck,
       },
-      close,
-      retireDiscovery() {
-        memo?.retire();
-      },
-      pausedToken() {
-        // A pause may follow an atomic catalogue rotation. Rebind the exact
-        // current authority, without certifying source/index completeness.
-        checkIdentity();
-        active.verify();
-        if (preparing) {
-          // Only a cooperative pause can commit the remaining observations.
-          // Leave an exhausted cursor in place for one clean full attempt.
-          // Otherwise the same prefix can consume every verification window.
-          if (prior.count && active === prior && !resumed) memo.advance(token, "");
-          else memo.flush();
-        }
-        return active.token;
-      },
-    };
+      session,
+    );
   } catch (error) {
-    close();
+    try {
+      if (admitting && memo && error instanceof RestrictedWorkWindowExpired) {
+        checkVersion = undefined;
+        memo.catalogPressure(token, true);
+      }
+    } finally {
+      close();
+    }
     throw error;
   }
 }
 
-export function openRestrictedWorkerReader(root, token) {
-  const before = pilotIndexStamp(root, MD_SCALE_PROFILE);
-  return { before, ...openOwner(root, token, undefined, false) };
+export function openRestrictedWorkerReader(root, token, profile = MD_SCALE_PROFILE) {
+  const before = pilotIndexStamp(root, profile);
+  return { before, ...openOwner(root, token, undefined, false, undefined, profile) };
 }
 
-export async function maintainRestrictedWorker(coordinates, root, token, paths, signal) {
+async function refreshOwnerSelection(owner, paths, signal) {
+  const { view, proof } = owner;
+  if (paths.some((path) => !proof.idFor(path))) return reconciliationRequired();
+  const selected = selectedReads(owner.paths, PRACTICAL_COORDINATES);
+  const byPath = { get: proof.idFor, size: owner.prior.count };
+  const authority = owner.publish(selected);
+  const result = await refreshRestrictedSelection(view, byPath, paths, selected, authority, signal);
+  owner.checkpoint();
+  return result;
+}
+
+function restrictedWorkerError(error, owner, token, paths, progress) {
+  if (!(error instanceof RestrictedWorkWindowExpired)) {
+    if (
+      error.code === "ENOENT" ||
+      error.message === "refresh-not-ready" ||
+      error.message === "fixture-inventory-changed"
+    )
+      progress?.invalidate();
+    throw error;
+  }
+  const next = owner ? owner.pausedToken() : token;
+  if (paths) return reconciliationRequired();
+  return { token: next, paused: true };
+}
+
+export async function maintainRestrictedWorker(
+  coordinates,
+  root,
+  token,
+  paths,
+  signal,
+  adapters,
+  discoverCopied,
+) {
+  if (adapters && typeof discoverCopied !== "function") throw Error("invalid-restricted-owner");
+  const profile = adapters ? COPIED_CORPUS_PROFILE : MD_SCALE_PROFILE;
   if (coordinates !== PRACTICAL_COORDINATES) throw Error("invalid-restricted-owner");
-  if (paths !== undefined && !validPaths(paths, SCALE_MARKDOWN_COORDINATES))
-    throw Error("invalid-refresh-hints");
-  let owner;
+  const allowed = adapters ? PRACTICAL_COORDINATES : SCALE_MARKDOWN_COORDINATES;
+  if (paths !== undefined && !validPaths(paths, allowed)) throw Error("invalid-refresh-hints");
+  let owner, progress;
   try {
-    owner = openOwner(root, token, signal, true, paths);
-    const { view, proof } = owner;
-    if (paths) {
-      if (paths.some((path) => !proof.idFor(path))) return reconciliationRequired();
-      const selected = selectedReads(owner.paths, PRACTICAL_COORDINATES);
-      const byPath = { get: proof.idFor, size: owner.prior.count };
-      const authority = owner.publish(selected);
-      const result = await refreshRestrictedSelection(
-        view,
-        byPath,
-        paths,
-        selected,
-        authority,
-        signal,
-      );
-      // COMMIT can append WAL frames after the publication fence. Check the
-      // original allowance and remaining reserve while the lease is still held.
-      owner.checkpoint();
-      return result;
-    }
+    owner = openOwner(root, token, signal, true, paths, profile, adapters, discoverCopied);
+    const { view } = owner;
+    if (paths) return await refreshOwnerSelection(owner, paths, signal);
     const { observed, byPath, authority } = await owner.discover();
+    progress = byPath.progress;
     const receipt = await reconcileRestricted(view, { byPath }, observed, authority, signal);
     signal?.throwIfAborted();
     owner.retireDiscovery();
     signal?.throwIfAborted();
     return receipt;
   } catch (error) {
-    if (!(error instanceof RestrictedWorkWindowExpired)) throw error;
-    // Before openOwner returns no catalogue publication has occurred. The
-    // parent must still rebind the original exact authority before retry.
-    const next = owner ? owner.pausedToken() : token;
-    if (paths) return reconciliationRequired();
-    return { token: next, paused: true };
+    return restrictedWorkerError(error, owner, token, paths, progress);
   } finally {
     owner?.close();
   }
