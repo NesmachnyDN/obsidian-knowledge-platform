@@ -22,6 +22,7 @@ import { restrictedPublicationFence, selectedReads } from "./named-pilot-reconci
 import { openRestrictedLease } from "./restricted-lease.mjs";
 import {
   checkStorageHeadroom,
+  pageAllowance,
   reconcileRestricted,
   refreshRestrictedSelection,
 } from "./restricted-reconcile.mjs";
@@ -32,16 +33,7 @@ import {
   validToken,
 } from "./markdown-maintenance-protocol.mjs";
 
-const stampKeys = ["dev", "ino", "mode", "nlink", "size", "mtimeNs", "ctimeNs"];
-
-function encodeStat(stat) {
-  return JSON.stringify(stampKeys.map((key) => String(stat[key])));
-}
-
-function decodeStat(value) {
-  const values = JSON.parse(value);
-  return Object.fromEntries(stampKeys.map((key, i) => [key, BigInt(values[i])]));
-}
+import { decodeStat, encodeStat, openDiscoveryCheckpoint } from "./restricted-discovery.mjs";
 
 // Only metadata is spooled. All three projections share the same bounded
 // keyset walk; the root directory has the empty path key.
@@ -99,7 +91,7 @@ function snapshotRows(db, checkpoint) {
   };
 }
 
-function observe(db, paths, prior, checkpoint, signal) {
+function observe(db, paths, prior, checkpoint, signal, memo) {
   const snapshot = snapshotRows(db, checkpoint);
   const desired = prepareDesiredRows(prior);
   let count = 0,
@@ -123,6 +115,7 @@ function observe(db, paths, prior, checkpoint, signal) {
       }
     },
     signal,
+    memo,
   );
   desired.seal(count);
   const observed = ordinaryInventory(paths.grant, true, snapshot);
@@ -136,26 +129,32 @@ function observe(db, paths, prior, checkpoint, signal) {
   };
 }
 
+function observeCheckpointed(db, paths, proof, checkpoint, signal, memo) {
+  try {
+    const discovery = observe(db, paths, proof, checkpoint, signal, memo);
+    memo.flush();
+    return discovery;
+  } catch (error) {
+    // At this point the guarded canonical connection is still open. Only
+    // cooperative expiry may commit remaining already-verified metadata.
+    if (error instanceof RestrictedWorkWindowExpired) memo.flush();
+    throw error;
+  }
+}
+
 function pageBudget(db, root, writing) {
   privateTempRoot(root);
   const available = checkStorageHeadroom(root);
-  // One quarter for TEMP and one quarter for main growth. Leave the rest
-  // for the catalogue replacement, journals and WAL, plus the shared reserve.
+  // Quarter allowances for TEMP, main growth and durable discovery scratch;
+  // the remainder covers catalogue replacement, journals/WAL and the reserve.
   db.exec("PRAGMA main.cache_size=-2048; PRAGMA temp_store=FILE");
-  const max = 4294967294n;
-  function allowance(schema, existing = 0n) {
-    const { page_size } = db.prepare(`PRAGMA ${schema}.page_size`).get();
-    const pages = existing + available / (4n * BigInt(page_size));
-    if (pages <= existing) throw Error("index-storage-pressure");
-    return Number(pages > max ? max : pages);
-  }
   if (writing) {
     const { page_count } = db.prepare("PRAGMA main.page_count").get();
-    const limit = allowance("main", BigInt(page_count));
+    const limit = pageAllowance(db, "main", available, BigInt(page_count));
     if (db.prepare(`PRAGMA main.max_page_count=${limit}`).get().max_page_count !== limit)
       throw Error("index-storage-pressure");
   }
-  return allowance("temp");
+  return pageAllowance(db, "temp", available);
 }
 
 // The hook runs only during the guarded open. The raw connection stays
@@ -169,7 +168,8 @@ function openOwner(root, token, signal, writing, selected) {
     discovery,
     fence,
     checkVersion,
-    lease;
+    lease,
+    memo;
   function checkIdentity() {
     checkVersion?.();
     lease?.verify();
@@ -186,10 +186,14 @@ function openOwner(root, token, signal, writing, selected) {
       view?.close();
     } finally {
       try {
-        active.close();
-        prior.close();
+        memo?.close();
       } finally {
-        lease?.close();
+        try {
+          active.close();
+          prior.close();
+        } finally {
+          lease?.close();
+        }
       }
     }
   }
@@ -212,7 +216,10 @@ function openOwner(root, token, signal, writing, selected) {
         const loaded = loadRestrictedCatalogRows(paths.catalog, db, root, budget, checkpoint);
         prior.checkFingerprint(loaded.observed);
         proof = loaded.proof;
-        if (writing && !selected) discovery = observe(db, paths, proof, checkpoint, signal);
+        if (writing && !selected) {
+          memo = openDiscoveryCheckpoint(root, lease, checkIdentity);
+          discovery = observeCheckpointed(db, paths, proof, checkpoint, signal, memo);
+        }
         return proof;
       },
       lease,
@@ -247,6 +254,9 @@ function openOwner(root, token, signal, writing, selected) {
       prior,
       discovery,
       close,
+      retireDiscovery() {
+        memo?.retire();
+      },
       pausedToken() {
         // A pause may follow an atomic catalogue rotation. Rebind the exact
         // current authority, without certifying source/index completeness.
@@ -305,7 +315,9 @@ export async function maintainRestrictedWorker(coordinates, root, token, paths, 
     }
     const { observed, byPath } = discovery;
     const authority = owner.publish(observed);
-    return await reconcileRestricted(view, { byPath }, observed, authority, signal);
+    const receipt = await reconcileRestricted(view, { byPath }, observed, authority, signal);
+    owner.retireDiscovery();
+    return receipt;
   } catch (error) {
     if (!(error instanceof RestrictedWorkWindowExpired)) throw error;
     // Before openOwner returns no catalogue publication has occurred. The

@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { countDiscoveryWrites } from "./support/restricted-discovery.mjs";
 
 import { MD_SCALE_PROFILE, MD_SCALE_DESCRIPTOR } from "../core/extraction-profile.mjs";
 import { bindFixtureAdmission } from "../core/fixture-admission.mjs";
@@ -636,4 +637,74 @@ test("restricted staging interruption is bounded and subsequent batches retain c
     rows.all().some(({ path_key }) => path_key === "01.md"),
     false,
   );
+});
+
+test("durable digest discovery progresses before first publication through repeated pauses and changed membership", async (t) => {
+  const { vault, notes } = context(t);
+  for (let i = 0; i < 12; i++) writeFileSync(join(notes, i + ".md"), "TOKEN " + i);
+  const root = await enableOrdinary(vault, "Notes", MD_SCALE_PROFILE);
+  bindScratch(t, root);
+  const initial = practicalToken(root);
+  const catalog = join(root, "identity.json");
+  const before = readFileSync(catalog);
+  const checkpoint = join(root, "restricted-discovery.sqlite");
+  const peer = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
+  t.after(() => peer.close());
+  const open = fs.openSync;
+  for (let window = 1; window <= 3; window++) {
+    let now = 0,
+      reads = 0;
+    t.mock.method(performance, "now", () => now);
+    t.mock.method(fs, "openSync", (path, ...args) => {
+      const fd = open(path, ...args);
+      if (typeof path === "string" && path.endsWith(".md") && ++reads === 3)
+        now = RESTRICTED_WORK_WINDOW_MS;
+      return fd;
+    });
+    syncBuiltinESMExports();
+    try {
+      const paused = await executeRestrictedPracticalMaintenance(
+        root,
+        { op: "reconcile", token: initial },
+        true,
+      );
+      assert.deepEqual(paused, { token: initial, result: reconciliationRequired() });
+      assert.equal(reads, 3);
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+    const db = new DatabaseSync(checkpoint, { readOnly: true });
+    assert.equal(db.prepare("SELECT count(*) AS n FROM observation").get().n, 3 * window);
+    db.close();
+    assert.equal(peer.prepare("SELECT count(*) AS n FROM source").get().n, 0);
+    assert.deepEqual(readFileSync(catalog), before);
+  }
+  const db = new DatabaseSync(checkpoint, { readOnly: true });
+  const [changed, deleted] = db
+    .prepare("SELECT path_key FROM observation ORDER BY path_key LIMIT 2")
+    .all();
+  db.close();
+  writeFileSync(join(notes, changed.path_key), "CHANGED TOKEN");
+  rmSync(join(notes, deleted.path_key));
+  writeFileSync(join(notes, "new.md"), "NEW TOKEN");
+  const observations = countDiscoveryWrites(t, peer);
+  const receipt = await maintainRestrictedMarkdown(root, initial);
+  assert.equal(observations(), 5); // three unseen + one changed + one new, seven reused
+  assert.equal(receipt.summary.outcomes.complete, 12);
+  assert.equal(receipt.summary.completeWithinPlan, true);
+  assert(!fs.existsSync(checkpoint));
+  assert.equal(
+    peer.prepare("SELECT count(*) AS n FROM source WHERE path_key=?").get(deleted.path_key).n,
+    0,
+  );
+  const reader = openRestrictedPracticalMarkdownReader(root, receipt.token, true);
+  try {
+    const hits = reader.search({ term: "CHANGED", predicate: null, limit: 5 }).hits;
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].sourcePath, changed.path_key);
+    assert.equal(hits[0].line, 1);
+  } finally {
+    reader.close();
+  }
 });

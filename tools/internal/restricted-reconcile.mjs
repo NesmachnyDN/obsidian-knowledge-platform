@@ -19,6 +19,14 @@ export function checkStorageHeadroom(root) {
   return available;
 }
 
+export function pageAllowance(db, schema, available, existing = 0n) {
+  const max = 4294967294n;
+  const { page_size } = db.prepare("PRAGMA " + schema + ".page_size").get();
+  const pages = existing + available / (4n * BigInt(page_size));
+  if (pages <= existing) throw Error("index-storage-pressure");
+  return Number(pages > max ? max : pages);
+}
+
 function* pages(view, signal) {
   let after = "";
   for (;;) {

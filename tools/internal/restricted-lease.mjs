@@ -11,7 +11,13 @@ const MAX_LEASE_BYTES = 64 * 1024;
 const NAME = "restricted-lease.sqlite";
 const APPLICATION_ID = 0x4f4b4c31;
 
-function privateFile(path, device, optional = false) {
+export function privateRestrictedMetadataFile(
+  path,
+  device,
+  optional = false,
+  maxBytes = MAX_LEASE_BYTES,
+  invalid = "invalid-restricted-lease",
+) {
   const stat = lstatSync(path, { bigint: true, throwIfNoEntry: !optional });
   if (!stat && optional) return;
   if (
@@ -20,10 +26,10 @@ function privateFile(path, device, optional = false) {
     stat.uid !== BigInt(process.getuid()) ||
     (stat.mode & 0o777n) !== 0o600n ||
     stat.dev !== device ||
-    stat.size > BigInt(MAX_LEASE_BYTES) ||
+    (maxBytes !== null && stat.size > BigInt(maxBytes)) ||
     realpathSync(path) !== path
   )
-    throw Error("invalid-restricted-lease");
+    throw Error(invalid);
   return stat;
 }
 
@@ -41,16 +47,16 @@ function acquire(db) {
   }
 }
 
-function format(db) {
+export function metadataFormat(db, limit) {
   return {
     id: db.prepare("PRAGMA application_id").get().application_id,
     version: db.prepare("PRAGMA user_version").get().user_version,
-    rows: db.prepare("SELECT name,type FROM sqlite_schema LIMIT 2").all(),
+    rows: db.prepare("SELECT name,type FROM sqlite_schema ORDER BY name LIMIT ?").all(limit),
   };
 }
 
 function identity(db, grant) {
-  const prior = format(db);
+  const prior = metadataFormat(db, 2);
   if (!prior.rows.length && prior.id === 0 && prior.version === 0) {
     db.exec("CREATE TABLE lease (id TEXT NOT NULL, grant_stamp TEXT NOT NULL) STRICT");
     db.prepare("INSERT INTO lease VALUES (?,?)").run(randomUUID(), grant);
@@ -58,7 +64,7 @@ function identity(db, grant) {
     db.exec("COMMIT");
     acquire(db);
   }
-  const { id, version, rows: schema } = format(db);
+  const { id, version, rows: schema } = metadataFormat(db, 2);
   if (
     id !== APPLICATION_ID ||
     version !== 1 ||
@@ -89,17 +95,18 @@ export function openRestrictedLease(root) {
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
   }
-  const initial = privateFile(path, device);
+  const initial = privateRestrictedMetadataFile(path, device);
   for (const suffix of ["-wal", "-shm"]) {
-    if (privateFile(path + suffix, device, true)) throw Error("invalid-restricted-lease");
+    if (privateRestrictedMetadataFile(path + suffix, device, true))
+      throw Error("invalid-restricted-lease");
   }
-  privateFile(path + "-journal", device, true);
+  privateRestrictedMetadataFile(path + "-journal", device, true);
   const db = new DatabaseSync(path);
   let live = true,
     stable;
   function verify() {
     if (!live) throw Error("invalid-restricted-lease");
-    const stat = privateFile(path, device);
+    const stat = privateRestrictedMetadataFile(path, device);
     if (
       stat.ino !== initial.ino ||
       stat.dev !== initial.dev ||
@@ -126,7 +133,7 @@ export function openRestrictedLease(root) {
         identity(db, grant.stamp),
       ]),
     );
-    stable = privateFile(path, device);
+    stable = privateRestrictedMetadataFile(path, device);
     verify();
     return { id, holder: randomUUID(), verify, close };
   } catch (error) {

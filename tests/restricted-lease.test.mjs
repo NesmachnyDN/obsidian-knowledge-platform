@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
+  existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -13,6 +15,7 @@ import {
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { countDiscoveryWrites } from "./support/restricted-discovery.mjs";
 
 import {
   admissionToken,
@@ -28,6 +31,8 @@ import {
   refreshSelectedRestrictedPracticalMarkdown,
 } from "../tools/internal/candidate-named-mixed.mjs";
 import { openRestrictedLease } from "../tools/internal/restricted-lease.mjs";
+import { openDiscoveryCheckpoint } from "../tools/internal/restricted-discovery.mjs";
+import { sourceDigest } from "../core/source-primitives.mjs";
 
 async function context(t) {
   const temp = mkdtempSync("/tmp/okp-lease-");
@@ -64,14 +69,17 @@ const childProgram = String.raw`
 import { DatabaseSync } from "node:sqlite";
 import { writeSync } from "node:fs";
 import { maintainRestrictedMarkdown } from "./tools/internal/candidate-named-mixed.mjs";
-const [root, token, selected] = process.argv.slice(1);
+const [root, token, selected, mode] = process.argv.slice(1);
 const observer = new DatabaseSync(root + "/index.sqlite", { readOnly: true });
 const stmt = Object.getPrototypeOf(observer.prepare("SELECT 1"));
 const run = stmt.run;
-let reserved = false;
+let reserved = false, observations = 0;
 stmt.run = function (...args) {
   const result = run.apply(this, args);
-  if (this.sourceSQL.includes("UPDATE source SET detail=?") && args[0] !== "{}" && result.changes === 1)
+  if (mode === "discovery") {
+    if (this.sourceSQL.includes("INSERT INTO observation") && ++observations === 16)
+      reserved = true;
+  } else if (this.sourceSQL.includes("UPDATE source SET detail=?") && args[0] !== "{}" && result.changes === 1)
     reserved = true;
   return result;
 };
@@ -88,10 +96,10 @@ connection.exec = function (sql) {
 await maintainRestrictedMarkdown(root, token, selected === "yes" ? ["held.md"] : undefined);
 `;
 
-async function holdClaim(t, root, current, selected) {
+async function holdAfterCommit(t, root, current, selected, mode = "claim") {
   const child = spawn(
     process.execPath,
-    ["--input-type=module", "-e", childProgram, root, current, selected ? "yes" : "no"],
+    ["--input-type=module", "-e", childProgram, root, current, selected ? "yes" : "no", mode],
     { cwd: new URL("..", import.meta.url), stdio: ["ignore", "pipe", "pipe"] },
   );
   let stderr = "";
@@ -128,7 +136,7 @@ for (const selected of [false, true]) {
       t.after(() => peer.close());
       const row = peer.prepare("SELECT * FROM source WHERE path_key=?");
       const stable = row.get("stable.md");
-      const kill = await holdClaim(t, root, current, selected);
+      const kill = await holdAfterCommit(t, root, current, selected);
       const held = row.get("held.md");
       assert.equal(held.outcome, "pending");
       assert(validPendingAdmission(JSON.parse(held.detail), true));
@@ -175,7 +183,7 @@ test(
     writeFileSync(join(notes, "held.md"), "TOKEN");
     const initial = await maintainRestrictedMarkdown(root, token(root));
     writeFileSync(join(notes, "held.md"), "CHANGED TOKEN");
-    const kill = await holdClaim(t, root, initial.token, true);
+    const kill = await holdAfterCommit(t, root, initial.token, true);
     await kill();
     const peer = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
     t.after(() => peer.close());
@@ -188,6 +196,14 @@ test(
     // Only restore the known original synthetic lease after both writers retired.
     rmSync(lease);
     renameSync(old, lease);
+    // The failed foreign-lease scan left a known disposable synthetic memo.
+    // First prove that restoring the lease does not silently adopt it.
+    await assert.rejects(
+      maintainRestrictedMarkdown(root, initial.token),
+      /invalid-discovery-checkpoint/u,
+    );
+    assert.deepEqual(row.get(), held);
+    rmSync(join(root, "restricted-discovery.sqlite"));
     await maintainRestrictedMarkdown(root, initial.token);
     assert.equal(row.get().outcome, "complete");
   },
@@ -226,7 +242,7 @@ test(
     writeFileSync(join(notes, "held.md"), "TOKEN");
     const initial = await maintainRestrictedMarkdown(root, token(root));
     writeFileSync(join(notes, "held.md"), "CHANGED TOKEN");
-    const kill = await holdClaim(t, root, initial.token, true);
+    const kill = await holdAfterCommit(t, root, initial.token, true);
     await kill();
     rmSync(join(notes, "held.md"));
     const result = await maintainRestrictedMarkdown(root, initial.token);
@@ -242,3 +258,66 @@ test(
     }
   },
 );
+
+test(
+  "hard worker retirement preserves bounded committed pre-publication discovery metadata",
+  { timeout: 15000 },
+  async (t) => {
+    const { root, notes } = await context(t);
+    for (let i = 0; i < 24; i++) writeFileSync(join(notes, i + ".md"), "TOKEN " + i);
+    const initial = token(root);
+    const checkpoint = join(root, "restricted-discovery.sqlite");
+    const stop = await holdAfterCommit(t, root, initial, false, "discovery");
+    await stop();
+    const memo = new DatabaseSync(checkpoint, { readOnly: true });
+    assert.equal(memo.prepare("SELECT count(*) AS n FROM observation").get().n, 16);
+    memo.close();
+    const peer = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
+    t.after(() => peer.close());
+    assert.equal(peer.prepare("SELECT count(*) AS n FROM source").get().n, 0);
+    assert.equal(token(root), initial);
+    const observations = countDiscoveryWrites(t, peer);
+    const result = await maintainRestrictedMarkdown(root, initial);
+    assert.equal(observations(), 8);
+    assert.equal(result.summary.outcomes.complete, 24);
+    assert.equal(result.summary.completeWithinPlan, true);
+    assert(!existsSync(checkpoint));
+  },
+);
+
+test("discovery checkpoint refuses unsafe coordinates and altered digest proof without reading original bytes", async (t) => {
+  const { root, notes } = await context(t);
+  const path = join(root, "restricted-discovery.sqlite");
+  const outside = path + ".untrusted";
+  writeFileSync(outside, "UNTRUSTED", { mode: 0o600 });
+  const original = readFileSync(outside);
+  symlinkSync(outside, path);
+  const lease = openRestrictedLease(root);
+  t.after(() => lease.close());
+  assert.throws(
+    () => openDiscoveryCheckpoint(root, lease, lease.verify),
+    /invalid-discovery-checkpoint/u,
+  );
+  assert.deepEqual(readFileSync(outside), original);
+  rmSync(path);
+  const key = "note.md",
+    note = join(notes, key);
+  writeFileSync(note, "SYNTHETIC");
+  const stamp = lstatSync(note, { bigint: true });
+  const memo = openDiscoveryCheckpoint(root, lease, lease.verify);
+  memo.remember(key, stamp, sourceDigest(Buffer.from("SYNTHETIC")));
+  memo.flush();
+  memo.close();
+  const peer = new DatabaseSync(path);
+  peer.prepare("UPDATE observation SET revision=? WHERE path_key=?").run("a".repeat(64), key);
+  peer.close();
+  const reopened = openDiscoveryCheckpoint(root, lease, lease.verify);
+  try {
+    assert.throws(() => reopened.lookup(key, stamp), /invalid-discovery-checkpoint/u);
+    writeFileSync(note, "CHANGED SYNTHETIC");
+    assert.equal(reopened.lookup(key, lstatSync(note, { bigint: true })), undefined);
+  } finally {
+    reopened.close();
+  }
+  assert(existsSync(path));
+});

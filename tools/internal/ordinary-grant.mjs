@@ -241,7 +241,7 @@ function observeEntries(directory, relative, depth, state) {
 // these bounded records and independently revalidate the retained stamps and
 // grant before any catalogue/coverage publication; a completed walk alone is
 // NOT a whole-corpus snapshot or evidence admission. No original bytes escape.
-export function visitRestrictedPracticalInventory(root, expected, visit, signal) {
+export function visitRestrictedPracticalInventory(root, expected, visit, signal, memo) {
   if (typeof visit !== "function") throw Error("invalid-inventory-visitor");
   function checkGrant() {
     signal?.throwIfAborted();
@@ -280,7 +280,14 @@ export function visitRestrictedPracticalInventory(root, expected, visit, signal)
         excluded: (pathKey, reason) => emit({ kind: "excluded", pathKey, reason }),
         directory: observeDirectory,
         markdown(path, pathKey) {
-          const { digest, stat, oversized } = digestInventoryFile(path, device, maxBytes, maxBytes);
+          const { digest, stat, oversized, reused } = digestInventoryFile(
+            path,
+            device,
+            maxBytes,
+            maxBytes,
+            memo && ((stamp) => memo.lookup(pathKey, stamp)),
+          );
+          if (!oversized && !reused) memo?.remember(pathKey, stat, digest);
           emit(
             oversized
               ? { kind: "oversized", pathKey, stat: Object.freeze(stat) }
