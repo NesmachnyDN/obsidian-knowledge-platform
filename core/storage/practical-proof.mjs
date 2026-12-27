@@ -111,6 +111,7 @@ export function verifyPracticalRows(db, reads, owner) {
   for (const { id } of db
     .prepare("SELECT id FROM source LIMIT ?")
     .iterate(owner ? -1 : MAX_SOURCES + 1)) {
+    owner?.signal?.throwIfAborted();
     const source = reads.one(id);
     const detail = JSON.parse(source.detail);
     if (JSON.stringify(detail) !== source.detail) invalid();

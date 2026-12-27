@@ -81,10 +81,8 @@ export function loadCatalog(path, coordinates, envelope) {
   return decodeCatalog(catalogRead(path).bytes, coordinates, envelope);
 }
 
-// Existing owner serialization is canonical and has bounded record coordinates
-// (1024 UTF-8 path bytes, at most doubled by JSON quoting, plus UUID/framing).
-// Do not treat this observation as global catalogue admission: the caller must
-// establish uniqueness and reconcile membership in bounded owner metadata.
+// Canonical bounded records: 1024 UTF-8 path bytes, JSON escaping, UUID/framing.
+// Observation is not admission; owner must prove uniqueness and membership.
 const CATALOG_PREFIX = Buffer.from('{"version":1,"sources":[');
 const CATALOG_SUFFIX = Buffer.from("}\n");
 const MAX_RECORD_BYTES = 4096;
@@ -210,8 +208,7 @@ export async function observeCatalogAsync(path, coordinates, envelope) {
   return { sources: validateMarkdownCatalog(parsed, coordinates, envelope), ...observed };
 }
 
-// A previously validated catalogue is unchanged only if its exact bytes and
-// descriptor identity still match; a second decode cannot add evidence.
+// Revalidate exact bytes and descriptor identity; no second decode needed.
 export function catalogFingerprint(path) {
   return catalogRead(path, digestInventoryFile);
 }
@@ -232,10 +229,8 @@ export function restrictedCatalogFingerprintAsync(path) {
   return digestInventoryFileAsync(path, device, maxBytes);
 }
 
-// The TEMP identity proof borrows the existing owner's SQLite connection. It
-// is not a permanent source store or authority. Require a dedicated private
-// TEMP placement configured at worker start; the caller sets a physical page
-// budget and owns connection retirement and grant/storage checkpoints.
+// Connection-local TEMP is not an authority; require private placement.
+// Caller owns page budget, retirement, and grant/storage checkpoints.
 const restrictedRows = new WeakMap();
 
 export function privateTempRoot(root) {
@@ -397,8 +392,7 @@ export function loadRestrictedCatalogRows(path, db, root, pages, checkpoint) {
   }
 }
 
-// A single owner commits the complete catalogue before derived reconciliation.
-// Normal process interruption cannot expose a partially written JSON document.
+// Atomic catalogue publication precedes derived reconciliation.
 function publishCatalog(path, write, verifyPrior) {
   const temporary = path + "." + randomUUID();
   const fd = openSync(temporary, "wx", 0o600);
@@ -446,8 +440,18 @@ export function saveRestrictedCatalog(path, proof, verifyPrior) {
     path,
     (fd) => {
       const hash = createHash("sha256");
+      const available = () => {
+        const { bavail, bsize } = statfsSync(dirname(path), { bigint: true });
+        return bavail * bsize - 64n * 1024n ** 2n;
+      };
+      const allowance = available() / 4n;
+      let written = 0n;
       function write(bytes) {
+        const length = BigInt(Buffer.byteLength(bytes));
+        if (written + length > allowance || length > available())
+          throw Error("index-storage-pressure");
         writeFileSync(fd, bytes);
+        written += length;
         hash.update(bytes);
       }
       write(CATALOG_PREFIX);

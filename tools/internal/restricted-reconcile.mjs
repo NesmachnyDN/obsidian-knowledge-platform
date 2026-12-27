@@ -1,4 +1,5 @@
-import { statfsSync } from "node:fs";
+import { lstatSync, statfsSync } from "node:fs";
+import { join } from "node:path";
 import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 import { MAX_MARKDOWN_BATCH, PRACTICAL_COORDINATES } from "../../core/source-coordinates.mjs";
 import { classify } from "../../core/current-coverage.mjs";
@@ -17,6 +18,20 @@ export function checkStorageHeadroom(root) {
   const available = bavail * bsize - 64n * 1024n ** 2n;
   if (available < 0n) throw Error("index-storage-pressure");
   return available;
+}
+
+// Check the physical WAL before admitting another transaction and again
+// before publication. SQLite can append frames during COMMIT itself.
+export function bindWalPressure(root, available) {
+  const path = join(root, "index.sqlite-wal");
+  const allowance = available / 4n;
+  function check() {
+    const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (stat && (!stat.isFile() || stat.nlink !== 1n || stat.size > allowance))
+      throw Error("index-storage-pressure");
+  }
+  check();
+  return check;
 }
 
 export function pageAllowance(db, schema, available, existing = 0n) {

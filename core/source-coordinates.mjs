@@ -138,7 +138,7 @@ export function checkOwnerConnection(db, owner) {
     throw Error("invalid-restricted-owner");
 }
 
-export function bindRestrictedOwner(path, authority, attach, lease) {
+export function bindRestrictedOwner(path, authority, attach, lease, signal) {
   if (
     authority.scope !== "restricted" ||
     authority.profile !== MD_SCALE_PROFILE ||
@@ -152,6 +152,7 @@ export function bindRestrictedOwner(path, authority, attach, lease) {
     path,
     authority,
     lease,
+    signal,
     attach(db) {
       if (attachedOwners.has(owner)) throw Error("invalid-restricted-owner");
       owner.admission = attach(db);

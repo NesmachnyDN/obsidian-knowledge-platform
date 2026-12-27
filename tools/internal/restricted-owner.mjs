@@ -21,6 +21,7 @@ import {
 import { restrictedPublicationFence, selectedReads } from "./named-pilot-reconcile.mjs";
 import { openRestrictedLease } from "./restricted-lease.mjs";
 import {
+  bindWalPressure,
   checkStorageHeadroom,
   pageAllowance,
   reconcileRestricted,
@@ -146,6 +147,7 @@ function pageBudget(db, root, writing) {
   // the remainder covers catalogue replacement, journals/WAL and the reserve.
   db.exec("PRAGMA main.cache_size=-2048; PRAGMA temp_store=FILE");
   if (writing) {
+    db.exec("PRAGMA wal_autocheckpoint=256; PRAGMA journal_size_limit=0");
     const { page_count } = db.prepare("PRAGMA main.page_count").get();
     const limit = pageAllowance(db, "main", available, BigInt(page_count));
     if (db.prepare(`PRAGMA main.max_page_count=${limit}`).get().max_page_count !== limit)
@@ -188,6 +190,7 @@ function openOwner(root, token, signal, writing, selected) {
     resumed = false,
     fence,
     checkVersion,
+    checkWal,
     lease,
     memo;
   function checkIdentity() {
@@ -200,6 +203,7 @@ function openOwner(root, token, signal, writing, selected) {
     signal?.throwIfAborted();
     checkIdentity();
     checkStorageHeadroom(root);
+    checkWal?.();
   }
   function close() {
     try {
@@ -222,6 +226,7 @@ function openOwner(root, token, signal, writing, selected) {
     if (writing) {
       checkpoint();
       lease = openRestrictedLease(root);
+      checkWal = bindWalPressure(root, checkStorageHeadroom(root));
     }
     const grant = bindRestrictedOwner(
       paths.db,
@@ -243,6 +248,7 @@ function openOwner(root, token, signal, writing, selected) {
         return proof;
       },
       lease,
+      signal,
     );
     if (writing) {
       view = persistentRestrictedOwner(
@@ -351,7 +357,9 @@ export async function maintainRestrictedWorker(coordinates, root, token, paths, 
     }
     const { observed, byPath, authority } = await owner.discover();
     const receipt = await reconcileRestricted(view, { byPath }, observed, authority, signal);
+    signal?.throwIfAborted();
     owner.retireDiscovery();
+    signal?.throwIfAborted();
     return receipt;
   } catch (error) {
     if (!(error instanceof RestrictedWorkWindowExpired)) throw error;

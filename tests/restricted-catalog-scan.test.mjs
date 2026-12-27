@@ -16,6 +16,8 @@ import {
   writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { test } from "node:test";
 
 import {
@@ -341,6 +343,30 @@ test("loaded proof binds the full scan, rejects malformed or duplicated catalogu
     assert.equal(loaded.observed.count, 1);
   } finally {
     loaded.proof.close();
+  }
+});
+
+test("catalogue replacement stops at its byte allowance before atomic publication", (t) => {
+  const { path, root, db } = proofContext(t);
+  saveCatalog(path, [entry(99)], SCALE_MARKDOWN_COORDINATES);
+  const bytes = readFileSync(path);
+  const proof = prepareRestrictedCatalogRows(db, root, 100, () => {});
+  try {
+    proof.add(entry(1));
+    proof.seal(1);
+    const statfs = fs.statfsSync;
+    t.mock.method(fs, "statfsSync", (name, options) => ({
+      ...statfs(name, options),
+      bsize: 1n,
+      bavail: 64n * 1024n ** 2n + 128n,
+    }));
+    syncBuiltinESMExports();
+    assert.throws(() => saveRestrictedCatalog(path, proof, assert.fail), /index-storage-pressure/u);
+    assertPrior(path, bytes);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    proof.close();
   }
 });
 

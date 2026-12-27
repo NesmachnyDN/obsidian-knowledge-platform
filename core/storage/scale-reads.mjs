@@ -96,7 +96,13 @@ function verifyScaleMetadataBounds(db, mixed, scope, envelope, owner) {
     (!owner && (totals.sources > MAX_SOURCES || totals.bytes > limit))
   )
     throw Error("invalid-scale-index");
+  verifyBoundScaleEvidence(db, mixed, owner);
+}
+
+function verifyBoundScaleEvidence(db, mixed, owner) {
+  owner?.signal?.throwIfAborted();
   verifyScaleEvidenceMetadata(db);
+  owner?.signal?.throwIfAborted();
   if (mixed) verifyPracticalRows(db, bindScaleReads(db, true), owner);
 }
 
@@ -114,6 +120,7 @@ export function* projectScaleIdentityRows(db, scope, mixed = false, _envelope, o
     `SELECT ${textColumns(limits)} FROM source WHERE (? IS NULL OR scope=?) ORDER BY id LIMIT ?`,
   );
   for (const row of query.iterate(scope, scope, owner ? -1 : MAX_SOURCES + 1)) {
+    owner?.signal?.throwIfAborted();
     const {
       id,
       path_key,

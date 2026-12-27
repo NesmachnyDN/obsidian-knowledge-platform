@@ -32,6 +32,7 @@ import {
 } from "../tools/internal/candidate-named-mixed.mjs";
 import { openRestrictedLease } from "../tools/internal/restricted-lease.mjs";
 import { openDiscoveryCheckpoint } from "../tools/internal/restricted-discovery.mjs";
+import { bindWalPressure } from "../tools/internal/restricted-reconcile.mjs";
 import { sourceDigest } from "../core/source-primitives.mjs";
 
 async function context(t) {
@@ -284,6 +285,21 @@ test(
     assert(!existsSync(checkpoint));
   },
 );
+
+test("WAL pressure refuses excess bytes and unsafe sidecar replacement", (t) => {
+  const root = mkdtempSync("/tmp/okp-wal-pressure-");
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  const path = join(root, "index.sqlite-wal");
+  const check = bindWalPressure(root, 400n);
+  check();
+  writeFileSync(path, Buffer.alloc(100));
+  check();
+  writeFileSync(path, Buffer.alloc(101));
+  assert.throws(check, /index-storage-pressure/u);
+  rmSync(path);
+  symlinkSync("missing", path);
+  assert.throws(check, /index-storage-pressure/u);
+});
 
 test("discovery checkpoint refuses unsafe coordinates and altered digest proof without reading original bytes", async (t) => {
   const { root, notes } = await context(t);
