@@ -187,7 +187,8 @@ async function expireDiscovery(t, run, token, boundary, limit, liveSweep = false
     const signal = new AbortController().signal;
     t.mock.method(signal, "throwIfAborted", () => {
       const stack = new Error().stack;
-      if (stack.includes(boundary) && (!liveSweep || stack.includes("boundedUnit"))) {
+      const sweeping = stack.includes("boundedUnit") && stack.includes("at verify (");
+      if (stack.includes(boundary) && (!liveSweep || sweeping)) {
         if (++checks === limit) now = RESTRICTED_WORK_WINDOW_MS;
       }
     });
@@ -485,6 +486,26 @@ test("copied discovery reports pressure on repeated directory expiry", async (t)
   );
   assert.deepEqual(calls, []);
   assert.equal((await run()).summary.planned, 2);
+});
+
+test("copied preliminary sweep reports repeated expiry on an unchanged catalogue", async (t) => {
+  const { root, run, calls } = await corpus(t);
+  const { token, summary } = await run();
+  const unchanged = captureAdmissionState(root);
+  const expire = () => expireDiscovery(t, run, token, "verifyPrior", 2, true);
+  assert.deepEqual(await expire(), { token, paused: true });
+  assert.equal(walkStatus(root).state.pressure, "publication");
+  unchanged();
+  await assert.rejects(expire(), /discovery-window-pressure/u);
+  unchanged();
+  assert.deepEqual(calls, ["pdf", "docx"]);
+  const recovered = await run(token);
+  assert.equal(recovered.token, token);
+  assert.deepEqual(recovered.summary, summary);
+  assert.equal(recovered.changes.unchanged, 2);
+  assert.equal(recovered.changes.processed, 0);
+  unchanged();
+  assert.deepEqual(calls, ["pdf", "docx"]);
 });
 
 test("copied completion retry fits one live sweep and rejects a changed prefix", async (t) => {

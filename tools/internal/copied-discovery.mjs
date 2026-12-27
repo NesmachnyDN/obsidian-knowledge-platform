@@ -320,6 +320,8 @@ function finish(store, grant, snapshot, state, prior, checkpoint, indexSnapshot)
   return {
     changed,
     desired,
+    // Publication already owns the pressure handler for this sweep.
+    verifyPrior: verify,
     // Completion starts only after retirement, application and coverage. The
     // sealed walk and matching token let a retry proceed to the final sweep.
     completionRetry:
