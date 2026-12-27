@@ -22,6 +22,7 @@ core/practical-profiles.mjs
 core/practical-publication.mjs
 core/source-coordinates.mjs
 core/source-primitives.mjs
+core/synthetic-replay.mjs
 core/storage/fixture-repair.mjs
 core/storage/lexical-storage.mjs
 core/storage/pdf-publication.mjs
