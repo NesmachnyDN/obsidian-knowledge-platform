@@ -129,14 +129,36 @@ async function expireDuringProof(t, run, token, limit) {
   assert.equal(result.token, token);
 }
 
-function validationCursor(root) {
-  const db = new DatabaseSync(join(root, "restricted-discovery.sqlite"), { readOnly: true });
+function withDatabase(root, name, readOnly, work) {
+  const db = new DatabaseSync(join(root, name), { readOnly });
   try {
-    return db.prepare("SELECT cursor FROM validation").get().cursor;
+    return work(db);
   } finally {
     db.close();
   }
 }
+
+function validationCursor(root) {
+  return withDatabase(root, "restricted-discovery.sqlite", true, (db) => {
+    return db.prepare("SELECT cursor FROM validation").get().cursor;
+  });
+}
+
+test("copied proof reports repeated stalls before and after cursor progress", async (t) => {
+  const { root, run, calls } = await corpus(t);
+  const { token } = await run();
+  const stall = () => expireDuringProof(t, run, token, 1);
+  for (const cursor of ["", "advanced"]) {
+    if (cursor) await expireDuringProof(t, run, token, 2);
+    const expected = cursor ? validationCursor(root) : "";
+    assert.equal(Boolean(expected), Boolean(cursor));
+    await stall();
+    assert.equal(validationCursor(root), expected);
+    await assert.rejects(stall(), /discovery-window-pressure/u);
+  }
+  assert.equal((await run(token)).changes.unchanged, 2);
+  assert.deepEqual(calls, ["pdf", "docx"]);
+});
 
 test("copied initial proof advances across closed owners and rejects a changed prefix", async (t) => {
   const { root, run, calls, notes } = await corpus(t);
@@ -151,12 +173,9 @@ test("copied initial proof advances across closed owners and rejects a changed p
   assert.deepEqual(calls, ["pdf", "docx"]);
   await expireDuringProof(t, run, token, 2);
   const id = validationCursor(root);
-  const db = new DatabaseSync(join(root, "index.sqlite"));
-  try {
+  withDatabase(root, "index.sqlite", false, (db) => {
     assert.equal(db.prepare("UPDATE source SET detail='{}' WHERE id=?").run(id).changes, 1);
-  } finally {
-    db.close();
-  }
+  });
   await assert.rejects(run(token), /invalid-practical-evidence|invalid-scale-detail/u);
   assert.deepEqual(calls, ["pdf", "docx"]);
 });
@@ -200,8 +219,7 @@ async function completeScaleWindows(t, root, run, token, label, unchangedToken =
 }
 
 function walkStatus(root) {
-  const db = new DatabaseSync(join(root, "restricted-discovery.sqlite"), { readOnly: true });
-  try {
+  return withDatabase(root, "restricted-discovery.sqlite", true, (db) => {
     const rows = db.prepare("SELECT path_key FROM walk WHERE kind=? ORDER BY path_key");
     const keys = (kind) => rows.all(kind).map(({ path_key }) => path_key);
     const state = db.prepare("SELECT stamp FROM walk WHERE kind='state'").get();
@@ -210,9 +228,7 @@ function walkStatus(root) {
       observed: keys("observed"),
       state: state && JSON.parse(state.stamp),
     };
-  } finally {
-    db.close();
-  }
+  });
 }
 
 async function expireDiscovery(t, run, token, boundary, limit, liveSweep = false) {
@@ -220,7 +236,12 @@ async function expireDiscovery(t, run, token, boundary, limit, liveSweep = false
   let checks = 0;
   const clock = t.mock.method(performance, "now", () => now);
   const stackLimit = Error.stackTraceLimit;
-  if (boundary === "loadRestrictedCatalogRows") Error.stackTraceLimit = 40;
+  if (
+    /^(loadRestrictedCatalogRows|bindRestricted|checkedRestrictedOwner|verifyCatalogue|verifyPrior)/u.test(
+      boundary,
+    )
+  )
+    Error.stackTraceLimit = 40;
   try {
     const signal = new AbortController().signal;
     t.mock.method(signal, "throwIfAborted", () => {
@@ -248,15 +269,12 @@ test("copied publication expiry releases exact claim and resumes", async (t) => 
   const run = (current, signal) =>
     maintainCopiedCorpus(root, { op: "reconcile", token: current }, adapters, signal);
   const paused = await expireDiscovery(t, run, token, "eligible", 1);
-  const db = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
-  try {
+  withDatabase(root, "index.sqlite", true, (db) => {
     const pending = db.prepare("SELECT outcome,detail FROM source").get();
     assert.equal(pending.outcome, "pending");
     assert.equal(pending.detail, "{}");
     assert.equal(db.prepare("SELECT count(*) AS n FROM evidence").get().n, 0);
-  } finally {
-    db.close();
-  }
+  });
   const complete = await run(paused.token);
   assert.equal(complete.summary.outcomes.complete, 1);
   const reader = openCopiedCorpusReader(root, complete.token);
@@ -359,13 +377,10 @@ test("copied restart rejects a missing queued child before catalogue publication
   const catalogue = join(root, "identity.json");
   const before = readFileSync(catalogue);
   await expireDiscovery(t, run, token, "discoverCopied", 2);
-  const db = new DatabaseSync(join(root, "restricted-discovery.sqlite"));
-  try {
+  withDatabase(root, "restricted-discovery.sqlite", false, (db) => {
     const remove = db.prepare("DELETE FROM walk WHERE kind='file' AND path_key='z.md'");
     assert.equal(remove.run().changes, 1);
-  } finally {
-    db.close();
-  }
+  });
   await assert.rejects(run(token), /invalid-discovery-checkpoint/u);
   assert.deepEqual(readFileSync(catalogue), before);
   assert.deepEqual(calls, []);
@@ -390,15 +405,21 @@ function captureAdmissionState(t, root) {
   };
 }
 
-for (const boundary of ["bindRestrictedAuthority", "loadRestrictedCatalogRows"]) {
+for (const boundary of [
+  "bindRestrictedAuthority",
+  "loadRestrictedCatalogRows",
+  "bindRestrictedOwner",
+  "checkedRestrictedOwner",
+  "verifyCatalogue",
+  "verifyPrior",
+]) {
   test("copied catalogue pressure and recovery during " + boundary, async (t) => {
     const { root, run, calls, notes } = await corpus(t);
     for (let i = 0; i < 17; i++) writeFileSync(join(notes, `${i}.md`), "CATALOGUE");
     const { token, summary } = await run();
     const assertUnchanged = captureAdmissionState(t, root);
-    // The authority checks before reading and at the first chunk. TEMP checks
-    // placement, the first chunk, then the first and seventeenth records.
-    const limit = boundary === "bindRestrictedAuthority" ? 2 : 4;
+    // TEMP checks placement, the first chunk and every sixteenth record.
+    const limit = boundary === "loadRestrictedCatalogRows" ? 4 : 2;
     const expire = () => expireDiscovery(t, run, token, boundary, limit);
     assert.deepEqual(await expire(), { token, paused: true });
     await assert.rejects(expire(), /discovery-window-pressure/u);
@@ -422,15 +443,17 @@ test("copied admission expiry preserves outstanding identity pressure across ret
   const assertUnchanged = captureAdmissionState(t, root);
   const project = () => expireDiscovery(t, run, token, "projectScaleIdentityRows", 2);
   const admit = () => expireDiscovery(t, run, token, "bindRestrictedAuthority", 2);
-  assert.deepEqual(await project(), { token, paused: true });
-  assert.deepEqual(await admit(), { token, paused: true });
-  await assert.rejects(project(), /discovery-window-pressure/u);
-  assertUnchanged();
-  assert.deepEqual(calls, ["pdf", "docx"]);
-
-  // The third call completed admission before projection expired again.
-  assert.deepEqual(await admit(), { token, paused: true });
-  await assert.rejects(admit(), /discovery-window-pressure/u);
+  // Successful admission before the second projection expiry clears only admission pressure.
+  for (const [first, second, rejected] of [
+    [project, admit, project],
+    [admit, null, admit],
+  ]) {
+    assert.deepEqual(await first(), { token, paused: true });
+    if (second) assert.deepEqual(await second(), { token, paused: true });
+    await assert.rejects(rejected(), /discovery-window-pressure/u);
+    assertUnchanged();
+    assert.deepEqual(calls, ["pdf", "docx"]);
+  }
   const recovered = await run(token);
   assert.equal(recovered.token, token);
   assert.deepEqual(recovered.summary, summary);
@@ -477,6 +500,18 @@ for (const boundary of ["saveRestrictedCatalog", "reconcileRestricted"]) {
   });
 }
 
+test("copied rotation returns the exact new token when rebinding expires", async (t) => {
+  const { root, run, token, calls } = await corpus(t);
+  const paused = await expireDiscovery(t, run, token, "bindRestrictedAuthority", 7);
+  assert.notEqual(paused.token, token);
+  assert.deepEqual(calls, []);
+  assert.throws(() => openCopiedCorpusReader(root, token), /REVOKED/u);
+  const result = await run(paused.token);
+  assert.equal(result.token, paused.token);
+  assert.equal(result.changes.processed, 2);
+  assert.deepEqual(calls, ["pdf", "docx"]);
+});
+
 test("copied discovery reports pressure on repeated directory expiry", async (t) => {
   const { root, run, token, calls } = await corpus(t);
   await expireDiscovery(t, run, token, "walkEntries", 2);
@@ -515,17 +550,14 @@ test("copied completion rechecks the live tree after coverage starts", async (t)
 test("copied restart refuses a damaged walk row and a revoked grant", async (t) => {
   const { root, run, token, calls } = await corpus(t);
   await expireDiscovery(t, run, token, "verifyPages", 2);
-  const db = new DatabaseSync(join(root, "restricted-discovery.sqlite"));
-  try {
+  withDatabase(root, "restricted-discovery.sqlite", false, (db) => {
     assert.equal(
       db
         .prepare("UPDATE walk SET proof='damaged' WHERE kind='observed' AND path_key='small.docx'")
         .run().changes,
       1,
     );
-  } finally {
-    db.close();
-  }
+  });
   await assert.rejects(run(), /invalid-discovery-checkpoint/u);
   rmSync(join(root, "grant.json"));
   await assert.rejects(run());
@@ -591,15 +623,12 @@ test(
     assert.ok(Number.isSafeInteger(replay.changes.unchanged));
     assert.ok(replay.changes.unchanged >= 0 && replay.changes.unchanged <= count);
     assert.deepEqual(replay.summary, result.summary);
-    const reopened = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
-    try {
+    withDatabase(root, "index.sqlite", true, (reopened) => {
       assert.deepEqual(
         reopened.prepare("SELECT id,generation FROM source ORDER BY id").all(),
         generations,
       );
-    } finally {
-      reopened.close();
-    }
+    });
     const reader = openCopiedCorpusReader(root, replay.token);
     t.after(reader.close);
     assert.equal(reader.search(q("SCALEMARK")).hits[0].excerpt, "SCALEMARK");

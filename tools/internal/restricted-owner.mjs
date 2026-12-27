@@ -10,7 +10,7 @@ import {
 import { persistentRestrictedOwner } from "../../core/fixture-lifecycle.mjs";
 import { readNamedView } from "../../core/named-sources.mjs";
 import { pilotIndexStamp, pilotPaths } from "./named-pilot-paths.mjs";
-import { bindRestrictedAuthority } from "./named-pilot-authority.mjs";
+import { bindRestrictedAuthority, publishedRecoveryToken } from "./named-pilot-authority.mjs";
 import { ordinaryInventory, visitRestrictedPracticalInventory } from "./ordinary-grant.mjs";
 import {
   loadRestrictedCatalogRows,
@@ -46,6 +46,7 @@ import {
   openDiscoveryCheckpoint,
   initialValidation,
   validationSnapshot,
+  verifyOpenedCatalogue,
 } from "./restricted-discovery.mjs";
 
 // Only metadata is spooled. All three projections share the same bounded
@@ -216,33 +217,23 @@ function pauseDiscovery(memo, token, mixedWriter, prior, active, resumed) {
 }
 
 function ownerOperations(options, session) {
-  const {
-    root,
-    profile,
-    paths,
-    prior,
-    view,
-    proof,
-    checkpoint,
-    mixedWriter,
-    signal,
-    memo,
-    token,
-    discoverCopied,
-    connection,
-    close,
-    checkIdentity,
-  } = options;
+  const { root, profile, paths, prior, view, proof, checkpoint, mixedWriter, signal, memo } =
+    options;
+  const { token, discoverCopied, connection, close, checkIdentity, leaseRecoveryCheck } = options;
   function publish(observed, discovery) {
     function verifyPrior() {
+      if (mixedWriter) memo.verifyCatalogue(prior, "publish-pressure", checkpoint);
+      else prior.verify();
       observed.verify();
-      prior.verify();
       checkpoint();
     }
     if (discovery?.changed) {
       const published = saveRestrictedCatalog(paths.catalog, discovery.desired, verifyPrior);
       prior.verifyCoordinates();
-      session.active = bindRestrictedAuthority(root, undefined, published, profile);
+      session.published = published;
+      const scan = mixedWriter ? checkpoint : undefined;
+      session.active = bindRestrictedAuthority(root, undefined, published, profile, scan);
+      session.published = undefined;
       prior.verifyCoordinates();
     } else verifyPrior();
     session.originals = observed;
@@ -253,7 +244,12 @@ function ownerOperations(options, session) {
       observed,
       checkStorageHeadroom,
     );
-    return session.active;
+    if (!mixedWriter) return session.active;
+    return {
+      token: session.active.token,
+      root,
+      verify: () => memo.verifyCatalogue(session.active, "finish-pressure", checkpoint),
+    };
   }
   return {
     paths,
@@ -284,8 +280,12 @@ function ownerOperations(options, session) {
       memo?.retire();
     },
     pausedToken() {
+      if (mixedWriter && session.published) {
+        leaseRecoveryCheck();
+        return publishedRecoveryToken(root, session.published, prior);
+      }
       checkIdentity();
-      session.active.verify();
+      if (!mixedWriter) session.active.verify();
       if (session.preparing)
         pauseDiscovery(memo, token, mixedWriter, prior, session.active, session.resumed);
       return session.active.token;
@@ -296,13 +296,7 @@ function ownerOperations(options, session) {
 function openOwner(root, token, signal, writing, selected, profile, adapters, discoverCopied) {
   const coordinates =
     profile === COPIED_CORPUS_PROFILE ? PRACTICAL_COORDINATES : SCALE_MARKDOWN_COORDINATES;
-  const session = {
-    active: undefined,
-    originals: undefined,
-    fence: undefined,
-    preparing: false,
-    resumed: false,
-  };
+  const session = { preparing: false, resumed: false };
   if (!validToken(token)) throw Error("REVOKED");
   const mixedWriter = writing && profile === COPIED_CORPUS_PROFILE;
   let admitting = mixedWriter,
@@ -315,15 +309,19 @@ function openOwner(root, token, signal, writing, selected, profile, adapters, di
     checkWal,
     lease,
     memo;
-  function checkIdentity() {
+  function leaseRecoveryCheck() {
     checkVersion?.();
     lease?.verify();
+  }
+  function checkIdentity() {
+    leaseRecoveryCheck();
     if (!session.active) {
       if (pilotPaths(root, profile).grant.stamp !== paths.grant.stamp) throw Error("REVOKED");
       return;
     }
-    if (session.active !== prior) prior.verifyCoordinates();
-    session.active.checkCoordinates();
+    // During atomic rotation only the new binding/recovery path checks the catalogue.
+    if (session.published || session.active !== prior) prior.verifyCoordinates();
+    if (!session.published) session.active.checkCoordinates();
   }
   function checkpoint() {
     signal?.throwIfAborted();
@@ -341,8 +339,8 @@ function openOwner(root, token, signal, writing, selected, profile, adapters, di
       if (mixedWriter) memo = openDiscoveryCheckpoint(root, lease, checkIdentity, coordinates);
     }
     const scan = mixedWriter ? checkpoint : undefined;
-    prior = bindRestrictedAuthority(root, token, undefined, profile, scan);
-    session.active = prior;
+    session.active = bindRestrictedAuthority(root, token, undefined, profile, scan);
+    prior = session.active;
     const before = mixedWriter ? validationSnapshot(root, token) : null;
     const grant = bindRestrictedOwner(
       paths.db,
@@ -360,10 +358,7 @@ function openOwner(root, token, signal, writing, selected, profile, adapters, di
         );
         prior.checkFingerprint(loaded.observed);
         proof = loaded.proof;
-        if (mixedWriter) {
-          memo.catalogPressure(token, false);
-          admitting = false;
-        } else if (writing && !selected) {
+        if (!mixedWriter && writing && !selected) {
           memo = openDiscoveryCheckpoint(root, lease, checkIdentity, coordinates);
           connection = db;
         }
@@ -372,8 +367,13 @@ function openOwner(root, token, signal, writing, selected, profile, adapters, di
       lease,
       signal,
       mixedWriter
-        ? () => initialValidation(root, token, before, memo, signal, checkIdentity)
+        ? () => {
+            memo.catalogPressure(token, false);
+            admitting = false;
+            return initialValidation(root, token, before, memo, signal, checkIdentity);
+          }
         : undefined,
+      scan,
     );
     if (writing) {
       view = persistentRestrictedOwner(
@@ -401,7 +401,7 @@ function openOwner(root, token, signal, writing, selected, profile, adapters, di
         grant,
       );
     }
-    prior.verify();
+    verifyOpenedCatalogue(prior, memo, scan);
     checkpoint();
     return ownerOperations(
       {
@@ -420,13 +420,13 @@ function openOwner(root, token, signal, writing, selected, profile, adapters, di
         connection,
         close,
         checkIdentity,
+        leaseRecoveryCheck,
       },
       session,
     );
   } catch (error) {
     try {
       if (admitting && memo && error instanceof RestrictedWorkWindowExpired) {
-        // The failed opener has already closed its provisional index connection.
         checkVersion = undefined;
         memo.catalogPressure(token, true);
       }

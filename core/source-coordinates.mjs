@@ -139,7 +139,7 @@ export function checkOwnerConnection(db, owner) {
     throw Error("invalid-restricted-owner");
 }
 
-export function bindRestrictedOwner(path, authority, attach, lease, signal, initialProof) {
+export function bindRestrictedOwner(path, authority, attach, lease, signal, initialProof, scan) {
   if (
     authority.scope !== "restricted" ||
     ![MD_SCALE_PROFILE, COPIED_CORPUS_PROFILE].includes(authority.profile) ||
@@ -147,11 +147,12 @@ export function bindRestrictedOwner(path, authority, attach, lease, signal, init
     typeof attach !== "function"
   )
     throw Error("invalid-restricted-owner");
-  authority.verify();
+  authority.verify(scan);
   const grant = Object.freeze({});
   const owner = {
     path,
     authority,
+    scan,
     mixed: authority.profile === COPIED_CORPUS_PROFILE,
     lease,
     signal,
@@ -177,6 +178,6 @@ export function checkedRestrictedOwner(path, scope, coordinates, grant) {
   )
     throw Error("invalid-restricted-owner");
   restrictedOwners.delete(grant);
-  owner.authority.verify();
+  owner.authority.verify(owner.scan);
   return owner;
 }

@@ -133,6 +133,21 @@ export function bindRestrictedAuthority(
   return authority;
 }
 
+// A rename has already committed. Derive only a recovery token from the
+// writer's exact descriptor receipt, without granting access to the catalogue.
+export function publishedRecoveryToken(root, published, prior) {
+  prior.verifyCoordinates();
+  const { identities } = coordinates(root, COPIED_CORPUS_PROFILE);
+  const authority = bindStreamed(root, undefined, identities, published, COPIED_CORPUS_PROFILE);
+  try {
+    authority.checkCoordinates();
+    prior.verifyCoordinates();
+    return authority.token;
+  } finally {
+    authority.close();
+  }
+}
+
 export async function bindRestrictedAuthorityAsync(root, expected) {
   const { identities } = coordinates(root, MD_SCALE_PROFILE);
   const initial = await observeRestrictedCatalogEntriesAsync(join(root, "identity.json"), () => {});
@@ -270,6 +285,7 @@ function bindObservedAuthority(
     if (retired) throw Error("REVOKED");
     if (checking) throw Error("BUSY");
     try {
+      checkpoint?.();
       checkCoordinates();
       const observed =
         streamed && checkpoint ? fingerprint(catalog, checkpoint) : fingerprint(catalog);
@@ -277,7 +293,7 @@ function bindObservedAuthority(
       checkpoint?.();
     } catch (error) {
       if (error instanceof RestrictedWorkWindowExpired) {
-        retire();
+        indexBytes = null;
         throw error;
       }
       failed();

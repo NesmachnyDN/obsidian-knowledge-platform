@@ -33,6 +33,9 @@ export function initialValidation(root, token, before, memo, signal, verify) {
   const cursor = stable ? memo.validation.resume(snapshot) : null;
   return {
     cursor,
+    complete() {
+      if (stable) memo.validation.clearPressure(snapshot);
+    },
     identityPressure(expired) {
       memo.identityPressure(token, expired);
     },
@@ -48,15 +51,10 @@ export function initialValidation(root, token, before, memo, signal, verify) {
       try {
         signal.throwIfAborted();
       } catch (error) {
-        if (
-          error instanceof RestrictedWorkWindowExpired &&
-          stable &&
-          this.cursor !== cursor &&
-          PRACTICAL_COORDINATES.id(this.cursor)
-        ) {
+        if (error instanceof RestrictedWorkWindowExpired && stable) {
           verify();
           if (validationSnapshot(root, token) !== snapshot) throw Error("evidence-unavailable");
-          memo.validation.save(snapshot, this.cursor);
+          memo.validation.save(snapshot, this.cursor, this.cursor === cursor);
           verify();
         }
         throw error;
@@ -151,7 +149,7 @@ function schedule(db, binding, checkpoint, coordinates) {
   const page = db.prepare(
     "SELECT path_key FROM observation WHERE path_key>? ORDER BY path_key LIMIT ?",
   );
-  const state = db.prepare("SELECT token,cursor,proof FROM progress LIMIT 3");
+  const state = db.prepare("SELECT token,cursor,proof FROM progress LIMIT 6");
   const store = db.prepare("INSERT INTO progress VALUES (?,?,?)");
   function proof(token, cursor) {
     return sourceDigest(JSON.stringify([binding, "progress", token, cursor]));
@@ -174,12 +172,19 @@ function schedule(db, binding, checkpoint, coordinates) {
     checkpoint();
     const marker = (name) => sourceDigest(JSON.stringify([binding, name, token]));
     const current = marker(phase);
-    const allowed = new Set([marker("catalog-pressure"), marker("identity-pressure")]);
+    const phases = [
+      "catalog-pressure",
+      "identity-pressure",
+      "post-admission-pressure",
+      "publish-pressure",
+      "finish-pressure",
+    ];
+    const allowed = new Set(phases.map(marker));
     const rows = state.all();
     const outstanding = new Set();
     for (const row of rows) {
       if (
-        rows.length > 2 ||
+        rows.length > phases.length ||
         !DIGEST.test(row.token) ||
         row.cursor !== "" ||
         row.proof !== proof(row.token, row.cursor) ||
@@ -276,31 +281,44 @@ export function openDiscoveryCheckpoint(
 function bindValidation(db, binding, checkpoint, committed) {
   const state = db.prepare("SELECT snapshot,cursor,proof FROM validation LIMIT 2");
   const store = db.prepare("INSERT INTO validation VALUES (?,?,?)");
-  const proof = (snapshot, cursor) =>
-    sourceDigest(JSON.stringify([binding, "validation-v1", snapshot, cursor]));
+  const proof = (snapshot, cursor, stalled = false) =>
+    sourceDigest(
+      JSON.stringify([binding, stalled ? "validation-stall" : "validation-v1", snapshot, cursor]),
+    );
+  let stalled = false;
+  function write(snapshot, cursor, pressure) {
+    checkpoint();
+    transaction(db, () => {
+      db.exec("DELETE FROM validation");
+      if (cursor !== null) store.run(snapshot, cursor, proof(snapshot, cursor, pressure));
+    });
+    committed();
+    checkpoint();
+  }
   return {
     resume(snapshot) {
       checkpoint();
       const rows = state.all();
       if (!rows.length) return null;
       const row = rows[0];
+      const pressure = row.proof === proof(row.snapshot, row.cursor, true);
       if (
         rows.length !== 1 ||
         !DIGEST.test(row.snapshot) ||
-        !isNamedSourceId(row.cursor) ||
-        row.proof !== proof(row.snapshot, row.cursor)
+        !(isNamedSourceId(row.cursor) || (pressure && row.cursor === "")) ||
+        (!pressure && row.proof !== proof(row.snapshot, row.cursor))
       )
         throw Error("invalid-discovery-checkpoint");
-      return row.snapshot === snapshot ? row.cursor : null;
+      stalled = pressure && row.snapshot === snapshot;
+      return row.snapshot === snapshot ? row.cursor || null : null;
     },
-    save(snapshot, cursor) {
-      checkpoint();
-      transaction(db, () => {
-        db.exec("DELETE FROM validation");
-        store.run(snapshot, cursor, proof(snapshot, cursor));
-      });
-      committed();
-      checkpoint();
+    save(snapshot, cursor, pressure) {
+      if (pressure && stalled) throw Error("discovery-window-pressure");
+      if (cursor !== null && !isNamedSourceId(cursor)) throw Error("invalid-discovery-checkpoint");
+      write(snapshot, cursor ?? "", pressure);
+    },
+    clearPressure(snapshot) {
+      if (stalled) write(snapshot, null, false);
     },
   };
 }
@@ -385,6 +403,15 @@ function bindCheckpoint(db, sameFile, file, path, root, verify, binding, coordin
     walk: validation && { db, binding, batch, checkpoint },
     page: progress.page,
     // Copied writers retain up to one expiry per phase in the progress table.
+    verifyCatalogue(authority, phase, scan) {
+      try {
+        authority.verify(scan);
+      } catch (error) {
+        if (error instanceof RestrictedWorkWindowExpired) pressure(phase, authority.token, true);
+        throw error;
+      }
+      pressure(phase, authority.token, false);
+    },
     catalogPressure(token, expired) {
       pressure("catalog-pressure", token, expired);
     },
@@ -429,4 +456,9 @@ function bindCheckpoint(db, sameFile, file, path, root, verify, binding, coordin
       unlinkSync(path);
     },
   };
+}
+
+export function verifyOpenedCatalogue(prior, memo, scan) {
+  if (scan) memo.verifyCatalogue(prior, "post-admission-pressure", scan);
+  else prior.verify();
 }

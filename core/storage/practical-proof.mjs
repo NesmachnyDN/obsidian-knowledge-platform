@@ -138,6 +138,9 @@ export function verifyPracticalRows(db, reads, owner) {
     checkSourceEvidence(reads, reads.one(id), count, owner);
     if (progress) progress.cursor = id;
   }
-  progress?.check();
+  if (progress) {
+    progress.check();
+    progress.complete();
+  }
   return progress;
 }

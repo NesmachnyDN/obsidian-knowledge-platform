@@ -95,14 +95,22 @@ restart from the beginning. Under the private lease, the discovery memo records
 an admission expiry against the requested token. A second expiry before a
 successful admission reports `discovery-window-pressure`. The marker grants
 no authority. Every retry verifies the grant, exact catalogue fingerprint and
-both uniqueness constraints before using the proof.
+both uniqueness constraints before using the proof. Grant issuance,
+consumption, post-open verification, publication, rotation and final
+verification check the window during descriptor reads. A pause after
+atomic replacement returns a retry token derived from the exact published
+descriptor and digest after checking the physical grant and lease. The
+next invocation must admit that catalogue in full before using it.
 
 A copied writer can resume the initial per-source proof after a cooperative
 pause. The private discovery memo records the last fully checked UUID in
 ascending order, bound to the lease, authority token and main database stamp.
 Reuse requires an unchanged main file, an absent or empty WAL and no rollback
-journal at open and proof entry. A changed snapshot restarts the proof. The
-writer still checks global metadata, evidence shape, catalogue uniqueness and
+journal at open and proof entry. A changed snapshot restarts the proof. Two
+expiries without advancing the same stable proof position, including before
+the first UUID, report `discovery-window-pressure`. Progress or completion
+clears the stall marker. The writer still checks global metadata, evidence
+shape, catalogue uniqueness and
 all source identities. The initial identity projection starts from the first
 UUID on each attempt. A second expiry in that projection under the same
 lease and authority token reports `discovery-window-pressure`. A successful
