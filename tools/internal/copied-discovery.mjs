@@ -62,6 +62,7 @@ function spool({ db, binding, batch, checkpoint }) {
     batch,
     checkpoint,
     next: (kind) => checked(first.get(kind)),
+    count: (kind) => db.prepare("SELECT count(*) AS n FROM walk WHERE kind=?").get(kind).n,
     remove: (row) => remove.run(row.kind, row.path_key),
     clear: () => db.exec("DELETE FROM walk"),
   };
@@ -72,12 +73,17 @@ function start(store, grant, token) {
   if (saved) {
     const state = JSON.parse(saved.stamp);
     if (state.token === token) {
-      if (!store.get("directory", "") && !store.get("pending", "")) throw invalid();
-      return state;
+      // Older walks have no independent membership record. Rebuild them.
+      if (state.members !== undefined) {
+        if (!store.get("directory", "") && !store.get("pending", "")) throw invalid();
+        checkMembership(store, state);
+        return state;
+      }
     }
   }
   const state = {
     token,
+    members: { directories: 1, files: 0 },
     count: 0,
     excluded: 0,
     unsupported: 0,
@@ -99,6 +105,23 @@ function start(store, grant, token) {
     store.save(state);
   });
   return state;
+}
+
+// Enumeration adds members. Queue transitions preserve these totals, including
+// binaries subsequently classified as oversized or empty.
+function checkMembership(store, state) {
+  const { directories, files } = state.members;
+  const observed = store.count("observed");
+  const oversized = store.count("oversized");
+  if (
+    !Number.isSafeInteger(directories) ||
+    !Number.isSafeInteger(files) ||
+    directories !== store.count("pending") + store.count("directory") ||
+    files !== store.count("file") + observed + oversized + store.count("excluded") ||
+    observed !== state.count ||
+    oversized !== state.oversized
+  )
+    throw invalid();
 }
 
 function projections(store) {
@@ -140,9 +163,11 @@ function enumerate(store, grant, directories, row, state, signal) {
       directory(child, stat) {
         if (stat.dev !== device) throw Error("invalid-markdown-directory");
         store.add("pending", child, encodeStat(stat));
+        state.members.directories++;
       },
       markdown(file, child) {
         store.add("file", child, encodeStat(lstatSync(file, { bigint: true })));
+        state.members.files++;
       },
       excluded(_child, reason) {
         state.excluded++;
@@ -281,6 +306,8 @@ function finish(store, grant, snapshot, state, prior, checkpoint, indexSnapshot)
   const observed = ordinaryInventory(grant, true, snapshot);
   function verify() {
     checkpoint();
+    checkMembership(store, state);
+    if (store.next("pending") || store.next("file")) throw invalid();
     verifyStamp(grant, snapshot.directories, store.get("directory", ""));
     for (const kind of phases) {
       for (const row of store.rows(kind)) {
@@ -324,10 +351,10 @@ function finish(store, grant, snapshot, state, prior, checkpoint, indexSnapshot)
 
 export function discoverCopied(grant, prior, token, memo, checkpoint, signal, indexSnapshot) {
   const store = spool(memo.walk);
-  const state = start(store, grant, token);
-  const snapshot = projections(store);
-  const { directories } = snapshot;
   try {
+    const state = start(store, grant, token);
+    const snapshot = projections(store);
+    const { directories } = snapshot;
     let row;
     while ((row = store.next("pending"))) {
       checkpoint();
@@ -346,6 +373,7 @@ export function discoverCopied(grant, prior, token, memo, checkpoint, signal, in
         store.save(state);
       });
     }
+    checkMembership(store, state);
     if (!Number.isSafeInteger(state.count + state.excluded)) throw invalid();
     snapshot.oversized.size = state.oversized;
     verifyPages(store, grant, directories, state, checkpoint);

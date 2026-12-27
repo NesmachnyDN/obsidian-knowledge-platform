@@ -139,4 +139,5 @@ export function verifyPracticalRows(db, reads, owner) {
     if (progress) progress.cursor = id;
   }
   progress?.check();
+  return progress;
 }

@@ -57,7 +57,11 @@ The copied writer uses version 4 of the private discovery memo. Under
 the existing lease it records the authority token, directory queue, source
 stamps, observed revisions, proposed UUIDs and verification cursor. A
 descriptor-bound directory scan commits its children and exclusions together
-with its completion marker. File observation and identity assignment then
+with its completion marker. The sealed state counts every queued directory
+and file independently of subsequent transitions. Resume and publication
+check these totals across pending, completed and excluded rows. A mismatch
+rejects the walk and clears it for a fresh attempt. Older walks without
+these totals restart. File observation and identity assignment then
 advance independently. Restart opens only pending directories and the
 ancestor chains needed for the next operation. The original catalogue and
 writer remain authoritative. A new token starts a new walk unless the
@@ -91,8 +95,11 @@ ascending order, bound to the lease, authority token and main database stamp.
 Reuse requires an unchanged main file, an absent or empty WAL and no rollback
 journal at open and proof entry. A changed snapshot restarts the proof. The
 writer still checks global metadata, evidence shape, catalogue uniqueness and
-all source identities. Readers and peer-triggered revalidation run the full
-proof. The memo checksum detects accidental corruption within the trusted
+all source identities. The initial identity projection starts from the first
+UUID on each attempt. A second expiry in that projection under the same
+lease and authority token reports `discovery-window-pressure`. A successful
+projection clears the marker. Readers and peer-triggered revalidation run
+the full proof. The memo checksum detects accidental corruption within the trusted
 private cache. It provides no protection against a writer who can forge cache
 metadata. A hard interruption can lose the current window's progress.
 

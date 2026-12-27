@@ -195,15 +195,17 @@ function walkStatus(root) {
   }
 }
 
-async function expireDiscovery(t, run, token, boundary, limit) {
+async function expireDiscovery(t, run, token, boundary, limit, liveSweep = false) {
   let now = 0;
   let checks = 0;
   const clock = t.mock.method(performance, "now", () => now);
   try {
     const signal = new AbortController().signal;
     t.mock.method(signal, "throwIfAborted", () => {
-      if (new Error().stack.includes(boundary) && ++checks === limit)
-        now = RESTRICTED_WORK_WINDOW_MS;
+      const stack = new Error().stack;
+      if (stack.includes(boundary) && (!liveSweep || stack.includes("boundedUnit"))) {
+        if (++checks === limit) now = RESTRICTED_WORK_WINDOW_MS;
+      }
     });
     const result = await run(token, signal);
     assert.equal(checks, limit);
@@ -299,6 +301,68 @@ for (const mutation of ["revision", "membership"]) {
     assert.deepEqual(calls, []);
     const result = await run();
     assert.equal(result.summary.planned, mutation === "revision" ? 3 : 4);
+    assert.deepEqual(calls, ["pdf", "docx"]);
+  });
+}
+
+test("copied restart rejects a missing queued child before catalogue publication", async (t) => {
+  const { root, run, token, notes, calls } = await corpus(t);
+  writeFileSync(join(notes, "z.md"), "QUEUED");
+  const catalogue = join(root, "identity.json");
+  const before = readFileSync(catalogue);
+  await expireDiscovery(t, run, token, "discoverCopied", 2);
+  const db = new DatabaseSync(join(root, "restricted-discovery.sqlite"));
+  try {
+    const remove = db.prepare("DELETE FROM walk WHERE kind='file' AND path_key='z.md'");
+    assert.equal(remove.run().changes, 1);
+  } finally {
+    db.close();
+  }
+  await assert.rejects(run(token), /invalid-discovery-checkpoint/u);
+  assert.deepEqual(readFileSync(catalogue), before);
+  assert.deepEqual(calls, []);
+  const recovered = await run(token);
+  assert.equal(recovered.summary.planned, 3);
+  assert.equal(recovered.changes.processed, 3);
+  const reader = openCopiedCorpusReader(root, recovered.token);
+  t.after(reader.close);
+  assert.equal(reader.search(q("QUEUED")).hits[0].sourcePath, "z.md");
+});
+
+test("copied identity projection reports repeated expiry and recovers", async (t) => {
+  const { run, calls } = await corpus(t);
+  const { token } = await run();
+  const pause = await expireDiscovery(t, run, token, "projectScaleIdentityRows", 2);
+  assert.deepEqual(pause, { token, paused: true });
+  await assert.rejects(
+    expireDiscovery(t, run, token, "projectScaleIdentityRows", 2),
+    /discovery-window-pressure/u,
+  );
+  assert.equal((await run(token)).changes.unchanged, 2);
+  await expireDiscovery(t, run, token, "projectScaleIdentityRows", 2);
+  assert.equal((await run(token)).summary.planned, 2);
+  assert.deepEqual(calls, ["pdf", "docx"]);
+});
+
+for (const boundary of ["saveRestrictedCatalog", "reconcileRestricted"]) {
+  test("copied pressure and recovery during " + boundary, async (t) => {
+    const { root, run, token, calls } = await corpus(t);
+    const catalogue = join(root, "identity.json");
+    const before = readFileSync(catalogue);
+    // Limit the completion injection to the live sweep, after coverage.
+    const sweep = boundary === "reconcileRestricted";
+    const expire = (current) =>
+      expireDiscovery(t, run, current, sweep ? "reconcileRestricted" : boundary, 2, sweep);
+    const paused = await expire(token);
+    const published = readFileSync(catalogue);
+    assert.equal(paused.token !== token, sweep);
+    assert.equal(published.equals(before), !sweep);
+    await assert.rejects(expire(paused.token), /discovery-window-pressure/u);
+    assert.deepEqual(readFileSync(catalogue), published);
+    assert.deepEqual(calls, sweep ? ["pdf", "docx"] : []);
+    const result = await run(paused.token);
+    assert.equal(result.summary.planned, 2);
+    assert.equal(result.changes.processed, sweep ? 0 : 2);
     assert.deepEqual(calls, ["pdf", "docx"]);
   });
 }

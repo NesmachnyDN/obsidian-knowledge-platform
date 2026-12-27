@@ -120,6 +120,7 @@ function schedule(db, binding, checkpoint, coordinates) {
     return row.token === token ? row.cursor : undefined;
   }
   return {
+    cursorFor,
     page(token) {
       const cursor = cursorFor(token);
       if (cursor === undefined) return [];
@@ -297,6 +298,18 @@ function bindCheckpoint(db, sameFile, file, path, root, verify, binding, coordin
     validation,
     walk: validation && { db, binding, batch, checkpoint },
     page: progress.page,
+    identityPressure(token, expired) {
+      // The copied owner does not use Markdown retry scheduling. Keep this
+      // marker independent of the evidence cursor and the sealed walk.
+      const marker = sourceDigest(JSON.stringify([binding, "identity-pressure", token]));
+      const previous = progress.cursorFor(marker);
+      if (expired && previous === "") throw Error("discovery-window-pressure");
+      if (expired || previous === "") {
+        progress.save(expired ? marker : token, "");
+        stable = file();
+        checkpoint();
+      }
+    },
     advance(token, cursor) {
       flush();
       progress.save(token, cursor);

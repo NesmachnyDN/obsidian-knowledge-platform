@@ -235,6 +235,17 @@ function initialValidation(root, token, before, memo, signal, verify) {
   const cursor = stable ? memo.validation.resume(snapshot) : null;
   return {
     cursor,
+    identityPressure(expired) {
+      memo.identityPressure(token, expired);
+    },
+    checkIdentityWindow() {
+      try {
+        signal.throwIfAborted();
+      } catch (error) {
+        if (error instanceof RestrictedWorkWindowExpired) this.identityPressure(true);
+        throw error;
+      }
+    },
     check() {
       try {
         signal.throwIfAborted();
