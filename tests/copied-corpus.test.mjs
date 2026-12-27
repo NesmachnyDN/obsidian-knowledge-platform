@@ -24,6 +24,7 @@ import { extractDocxScale } from "../tools/internal/native-converter.mjs";
 import { withBatchedPdfSource } from "../tools/internal/batched-pdf-source.mjs";
 import { bindRestrictedAuthority } from "../tools/internal/named-pilot-authority.mjs";
 import { enableOrdinary } from "../tools/internal/ordinary-grant.mjs";
+import { writeCopiedCorpus } from "../tools/internal/candidate-named-mixed.mjs";
 import { RESTRICTED_WORK_WINDOW_MS } from "../tools/internal/markdown-maintenance-protocol.mjs";
 import {
   maintainCopiedCorpus,
@@ -499,6 +500,16 @@ test("copied corpus publishes once and resolves structural and page evidence", a
   const reopened = openCopiedCorpusReader(root, updated.token);
   t.after(reopened.close);
   assert.deepEqual(reopened.search(q("PAGE-TWO-42")).hits, []);
+});
+
+test("copied writer refuses missing discovery before opening the owner", async (t) => {
+  const { root, token, adapters, calls } = await corpus(t);
+  await assert.rejects(
+    writeCopiedCorpus(root, token, undefined, undefined, adapters),
+    /invalid-restricted-owner/u,
+  );
+  assert.deepEqual(calls, []);
+  assert.equal(readdirSync(root).includes("restricted-lease.sqlite"), false);
 });
 
 test("copied grant rejects other profiles, unbound hints and linked originals", async (t) => {

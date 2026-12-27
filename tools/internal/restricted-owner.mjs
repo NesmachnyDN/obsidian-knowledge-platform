@@ -42,7 +42,6 @@ import {
 } from "./markdown-maintenance-protocol.mjs";
 
 import { decodeStat, encodeStat, openDiscoveryCheckpoint } from "./restricted-discovery.mjs";
-import { discoverCopied } from "./copied-discovery.mjs";
 
 // Only metadata is spooled. All three projections share the same bounded
 // keyset walk; the root directory has the empty path key.
@@ -272,7 +271,7 @@ function pauseDiscovery(memo, token, mixedWriter, prior, active, resumed) {
   else memo.flush();
 }
 
-function openOwner(root, token, signal, writing, selected, profile, adapters) {
+function openOwner(root, token, signal, writing, selected, profile, adapters, discoverCopied) {
   const coordinates =
     profile === COPIED_CORPUS_PROFILE ? PRACTICAL_COORDINATES : SCALE_MARKDOWN_COORDINATES;
   let originals;
@@ -455,14 +454,23 @@ function restrictedWorkerError(error, owner, token, paths, progress) {
   return { token: next, paused: true };
 }
 
-export async function maintainRestrictedWorker(coordinates, root, token, paths, signal, adapters) {
+export async function maintainRestrictedWorker(
+  coordinates,
+  root,
+  token,
+  paths,
+  signal,
+  adapters,
+  discoverCopied,
+) {
+  if (adapters && typeof discoverCopied !== "function") throw Error("invalid-restricted-owner");
   const profile = adapters ? COPIED_CORPUS_PROFILE : MD_SCALE_PROFILE;
   if (coordinates !== PRACTICAL_COORDINATES) throw Error("invalid-restricted-owner");
   const allowed = adapters ? PRACTICAL_COORDINATES : SCALE_MARKDOWN_COORDINATES;
   if (paths !== undefined && !validPaths(paths, allowed)) throw Error("invalid-refresh-hints");
   let owner, progress;
   try {
-    owner = openOwner(root, token, signal, true, paths, profile, adapters);
+    owner = openOwner(root, token, signal, true, paths, profile, adapters, discoverCopied);
     const { view } = owner;
     if (paths) return await refreshOwnerSelection(owner, paths, signal);
     const { observed, byPath, authority } = await owner.discover();

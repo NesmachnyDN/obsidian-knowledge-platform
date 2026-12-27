@@ -66,8 +66,8 @@ async function practicalWrite(operation, root, ...args) {
     writers.delete(root);
   }
 }
-export const writeCopiedCorpus = (root, token, paths, signal, adapters) =>
-  practicalWrite(maintainRestrictedWorker, root, token, paths, signal, adapters);
+export const writeCopiedCorpus = (root, token, paths, signal, adapters, discoverCopied) =>
+  practicalWrite(maintainRestrictedWorker, root, token, paths, signal, adapters, discoverCopied);
 export const maintainRestrictedMarkdown = (root, token, paths, signal) =>
   practicalWrite(maintainRestrictedWorker, root, token, paths, signal);
 export const refreshPracticalNamedMixed = (root, adapters, move, signal, envelope, expected) =>

@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { evidenceReference } from "../../core/original-reference.mjs";
 import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 import { copiedCorpusReader, writeCopiedCorpus } from "./candidate-named-mixed.mjs";
+import { discoverCopied } from "./copied-discovery.mjs";
 import {
   restrictedWorkBudget,
   validMaintenanceRequest,
@@ -42,7 +43,7 @@ export function maintainCopiedCorpus(root, request, adapters, signal) {
       budget.throwIfAborted();
     },
   };
-  return writeCopiedCorpus(root, request.token, paths, work, adapters);
+  return writeCopiedCorpus(root, request.token, paths, work, adapters, discoverCopied);
 }
 
 export function openCopiedCorpusReader(root, token) {
