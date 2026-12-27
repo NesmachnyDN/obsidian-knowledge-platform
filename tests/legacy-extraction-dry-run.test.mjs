@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
-import { inspectLegacyDryRun } from "../tools/internal/legacy-extraction-dry-run.mjs";
+import {
+  inspectLegacyDryRun,
+  inspectLegacyDryRunWindow,
+} from "../tools/internal/legacy-extraction-dry-run.mjs";
 import { DOCX_SCALE_PROFILE } from "../core/docx-scale-evidence.mjs";
 import { BATCHED_PDF_PROFILE, MD_SCALE_DESCRIPTOR } from "../core/extraction-profile.mjs";
 
@@ -434,4 +437,55 @@ test("representative one MiB synthetic evidence remains bounded and aggregate-on
   const report = disposition(entry("large.docx", { source: evidence }), "incomplete");
   assert(report.attemptedBytes > 1024 ** 2 && report.attemptedBytes < 2 * 1024 ** 2);
   assert(JSON.stringify(report).length < 1000);
+});
+
+test("legacy windows resume at the next member, bind the manifest, and replay deterministically", () => {
+  const items = Array.from({ length: 65 }, (_, i) => item(entry(`docs/${i}.docx`)));
+  const { input, calls } = fixture(items);
+  const first = inspectLegacyDryRunWindow(input);
+  assert.equal(first.processed, 64);
+  assert.equal(first.counts.incomplete, 64);
+  assert.equal(calls.length, 64);
+  const last = inspectLegacyDryRunWindow(input, first.continuation);
+  assert.equal(last.processed, 1);
+  assert.equal(last.counts.incomplete, 1);
+  assert.equal(last.continuation, null);
+  assert.equal(calls.length, 65);
+  assert.deepEqual(inspectLegacyDryRunWindow(input, first.continuation), last);
+  const changed = { ...input, manifest: manifest(items.toReversed()) };
+  for (const [candidate, token] of [
+    [changed, first.continuation],
+    [input, first.continuation.replace(/^64/, "63")],
+    [input, "invalid"],
+    [input, "0." + "0".repeat(64)],
+  ]) {
+    const before = calls.length;
+    assert.throws(
+      () => inspectLegacyDryRunWindow(candidate, token),
+      /legacy-continuation-invalid/u,
+    );
+    assert.equal(calls.length, before);
+  }
+});
+
+test("legacy windows defer oversized members but resume budget-limited work without skipping", () => {
+  const mb = 1024 ** 2;
+  const items = Array.from({ length: 6 }, (_, i) =>
+    item(entry(`docs/${i}.docx`), { bytes: i === 0 ? 9 * mb : 8 * mb }),
+  );
+  const { input, calls } = fixture(items);
+  const first = inspectLegacyDryRunWindow(input);
+  assert.equal(first.processed, 5);
+  assert.equal(first.attemptedBytes, 32 * mb);
+  assert.equal(first.counts.budgetDeferred, 1);
+  assert.equal(first.counts.corrupt, 4);
+  assert.equal(calls.length, 4);
+  const next = inspectLegacyDryRunWindow(input, first.continuation);
+  assert.equal(next.processed, 1);
+  assert.equal(next.attemptedBytes, 8 * mb);
+  assert.equal(next.counts.corrupt, 1);
+  assert.equal(next.continuation, null);
+  assert.equal(calls.length, 5);
+  const empty = fixture([]);
+  assert.equal(inspectLegacyDryRunWindow(empty.input).continuation, null);
 });
