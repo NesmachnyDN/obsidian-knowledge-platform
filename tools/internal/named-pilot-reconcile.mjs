@@ -4,6 +4,8 @@ import { loadCatalog, reconcileCatalog, saveCatalog } from "./markdown-catalog.m
 import { bindSelectedNamedReads, observeNamed } from "../markdown-inventory.mjs";
 import { ordinaryInventory } from "./ordinary-grant.mjs";
 import {
+  BATCHED_PDF_SOURCE_BYTES,
+  COPIED_CORPUS_PROFILE,
   MARKDOWN_COORDINATES,
   PRACTICAL_COORDINATES,
   CANDIDATE_CORPUS_BYTES,
@@ -78,7 +80,7 @@ export function restrictedPublicationFence(
   checkStorage,
   verifyLease,
 ) {
-  if (profile !== MD_SCALE_PROFILE) return undefined;
+  if (![MD_SCALE_PROFILE, COPIED_CORPUS_PROFILE].includes(profile)) return undefined;
   const verify = publicationFence(
     (full) => {
       const rotated = current();
@@ -87,7 +89,7 @@ export function restrictedPublicationFence(
       (full ? owner.verify : owner.checkCoordinates)();
     },
     observed.original,
-    MD_SCALE_DESCRIPTOR.maxBytes,
+    profile === COPIED_CORPUS_PROFILE ? BATCHED_PDF_SOURCE_BYTES : MD_SCALE_DESCRIPTOR.maxBytes,
   );
   return (preparedPaths) => {
     verifyLease?.();

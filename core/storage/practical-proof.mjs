@@ -120,7 +120,7 @@ export function verifyPracticalRows(db, reads, owner) {
         source.detail !== "{}" &&
         !validPendingAdmission(
           detail,
-          source.scope === "restricted" && source.profile === MD_SCALE_PROFILE,
+          source.scope === "restricted" && (source.profile === MD_SCALE_PROFILE || owner?.mixed),
         )
       )
         invalid();

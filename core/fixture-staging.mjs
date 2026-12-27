@@ -80,6 +80,15 @@ export function checkedBatch(entries, fields) {
     throw Error("invalid-markdown-batch");
 }
 
+function checkStageProfile(owner, profile, coordinates, pdfExtractor, docxExtractor) {
+  if (
+    (owner && !owner.mixed && profile !== MD_SCALE_PROFILE) ||
+    (!(coordinates === CANDIDATE_MIXED_COORDINATES && profile === BATCHED_PDF_PROFILE) &&
+      !available(profile, pdfExtractor, docxExtractor, coordinates))
+  )
+    throw Error("unavailable-extraction-profile");
+}
+
 export function bindStaging(
   db,
   storage,
@@ -91,12 +100,7 @@ export function bindStaging(
   function validate(id, revision, profile, pathKey) {
     if (pathKey !== undefined) checkPath(pathKey, coordinates);
     checkSourceId(id, coordinates);
-    if (
-      (owner && profile !== MD_SCALE_PROFILE) ||
-      (!(coordinates === CANDIDATE_MIXED_COORDINATES && profile === BATCHED_PDF_PROFILE) &&
-        !available(profile, pdfExtractor, docxExtractor, coordinates))
-    )
-      throw Error("unavailable-extraction-profile");
+    checkStageProfile(owner, profile, coordinates, pdfExtractor, docxExtractor);
     if (typeof revision !== "string" || !DIGEST.test(revision)) throw Error("invalid-revision");
     if (
       boundWriter &&

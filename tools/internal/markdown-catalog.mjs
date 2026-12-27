@@ -81,13 +81,12 @@ export function loadCatalog(path, coordinates, envelope) {
   return decodeCatalog(catalogRead(path).bytes, coordinates, envelope);
 }
 
-// Canonical bounded records: 1024 UTF-8 path bytes, JSON escaping, UUID/framing.
-// Observation is not admission; owner must prove uniqueness and membership.
+// Bound UTF-8 paths, JSON escaping, UUID and framing independently of catalogue size.
 const CATALOG_PREFIX = Buffer.from('{"version":1,"sources":[');
 const CATALOG_SUFFIX = Buffer.from("}\n");
 const MAX_RECORD_BYTES = 4096;
 
-function catalogRecordParser(visit) {
+function catalogRecordParser(visit, coordinates) {
   const record = Buffer.alloc(MAX_RECORD_BYTES);
   let phase = "prefix",
     offset = 0,
@@ -109,7 +108,7 @@ function catalogRecordParser(visit) {
     const bytes = record.subarray(0, length);
     const row = JSON.parse(catalogText(bytes));
     if (
-      !validCatalogRecord(row, SCALE_MARKDOWN_COORDINATES) ||
+      !validCatalogRecord(row, coordinates) ||
       !bytes.equals(Buffer.from(JSON.stringify({ id: row.id, pathKey: row.pathKey })))
     )
       invalid();
@@ -161,23 +160,21 @@ function restrictedCatalogExtent(path) {
   return { device, maxBytes };
 }
 
-function prepareRestrictedCatalogScan(path, visit) {
+function prepareRestrictedCatalogScan(path, visit, coordinates = SCALE_MARKDOWN_COORDINATES) {
   if (typeof visit !== "function") throw Error("invalid-catalog-visitor");
-  return { ...restrictedCatalogExtent(path), parser: catalogRecordParser(visit) };
+  return { ...restrictedCatalogExtent(path), parser: catalogRecordParser(visit, coordinates) };
 }
 
-// Streaming records require an independent uniqueness proof. The worker
-// supplies that proof and the host checks the selected coordinates.
-export function observeRestrictedCatalogEntries(path, visit) {
-  const { device, maxBytes, parser } = prepareRestrictedCatalogScan(path, visit);
+// The worker proves uniqueness and the host verifies selected coordinates.
+export function observeRestrictedCatalogEntries(path, visit, coordinates) {
+  const { device, maxBytes, parser } = prepareRestrictedCatalogScan(path, visit, coordinates);
   const observed = visitInventoryFile(path, device, maxBytes, parser.accept);
   return { ...observed, count: parser.count() };
 }
 
-// The host counterpart yields during the same bounded digest reads; it does
-// not load SQLite or retain the entire catalogue in the renderer.
-export async function observeRestrictedCatalogEntriesAsync(path, visit) {
-  const { device, maxBytes, parser } = prepareRestrictedCatalogScan(path, visit);
+// The host yields between bounded reads without opening SQLite.
+export async function observeRestrictedCatalogEntriesAsync(path, visit, coordinates) {
+  const { device, maxBytes, parser } = prepareRestrictedCatalogScan(path, visit, coordinates);
   const observed = await digestInventoryFileAsync(path, device, maxBytes, false, parser.accept);
   return { ...observed, count: parser.count() };
 }
@@ -284,7 +281,7 @@ function identityPages(db, check, table) {
   };
 }
 
-export function prepareRestrictedCatalogRows(db, root, pages, checkpoint) {
+export function prepareRestrictedCatalogRows(db, root, pages, checkpoint, coordinates) {
   if (typeof checkpoint !== "function") throw Error("invalid-catalog-checkpoint");
   const identity = privateTempRoot(root);
   let failed = false;
@@ -300,7 +297,7 @@ export function prepareRestrictedCatalogRows(db, root, pages, checkpoint) {
   }
   check();
   prepareIdentityTable(db, root, pages);
-  return bindIdentityRows(db, check, "okp_owner_identity");
+  return bindIdentityRows(db, check, "okp_owner_identity", coordinates);
 }
 
 // The desired set shares the prior proof's checked placement and page budget.
@@ -312,10 +309,10 @@ export function prepareDesiredRows(prior) {
   db.exec(
     "CREATE TEMP TABLE okp_owner_desired(id TEXT NOT NULL UNIQUE,path_key TEXT NOT NULL UNIQUE)",
   );
-  return bindIdentityRows(db, bound.ready, "okp_owner_desired");
+  return bindIdentityRows(db, bound.ready, "okp_owner_desired", bound.coordinates);
 }
 
-function bindIdentityRows(db, check, table) {
+function bindIdentityRows(db, check, table, coordinates = SCALE_MARKDOWN_COORDINATES) {
   let failed = false;
   const insert = db.prepare(`INSERT INTO temp.${table}(id,path_key) VALUES(?,?)`);
   const find = db.prepare(`SELECT path_key AS pathKey FROM temp.${table} WHERE id=?`);
@@ -331,8 +328,7 @@ function bindIdentityRows(db, check, table) {
       if (sealed || failed) throw Error("invalid-catalog-proof");
       try {
         if (count % MAX_MARKDOWN_BATCH === 0) check();
-        if (!validCatalogRecord(row, SCALE_MARKDOWN_COORDINATES))
-          throw Error("invalid-markdown-catalog");
+        if (!validCatalogRecord(row, coordinates)) throw Error("invalid-markdown-catalog");
         insert.run(row.id, row.pathKey);
         if (!Number.isSafeInteger(++count)) throw Error("invalid-markdown-catalog");
       } catch (error) {
@@ -347,12 +343,12 @@ function bindIdentityRows(db, check, table) {
     },
     get(id) {
       ready();
-      if (!SCALE_MARKDOWN_COORDINATES.id(id)) throw Error("invalid-markdown-catalog");
+      if (!coordinates.id(id)) throw Error("invalid-markdown-catalog");
       return find.get(id)?.pathKey;
     },
     idFor(pathKey) {
       ready();
-      if (!SCALE_MARKDOWN_COORDINATES.path(pathKey)) throw Error("invalid-markdown-catalog");
+      if (!coordinates.path(pathKey)) throw Error("invalid-markdown-catalog");
       return byPath.get(pathKey)?.id;
     },
     close() {
@@ -364,6 +360,7 @@ function bindIdentityRows(db, check, table) {
   restrictedRows.set(proof, {
     db,
     table,
+    coordinates,
     ready,
     rows: identityPages(db, ready, table),
     count: () => count,
@@ -380,10 +377,10 @@ export function restrictedIdentities(proof) {
 
 // Bind the entire canonical descriptor scan to the provisional TEMP proof.
 // A malformed/replaced catalogue or duplicate row cannot return a sealed proof.
-export function loadRestrictedCatalogRows(path, db, root, pages, checkpoint) {
-  const proof = prepareRestrictedCatalogRows(db, root, pages, checkpoint);
+export function loadRestrictedCatalogRows(path, db, root, pages, checkpoint, coordinates) {
+  const proof = prepareRestrictedCatalogRows(db, root, pages, checkpoint, coordinates);
   try {
-    const observed = observeRestrictedCatalogEntries(path, proof.add);
+    const observed = observeRestrictedCatalogEntries(path, proof.add, coordinates);
     proof.seal(observed.count);
     return { proof, observed };
   } catch (error) {
@@ -457,8 +454,7 @@ export function saveRestrictedCatalog(path, proof, verifyPrior) {
       write(CATALOG_PREFIX);
       let count = 0;
       for (const row of bound.rows()) {
-        if (!validCatalogRecord(row, SCALE_MARKDOWN_COORDINATES))
-          throw Error("invalid-markdown-catalog");
+        if (!validCatalogRecord(row, bound.coordinates)) throw Error("invalid-markdown-catalog");
         const { id, pathKey } = row;
         if (count++) write(",");
         write(JSON.stringify({ id, pathKey }));

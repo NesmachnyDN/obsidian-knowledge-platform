@@ -4,6 +4,7 @@ import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { sourceDigest } from "../../core/source-primitives.mjs";
 import {
+  COPIED_CORPUS_PROFILE,
   MARKDOWN_COORDINATES,
   MIXED_COORDINATES,
   PRACTICAL_COORDINATES,
@@ -104,14 +105,20 @@ export function withOrdinaryWriter(root, admitted, work) {
 
 // Streaming authorities retain only the descriptor fingerprint and count.
 // The worker separately proves global uniqueness on its owned connection.
-export function bindRestrictedAuthority(root, expected, published) {
-  const { identities } = coordinates(root, MD_SCALE_PROFILE);
-  const initial = observeRestrictedCatalogEntries(join(root, "identity.json"), () => {});
+export function bindRestrictedAuthority(root, expected, published, profile = MD_SCALE_PROFILE) {
+  if (![MD_SCALE_PROFILE, COPIED_CORPUS_PROFILE].includes(profile))
+    throw Error("INVALID_GRANT_PROFILE");
+  const { identities } = coordinates(root, profile);
+  const initial = observeRestrictedCatalogEntries(
+    join(root, "identity.json"),
+    () => {},
+    catalogProfile(PRACTICAL_COORDINATES, profile),
+  );
   if (published) {
     unchanged(published.stat, initial.stat);
     if (published.digest !== initial.digest) throw Error("REVOKED");
   }
-  const authority = bindStreamed(root, expected, identities, initial);
+  const authority = bindStreamed(root, expected, identities, initial, profile);
   authority.verify();
   return authority;
 }
@@ -119,12 +126,12 @@ export function bindRestrictedAuthority(root, expected, published) {
 export async function bindRestrictedAuthorityAsync(root, expected) {
   const { identities } = coordinates(root, MD_SCALE_PROFILE);
   const initial = await observeRestrictedCatalogEntriesAsync(join(root, "identity.json"), () => {});
-  const authority = bindStreamed(root, expected, identities, initial);
+  const authority = bindStreamed(root, expected, identities, initial, MD_SCALE_PROFILE);
   await authority.verifyAsync();
   return authority;
 }
 
-function bindStreamed(root, expected, identities, initial) {
+function bindStreamed(root, expected, identities, initial, profile) {
   return bindObservedAuthority(
     root,
     expected,
@@ -132,7 +139,7 @@ function bindStreamed(root, expected, identities, initial) {
     identities,
     initial,
     undefined,
-    MD_SCALE_PROFILE,
+    profile,
   );
 }
 
@@ -207,6 +214,7 @@ function bindObservedAuthority(
       initial.digest,
       ...(envelope === undefined ? [] : [envelope]),
       ...(admission === MD_SCALE_PROFILE ? ["restricted-practical-markdown"] : []),
+      ...(admission === COPIED_CORPUS_PROFILE ? [admission] : []),
       ...(mixed === PRACTICAL_COORDINATES
         ? ["named-mixed-v8"]
         : mixed === CANDIDATE_MIXED_COORDINATES
@@ -268,12 +276,16 @@ function bindObservedAuthority(
       ids.set(sourceId, { path: sourcePath, seen: false });
       paths.add(sourcePath);
     }
-    const observed = await observeRestrictedCatalogEntriesAsync(catalog, ({ id, pathKey }) => {
-      const match = ids.get(id);
-      if (!match && !paths.has(pathKey)) return;
-      if (!match || match.path !== pathKey || match.seen) throw Error("REVOKED");
-      match.seen = true;
-    });
+    const observed = await observeRestrictedCatalogEntriesAsync(
+      catalog,
+      ({ id, pathKey }) => {
+        const match = ids.get(id);
+        if (!match && !paths.has(pathKey)) return;
+        if (!match || match.path !== pathKey || match.seen) throw Error("REVOKED");
+        match.seen = true;
+      },
+      catalogProfile(mixed, admission),
+    );
     if ([...ids.values()].some((row) => !row.seen)) throw Error("REVOKED");
     return checkFingerprint(observed);
   }

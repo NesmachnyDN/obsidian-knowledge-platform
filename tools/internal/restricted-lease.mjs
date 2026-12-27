@@ -86,8 +86,8 @@ function identity(db, grant) {
 
 // Fixed private metadata file, no source/evidence bytes. Keep it across
 // worker lifetimes: deleting/replacing it cannot prove an old holder retired.
-export function openRestrictedLease(root) {
-  const { grant } = pilotPaths(root, MD_SCALE_PROFILE);
+export function openRestrictedLease(root, profile = MD_SCALE_PROFILE) {
+  const { grant } = pilotPaths(root, profile);
   const { dev: device } = lstatSync(root, { bigint: true });
   const path = join(root, NAME);
   try {

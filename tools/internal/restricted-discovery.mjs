@@ -66,7 +66,7 @@ function upgradeProgress(db, version) {
 
 // A cursor can only select work. It cannot certify any path, revision, or
 // absence. Even an exhausted cursor must lead back to a fresh full walk.
-function schedule(db, binding, checkpoint) {
+function schedule(db, binding, checkpoint, coordinates) {
   const page = db.prepare(
     "SELECT path_key FROM observation WHERE path_key>? ORDER BY path_key LIMIT ?",
   );
@@ -83,7 +83,7 @@ function schedule(db, binding, checkpoint) {
     if (
       rows.length !== 1 ||
       !DIGEST.test(row.token) ||
-      (row.cursor !== "" && !SCALE_MARKDOWN_COORDINATES.path(row.cursor)) ||
+      (row.cursor !== "" && !coordinates.path(row.cursor)) ||
       row.proof !== proof(row.token, row.cursor)
     )
       throw Error("invalid-discovery-checkpoint");
@@ -94,7 +94,7 @@ function schedule(db, binding, checkpoint) {
       const cursor = cursorFor(token);
       if (cursor === undefined) return [];
       const keys = page.all(cursor, MAX_MARKDOWN_BATCH).map(({ path_key }) => path_key);
-      if (!keys.every(SCALE_MARKDOWN_COORDINATES.path)) throw Error("invalid-discovery-checkpoint");
+      if (!keys.every(coordinates.path)) throw Error("invalid-discovery-checkpoint");
       return keys;
     },
     save(token, cursor) {
@@ -109,7 +109,12 @@ function schedule(db, binding, checkpoint) {
 
 // The cache is temporary metadata, not a second index. It can survive a
 // paused/killed worker, but may be discarded after a verified complete walk.
-export function openDiscoveryCheckpoint(root, lease, verify) {
+export function openDiscoveryCheckpoint(
+  root,
+  lease,
+  verify,
+  coordinates = SCALE_MARKDOWN_COORDINATES,
+) {
   verify();
   const path = join(root, NAME);
   const { dev } = lstatSync(root, { bigint: true });
@@ -148,14 +153,14 @@ export function openDiscoveryCheckpoint(root, lease, verify) {
     if (db.prepare("PRAGMA main.max_page_count=" + limit).get().max_page_count !== limit)
       throw Error("index-storage-pressure");
     prepare(db, lease.id);
-    return bindCheckpoint(db, sameFile, file, path, root, verify, lease.id);
+    return bindCheckpoint(db, sameFile, file, path, root, verify, lease.id, coordinates);
   } catch (error) {
     db.close();
     throw error;
   }
 }
 
-function bindCheckpoint(db, sameFile, file, path, root, verify, binding) {
+function bindCheckpoint(db, sameFile, file, path, root, verify, binding, coordinates) {
   const version = db.prepare("PRAGMA data_version");
   const initialVersion = version.get().data_version;
   const lookup = db.prepare("SELECT stamp,revision,proof FROM observation WHERE path_key=?");
@@ -200,7 +205,7 @@ function bindCheckpoint(db, sameFile, file, path, root, verify, binding) {
     db.close();
   }
 
-  const progress = schedule(db, binding, checkpoint);
+  const progress = schedule(db, binding, checkpoint, coordinates);
   return {
     page: progress.page,
     advance(token, cursor) {

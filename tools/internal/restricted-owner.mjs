@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 import {
+  COPIED_CORPUS_PROFILE,
   bindRestrictedOwner,
   MAX_MARKDOWN_BATCH,
   PRACTICAL_COORDINATES,
@@ -120,6 +121,7 @@ function observe(db, paths, prior, checkpoint, signal, memo) {
     },
     signal,
     memo,
+    paths.grant.profile,
   );
   changed ||= count !== identities.size;
   if (changed && !desired) {
@@ -191,9 +193,44 @@ function openRestrictedReadView(path, grant) {
 
 // The hook runs only during the guarded open. The raw connection stays
 // inside this owner. Closing the view also retires all connection-local TEMP.
-function openOwner(root, token, signal, writing, selected) {
+function bindAdapters(adapters, check) {
+  function bind(extract) {
+    if (typeof extract !== "function") throw Error("unavailable-extraction-profile");
+    return (key, revision, ...args) => {
+      const original = check(key);
+      if (original.revision !== revision) throw Error("revision-mismatch");
+      return extract(original.path, revision, ...args);
+    };
+  }
+  return {
+    batchedPdfExtractor: bind(adapters.batchedPdfExtractor),
+    docxExtractor: bind(adapters.docxExtractor),
+  };
+}
+
+function closeOwnerResources(view, memo, active, prior, lease) {
+  try {
+    view?.close();
+  } finally {
+    try {
+      memo?.close();
+    } finally {
+      try {
+        active.close();
+        prior.close();
+      } finally {
+        lease?.close();
+      }
+    }
+  }
+}
+
+function openOwner(root, token, signal, writing, selected, profile, adapters) {
+  const coordinates =
+    profile === COPIED_CORPUS_PROFILE ? PRACTICAL_COORDINATES : SCALE_MARKDOWN_COORDINATES;
+  let originals;
   if (!validToken(token)) throw Error("REVOKED");
-  const prior = bindRestrictedAuthority(root, token);
+  const prior = bindRestrictedAuthority(root, token, undefined, profile);
   let active = prior,
     view,
     proof,
@@ -218,26 +255,13 @@ function openOwner(root, token, signal, writing, selected) {
     checkWal?.();
   }
   function close() {
-    try {
-      view?.close();
-    } finally {
-      try {
-        memo?.close();
-      } finally {
-        try {
-          active.close();
-          prior.close();
-        } finally {
-          lease?.close();
-        }
-      }
-    }
+    closeOwnerResources(view, memo, active, prior, lease);
   }
   try {
-    const paths = pilotPaths(root, MD_SCALE_PROFILE);
+    const paths = pilotPaths(root, profile);
     if (writing) {
       checkpoint();
-      lease = openRestrictedLease(root);
+      lease = openRestrictedLease(root, profile);
       checkWal = bindWalPressure(root, checkStorageHeadroom(root));
     }
     const grant = bindRestrictedOwner(
@@ -250,11 +274,18 @@ function openOwner(root, token, signal, writing, selected) {
           if (version.get().data_version !== initial) throw Error("evidence-unavailable");
         };
         const budget = pageBudget(db, root, writing);
-        const loaded = loadRestrictedCatalogRows(paths.catalog, db, root, budget, checkpoint);
+        const loaded = loadRestrictedCatalogRows(
+          paths.catalog,
+          db,
+          root,
+          budget,
+          checkpoint,
+          coordinates,
+        );
         prior.checkFingerprint(loaded.observed);
         proof = loaded.proof;
         if (writing && !selected) {
-          memo = openDiscoveryCheckpoint(root, lease, checkIdentity);
+          memo = openDiscoveryCheckpoint(root, lease, checkIdentity, coordinates);
           connection = db;
         }
         return proof;
@@ -271,6 +302,11 @@ function openOwner(root, token, signal, writing, selected) {
           fence(keys);
         },
         checkIdentity,
+        adapters &&
+          bindAdapters(adapters, (key) => {
+            checkpoint();
+            return originals.original(key, coordinates.maxBytes(key));
+          }),
       );
     } else {
       view = openRestrictedReadView(paths.db, grant);
@@ -286,11 +322,12 @@ function openOwner(root, token, signal, writing, selected) {
       if (discovery?.changed) {
         const published = saveRestrictedCatalog(paths.catalog, discovery.desired, verifyPrior);
         prior.verifyCoordinates();
-        active = bindRestrictedAuthority(root, undefined, published);
+        active = bindRestrictedAuthority(root, undefined, published, profile);
         prior.verifyCoordinates();
       } else verifyPrior();
+      originals = observed;
       fence = restrictedPublicationFence(
-        MD_SCALE_PROFILE,
+        profile,
         prior,
         () => active,
         observed,
@@ -340,18 +377,19 @@ function openOwner(root, token, signal, writing, selected) {
   }
 }
 
-export function openRestrictedWorkerReader(root, token) {
-  const before = pilotIndexStamp(root, MD_SCALE_PROFILE);
-  return { before, ...openOwner(root, token, undefined, false) };
+export function openRestrictedWorkerReader(root, token, profile = MD_SCALE_PROFILE) {
+  const before = pilotIndexStamp(root, profile);
+  return { before, ...openOwner(root, token, undefined, false, undefined, profile) };
 }
 
-export async function maintainRestrictedWorker(coordinates, root, token, paths, signal) {
+export async function maintainRestrictedWorker(coordinates, root, token, paths, signal, adapters) {
+  const profile = adapters ? COPIED_CORPUS_PROFILE : MD_SCALE_PROFILE;
   if (coordinates !== PRACTICAL_COORDINATES) throw Error("invalid-restricted-owner");
-  if (paths !== undefined && !validPaths(paths, SCALE_MARKDOWN_COORDINATES))
-    throw Error("invalid-refresh-hints");
+  const allowed = adapters ? PRACTICAL_COORDINATES : SCALE_MARKDOWN_COORDINATES;
+  if (paths !== undefined && !validPaths(paths, allowed)) throw Error("invalid-refresh-hints");
   let owner;
   try {
-    owner = openOwner(root, token, signal, true, paths);
+    owner = openOwner(root, token, signal, true, paths, profile, adapters);
     const { view, proof } = owner;
     if (paths) {
       if (paths.some((path) => !proof.idFor(path))) return reconciliationRequired();

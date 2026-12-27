@@ -1,0 +1,88 @@
+# Restricted copied corpus
+
+Source-tree candidate for #188 and #143 under CAP/AC-01, 02 and 08.
+
+## Admission and operation
+
+The trusted local owner uses `tools/internal/copied-corpus.mjs` with a
+disposable copy and a private cache. `prepareCopiedCorpus(vault, subtree)`
+creates a fresh restricted v8 database, empty identity catalogue and a
+single-subtree `restricted-copied-mixed-v8` grant. It returns the cache root
+and initial authority token. Existing caches require their existing owner.
+The grant binds the physical vault, subtree, cache and database identities.
+Its stamp, catalogue fingerprint and profile participate in the token.
+Keep the token local. Both TMPDIR and SQLITE_TMPDIR must designate the private
+cache root in the dedicated owner process.
+
+`maintainCopiedCorpus(root, { op: "reconcile", token }, adapters, signal)`
+observes the selected subtree and reconciles the catalogue and index.
+Use `{ op: "selected", token, paths }` for up to 16 known subtree-relative
+paths. New or missing paths require full reconciliation. The local caller
+must supply both trusted, separately admitted native adapters. Their signatures
+are `batchedPdfExtractor(path, revision, sink, signal)` and
+`docxExtractor(path, revision, signal)`. The owner supplies the exact physical
+original and observed SHA-256. The native boundary must independently verify
+the original bytes, length, revision, approved runtime and isolation. The
+existing public fixture enrollment is synthetic-only. This slice adds no
+copied-data launcher, IPC setting or production activation.
+
+The [v8 registry](practical-mixed-b2a.md) selects Markdown at 1 MiB,
+PDF at 64 MiB and DOCX at 32 MiB with the existing extraction and evidence
+limits. Observation uses bounded descriptor reads and checks every ancestor.
+Reject links, escapes, cross-device originals and multiple file links. Hidden
+entries are excluded. Unsupported suffixes and zero-length binaries count as
+unsupported. Oversized files count separately. Unsupported and oversized
+entries preclude a complete plan. Preserve producer partial and failed outcomes.
+
+The existing writer slot and private lease serialize work. Catalogue and
+discovery records use bounded pages. Stage at most 16 identities per batch
+and extract one source at a time. No aggregate original-byte or document
+ceiling applies to this owner. The existing disk reserve, page and WAL
+pressure checks, cancellation and cooperative 220-second maintenance window
+apply. The caller must enforce the hard deadline and native worker retirement.
+The owner rechecks grant, catalogue, lease, original stamps and claim before
+publication. PDF batches require the receipt bound to the exact provisional
+sink. DOCX requires the exact structural result and revision. Both use the
+canonical v8 writer and existing FTS5 triggers.
+
+Retain the returned token after reconciliation or a cooperative pause.
+Replay with the current token reuses committed generations. A full walk
+confirms membership after retry hints. An interrupted catalogue rotation
+can invalidate the previous token. Only the trusted local owner can rebind
+the same grant and catalogue through `bindRestrictedAuthority` with the
+copied profile. Recheck the authorized physical coordinates before retry.
+Pending evidence remains unavailable until recovered under the lease.
+
+## Search and handoff
+
+`openCopiedCorpusReader(root, token)` owns a guarded verified-candidate
+reader. Close it before writes. Search checks selected originals, withholds
+stale hits and reports unverified corpus freshness. Resolve an exact
+`evidenceReference(hit)` to a canonical hit and a vault-relative original
+including the selected subtree. `handoff(hit, host, signal)` requires the
+current host vault, a current-operation check and the native open callback.
+The callback must run the supplied verification immediately before dispatch.
+Use the exact PDF page or the DOCX file with its structural address and
+excerpt. Viewer positioning remains unverified.
+
+## Legacy eligibility and evidence
+
+The [read-only window](legacy-extraction-dry-run.md) remains available.
+The documented OKS MIT pin `85fdb98a391375dbeef1c2086bae039fae1fb923`
+establishes wire authentication. This candidate does not implement the full
+protocol 5 collection element validation, the ordered Docling item identity
+and locator-to-original mapping, or an independent full-coverage oracle. A successful MAC
+cannot establish these properties. No donor evidence enters publication.
+Use fresh qualified extraction for admitted originals. Preserve the archive.
+Before import, establish producer and option identity, exact item and locator
+semantics, complete coverage against the current source, and replay protection
+bound to the canonical claim and sink.
+
+The candidate adapts the repository's Apache-2.0 owner, v8 contracts and
+storage with existing SQLite/FTS5 and ISC YAML. No donor code or dependency
+was added. `tests/copied-corpus.test.mjs` uses generated originals, the DOCX
+test peer with independent XML and authored gold checks, controlled PDF wire
+responses and a workspace double. It exercises rollback, replay, stale
+evidence, selected refresh, scope and links. These checks leave native host
+enrollment, actual Poppler output, installed handoff, representative resource
+measurements and #104 operational admission open.

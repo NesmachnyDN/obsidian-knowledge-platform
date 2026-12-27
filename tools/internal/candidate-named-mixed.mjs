@@ -1,8 +1,8 @@
-// Mixed synthetic and restricted Markdown owners share the writer slot.
 import { lstatSync } from "node:fs";
 import { maintainRestrictedWorker, openRestrictedWorkerReader } from "./restricted-owner.mjs";
 import { leasedRestrictedOperation } from "./restricted-lease.mjs";
 import {
+  COPIED_CORPUS_PROFILE,
   CANDIDATE_MIXED_COORDINATES,
   PRACTICAL_COORDINATES,
   SCALE_MARKDOWN_COORDINATES,
@@ -54,7 +54,6 @@ import {
   refreshRestrictedSelection,
   checkStorageHeadroom,
 } from "./restricted-reconcile.mjs";
-
 const coordinates = CANDIDATE_MIXED_COORDINATES;
 const writers = new Set();
 async function practicalWrite(operation, root, ...args) {
@@ -66,7 +65,8 @@ async function practicalWrite(operation, root, ...args) {
     writers.delete(root);
   }
 }
-
+export const writeCopiedCorpus = (root, token, paths, signal, adapters) =>
+  practicalWrite(maintainRestrictedWorker, root, token, paths, signal, adapters);
 export const maintainRestrictedMarkdown = (root, token, paths, signal) =>
   practicalWrite(maintainRestrictedWorker, root, token, paths, signal);
 export const refreshPracticalNamedMixed = (root, adapters, move, signal, envelope, expected) =>
@@ -164,14 +164,12 @@ function publishRefreshAuthority(refresh, indexed, move, coordinates, prior, pro
   if (!isDeepStrictEqual(authority.sources, refresh.next.sources)) throw Error("REVOKED");
   return authority;
 }
-
 function preparePublication(refresh, view, move, coordinates, prior, profile) {
   if (profile === MD_SCALE_PROFILE) checkStorageHeadroom(refresh.paths.root);
   const indexed = profile === MD_SCALE_PROFILE ? undefined : view.indexedSources();
   const authority = publishRefreshAuthority(refresh, indexed, move, coordinates, prior, profile);
   return { indexed, authority };
 }
-
 async function refreshNamed(
   coordinates,
   root,
@@ -370,7 +368,6 @@ async function refreshSelected(
   }
 }
 
-// A retained reader amortizes the committed proof until its physical authority retires.
 function openOwnerReader(root, coordinates, verified, expected, envelope, profile, worker) {
   const authority =
     worker?.prior ?? bindOwnerAuthority(root, coordinates, envelope, expected, profile);
@@ -416,13 +413,13 @@ function openOwnerReader(root, coordinates, verified, expected, envelope, profil
     }
     function search(
       query,
-      mode = profile === MD_SCALE_PROFILE ? "verified" : "strict",
+      mode = worker || profile === MD_SCALE_PROFILE ? "verified" : "strict",
       withSpan = false,
     ) {
       if (
         !validSearch(query) ||
         !["strict", "verified"].includes(mode) ||
-        (profile === MD_SCALE_PROFILE && mode !== "verified")
+        ((worker || profile === MD_SCALE_PROFILE) && mode !== "verified")
       )
         throw Error("invalid-query");
       return guarded(() => {
@@ -461,15 +458,21 @@ function openOwnerReader(root, coordinates, verified, expected, envelope, profil
     throw error;
   }
 }
-
 export const openPracticalNamedReader = (root, expected, envelope) =>
   openOwnerReader(root, PRACTICAL_COORDINATES, false, expected, envelope);
+export function copiedCorpusReader(root, token) {
+  const profile = COPIED_CORPUS_PROFILE;
+  const worker = openRestrictedWorkerReader(root, token, profile);
+  return {
+    grant: worker.prior,
+    reader: openOwnerReader(root, PRACTICAL_COORDINATES, true, token, undefined, profile, worker),
+  };
+}
 export function openRestrictedPracticalMarkdownReader(root, expected, fixedWorker = false) {
   const worker = fixedWorker ? openRestrictedWorkerReader(root, expected) : undefined;
   const profile = MD_SCALE_PROFILE;
   return openOwnerReader(root, PRACTICAL_COORDINATES, true, expected, undefined, profile, worker);
 }
-
 export function searchCandidateNamedMixed(root, query, mode = "strict") {
   const reader = openOwnerReader(root, coordinates, mode === "verified");
   try {
@@ -478,7 +481,6 @@ export function searchCandidateNamedMixed(root, query, mode = "strict") {
     reader.close();
   }
 }
-
 export function resolveCandidateOriginal(root, reference, project = markdownEditorTarget) {
   if (!validCandidateMixedReference(reference)) throw Error("invalid-evidence-reference");
   const reader = openOwnerReader(root, coordinates, false);
@@ -488,7 +490,6 @@ export function resolveCandidateOriginal(root, reference, project = markdownEdit
     reader.close();
   }
 }
-
 export function resolveCandidatePdf(root, reference, expectedHit, signal) {
   signal?.throwIfAborted();
   if (reference?.profile !== BATCHED_PDF_PROFILE) throw Error("invalid-evidence-reference");

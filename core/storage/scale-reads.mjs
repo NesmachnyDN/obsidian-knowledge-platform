@@ -68,7 +68,7 @@ function verifyScaleMetadataBounds(db, mixed, scope, envelope, owner) {
         `typeof(${field})<>'text' OR octet_length(${field})>${limit} OR instr(${field},char(0))`,
     )
     .join(" OR ");
-  const profiles = mixed && !owner ? V8_PROFILES : [MD_SCALE_DESCRIPTOR];
+  const profiles = mixed && (!owner || owner.mixed) ? V8_PROFILES : [MD_SCALE_DESCRIPTOR];
   const compatible = profiles
     .map(() => "(profile=? AND substr(path_key,-length(?))=? AND bytes<=?)")
     .join(" OR ");

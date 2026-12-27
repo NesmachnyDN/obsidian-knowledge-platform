@@ -18,7 +18,13 @@ import {
   MAX_SOURCE_BYTES,
   sourceDigest,
 } from "../../core/source-primitives.mjs";
-import { MARKDOWN_COORDINATES, MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
+import {
+  BATCHED_PDF_SOURCE_BYTES,
+  COPIED_CORPUS_PROFILE,
+  PRACTICAL_COORDINATES,
+  MARKDOWN_COORDINATES,
+  MAX_MARKDOWN_BATCH,
+} from "../../core/source-coordinates.mjs";
 import {
   MD_PROFILE,
   MD_SCALE_PROFILE,
@@ -98,6 +104,7 @@ function selection(root, vault, subtree) {
 function profileLimit(profile) {
   if (profile === MD_PROFILE) return MAX_SOURCE_BYTES;
   if (profile === MD_SCALE_PROFILE) return MD_SCALE_DESCRIPTOR.maxBytes;
+  if (profile === COPIED_CORPUS_PROFILE) return BATCHED_PDF_SOURCE_BYTES;
   throw Error("INVALID_GRANT_PROFILE");
 }
 
@@ -106,10 +113,11 @@ export function readGrant(root, profile = MD_PROFILE) {
   return readBoundGrant(root, profile);
 }
 
-// Host selects only the explicit profile in the already identity-bound grant.
-// Unlike a legacy read this never interprets a practical grant as v1.
+// Only the Markdown owner uses automatic profile selection.
 export function readDeclaredGrantProfile(root) {
-  return readBoundGrant(root).profile;
+  const { profile } = readBoundGrant(root);
+  if (profile === COPIED_CORPUS_PROFILE) throw Error("INVALID_GRANT_PROFILE");
+  return profile;
 }
 
 function readBoundGrant(root, profile) {
@@ -125,7 +133,9 @@ function readBoundGrant(root, profile) {
   profile ??= Object.hasOwn(grant, "profile") ? grant.profile : MD_PROFILE;
   profileLimit(profile);
   const expected = selection(root, grant.vault, grant.subtree);
-  if (profile === MD_SCALE_PROFILE) expected.profile = profile;
+  if (profile !== MD_PROFILE) expected.profile = profile;
+  if (profile === COPIED_CORPUS_PROFILE && !bytes.equals(Buffer.from(JSON.stringify(grant))))
+    throw Error("INVALID_GRANT");
   if (
     !exact(grant, [...Object.keys(expected), "dbId"]) ||
     Object.keys(expected).some((key) => expected[key] !== grant[key]) ||
@@ -170,10 +180,19 @@ function rememberDirectory(directories, key, stat, device) {
   else directories.set(key, stat);
 }
 
-// Reopen only the requested chain. Keep at most one descriptor per level,
-// even when the catalogue contains thousands of distinct directories.
+function sourceCoordinates(grant) {
+  return grant.profile === COPIED_CORPUS_PROFILE ? PRACTICAL_COORDINATES : MARKDOWN_COORDINATES;
+}
+
+function sourceLimit(grant, key) {
+  return grant.profile === COPIED_CORPUS_PROFILE
+    ? PRACTICAL_COORDINATES.maxBytes(key)
+    : profileLimit(grant.profile ?? MD_PROFILE);
+}
+
+// Reopen only the requested chain. Keep at most one descriptor per level.
 function withOriginal(grant, directories, key, visit) {
-  if (!MARKDOWN_COORDINATES.path(key)) throw Error("invalid-markdown-entry");
+  if (!sourceCoordinates(grant).path(key)) throw Error("invalid-markdown-entry");
   const parts = key.split("/");
   const name = parts.pop();
   if (parts.length > 32) throw Error("directory-depth-limit");
@@ -194,6 +213,7 @@ function withOriginal(grant, directories, key, visit) {
 // the incremental practical observer. A visitor never owns a directory fd.
 function walkEntries(directory, relative, depth, visitor, signal) {
   if (depth > 32) throw Error("directory-depth-limit");
+  const coordinates = visitor.coordinates ?? MARKDOWN_COORDINATES;
   const dir = opendirSync(directory, { bufferSize: 256 });
   try {
     for (;;) {
@@ -213,9 +233,8 @@ function walkEntries(directory, relative, depth, visitor, signal) {
           walkEntries(child, key, depth + 1, visitor, signal);
           unchanged(stat, statSync(child, { bigint: true }));
         });
-      } else if (MARKDOWN_COORDINATES.profile(key) !== null) {
-        if (!entry.isFile() || !MARKDOWN_COORDINATES.path(key))
-          throw Error("invalid-markdown-entry");
+      } else if (coordinates.profile(key) !== null) {
+        if (!entry.isFile() || !coordinates.path(key)) throw Error("invalid-markdown-entry");
         visitor.markdown(path, key);
       } else visitor.excluded(key, "unsupported");
     }
@@ -241,16 +260,24 @@ function observeEntries(directory, relative, depth, state) {
 // these bounded records and independently revalidate the retained stamps and
 // grant before any catalogue/coverage publication; a completed walk alone is
 // NOT a whole-corpus snapshot or evidence admission. No original bytes escape.
-export function visitRestrictedPracticalInventory(root, expected, visit, signal, memo) {
+export function visitRestrictedPracticalInventory(
+  root,
+  expected,
+  visit,
+  signal,
+  memo,
+  profile = MD_SCALE_PROFILE,
+) {
+  if (![MD_SCALE_PROFILE, COPIED_CORPUS_PROFILE].includes(profile))
+    throw Error("INVALID_GRANT_PROFILE");
   if (typeof visit !== "function") throw Error("invalid-inventory-visitor");
   function checkGrant() {
     signal?.throwIfAborted();
-    const grant = readGrant(root, MD_SCALE_PROFILE);
+    const grant = readGrant(root, profile);
     if (grant.stamp !== expected) throw Error("REVOKED");
     return grant;
   }
   const grant = checkGrant();
-  const maxBytes = MD_SCALE_DESCRIPTOR.maxBytes;
   let sinceCheck = MAX_MARKDOWN_BATCH;
   function emit(record) {
     signal?.throwIfAborted();
@@ -279,7 +306,9 @@ export function visitRestrictedPracticalInventory(root, expected, visit, signal,
         },
         excluded: (pathKey, reason) => emit({ kind: "excluded", pathKey, reason }),
         directory: observeDirectory,
+        coordinates: sourceCoordinates(grant),
         markdown(path, pathKey) {
+          const maxBytes = sourceLimit(grant, pathKey);
           const { digest, stat, oversized, reused } = digestInventoryFile(
             path,
             device,
@@ -287,6 +316,10 @@ export function visitRestrictedPracticalInventory(root, expected, visit, signal,
             maxBytes,
             memo && ((stamp) => memo.lookup(pathKey, stamp)),
           );
+          if (!oversized && stat.size === 0n && !MARKDOWN_COORDINATES.path(pathKey)) {
+            emit({ kind: "excluded", pathKey, reason: "unsupported" });
+            return;
+          }
           if (!oversized && !reused) memo?.remember(pathKey, stat, digest);
           emit(
             oversized
@@ -332,11 +365,14 @@ export function ordinaryInventory(grant, discover = false, snapshot) {
   withSelection(grant, (directory, stat) => {
     state.device = stat.dev;
     rememberDirectory(directories, "", stat, stat.dev);
+    if (discover && !snapshot && grant.profile === COPIED_CORPUS_PROFILE)
+      throw Error("invalid-restricted-owner");
     if (discover && !snapshot) observeEntries(directory, "", 0, state);
   });
   function original(key, max) {
     const file = files.get(key);
-    if (!file || file.stat.size > BigInt(max)) throw Error("unadmitted-original");
+    if (!file || file.stat.size > BigInt(Math.min(max, sourceLimit(grant, key))))
+      throw Error("unadmitted-original");
     withOriginal(grant, directories, key, (path) =>
       unchanged(file.stat, lstatSync(path, { bigint: true })),
     );
@@ -346,18 +382,16 @@ export function ordinaryInventory(grant, discover = false, snapshot) {
       bytes: Number(file.stat.size),
     };
   }
-  // Retry hints are confined to already admitted catalogue paths. Reopen
-  // every ancestor and check the current file before using a cached digest.
-  // A stale, missing or oversized note is left to full reconciliation.
+  // Retry only already admitted paths with a matching file and ancestor chain.
   function captureCached(key, memo) {
-    if (discover || snapshot || grant.profile !== MD_SCALE_PROFILE)
+    if (discover || snapshot || ![MD_SCALE_PROFILE, COPIED_CORPUS_PROFILE].includes(grant.profile))
       throw Error("unadmitted-markdown-path");
     try {
       return withOriginal(grant, directories, key, (path, device) => {
         const stat = lstatSync(path, { bigint: true });
         if (!stat.isFile() || stat.nlink !== 1n || stat.dev !== device)
           throw Error("invalid-fixture-file");
-        if (stat.size > BigInt(maxSourceBytes)) return false;
+        if (stat.size > BigInt(sourceLimit(grant, key))) return false;
         const revision = memo.lookup(key, stat);
         if (!revision) return false;
         unchanged(stat, lstatSync(path, { bigint: true }));
@@ -370,14 +404,15 @@ export function ordinaryInventory(grant, discover = false, snapshot) {
     }
   }
   function read(key, max) {
+    const limit = sourceLimit(grant, key);
     const expected = files.get(key);
     if ((discover || snapshot) && !expected) throw Error("unadmitted-markdown-path");
     return withOriginal(grant, directories, key, (path, device) => {
       const result = readInventoryFile(
         path,
         device,
-        Math.min(max, maxSourceBytes),
-        discover ? undefined : maxSourceBytes,
+        Math.min(max, limit),
+        discover ? undefined : limit,
       );
       const { stat } = result;
       if (expected) unchanged(expected.stat, stat);
@@ -411,11 +446,22 @@ export function ordinaryInventory(grant, discover = false, snapshot) {
   read.digest = (key) => {
     if (!files.get(key)?.revision) {
       if (discover || snapshot) throw Error("unadmitted-markdown-path");
-      const bytes = read(key, maxSourceBytes);
-      files.get(key).revision = sourceDigest(bytes);
+      if (grant.profile !== COPIED_CORPUS_PROFILE || MARKDOWN_COORDINATES.path(key)) {
+        const bytes = read(key, maxSourceBytes);
+        files.get(key).revision = sourceDigest(bytes);
+        return original(key, maxSourceBytes).revision;
+      }
+      const limit = sourceLimit(grant, key);
+      const result = withOriginal(grant, directories, key, (path, device) =>
+        digestInventoryFile(path, device, limit, limit),
+      );
+      if (result.oversized || !result.stat.size) throw Error("evidence-unavailable");
+      if (files.has(key)) unchanged(files.get(key).stat, result.stat);
+      files.set(key, { stat: result.stat, revision: result.digest });
     }
     return original(key, maxSourceBytes).revision;
   };
+  if (grant.profile === COPIED_CORPUS_PROFILE) read.observe = original;
   if (!snapshot) verify();
   return { ...state, read, original, verify, captureCached, corpusBytes: MAX_CORPUS_BYTES };
 }
@@ -437,14 +483,13 @@ export async function enableOrdinary(vault, subtree, profile = MD_PROFILE) {
   directory(parent, true);
   mkdirSync(root, { mode: 0o700 });
   const grant = selection(root, vault, subtree);
-  const { persistentMarkdownView, persistentPracticalView } =
-    await import("../../core/fixture-lifecycle.mjs");
+  const lifecycle = await import("../../core/fixture-lifecycle.mjs");
   const { saveCatalog } = await import("./markdown-catalog.mjs");
   const db = join(root, "index.sqlite");
-  // The practical profile is explicit and incompatible with the legacy grant.
-  const view = profile === MD_SCALE_PROFILE ? persistentPracticalView : persistentMarkdownView;
+  const view =
+    profile === MD_PROFILE ? lifecycle.persistentMarkdownView : lifecycle.persistentPracticalView;
   view(db, "restricted", { create: true }).close();
-  if (profile === MD_SCALE_PROFILE) grant.profile = profile;
+  if (profile !== MD_PROFILE) grant.profile = profile;
   saveCatalog(join(root, "identity.json"), []);
   grant.dbId = identity(lstatSync(db, { bigint: true }));
   writeFileSync(join(root, "grant.json"), JSON.stringify(grant), { flag: "wx", mode: 0o600 });

@@ -1,6 +1,5 @@
 import { lstatSync, statfsSync } from "node:fs";
 import { join } from "node:path";
-import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 import { MAX_MARKDOWN_BATCH, PRACTICAL_COORDINATES } from "../../core/source-coordinates.mjs";
 import { classify } from "../../core/current-coverage.mjs";
 import {
@@ -75,7 +74,12 @@ function recoverPending(view, row) {
 }
 
 function target(id, pathKey, files) {
-  return { id, pathKey, profile: MD_SCALE_PROFILE, revision: files.get(pathKey).revision };
+  return {
+    id,
+    pathKey,
+    profile: PRACTICAL_COORDINATES.profile(pathKey),
+    revision: files.get(pathKey).revision,
+  };
 }
 
 async function apply(view, byPath, files, read, root, changes, signal) {

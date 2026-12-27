@@ -89,6 +89,7 @@ export const PRACTICAL_COORDINATES = Object.freeze({
   path: (path) => isNamedPath(path, descriptorForPath(path)),
   basis: "trusted-practical-mixed-plan",
 });
+export const COPIED_CORPUS_PROFILE = "restricted-copied-mixed-v8";
 export const PERF_STORAGE_ENVELOPE = "perf-storage-01";
 export function corpusByteLimit(coordinates, scope, envelope) {
   if (envelope !== undefined) {
@@ -141,7 +142,7 @@ export function checkOwnerConnection(db, owner) {
 export function bindRestrictedOwner(path, authority, attach, lease, signal) {
   if (
     authority.scope !== "restricted" ||
-    authority.profile !== MD_SCALE_PROFILE ||
+    ![MD_SCALE_PROFILE, COPIED_CORPUS_PROFILE].includes(authority.profile) ||
     path !== authority.root + "/index.sqlite" ||
     typeof attach !== "function"
   )
@@ -151,6 +152,7 @@ export function bindRestrictedOwner(path, authority, attach, lease, signal) {
   const owner = {
     path,
     authority,
+    mixed: authority.profile === COPIED_CORPUS_PROFILE,
     lease,
     signal,
     attach(db) {
