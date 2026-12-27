@@ -282,7 +282,7 @@ function classify(entry, observe, rootId) {
 // archive member. observe(path) resolves only a previously admitted current
 // source; null means denied/absent. Neither callback may grant new authority.
 // No source identifiers, key, excerpts, digests or file names are returned.
-export function inspectLegacyDryRun({ manifest, key, rootId, readEntry, observe }) {
+function verifiedItems({ manifest, key, rootId, readEntry, observe }) {
   let items;
   try {
     if (
@@ -297,9 +297,18 @@ export function inspectLegacyDryRun({ manifest, key, rootId, readEntry, observe 
   } catch {
     throw Error("legacy-manifest-invalid");
   }
+  return items;
+}
+
+function inspectItems(items, { key, rootId, readEntry, observe }, start, windowed) {
   const counts = Object.fromEntries(outcomes.map((outcome) => [outcome, 0]));
   let attemptedBytes = 0;
-  for (const item of items) {
+  let next = start;
+  const end = windowed ? Math.min(items.length, start + 64) : items.length;
+  for (; next < end; next++) {
+    const item = items[next];
+    if (windowed && item.bytes <= ENTRY_BYTES && attemptedBytes + item.bytes > MAX_CORPUS_BYTES)
+      break;
     if (item.bytes > ENTRY_BYTES || attemptedBytes + item.bytes > MAX_CORPUS_BYTES) {
       counts.budgetDeferred++;
       continue;
@@ -314,5 +323,43 @@ export function inspectLegacyDryRun({ manifest, key, rootId, readEntry, observe 
     }
     counts[classify(entry, observe, rootId)]++;
   }
-  return { entries: items.length, attemptedBytes, counts };
+  return { entries: items.length, attemptedBytes, counts, next };
+}
+
+export function inspectLegacyDryRun(input) {
+  const { entries, attemptedBytes, counts } = inspectItems(verifiedItems(input), input, 0, false);
+  return { entries, attemptedBytes, counts };
+}
+
+function cursorMac(input, index) {
+  return mac(input.key, "legacy-window-v1\0" + sourceDigest(input.manifest) + "\0" + index);
+}
+
+function cursorIndex(input, continuation, length) {
+  if (continuation === null) return 0;
+  if (typeof continuation !== "string" || continuation.length > 69)
+    throw Error("legacy-continuation-invalid");
+  const fields = /^(0|[1-9][0-9]{0,3})\.([a-f0-9]{64})$/u.exec(continuation);
+  if (!fields || Number(fields[1]) >= length || fields[0] !== continuation)
+    throw Error("legacy-continuation-invalid");
+  if (
+    !timingSafeEqual(Buffer.from(fields[2], "hex"), Buffer.from(cursorMac(input, fields[1]), "hex"))
+  )
+    throw Error("legacy-continuation-invalid");
+  return Number(fields[1]);
+}
+
+// The trusted caller persists the report and continuation together in private
+// migration state. No continuation authorizes source reads or publication.
+export function inspectLegacyDryRunWindow(input, continuation = null) {
+  const items = verifiedItems(input);
+  const start = cursorIndex(input, continuation, items.length);
+  const { entries, attemptedBytes, counts, next } = inspectItems(items, input, start, true);
+  return {
+    entries,
+    attemptedBytes,
+    counts,
+    processed: next - start,
+    continuation: next === entries ? null : `${next}.${cursorMac(input, next)}`,
+  };
 }

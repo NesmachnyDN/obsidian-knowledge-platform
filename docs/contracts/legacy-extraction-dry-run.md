@@ -107,3 +107,21 @@ Before any actual copied-file qualification, separately establish a
 secure bounded archive reader, authorization/revision observations,
 resource measurements, full locator/coverage comparison and canonical
 admission/writer integration. Never reuse test database or grant.
+
+### Resumable qualification windows
+
+`inspectLegacyDryRunWindow(input, continuation = null)` is an opt-in sibling
+of the unchanged historical aggregate API. Each invocation authenticates the
+manifest and processes at most 64 consecutive records and 32 MiB of attempted
+member bytes. Oversized individual entries count as budget-deferred; an entry
+that would exceed this window's remaining aggregate bytes is left for the next
+window. The report counts only this window's dispositions, not the whole
+archive. The opaque private continuation authenticates the next index against
+the exact manifest bytes with a separate MAC domain; changing/reordering the
+manifest or altering the cursor rejects before any member read or source
+observation. Null at the end means the manifest was traversed, not that any
+source is publishable. The trusted local caller must persist the cursor and
+aggregate receipt together, must not log the token, and must keep the original
+manifest unchanged across a scan. Replaying a token repeats read-only work;
+no source or evidence mutation occurs. This enables bounded forward scanning
+without increasing the per-member ceiling or claiming migration compatibility.
