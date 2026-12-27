@@ -130,9 +130,37 @@ correctness, navigation, incremental changes, CPU/RSS/disk, idempotency, interru
 and rollback; keep private details local. After exact independent acceptance and
 separate operational admission (#104), repeat the procedure with a fresh private
 cache against current source revisions; never transplant the trial database or
-its grant. Coordinate #134, #143, #135, #142 and #153 as applicable; retain existing
-profile bounds until qualified. No P1 reopening, working-Vault activation,
-new gate or semantic dependency is implied.
+its grant. Coordinate #134, #143, #135, #142, #153 and #144 as applicable.
+No P1 reopening, working-Vault activation, new gate or semantic dependency is
+implied.
+
+### Resource-bounded full-copy onboarding
+
+[Owner clarification (2026-12-27)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/143#issuecomment-8110410638):
+an operational corpus is not limited by a fixed aggregate original-byte or
+document-count ceiling. Historical synthetic fixture limits remain test bounds;
+per-invocation dry-run limits remain work budgets. Do not substitute a larger
+fixed corpus limit or admit private sources through a public/synthetic envelope.
+
+- Reuse the canonical grant, source catalogue, coordinated writer and SQLite/FTS5.
+  Bound per-source extraction, batch work, concurrency, CPU/RSS, expansion,
+  duration and derived DB/WAL/scratch space; pause safely under resource pressure.
+  Use durable checkpoint/resume and revision-aware incremental reconciliation.
+  Preserve authorization, path confinement, format/locator/provenance checks,
+  atomic publication and explicit source outcomes. Ordinary search must not
+  reread all originals or materialize all evidence.
+- Prioritize #143 resource-bounded restricted ingestion/read paths and #188
+  authenticated compatible extraction reuse together; qualify PDF/DOCX and
+  format extensions through #135/#142/#153/#144. Preserve strict synthetic tests
+  and independently test beyond the former aggregate size and count ceilings.
+- On the **complete separate copy**, run migration and normal indexing in the
+  isolated Obsidian instance with a private cache and no egress. Report every
+  source disposition, including unsupported, deferred and failed sources;
+  qualify remaining formats or explicitly report the unresolved coverage gap.
+  Measure reuse, indexing time, CPU/RSS/disk, search/locator correctness, change
+  and delete refresh, interruption/restart and idempotency. A partial indexed
+  subset is not full-copy completion. Preserve the donor and copied originals;
+  keep the working Vault absent. Production admission remains separate #104.
 
 ## Native Obsidian status and platform sidebar
 
@@ -186,8 +214,11 @@ The practical corpus follow-ups remain explicit open work, not P1 reopening:
   ZIP/XML expansion, structural addresses and native original navigation.
 - [MD-SCALE-01 (#143)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/143):
   candidate 1 MiB notes, properties and exact line evidence; qualify mixed-corpus
-  source admission separately from derived index/WAL/scratch budgets. Do not remove
-  bounds globally or reread the corpus for ordinary search.
+  source admission separately from derived index/WAL/scratch budgets. Replace
+  fixed aggregate original-byte and document-count ceilings in the restricted
+  operational path with bounded resumable work and resource backpressure, while
+  retaining per-source and synthetic-test bounds. Do not reread the corpus for
+  ordinary search.
 - [ADAPTER-EXTENSIBILITY-01 (#153)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/153):
   early P2, mandatory prerequisite to XLSX product implementation in #144.
   Apply the [accepted adapter boundary](../adr/0002-format-independent-document-extraction.md);
