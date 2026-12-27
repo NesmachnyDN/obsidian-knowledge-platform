@@ -320,6 +320,14 @@ function finish(store, grant, snapshot, state, prior, checkpoint, indexSnapshot)
   return {
     changed,
     desired,
+    // Completion starts only after retirement, application and coverage. The
+    // sealed walk and matching token let a retry proceed to the final sweep.
+    completionRetry:
+      !changed &&
+      state.pressure === "completion" &&
+      state.coverage?.planned === state.count &&
+      Boolean(state.coverage.snapshot) &&
+      state.coverage.snapshot === indexSnapshot(),
     byPath: {
       ...byPath,
       get: changed ? byPath.get : prior.idFor,

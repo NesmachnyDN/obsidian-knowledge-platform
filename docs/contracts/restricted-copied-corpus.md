@@ -76,7 +76,13 @@ a fresh walk. The existing per-source publication checks still apply.
 Retirement and application cursors skip committed work only. Coverage
 counts resume only for the same walk, token and unchanged physical index
 under the initial proof conditions below. A peer change requires a new
-coverage scan. Successful reconciliation retires the memo.
+coverage scan. After expiry in the final sweep, a retry of the same sealed
+walk with unchanged catalogue membership and complete coverage tied to the
+current physical index snapshot skips the preliminary live sweep.
+It still verifies the catalogue, reconciles from the committed cursors,
+checks coverage and sweeps the entire live tree before disclosure. Catalogue
+replacement always requires the preliminary sweep. Successful reconciliation
+retires the memo.
 
 Node's directory stream has no portable seek or restart cookie. A single
 directory's raw enumeration must fit a window. A partial enumeration rolls

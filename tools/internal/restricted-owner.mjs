@@ -224,7 +224,7 @@ function ownerOperations(options, session) {
     function verifyPrior() {
       if (mixedWriter) memo.verifyCatalogue(prior, "publish-pressure", checkpoint);
       else prior.verify();
-      observed.verify();
+      if (!mixedWriter || !discovery?.completionRetry) observed.verify();
       checkpoint();
     }
     if (discovery?.changed) {
