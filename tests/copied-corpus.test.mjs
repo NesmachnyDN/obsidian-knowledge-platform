@@ -172,6 +172,16 @@ function walkStatus(root) {
     };
   });
 }
+// Node names the same lexical sweep differently when invoked as the raw
+// preliminary method rather than through the completion callback.
+function liveSweepPhase(stack) {
+  if (
+    !stack.includes("boundedUnit") ||
+    !["at verify (", "at Object.verify [as verifyPrior] ("].some((frame) => stack.includes(frame))
+  )
+    return undefined;
+  return stack.includes("verifyPrior") ? "publication" : "completion";
+}
 async function expireDiscovery(t, run, token, boundary, limit, liveSweep = false) {
   let now = 0;
   let checks = 0;
@@ -187,8 +197,7 @@ async function expireDiscovery(t, run, token, boundary, limit, liveSweep = false
     const signal = new AbortController().signal;
     t.mock.method(signal, "throwIfAborted", () => {
       const stack = new Error().stack;
-      const sweeping = stack.includes("boundedUnit") && stack.includes("at verify (");
-      if (stack.includes(boundary) && (!liveSweep || sweeping)) {
+      if (stack.includes(boundary) && (!liveSweep || liveSweepPhase(stack))) {
         if (++checks === limit) now = RESTRICTED_WORK_WINDOW_MS;
       }
     });
@@ -520,8 +529,8 @@ test("copied completion retry fits one live sweep and rejects a changed prefix",
   // Charge each live sweep once, including publication.
   t.mock.method(signal, "throwIfAborted", () => {
     const stack = new Error().stack;
-    if (stack.includes("boundedUnit") && stack.includes("at verify ("))
-      sweeps.add(stack.includes("verifyPrior") ? "publication" : "completion");
+    const phase = liveSweepPhase(stack);
+    if (phase) sweeps.add(phase);
   });
   const retry = () => (sweeps.clear(), run(token, signal));
   for (const changed of [false, true]) {
