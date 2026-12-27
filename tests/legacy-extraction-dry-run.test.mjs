@@ -317,16 +317,23 @@ test("signed filename rejects suffixes and a rehashed invalid entry MAC is still
   const badName = { ...value, metadata: { ...value.metadata, file: value.metadata.file + "\n" } };
   const { input } = fixture([badName]);
   assert.throws(() => inspectLegacyDryRun(input), /legacy-manifest-invalid/u);
-  const bytes = Buffer.from(value.bytes.toString().replace(/"mac":"./u, '"mac":"z'));
-  const forged = {
-    bytes,
-    metadata: {
-      key: value.metadata.key,
-      file: "entry-" + value.metadata.key + "-" + sha(bytes),
-      bytes: bytes.length,
-    },
-  };
-  assertCorrupt(fixture([forged]).input);
+  const original = value.bytes.toString();
+  for (const replacement of [
+    () => '"mac":"z',
+    (_match, digit) => '"mac":"' + (digit === "0" ? "1" : "0"),
+  ]) {
+    const bytes = Buffer.from(original.replace(/"mac":"([0-9a-f])/u, replacement));
+    assert.notDeepEqual(bytes, value.bytes);
+    const forged = {
+      bytes,
+      metadata: {
+        key: value.metadata.key,
+        file: "entry-" + value.metadata.key + "-" + sha(bytes),
+        bytes: bytes.length,
+      },
+    };
+    assertCorrupt(fixture([forged]).input);
+  }
 });
 
 // Handwritten wire bytes follow the supplied v2 envelope and protocol 5
