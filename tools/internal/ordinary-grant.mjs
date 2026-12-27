@@ -346,6 +346,29 @@ export function ordinaryInventory(grant, discover = false, snapshot) {
       bytes: Number(file.stat.size),
     };
   }
+  // Retry hints are confined to already admitted catalogue paths. Reopen
+  // every ancestor and check the current file before using a cached digest.
+  // A stale, missing or oversized note is left to full reconciliation.
+  function captureCached(key, memo) {
+    if (discover || snapshot || grant.profile !== MD_SCALE_PROFILE)
+      throw Error("unadmitted-markdown-path");
+    try {
+      return withOriginal(grant, directories, key, (path, device) => {
+        const stat = lstatSync(path, { bigint: true });
+        if (!stat.isFile() || stat.nlink !== 1n || stat.dev !== device)
+          throw Error("invalid-fixture-file");
+        if (stat.size > BigInt(maxSourceBytes)) return false;
+        const revision = memo.lookup(key, stat);
+        if (!revision) return false;
+        unchanged(stat, lstatSync(path, { bigint: true }));
+        files.set(key, { stat, revision });
+        return true;
+      });
+    } catch (error) {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    }
+  }
   function read(key, max) {
     const expected = files.get(key);
     if ((discover || snapshot) && !expected) throw Error("unadmitted-markdown-path");
@@ -394,7 +417,7 @@ export function ordinaryInventory(grant, discover = false, snapshot) {
     return original(key, maxSourceBytes).revision;
   };
   if (!snapshot) verify();
-  return { ...state, read, original, verify, corpusBytes: MAX_CORPUS_BYTES };
+  return { ...state, read, original, verify, captureCached, corpusBytes: MAX_CORPUS_BYTES };
 }
 
 // The trusted local setup command creates an empty restricted index before

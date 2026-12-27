@@ -25,6 +25,7 @@ import {
   pageAllowance,
   reconcileRestricted,
   refreshRestrictedSelection,
+  resumeRestrictedPage,
 } from "./restricted-reconcile.mjs";
 import {
   reconciliationRequired,
@@ -93,7 +94,10 @@ function snapshotRows(db, checkpoint) {
 
 function observe(db, paths, prior, checkpoint, signal, memo) {
   const snapshot = snapshotRows(db, checkpoint);
-  const desired = prepareDesiredRows(prior);
+  const identities = restrictedIdentities(prior);
+  // An empty catalogue has no lookups. A stable catalogue already has a
+  // sealed proof, so avoid rebuilding its UUID table on every retry.
+  let desired = identities.size ? undefined : prepareDesiredRows(prior);
   let count = 0,
     excluded = 0,
     unsupported = 0,
@@ -104,9 +108,8 @@ function observe(db, paths, prior, checkpoint, signal, memo) {
     (row) => {
       if (row.kind !== "excluded") snapshot.add(row);
       if (row.kind === "observed") {
-        const existing = prior.idFor(row.pathKey);
-        if (!existing) changed = true;
-        desired.add({ id: existing ?? randomUUID(), pathKey: row.pathKey });
+        if (desired) desired.add({ id: randomUUID(), pathKey: row.pathKey });
+        else if (!changed && !prior.idFor(row.pathKey)) changed = true;
         count++;
       } else if (row.kind !== "directory") {
         if (!Number.isSafeInteger(++excluded)) throw Error("invalid-inventory-count");
@@ -117,29 +120,23 @@ function observe(db, paths, prior, checkpoint, signal, memo) {
     signal,
     memo,
   );
-  desired.seal(count);
+  changed ||= count !== identities.size;
+  if (changed && !desired) {
+    desired = prepareDesiredRows(prior);
+    for (const pathKey of snapshot.files.keys())
+      desired.add({ id: prior.idFor(pathKey) ?? randomUUID(), pathKey });
+  }
+  desired?.seal(count);
   const observed = ordinaryInventory(paths.grant, true, snapshot);
-  const byPath = { ...restrictedIdentities(desired), get: desired.idFor };
+  const proof = desired ?? prior;
+  const byPath = { ...restrictedIdentities(proof), get: proof.idFor };
   if (!Number.isSafeInteger(count + excluded)) throw Error("invalid-inventory-count");
   return {
     desired,
     byPath,
-    changed: changed || count !== restrictedIdentities(prior).size,
+    changed,
     observed: { ...observed, excluded, unsupported },
   };
-}
-
-function observeCheckpointed(db, paths, proof, checkpoint, signal, memo) {
-  try {
-    const discovery = observe(db, paths, proof, checkpoint, signal, memo);
-    memo.flush();
-    return discovery;
-  } catch (error) {
-    // At this point the guarded canonical connection is still open. Only
-    // cooperative expiry may commit remaining already-verified metadata.
-    if (error instanceof RestrictedWorkWindowExpired) memo.flush();
-    throw error;
-  }
 }
 
 function pageBudget(db, root, writing) {
@@ -157,6 +154,27 @@ function pageBudget(db, root, writing) {
   return pageAllowance(db, "temp", available);
 }
 
+async function resumeKnown({ paths, memo, token, proof, publish, view, signal }) {
+  let resumed = false;
+  let keys = memo.page(token);
+  while (keys.length) {
+    const selected = selectedReads(paths, PRACTICAL_COORDINATES);
+    const targets = new Map();
+    for (const key of keys) {
+      const id = proof.idFor(key);
+      if (id && selected.captureCached(key, memo)) targets.set(key, id);
+    }
+    if (targets.size) {
+      const authority = publish(selected);
+      await resumeRestrictedPage(view, targets, selected, authority, signal);
+    }
+    memo.advance(token, keys.at(-1));
+    resumed = true;
+    keys = memo.page(token);
+  }
+  return resumed;
+}
+
 // The hook runs only during the guarded open. The raw connection stays
 // inside this owner. Closing the view also retires all connection-local TEMP.
 function openOwner(root, token, signal, writing, selected) {
@@ -165,7 +183,9 @@ function openOwner(root, token, signal, writing, selected) {
   let active = prior,
     view,
     proof,
-    discovery,
+    connection,
+    preparing = false,
+    resumed = false,
     fence,
     checkVersion,
     lease,
@@ -218,7 +238,7 @@ function openOwner(root, token, signal, writing, selected) {
         proof = loaded.proof;
         if (writing && !selected) {
           memo = openDiscoveryCheckpoint(root, lease, checkIdentity);
-          discovery = observeCheckpointed(db, paths, proof, checkpoint, signal, memo);
+          connection = db;
         }
         return proof;
       },
@@ -247,12 +267,43 @@ function openOwner(root, token, signal, writing, selected) {
     }
     prior.verify();
     checkpoint();
+    function publish(observed, discovery) {
+      function verifyPrior() {
+        observed.verify();
+        prior.verify();
+        checkpoint();
+      }
+      if (discovery?.changed) {
+        const published = saveRestrictedCatalog(paths.catalog, discovery.desired, verifyPrior);
+        prior.verifyCoordinates();
+        active = bindRestrictedAuthority(root, undefined, published);
+        prior.verifyCoordinates();
+      } else verifyPrior();
+      fence = restrictedPublicationFence(
+        MD_SCALE_PROFILE,
+        prior,
+        () => active,
+        observed,
+        checkStorageHeadroom,
+      );
+      return active;
+    }
     return {
       paths,
       view,
       proof,
       prior,
-      discovery,
+      publish,
+      async discover() {
+        if (signal && prior.count)
+          resumed = await resumeKnown({ paths, memo, token, proof, publish, view, signal });
+        preparing = true;
+        const discovery = observe(connection, paths, proof, checkpoint, signal, memo);
+        memo.flush();
+        const authority = publish(discovery.observed, discovery);
+        preparing = false;
+        return { ...discovery, authority };
+      },
       close,
       retireDiscovery() {
         memo?.retire();
@@ -262,29 +313,14 @@ function openOwner(root, token, signal, writing, selected) {
         // current authority, without certifying source/index completeness.
         checkIdentity();
         active.verify();
-        return active.token;
-      },
-      publish(observed) {
-        const { changed, desired } = discovery ?? {};
-        function verifyPrior() {
-          observed.verify();
-          prior.verify();
-          checkpoint();
+        if (preparing) {
+          // Only a cooperative pause can commit the remaining observations.
+          // Leave an exhausted cursor in place for one clean full attempt.
+          // Otherwise the same prefix can consume every verification window.
+          if (prior.count && active === prior && !resumed) memo.advance(token, "");
+          else memo.flush();
         }
-        if (changed) {
-          const published = saveRestrictedCatalog(paths.catalog, desired, verifyPrior);
-          prior.verifyCoordinates();
-          active = bindRestrictedAuthority(root, undefined, published);
-          prior.verifyCoordinates();
-        } else verifyPrior();
-        fence = restrictedPublicationFence(
-          MD_SCALE_PROFILE,
-          prior,
-          () => active,
-          observed,
-          checkStorageHeadroom,
-        );
-        return active;
+        return active.token;
       },
     };
   } catch (error) {
@@ -305,7 +341,7 @@ export async function maintainRestrictedWorker(coordinates, root, token, paths, 
   let owner;
   try {
     owner = openOwner(root, token, signal, true, paths);
-    const { view, proof, discovery } = owner;
+    const { view, proof } = owner;
     if (paths) {
       if (paths.some((path) => !proof.idFor(path))) return reconciliationRequired();
       const selected = selectedReads(owner.paths, PRACTICAL_COORDINATES);
@@ -313,8 +349,7 @@ export async function maintainRestrictedWorker(coordinates, root, token, paths, 
       const authority = owner.publish(selected);
       return await refreshRestrictedSelection(view, byPath, paths, selected, authority, signal);
     }
-    const { observed, byPath } = discovery;
-    const authority = owner.publish(observed);
+    const { observed, byPath, authority } = await owner.discover();
     const receipt = await reconcileRestricted(view, { byPath }, observed, authority, signal);
     owner.retireDiscovery();
     return receipt;

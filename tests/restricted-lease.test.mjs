@@ -307,12 +307,18 @@ test("discovery checkpoint refuses unsafe coordinates and altered digest proof w
   const memo = openDiscoveryCheckpoint(root, lease, lease.verify);
   memo.remember(key, stamp, sourceDigest(Buffer.from("SYNTHETIC")));
   memo.flush();
+  const current = token(root);
+  memo.advance(current, "");
+  assert.deepEqual(memo.page(current), [key]);
+  assert.deepEqual(memo.page("0".repeat(64)), []);
   memo.close();
   const peer = new DatabaseSync(path);
   peer.prepare("UPDATE observation SET revision=? WHERE path_key=?").run("a".repeat(64), key);
+  peer.prepare("UPDATE progress SET cursor=?").run(key);
   peer.close();
   const reopened = openDiscoveryCheckpoint(root, lease, lease.verify);
   try {
+    assert.throws(() => reopened.page(current), /invalid-discovery-checkpoint/u);
     assert.throws(() => reopened.lookup(key, stamp), /invalid-discovery-checkpoint/u);
     writeFileSync(note, "CHANGED SYNTHETIC");
     assert.equal(reopened.lookup(key, lstatSync(note, { bigint: true })), undefined);

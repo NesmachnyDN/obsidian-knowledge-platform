@@ -708,3 +708,92 @@ test("durable digest discovery progresses before first publication through repea
     reader.close();
   }
 });
+
+async function metadataPause(t) {
+  const { vault, notes } = context(t);
+  const put = (text) => {
+    for (let i = 0; i < 40; i++)
+      writeFileSync(join(notes, String(i).padStart(2, "0") + ".md"), text + i);
+  };
+  put("OLD ");
+  const root = await enableOrdinary(vault, "Notes", MD_SCALE_PROFILE);
+  bindScratch(t, root);
+  const { token } = await maintainRestrictedMarkdown(root, practicalToken(root));
+  put("NEW CONTENT ");
+  const peer = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
+  t.after(() => peer.close());
+  const rows = peer.prepare("SELECT path_key,generation,rev FROM source ORDER BY path_key");
+  const before = rows.all();
+  const statements = Object.getPrototypeOf(rows);
+  const all = statements.all;
+  const run = statements.run;
+  let now = 0;
+  let pages = 0;
+  t.mock.method(performance, "now", () => now);
+  t.mock.method(statements, "all", function (...args) {
+    const result = all.apply(this, args);
+    if (
+      this.sourceSQL.includes("FROM temp.okp_owner_snapshot") ||
+      (this.sourceSQL.includes("SELECT path_key FROM observation WHERE") && ++pages === 2)
+    )
+      now = RESTRICTED_WORK_WINDOW_MS;
+    return result;
+  });
+  const work = () => {
+    now = 0;
+    pages = 0;
+    return executeRestrictedPracticalMaintenance(root, { op: "reconcile", token }, true);
+  };
+  const expected = { token, result: reconciliationRequired() };
+  assert.deepEqual(await work(), expected);
+  assert.deepEqual(rows.all(), before);
+  const observations = countDiscoveryWrites(t, peer);
+  return { root, notes, token, rows, before, statements, run, work, observations, expected };
+}
+
+test("cached metadata retries commit distinct pages before a fresh full verification", async (t) => {
+  const { root, token, rows, before, work, observations, expected } = await metadataPause(t);
+  for (const count of [16, 32, 40]) {
+    assert.deepEqual(await work(), expected);
+    const current = rows.all();
+    assert.equal(current.filter((row, i) => row.rev !== before[i].rev).length, count);
+    assert.deepEqual(current.slice(count), before.slice(count));
+    assert.equal(observations(), 0);
+    assert.equal(practicalToken(root), token);
+  }
+  const completed = rows.all();
+  t.mock.restoreAll();
+  const receipt = await maintainRestrictedMarkdown(root, token);
+  assert.equal(receipt.summary.completeWithinPlan, true);
+  assert.equal(receipt.changes.unchanged, 40);
+  assert.deepEqual(rows.all(), completed);
+  assert(!fs.existsSync(join(root, "restricted-discovery.sqlite")));
+});
+
+test("retry omits changed and deleted cached paths until full reconciliation", async (t) => {
+  const { notes, rows, before, work, expected } = await metadataPause(t);
+  writeFileSync(join(notes, "00.md"), "CHANGED AGAIN");
+  rmSync(join(notes, "01.md"));
+  assert.deepEqual(await work(), expected);
+  assert.deepEqual(rows.all().slice(0, 2), before.slice(0, 2));
+  assert.notEqual(rows.all()[2].rev, before[2].rev);
+});
+
+for (const revoke of [false, true]) {
+  test(`metadata retry refuses late ${revoke ? "revocation" : "mutation"} before staging`, async (t) => {
+    const { root, notes, rows, before, statements, run, work } = await metadataPause(t);
+    let injected = false;
+    t.mock.method(statements, "run", function (...args) {
+      const result = run.apply(this, args);
+      if (!injected && this.sourceSQL.includes("INSERT INTO source")) {
+        injected = true;
+        if (revoke) rmSync(join(root, "grant.json"));
+        else writeFileSync(join(notes, "00.md"), "LATE CHANGE");
+      }
+      return result;
+    });
+    await assert.rejects(work);
+    assert(injected);
+    assert.deepEqual(rows.all(), before);
+  });
+}

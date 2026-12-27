@@ -147,6 +147,15 @@ export async function reconcileRestricted(view, plan, observed, authority, signa
   };
 }
 
+// A retry may advance existing identities independently of the full walk.
+// No removals, new identities, or coverage claims are allowed here.
+export async function resumeRestrictedPage(view, targets, selected, authority, signal) {
+  const changes = { processed: 0, unchanged: 0 };
+  await apply(view, targets, selected.files, selected.read, authority.root, changes, signal);
+  selected.verify();
+  authority.verify();
+}
+
 export async function refreshRestrictedSelection(view, byPath, paths, selected, authority, signal) {
   const requested = new Set(paths);
   const changes = { processed: 0, unchanged: 0 };
