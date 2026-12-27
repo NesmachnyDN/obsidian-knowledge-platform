@@ -300,11 +300,16 @@ export function prepareRestrictedCatalogRows(db, root, pages, checkpoint, coordi
   return bindIdentityRows(db, check, "okp_owner_identity", coordinates);
 }
 
-// The desired set shares the prior proof's checked placement and page budget.
-export function prepareDesiredRows(prior) {
+export function prepareDesiredRows(prior, durable) {
   const bound = restrictedRows.get(prior);
   if (!bound || bound.table !== "okp_owner_identity") throw Error("invalid-catalog-proof");
   bound.ready();
+  if (durable) {
+    const proof = Object.freeze({});
+    const count = () => durable.size;
+    restrictedRows.set(proof, { ...bound, table: "walk", rows: durable.rows, count });
+    return proof;
+  }
   const { db } = bound;
   db.exec(
     "CREATE TEMP TABLE okp_owner_desired(id TEXT NOT NULL UNIQUE,path_key TEXT NOT NULL UNIQUE)",

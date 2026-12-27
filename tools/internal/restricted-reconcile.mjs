@@ -41,8 +41,7 @@ export function pageAllowance(db, schema, available, existing = 0n) {
   return Number(pages > max ? max : pages);
 }
 
-function* pages(view, signal) {
-  let after = "";
+function* pages(view, signal, after = "") {
   for (;;) {
     signal?.throwIfAborted();
     const rows = view.indexedPage(after);
@@ -53,7 +52,8 @@ function* pages(view, signal) {
 }
 
 function retire(view, byPath, changes, signal, root) {
-  for (const rows of pages(view, signal)) {
+  const progress = byPath.progress;
+  for (const rows of pages(view, signal, progress?.retired)) {
     for (const row of rows) {
       const obsolete = byPath.get(row.pathKey) !== row.id;
       if (obsolete) {
@@ -63,6 +63,7 @@ function retire(view, byPath, changes, signal, root) {
         changes.removed++;
       }
     }
+    progress?.advance("retired", rows.at(-1).id);
   }
 }
 
@@ -111,20 +112,32 @@ async function apply(view, byPath, files, read, root, changes, signal) {
       changes.processed++;
     }
   }
-  const rows = byPath.rows ? byPath.rows() : byPath;
+  const progress = byPath.progress;
+  const rows = byPath.rows ? byPath.rows(progress?.applied) : byPath;
   for (const row of rows) {
     const { pathKey, id } = byPath.rows ? row : { pathKey: row[0], id: row[1] };
     entries.push(target(id, pathKey, files));
-    if (entries.length === MAX_MARKDOWN_BATCH) await flush();
+    if (entries.length === MAX_MARKDOWN_BATCH) {
+      await flush();
+      progress?.advance("applied", pathKey);
+    }
   }
-  if (entries.length) await flush();
+  if (entries.length) {
+    const last = entries.at(-1).pathKey;
+    await flush();
+    progress?.advance("applied", last);
+  }
 }
 
 function summary(view, byPath, observed, signal) {
-  const outcomes = Object.fromEntries(CURRENT_OUTCOMES.map((key) => [key, 0]));
-  const freshness = Object.fromEntries(CURRENT_FRESHNESS.map((key) => [key, 0]));
-  let planned = 0;
-  view.visitIndexed((row) => {
+  const progress = byPath.progress;
+  const previous = progress?.coverage();
+  const outcomes =
+    previous?.outcomes ?? Object.fromEntries(CURRENT_OUTCOMES.map((key) => [key, 0]));
+  const freshness =
+    previous?.freshness ?? Object.fromEntries(CURRENT_FRESHNESS.map((key) => [key, 0]));
+  let planned = previous?.planned ?? 0;
+  function verify(row) {
     signal?.throwIfAborted();
     const { id, pathKey } = row;
     if (byPath.get(pathKey) !== id) throw Error("refresh-not-ready");
@@ -133,7 +146,13 @@ function summary(view, byPath, observed, signal) {
     outcomes[status.outcome]++;
     freshness[status.freshness]++;
     planned++;
-  });
+  }
+  if (progress) {
+    for (const rows of pages(view, signal, previous?.cursor)) {
+      for (const row of rows) verify(row);
+      progress.saveCoverage({ cursor: rows.at(-1).id, planned, outcomes, freshness });
+    }
+  } else view.visitIndexed(verify);
   if (planned !== byPath.size) throw Error("refresh-not-ready");
   return {
     basis: PRACTICAL_COORDINATES.basis,

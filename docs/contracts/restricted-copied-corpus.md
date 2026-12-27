@@ -47,11 +47,43 @@ canonical v8 writer and existing FTS5 triggers.
 
 Retain the returned token after reconciliation or a cooperative pause.
 Replay with the current token reuses committed generations. A full walk
-confirms membership after retry hints. An interrupted catalogue rotation
+confirms membership across windows. An interrupted catalogue rotation
 can invalidate the previous token. Only the trusted local owner can rebind
 the same grant and catalogue through `bindRestrictedAuthority` with the
 copied profile. Recheck the authorized physical coordinates before retry.
 Pending evidence remains unavailable until recovered under the lease.
+
+The copied writer uses version 4 of the private discovery memo. Under
+the existing lease it records the authority token, directory queue, source
+stamps, observed revisions, proposed UUIDs and verification cursor. A
+descriptor-bound directory scan commits its children and exclusions together
+with its completion marker. File observation and identity assignment then
+advance independently. Restart opens only pending directories and the
+ancestor chains needed for the next operation. The original catalogue and
+writer remain authoritative. A new token starts a new walk unless the
+owner just published the matching catalogue and recorded its token.
+
+The verification cursor schedules stamp checks. It cannot certify an
+earlier prefix. Before catalogue replacement and again before returning
+coverage, the owner checks the entire retained membership and original
+stamps against the live tree, including excluded zero-length binaries.
+Changes to a directory or source invalidate the observation and require
+a fresh walk. The existing per-source publication checks still apply.
+Retirement and application cursors skip committed work only. Coverage
+counts resume only for the same walk, token and unchanged physical index
+under the initial proof conditions below. A peer change requires a new
+coverage scan. Successful reconciliation retires the memo.
+
+Node's directory stream has no portable seek or restart cookie. A single
+directory's raw enumeration must fit a window. A partial enumeration rolls
+back that directory alone. Likewise, an earlier file can change without
+changing its parent directory's stamp. The final live stamp sweep and
+atomic catalogue replacement each require a single window. Repeated expiry
+of the same indivisible operation reports `discovery-window-pressure`
+without a completeness claim. A hard interruption can lose the current
+operation. There is no aggregate source or byte cap. Directory reads,
+source observations and SQLite pages retain the existing deadline, storage
+reserve and grant checks.
 
 A copied writer can resume the initial per-source proof after a cooperative
 pause. The private discovery memo records the last fully checked UUID in
@@ -99,6 +131,10 @@ storage with existing SQLite/FTS5 and ISC YAML. No donor code or dependency
 was added. `tests/copied-corpus.test.mjs` uses generated originals, the DOCX
 test peer with independent XML and authored gold checks, controlled PDF wire
 responses and a workspace double. It exercises rollback, replay, stale
-evidence, selected refresh, scope and links. These checks leave native host
-enrollment, actual Poppler output, installed handoff, representative resource
-measurements and #104 operational admission open.
+evidence, selected refresh, scope and links. The fresh-copy test forces
+successive expiries during enumeration, observation and verification,
+checks directory opens and catalogue membership, and measures the same
+elapsed time, CPU, peak RSS and cache bytes as the opt-in scale case.
+These checks leave native host enrollment, actual Poppler output, installed
+handoff, representative resource measurements and #104 operational admission
+open.

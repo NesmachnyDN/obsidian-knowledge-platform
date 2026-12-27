@@ -191,15 +191,19 @@ function sourceLimit(grant, key) {
 }
 
 // Reopen only the requested chain. Keep at most one descriptor per level.
-function withOriginal(grant, directories, key, visit) {
-  if (!sourceCoordinates(grant).path(key)) throw Error("invalid-markdown-entry");
-  const parts = key.split("/");
-  const name = parts.pop();
+export function withOriginal(grant, directories, key, visit, directory = false) {
+  const valid = directory
+    ? !key || MARKDOWN_COORDINATES.path(key + "/x.md")
+    : sourceCoordinates(grant).path(key);
+  if (!valid) throw Error("invalid-markdown-entry");
+  const parts = key ? key.split("/") : [];
+  const name = directory ? undefined : parts.pop();
   if (parts.length > 32) throw Error("directory-depth-limit");
   return withSelection(grant, (root, rootStat) => {
     function descend(directory, stat, relative, depth) {
       rememberDirectory(directories, relative, stat, rootStat.dev);
-      if (depth === parts.length) return visit(join(directory, name), rootStat.dev);
+      if (depth === parts.length)
+        return visit(name ? join(directory, name) : directory, rootStat.dev, stat);
       const part = parts[depth];
       return withDirectory(join(directory, part), (child, childStat) =>
         descend(child, childStat, join(relative, part), depth + 1),
@@ -211,7 +215,7 @@ function withOriginal(grant, directories, key, visit) {
 
 // A single descriptor-bound walk serves the bounded legacy inventory and
 // the incremental practical observer. A visitor never owns a directory fd.
-function walkEntries(directory, relative, depth, visitor, signal) {
+export function walkEntries(directory, relative, depth, visitor, signal) {
   if (depth > 32) throw Error("directory-depth-limit");
   const coordinates = visitor.coordinates ?? MARKDOWN_COORDINATES;
   const dir = opendirSync(directory, { bufferSize: 256 });
@@ -230,7 +234,7 @@ function walkEntries(directory, relative, depth, visitor, signal) {
         if (!MARKDOWN_COORDINATES.path(key + "/x.md")) throw Error("invalid-markdown-directory");
         withDirectory(path, (child, stat) => {
           visitor.directory(key, stat);
-          walkEntries(child, key, depth + 1, visitor, signal);
+          if (!visitor.shallow) walkEntries(child, key, depth + 1, visitor, signal);
           unchanged(stat, statSync(child, { bigint: true }));
         });
       } else if (coordinates.profile(key) !== null) {
@@ -256,10 +260,7 @@ function observeEntries(directory, relative, depth, state) {
   });
 }
 
-// Restricted practical observation only. The caller must checkpoint or spool
-// these bounded records and independently revalidate the retained stamps and
-// grant before any catalogue/coverage publication; a completed walk alone is
-// NOT a whole-corpus snapshot or evidence admission. No original bytes escape.
+// The caller must revalidate all stamps and the grant before publication.
 export function visitRestrictedPracticalInventory(
   root,
   expected,
@@ -308,25 +309,9 @@ export function visitRestrictedPracticalInventory(
         directory: observeDirectory,
         coordinates: sourceCoordinates(grant),
         markdown(path, pathKey) {
-          const maxBytes = sourceLimit(grant, pathKey);
-          const { digest, stat, oversized, reused } = digestInventoryFile(
-            path,
-            device,
-            maxBytes,
-            maxBytes,
-            memo && ((stamp) => memo.lookup(pathKey, stamp)),
-          );
-          if (!oversized && stat.size === 0n && !MARKDOWN_COORDINATES.path(pathKey)) {
-            emit({ kind: "excluded", pathKey, reason: "unsupported" });
-            return;
-          }
-          if (!oversized && !reused) memo?.remember(pathKey, stat, digest);
-          emit(
-            oversized
-              ? { kind: "oversized", pathKey, stat: Object.freeze(stat) }
-              : { kind: "observed", pathKey, revision: digest, stat: Object.freeze(stat) },
-          );
-          unchanged(stat, lstatSync(path, { bigint: true }));
+          const row = observeOriginal(grant, path, pathKey, device, memo);
+          emit(row.kind === "excluded" ? { kind: row.kind, pathKey, reason: row.reason } : row);
+          if (row.stat) unchanged(row.stat, lstatSync(path, { bigint: true }));
         },
       },
       signal,
@@ -336,6 +321,23 @@ export function visitRestrictedPracticalInventory(
     unchanged(rootStat, lstatSync(grant.sources, { bigint: true }));
     checkGrant();
   });
+}
+
+export function observeOriginal(grant, path, pathKey, device, memo) {
+  const maxBytes = sourceLimit(grant, pathKey);
+  const { digest, stat, oversized, reused } = digestInventoryFile(
+    path,
+    device,
+    maxBytes,
+    maxBytes,
+    memo && ((stamp) => memo.lookup(pathKey, stamp)),
+  );
+  if (!oversized && stat.size === 0n && !MARKDOWN_COORDINATES.path(pathKey))
+    return { kind: "excluded", pathKey, reason: "unsupported", stat };
+  if (!oversized && !reused) memo?.remember(pathKey, stat, digest);
+  return oversized
+    ? { kind: "oversized", pathKey, stat: Object.freeze(stat) }
+    : { kind: "observed", pathKey, revision: digest, stat: Object.freeze(stat) };
 }
 
 function observeMarkdownEntry(path, key, state) {

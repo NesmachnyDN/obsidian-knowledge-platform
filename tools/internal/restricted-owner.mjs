@@ -42,6 +42,7 @@ import {
 } from "./markdown-maintenance-protocol.mjs";
 
 import { decodeStat, encodeStat, openDiscoveryCheckpoint } from "./restricted-discovery.mjs";
+import { discoverCopied } from "./copied-discovery.mjs";
 
 // Only metadata is spooled. All three projections share the same bounded
 // keyset walk; the root directory has the empty path key.
@@ -264,6 +265,13 @@ function bindVersionFence(db) {
   };
 }
 
+// A cooperative pause alone can commit observations. An exhausted cursor gets
+// a clean full attempt rather than consuming every verification window.
+function pauseDiscovery(memo, token, mixedWriter, prior, active, resumed) {
+  if (!mixedWriter && prior.count && active === prior && !resumed) memo.advance(token, "");
+  else memo.flush();
+}
+
 function openOwner(root, token, signal, writing, selected, profile, adapters) {
   const coordinates =
     profile === COPIED_CORPUS_PROFILE ? PRACTICAL_COORDINATES : SCALE_MARKDOWN_COORDINATES;
@@ -293,9 +301,7 @@ function openOwner(root, token, signal, writing, selected, profile, adapters) {
     checkStorageHeadroom(root);
     checkWal?.();
   }
-  function close() {
-    closeOwnerResources(view, memo, active, prior, lease);
-  }
+  const close = () => closeOwnerResources(view, memo, active, prior, lease);
   try {
     const paths = pilotPaths(root, profile);
     if (writing) {
@@ -383,12 +389,19 @@ function openOwner(root, token, signal, writing, selected, profile, adapters) {
       publish,
       checkpoint,
       async discover() {
-        if (signal && prior.count)
+        if (!mixedWriter && signal && prior.count)
           resumed = await resumeKnown({ paths, memo, token, proof, publish, view, signal });
         preparing = true;
-        const discovery = observe(connection, paths, proof, checkpoint, signal, memo);
+        const discovery = mixedWriter
+          ? discoverCopied(paths.grant, proof, token, memo, checkpoint, signal, () =>
+              validationSnapshot(root, active.token),
+            )
+          : observe(connection, paths, proof, checkpoint, signal, memo);
         memo.flush();
-        const authority = publish(discovery.observed, discovery);
+        const authority = mixedWriter
+          ? discovery.publish(() => publish(discovery.observed, discovery))
+          : publish(discovery.observed, discovery);
+        if (mixedWriter && discovery.changed) discovery.rotated(authority.token);
         preparing = false;
         return { ...discovery, authority };
       },
@@ -401,13 +414,7 @@ function openOwner(root, token, signal, writing, selected, profile, adapters) {
         // current authority, without certifying source/index completeness.
         checkIdentity();
         active.verify();
-        if (preparing) {
-          // Only a cooperative pause can commit the remaining observations.
-          // Leave an exhausted cursor in place for one clean full attempt.
-          // Otherwise the same prefix can consume every verification window.
-          if (prior.count && active === prior && !resumed) memo.advance(token, "");
-          else memo.flush();
-        }
+        if (preparing) pauseDiscovery(memo, token, mixedWriter, prior, active, resumed);
         return active.token;
       },
     };
@@ -422,46 +429,51 @@ export function openRestrictedWorkerReader(root, token, profile = MD_SCALE_PROFI
   return { before, ...openOwner(root, token, undefined, false, undefined, profile) };
 }
 
+async function refreshOwnerSelection(owner, paths, signal) {
+  const { view, proof } = owner;
+  if (paths.some((path) => !proof.idFor(path))) return reconciliationRequired();
+  const selected = selectedReads(owner.paths, PRACTICAL_COORDINATES);
+  const byPath = { get: proof.idFor, size: owner.prior.count };
+  const authority = owner.publish(selected);
+  const result = await refreshRestrictedSelection(view, byPath, paths, selected, authority, signal);
+  // COMMIT can append WAL frames after the publication fence. Check the
+  // original allowance and remaining reserve while the lease is still held.
+  owner.checkpoint();
+  return result;
+}
+
+function restrictedWorkerError(error, owner, token, paths, progress) {
+  if (!(error instanceof RestrictedWorkWindowExpired)) {
+    if (error.message === "refresh-not-ready" || error.message === "fixture-inventory-changed")
+      progress?.invalidate();
+    throw error;
+  }
+  // Before openOwner returns no catalogue publication has occurred. The
+  // parent must still rebind the original exact authority before retry.
+  const next = owner ? owner.pausedToken() : token;
+  if (paths) return reconciliationRequired();
+  return { token: next, paused: true };
+}
+
 export async function maintainRestrictedWorker(coordinates, root, token, paths, signal, adapters) {
   const profile = adapters ? COPIED_CORPUS_PROFILE : MD_SCALE_PROFILE;
   if (coordinates !== PRACTICAL_COORDINATES) throw Error("invalid-restricted-owner");
   const allowed = adapters ? PRACTICAL_COORDINATES : SCALE_MARKDOWN_COORDINATES;
   if (paths !== undefined && !validPaths(paths, allowed)) throw Error("invalid-refresh-hints");
-  let owner;
+  let owner, progress;
   try {
     owner = openOwner(root, token, signal, true, paths, profile, adapters);
-    const { view, proof } = owner;
-    if (paths) {
-      if (paths.some((path) => !proof.idFor(path))) return reconciliationRequired();
-      const selected = selectedReads(owner.paths, PRACTICAL_COORDINATES);
-      const byPath = { get: proof.idFor, size: owner.prior.count };
-      const authority = owner.publish(selected);
-      const result = await refreshRestrictedSelection(
-        view,
-        byPath,
-        paths,
-        selected,
-        authority,
-        signal,
-      );
-      // COMMIT can append WAL frames after the publication fence. Check the
-      // original allowance and remaining reserve while the lease is still held.
-      owner.checkpoint();
-      return result;
-    }
+    const { view } = owner;
+    if (paths) return await refreshOwnerSelection(owner, paths, signal);
     const { observed, byPath, authority } = await owner.discover();
+    progress = byPath.progress;
     const receipt = await reconcileRestricted(view, { byPath }, observed, authority, signal);
     signal?.throwIfAborted();
     owner.retireDiscovery();
     signal?.throwIfAborted();
     return receipt;
   } catch (error) {
-    if (!(error instanceof RestrictedWorkWindowExpired)) throw error;
-    // Before openOwner returns no catalogue publication has occurred. The
-    // parent must still rebind the original exact authority before retry.
-    const next = owner ? owner.pausedToken() : token;
-    if (paths) return reconciliationRequired();
-    return { token: next, paused: true };
+    return restrictedWorkerError(error, owner, token, paths, progress);
   } finally {
     owner?.close();
   }

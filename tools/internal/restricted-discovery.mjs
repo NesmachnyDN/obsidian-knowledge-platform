@@ -29,20 +29,24 @@ export function decodeStat(value) {
 }
 
 function checkedDiscoveryVersion(db, mixed) {
-  const { id, version, rows } = metadataFormat(db, 5);
-  const tables = ["binding", "observation", "progress", "validation"];
+  const { id, version, rows } = metadataFormat(db, 7);
+  const tables = ["binding", "observation", "progress", "validation", "walk"];
+  if (version === 4) tables.push("walk_id");
   if (
     id !== APPLICATION_ID ||
-    !(mixed ? [1, 2, 3] : [1, 2]).includes(version) ||
-    rows.length !== version + 1 ||
-    rows.some(({ name, type }, index) => type !== "table" || name !== tables[index])
+    !(mixed ? [1, 2, 3, 4] : [1, 2]).includes(version) ||
+    rows.length !== (version === 4 ? 6 : version + 1) ||
+    rows.some(
+      ({ name, type }, index) =>
+        name !== tables[index] || type !== (name === "walk_id" ? "index" : "table"),
+    )
   )
     throw Error("invalid-discovery-checkpoint");
   return version;
 }
 
 function prepare(db, binding, mixed) {
-  const existing = metadataFormat(db, 5);
+  const existing = metadataFormat(db, 7);
   if (!existing.rows.length && existing.id === 0 && existing.version === 0) {
     transaction(db, () => {
       db.exec("CREATE TABLE binding (stamp TEXT NOT NULL) STRICT");
@@ -64,6 +68,16 @@ function prepare(db, binding, mixed) {
         "CREATE TABLE validation (snapshot TEXT NOT NULL, cursor TEXT NOT NULL, proof TEXT NOT NULL) STRICT",
       );
       db.exec("PRAGMA user_version=3");
+    });
+  }
+  if (mixed && version < 4) {
+    transaction(db, () => {
+      db.exec(`CREATE TABLE walk (
+        kind TEXT NOT NULL, path_key TEXT NOT NULL, stamp TEXT, revision TEXT,
+        id TEXT, proof TEXT NOT NULL, PRIMARY KEY(kind,path_key)
+      ) WITHOUT ROWID, STRICT`);
+      db.exec("CREATE UNIQUE INDEX walk_id ON walk(id) WHERE id IS NOT NULL");
+      db.exec("PRAGMA user_version=4");
     });
   }
 }
@@ -217,7 +231,8 @@ function bindCheckpoint(db, sameFile, file, path, root, verify, binding, coordin
   const save = db.prepare(
     "INSERT INTO observation VALUES (?,?,?,?) ON CONFLICT(path_key) DO UPDATE SET stamp=excluded.stamp,revision=excluded.revision,proof=excluded.proof",
   );
-  let pending = 0,
+  let batching = false,
+    pending = 0,
     closed = false,
     stable = file();
 
@@ -231,6 +246,7 @@ function bindCheckpoint(db, sameFile, file, path, root, verify, binding, coordin
     if (version.get().data_version !== initialVersion) throw Error("invalid-discovery-checkpoint");
     const stat = file();
     if (
+      !batching &&
       !pending &&
       (stat.size !== stable.size ||
         stat.mtimeNs !== stable.mtimeNs ||
@@ -255,6 +271,22 @@ function bindCheckpoint(db, sameFile, file, path, root, verify, binding, coordin
     db.close();
   }
 
+  // Walk rows and digest observations share a commit, including on restart.
+  function batch(work) {
+    flush();
+    batching = true;
+    try {
+      transaction(db, () => {
+        work();
+        checkpoint();
+      });
+    } finally {
+      batching = false;
+      stable = file();
+    }
+    checkpoint();
+  }
+
   const progress = schedule(db, binding, checkpoint, coordinates);
   const validation =
     coordinates === PRACTICAL_COORDINATES &&
@@ -263,6 +295,7 @@ function bindCheckpoint(db, sameFile, file, path, root, verify, binding, coordin
     });
   return {
     validation,
+    walk: validation && { db, binding, batch, checkpoint },
     page: progress.page,
     advance(token, cursor) {
       flush();
@@ -282,13 +315,13 @@ function bindCheckpoint(db, sameFile, file, path, root, verify, binding, coordin
       return row.revision;
     },
     remember(pathKey, stat, revision) {
-      if (!pending) {
+      if (!batching && !pending) {
         checkpoint();
         db.exec("BEGIN IMMEDIATE");
       }
       const stamp = encodeStat(stat);
       save.run(pathKey, stamp, revision, proof(pathKey, stamp, revision));
-      if (++pending === MAX_MARKDOWN_BATCH) flush();
+      if (!batching && ++pending === MAX_MARKDOWN_BATCH) flush();
     },
     flush,
     close,

@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { join } from "node:path";
+import { syncBuiltinESMExports } from "node:module";
+import fs from "node:fs";
 import {
   mkdirSync,
   mkdtempSync,
@@ -122,21 +124,8 @@ check_gold(Path(sys.argv[1]).read_bytes(), "small", json.loads(Path(sys.argv[2])
 // Advance the monotonic clock at a specific proof boundary, independent of
 // filesystem speed and of the number of grant checks during owner setup.
 async function expireDuringProof(t, run, token, limit) {
-  let checks = 0;
-  let now = 0;
-  const clock = t.mock.method(performance, "now", () => now);
-  try {
-    const result = await run(token, {
-      throwIfAborted() {
-        if (new Error().stack.includes("verifyPracticalRows") && ++checks === limit)
-          now = RESTRICTED_WORK_WINDOW_MS;
-      },
-    });
-    assert.equal(checks, limit);
-    assert.deepEqual(result, { token, paused: true });
-  } finally {
-    clock.mock.restore();
-  }
+  const result = await expireDiscovery(t, run, token, "verifyPracticalRows", limit);
+  assert.equal(result.token, token);
 }
 
 function validationCursor(root) {
@@ -188,6 +177,202 @@ function measureWindow(t, root, label) {
     );
   };
 }
+
+function walkStatus(root) {
+  const db = new DatabaseSync(join(root, "restricted-discovery.sqlite"), { readOnly: true });
+  try {
+    const rows = db.prepare("SELECT path_key FROM walk WHERE kind=? ORDER BY path_key");
+    const keys = (kind) => rows.all(kind).map(({ path_key }) => path_key);
+    const state = db.prepare("SELECT stamp FROM walk WHERE kind='state'").get();
+    return {
+      directories: keys("directory"),
+      observed: keys("observed"),
+      state: state && JSON.parse(state.stamp),
+    };
+  } finally {
+    db.close();
+  }
+}
+
+async function expireDiscovery(t, run, token, boundary, limit) {
+  let now = 0;
+  let checks = 0;
+  const clock = t.mock.method(performance, "now", () => now);
+  try {
+    const signal = new AbortController().signal;
+    t.mock.method(signal, "throwIfAborted", () => {
+      if (new Error().stack.includes(boundary) && ++checks === limit)
+        now = RESTRICTED_WORK_WINDOW_MS;
+    });
+    const result = await run(token, signal);
+    assert.equal(checks, limit);
+    assert.equal(result.paused, true);
+    return result;
+  } finally {
+    clock.mock.restore();
+  }
+}
+
+test("fresh copied discovery advances directory, identity and verification work", async (t) => {
+  const { root, run, calls, notes, token } = await corpus(t);
+  const names = ["a", "b", "c"];
+  for (const name of names) {
+    mkdirSync(join(notes, name));
+    writeFileSync(join(notes, name, "note.md"), "FRESH " + name);
+  }
+  writeFileSync(join(notes, ".hidden.md"), "hidden");
+  const catalogue = join(root, "identity.json");
+  const before = readFileSync(catalogue);
+  const opened = [];
+  const open = fs.opendirSync;
+  const measure = measureWindow(t, root, "fresh-restarts");
+  const mock = t.mock.method(fs, "opendirSync", (path, options) => {
+    opened.push(fs.realpathSync(path));
+    return open(path, options);
+  });
+  syncBuiltinESMExports();
+  try {
+    for (let i = 1; i <= 3; i++) {
+      const paused = await expireDiscovery(t, run, token, "walkEntries", i === 1 ? 8 : 3);
+      assert.equal(paused.token, token);
+      assert.deepEqual(walkStatus(root).directories, ["", ...names.slice(0, i - 1)]);
+    }
+    const keys = ["a/note.md", "b/note.md", "c/note.md", "columns.pdf", "small.docx"];
+    for (let i = 1; i <= 3; i++) {
+      await expireDiscovery(t, run, token, "discoverCopied", i === 1 ? 3 : 2);
+      assert.deepEqual(walkStatus(root).observed, keys.slice(0, i));
+    }
+    for (const key of keys.slice(0, 2)) {
+      await expireDiscovery(t, run, token, "verifyPages", key === keys[0] ? 5 : 2);
+      assert.equal(walkStatus(root).state.cursor, key);
+    }
+    const expected = [notes, ...names.flatMap((name) => [join(notes, name), join(notes, name)])];
+    assert.deepEqual(opened, expected);
+    assert.deepEqual(readFileSync(catalogue), before);
+    assert.deepEqual(calls, []);
+    const result = await run();
+    measure();
+    assert.equal(result.summary.planned, keys.length);
+    assert.equal(result.summary.excluded, 1);
+    assert.equal(result.changes.processed, keys.length);
+    assert.deepEqual(opened, expected);
+    assert.deepEqual(calls, ["pdf", "docx"]);
+    const db = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
+    t.after(() => db.close());
+    const rows = db.prepare("SELECT path_key,id,rev,generation FROM source ORDER BY path_key");
+    const first = rows.all();
+    assert.deepEqual(
+      first.map(({ path_key }) => path_key),
+      keys,
+    );
+    assert.equal((await run(result.token)).changes.unchanged, keys.length);
+    assert.deepEqual(rows.all(), first);
+    writeFileSync(join(notes, keys[0]), "REVISED");
+    const revised = await run(result.token);
+    assert.equal(revised.changes.processed, 1);
+    const updated = rows.all();
+    assert.equal(updated[0].id, first[0].id);
+    assert.notEqual(updated[0].rev, first[0].rev);
+    assert.notEqual(updated[0].generation, first[0].generation);
+    assert.deepEqual(updated.slice(1), first.slice(1));
+    assert.deepEqual(calls, ["pdf", "docx"]);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+for (const mutation of ["revision", "membership"]) {
+  test("copied publication rejects a changed verified prefix on " + mutation, async (t) => {
+    const { root, run, token, notes, calls } = await corpus(t);
+    const file = join(notes, "a.md");
+    writeFileSync(file, "ORIGINAL");
+    const catalogue = join(root, "identity.json");
+    const before = readFileSync(catalogue);
+    await expireDiscovery(t, run, token, "verifyPages", 2);
+    assert.equal(walkStatus(root).state.cursor, "a.md");
+    if (mutation === "revision") writeFileSync(file, "REVISED CONTENT");
+    else writeFileSync(join(notes, "b.md"), "ADDED");
+    await assert.rejects(run(), /fixture-inventory-changed/u);
+    assert.deepEqual(readFileSync(catalogue), before);
+    assert.deepEqual(calls, []);
+    const result = await run();
+    assert.equal(result.summary.planned, mutation === "revision" ? 3 : 4);
+    assert.deepEqual(calls, ["pdf", "docx"]);
+  });
+}
+
+test("copied discovery reports pressure on repeated directory expiry", async (t) => {
+  const { root, run, token, calls } = await corpus(t);
+  await expireDiscovery(t, run, token, "walkEntries", 2);
+  assert.deepEqual(walkStatus(root).directories, []);
+  await assert.rejects(
+    expireDiscovery(t, run, token, "walkEntries", 2),
+    /discovery-window-pressure/u,
+  );
+  assert.deepEqual(calls, []);
+  assert.equal((await run()).summary.planned, 2);
+});
+
+test("copied completion rechecks the live tree after coverage starts", async (t) => {
+  const { root, run, token, notes, calls } = await corpus(t);
+  const file = join(notes, "a.md");
+  writeFileSync(file, "ORIGINAL");
+  const signal = new AbortController().signal;
+  let changed = false;
+  t.mock.method(signal, "throwIfAborted", () => {
+    if (!changed && new Error().stack.includes("summary")) {
+      changed = true;
+      writeFileSync(file, "DIFFERENT");
+    }
+  });
+  await assert.rejects(run(token, signal), /fixture-inventory-changed/u);
+  assert.equal(changed, true);
+  assert.deepEqual(calls, ["pdf", "docx"]);
+  const authority = bindRestrictedAuthority(root, undefined, undefined, COPIED_CORPUS_PROFILE);
+  const current = authority.token;
+  authority.close();
+  const result = await run(current);
+  assert.equal(result.changes.processed, 1);
+  assert.deepEqual(calls, ["pdf", "docx"]);
+});
+
+test("copied restart refuses a damaged walk row and a revoked grant", async (t) => {
+  const { root, run, token, calls } = await corpus(t);
+  await expireDiscovery(t, run, token, "verifyPages", 2);
+  const db = new DatabaseSync(join(root, "restricted-discovery.sqlite"));
+  try {
+    assert.equal(
+      db
+        .prepare("UPDATE walk SET proof='damaged' WHERE kind='observed' AND path_key='small.docx'")
+        .run().changes,
+      1,
+    );
+  } finally {
+    db.close();
+  }
+  await assert.rejects(run(), /invalid-discovery-checkpoint/u);
+  rmSync(join(root, "grant.json"));
+  await assert.rejects(run());
+  assert.deepEqual(calls, []);
+});
+
+test("copied retry reuses committed batches and resumes coverage", async (t) => {
+  const { root, run, token, notes, calls } = await corpus(t);
+  for (let i = 0; i < 36; i++) writeFileSync(join(notes, "z" + i + ".md"), "BATCH " + i);
+  const first = await expireDiscovery(t, run, token, "summary", 34);
+  assert.notEqual(first.token, token);
+  assert.equal(walkStatus(root).state.applied, "z9.md");
+  assert.deepEqual(calls, ["pdf", "docx"]);
+  const second = await expireDiscovery(t, run, first.token, "summary", 34);
+  assert.equal(walkStatus(root).state.coverage.planned, 16);
+  await expireDiscovery(t, run, second.token, "summary", 34);
+  assert.equal(walkStatus(root).state.coverage.planned, 32);
+  const result = await run(second.token);
+  assert.equal(result.summary.planned, 38);
+  assert.equal(result.changes.processed, 0);
+  assert.deepEqual(calls, ["pdf", "docx"]);
+});
 
 test(
   "copied reconciliation exceeds both former aggregate limits and reuses committed evidence",
