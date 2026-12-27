@@ -151,7 +151,7 @@ function schedule(db, binding, checkpoint, coordinates) {
   const page = db.prepare(
     "SELECT path_key FROM observation WHERE path_key>? ORDER BY path_key LIMIT ?",
   );
-  const state = db.prepare("SELECT token,cursor,proof FROM progress LIMIT 2");
+  const state = db.prepare("SELECT token,cursor,proof FROM progress LIMIT 3");
   const store = db.prepare("INSERT INTO progress VALUES (?,?,?)");
   function proof(token, cursor) {
     return sourceDigest(JSON.stringify([binding, "progress", token, cursor]));
@@ -170,8 +170,37 @@ function schedule(db, binding, checkpoint, coordinates) {
       throw Error("invalid-discovery-checkpoint");
     return row.token === token ? row.cursor : undefined;
   }
+  function pressure(phase, token, expired) {
+    checkpoint();
+    const marker = (name) => sourceDigest(JSON.stringify([binding, name, token]));
+    const current = marker(phase);
+    const allowed = new Set([marker("catalog-pressure"), marker("identity-pressure")]);
+    const rows = state.all();
+    const outstanding = new Set();
+    for (const row of rows) {
+      if (
+        rows.length > 2 ||
+        !DIGEST.test(row.token) ||
+        row.cursor !== "" ||
+        row.proof !== proof(row.token, row.cursor) ||
+        outstanding.has(row.token)
+      )
+        throw Error("invalid-discovery-checkpoint");
+      outstanding.add(row.token);
+    }
+    if (expired && outstanding.has(current)) throw Error("discovery-window-pressure");
+    // Retain the other phase for this authority and discard obsolete token markers.
+    const retained = rows.filter((row) => allowed.has(row.token) && row.token !== current);
+    if (!expired && retained.length === rows.length) return false;
+    transaction(db, () => {
+      db.exec("DELETE FROM progress");
+      for (const row of retained) store.run(row.token, row.cursor, row.proof);
+      if (expired) store.run(current, "", proof(current, ""));
+    });
+    return true;
+  }
   return {
-    cursorFor,
+    pressure,
     page(token) {
       const cursor = cursorFor(token);
       if (cursor === undefined) return [];
@@ -341,11 +370,7 @@ function bindCheckpoint(db, sameFile, file, path, root, verify, binding, coordin
 
   const progress = schedule(db, binding, checkpoint, coordinates);
   function pressure(phase, token, expired) {
-    const marker = sourceDigest(JSON.stringify([binding, phase, token]));
-    const previous = progress.cursorFor(marker);
-    if (expired && previous === "") throw Error("discovery-window-pressure");
-    if (expired || previous === "") {
-      progress.save(expired ? marker : token, "");
+    if (progress.pressure(phase, token, expired)) {
       stable = file();
       checkpoint();
     }
@@ -359,8 +384,7 @@ function bindCheckpoint(db, sameFile, file, path, root, verify, binding, coordin
     validation,
     walk: validation && { db, binding, batch, checkpoint },
     page: progress.page,
-    // Copied writers use the scheduling slot for pressure only. A successful
-    // phase clears its own marker without erasing a later phase's expiry.
+    // Copied writers retain up to one expiry per phase in the progress table.
     catalogPressure(token, expired) {
       pressure("catalog-pressure", token, expired);
     },

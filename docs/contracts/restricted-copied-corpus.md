@@ -106,8 +106,10 @@ writer still checks global metadata, evidence shape, catalogue uniqueness and
 all source identities. The initial identity projection starts from the first
 UUID on each attempt. A second expiry in that projection under the same
 lease and authority token reports `discovery-window-pressure`. A successful
-projection clears the marker. Readers and peer-triggered revalidation run
-the full proof. The memo checksum detects accidental corruption within the trusted
+projection clears the marker. Admission and projection retain independent
+expiry markers for the same lease and token. An intervening admission expiry
+preserves an outstanding projection expiry. Successful admission clears only
+its own marker. Readers and peer-triggered revalidation run the full proof. The memo checksum detects accidental corruption within the trusted
 private cache. It provides no protection against a writer who can forge cache
 metadata. A hard interruption can lose the current window's progress.
 

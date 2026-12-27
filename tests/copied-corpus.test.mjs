@@ -377,37 +377,67 @@ test("copied restart rejects a missing queued child before catalogue publication
   assert.equal(reader.search(q("QUEUED")).hits[0].sourcePath, "z.md");
 });
 
+function captureAdmissionState(t, root) {
+  const catalogue = join(root, "identity.json");
+  const before = readFileSync(catalogue);
+  const db = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
+  t.after(() => db.close());
+  const rows = db.prepare("SELECT id,generation FROM source ORDER BY id");
+  const generations = rows.all();
+  return () => {
+    assert.deepEqual(readFileSync(catalogue), before);
+    assert.deepEqual(rows.all(), generations);
+  };
+}
+
 for (const boundary of ["bindRestrictedAuthority", "loadRestrictedCatalogRows"]) {
   test("copied catalogue pressure and recovery during " + boundary, async (t) => {
     const { root, run, calls, notes } = await corpus(t);
     for (let i = 0; i < 17; i++) writeFileSync(join(notes, `${i}.md`), "CATALOGUE");
     const { token, summary } = await run();
-    const catalogue = join(root, "identity.json");
-    const before = readFileSync(catalogue);
-    const db = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
-    t.after(() => db.close());
-    const rows = db.prepare("SELECT id,generation FROM source ORDER BY id");
-    const generations = rows.all();
+    const assertUnchanged = captureAdmissionState(t, root);
     // The authority checks before reading and at the first chunk. TEMP checks
     // placement, the first chunk, then the first and seventeenth records.
     const limit = boundary === "bindRestrictedAuthority" ? 2 : 4;
     const expire = () => expireDiscovery(t, run, token, boundary, limit);
     assert.deepEqual(await expire(), { token, paused: true });
     await assert.rejects(expire(), /discovery-window-pressure/u);
-    assert.deepEqual(readFileSync(catalogue), before);
-    assert.deepEqual(rows.all(), generations);
+    assertUnchanged();
     assert.deepEqual(calls, ["pdf", "docx"]);
     const recovered = await run(token);
     assert.equal(recovered.token, token);
     assert.deepEqual(recovered.summary, summary);
     assert.equal(recovered.changes.unchanged, 19);
-    assert.deepEqual(rows.all(), generations);
+    assertUnchanged();
     assert.deepEqual(calls, ["pdf", "docx"]);
     assert.deepEqual(await expire(), { token, paused: true });
     await assert.rejects(run("0".repeat(64)), /REVOKED/u);
     assert.deepEqual((await run(token)).summary, summary);
   });
 }
+
+test("copied admission expiry preserves outstanding identity pressure across retries", async (t) => {
+  const { root, run, calls } = await corpus(t);
+  const { token, summary } = await run();
+  const assertUnchanged = captureAdmissionState(t, root);
+  const project = () => expireDiscovery(t, run, token, "projectScaleIdentityRows", 2);
+  const admit = () => expireDiscovery(t, run, token, "bindRestrictedAuthority", 2);
+  assert.deepEqual(await project(), { token, paused: true });
+  assert.deepEqual(await admit(), { token, paused: true });
+  await assert.rejects(project(), /discovery-window-pressure/u);
+  assertUnchanged();
+  assert.deepEqual(calls, ["pdf", "docx"]);
+
+  // The third call completed admission before projection expired again.
+  assert.deepEqual(await admit(), { token, paused: true });
+  await assert.rejects(admit(), /discovery-window-pressure/u);
+  const recovered = await run(token);
+  assert.equal(recovered.token, token);
+  assert.deepEqual(recovered.summary, summary);
+  assert.equal(recovered.changes.unchanged, 2);
+  assertUnchanged();
+  assert.deepEqual(calls, ["pdf", "docx"]);
+});
 
 test("copied identity projection reports repeated expiry and recovers", async (t) => {
   const { run, calls } = await corpus(t);
