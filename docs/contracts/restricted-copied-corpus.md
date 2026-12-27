@@ -115,9 +115,14 @@ Reuse requires an unchanged main file, an absent or empty WAL and no rollback
 journal at open and proof entry. A changed snapshot restarts the proof. Two
 expiries without advancing the same stable proof position, including before
 the first UUID, report `discovery-window-pressure`. Progress or completion
-clears the stall marker. The writer still checks global metadata, evidence
-shape, catalogue uniqueness and
-all source identities. Evidence row checks use indexed physical ranges of at
+clears the stall marker. When the snapshot cannot support resumption, the
+writer restarts at the first UUID. A separate lease- and token-bound marker
+records expiry without storing a cursor. A second such expiry before proof
+completion reports `discovery-window-pressure`. Completion clears that marker.
+The writer checks cancellation and the work window every 256 binary rows
+while decoding evidence. An interrupted source contributes no cursor progress.
+The writer still checks global metadata, evidence shape, catalogue uniqueness
+and all source identities. Evidence row checks use indexed physical ranges of at
 most 256 rows with cooperative window checks; per-source aggregates include
 at most the profile unit bound plus one overflow witness. Repeated expiry
 before the resumable source proof reports admission pressure, not coverage.

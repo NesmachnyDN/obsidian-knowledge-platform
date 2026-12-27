@@ -35,6 +35,7 @@ export function initialValidation(root, token, before, memo, signal, verify) {
     cursor,
     complete() {
       if (stable) memo.validation.clearPressure(snapshot);
+      memo.proofPressure(token, false);
     },
     identityPressure(expired) {
       memo.identityPressure(token, expired);
@@ -51,10 +52,15 @@ export function initialValidation(root, token, before, memo, signal, verify) {
       try {
         signal.throwIfAborted();
       } catch (error) {
-        if (error instanceof RestrictedWorkWindowExpired && stable) {
+        if (error instanceof RestrictedWorkWindowExpired) {
           verify();
-          if (validationSnapshot(root, token) !== snapshot) throw Error("evidence-unavailable");
-          memo.validation.save(snapshot, this.cursor, this.cursor === cursor);
+          if (stable) {
+            if (validationSnapshot(root, token) !== snapshot) throw Error("evidence-unavailable");
+            memo.validation.save(snapshot, this.cursor, this.cursor === cursor);
+          } else {
+            // Every retry must restart at the first UUID. Record pressure without a cursor.
+            memo.proofPressure(token, true);
+          }
           verify();
         }
         throw error;
@@ -149,7 +155,7 @@ function schedule(db, binding, checkpoint, coordinates) {
   const page = db.prepare(
     "SELECT path_key FROM observation WHERE path_key>? ORDER BY path_key LIMIT ?",
   );
-  const state = db.prepare("SELECT token,cursor,proof FROM progress LIMIT 6");
+  const state = db.prepare("SELECT token,cursor,proof FROM progress LIMIT 7");
   const store = db.prepare("INSERT INTO progress VALUES (?,?,?)");
   function proof(token, cursor) {
     return sourceDigest(JSON.stringify([binding, "progress", token, cursor]));
@@ -175,6 +181,7 @@ function schedule(db, binding, checkpoint, coordinates) {
     const phases = [
       "catalog-pressure",
       "identity-pressure",
+      "proof-pressure",
       "post-admission-pressure",
       "publish-pressure",
       "finish-pressure",
@@ -417,6 +424,9 @@ function bindCheckpoint(db, sameFile, file, path, root, verify, binding, coordin
     },
     identityPressure(token, expired) {
       pressure("identity-pressure", token, expired);
+    },
+    proofPressure(token, expired) {
+      pressure("proof-pressure", token, expired);
     },
     advance(token, cursor) {
       flush();

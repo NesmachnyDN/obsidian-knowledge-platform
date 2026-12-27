@@ -1,9 +1,23 @@
 // Disposable synthetic copied-corpus setup and local evidence-state assertions.
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import {
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { maintainCopiedCorpus, prepareCopiedCorpus } from "../../tools/internal/copied-corpus.mjs";
+import { extractDocxScale } from "../../tools/internal/native-converter.mjs";
+import { withBatchedPdfSource } from "../../tools/internal/batched-pdf-source.mjs";
+import { frozen, localScalePeer } from "../check_docx_scale_peer.mjs";
+import { pdfAuthority, pdfUnits, publishWire } from "./practical-pdf.mjs";
 
 export function context(t) {
   const cache = mkdtempSync("/tmp/okp-copy-");
@@ -29,6 +43,71 @@ export async function preparePrivateCopy(vault) {
   process.env.TMPDIR = process.env.SQLITE_TMPDIR = copy.root;
   return copy;
 }
+export async function corpus(t) {
+  const { vault, notes } = context(t);
+  const pdf = join(notes, "columns.pdf");
+  const doc = join(notes, "small.docx");
+  await promisify(execFile)("/usr/bin/python3", [
+    "-B",
+    "-c",
+    `from pathlib import Path
+import sys
+from tests.p1b_pdf_fixtures import fixtures
+from tests.docx_scale_fixtures import fixture
+Path(sys.argv[1]).write_bytes(fixtures()["columns-v2.pdf"])
+Path(sys.argv[2]).write_bytes(fixture("small"))`,
+    pdf,
+    doc,
+  ]);
+  const { root, token } = await preparePrivateCopy(vault);
+  const calls = [];
+  const adapters = {
+    batchedPdfExtractor(path, revision, sink, signal) {
+      assert.equal(path, pdf);
+      assert.equal(revision, pdfAuthority.sha256);
+      const allowed = new Map([[pdfAuthority.sha256, pdfAuthority.bytes]]);
+      return withBatchedPdfSource(path, revision, allowed, signal, async (source, verify) => {
+        let bytes = 0;
+        for await (const chunk of source) bytes += chunk.length;
+        assert.equal(bytes, pdfAuthority.bytes);
+        await verify();
+        calls.push("pdf");
+        return publishWire(revision, sink, pdfUnits);
+      });
+    },
+    async docxExtractor(path, revision, signal) {
+      assert.equal(path, doc);
+      assert.equal(revision, frozen.small.sha256);
+      calls.push("docx");
+      const allowed = new Map([[frozen.small.sha256, frozen.small.bytes]]);
+      const reply = await extractDocxScale(
+        path,
+        revision,
+        allowed,
+        signal,
+        localScalePeer,
+        () => {},
+      );
+      const gold = join(root, "peer-result.json");
+      writeFileSync(gold, JSON.stringify(reply), { mode: 0o600 });
+      await promisify(execFile)("/usr/bin/python3", [
+        "-B",
+        "-c",
+        `import json, sys
+from pathlib import Path
+from tests.check_docx_scale import check_gold
+check_gold(Path(sys.argv[1]).read_bytes(), "small", json.loads(Path(sys.argv[2]).read_bytes()))`,
+        path,
+        gold,
+      ]);
+      return reply;
+    },
+  };
+  const run = (current = token, signal) =>
+    maintainCopiedCorpus(root, { op: "reconcile", token: current }, adapters, signal);
+  return { root, token, vault, notes, pdf, doc, adapters, calls, run };
+}
+
 export async function markdownCopy(vault) {
   const { root, token } = await preparePrivateCopy(vault);
   const adapters = { batchedPdfExtractor: assert.fail, docxExtractor: assert.fail };
@@ -44,6 +123,40 @@ export function withDatabase(root, name, readOnly, work) {
     db.close();
   }
 }
+export function measureWindow(t, root, label) {
+  const cpu = process.cpuUsage();
+  const start = performance.now();
+  return () => {
+    const { user, system } = process.cpuUsage(cpu);
+    const bytes = readdirSync(root).reduce((sum, name) => sum + statSync(join(root, name)).size, 0);
+    t.diagnostic(
+      JSON.stringify({
+        label,
+        elapsedMs: performance.now() - start,
+        cpuMicros: user + system,
+        peakRssKiB: process.resourceUsage().maxRSS,
+        cacheBytes: bytes,
+      }),
+    );
+  };
+}
+
+export function retainIndexWal(root) {
+  const reader = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
+  try {
+    reader.exec("BEGIN");
+    reader.prepare("SELECT count(*) FROM source").get();
+    withDatabase(root, "index.sqlite", false, (db) => {
+      db.exec("UPDATE source SET detail=detail");
+    });
+    assert.ok(statSync(join(root, "index.sqlite-wal")).size > 0);
+    return () => reader.close();
+  } catch (error) {
+    reader.close();
+    throw error;
+  }
+}
+
 export function captureAdmissionState(root) {
   const catalogue = join(root, "identity.json");
   const before = readFileSync(catalogue);

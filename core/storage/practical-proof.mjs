@@ -67,8 +67,19 @@ function checkPdf(source, detail, rows, descriptor) {
   );
 }
 
-function checkBinary(reads, source, descriptor, detail) {
-  const rows = reads.rows(source.id, source.bytes, descriptor);
+function* checkedBinaryRows(rows, progress, signal) {
+  let count = 0;
+  for (const row of rows) {
+    if (++count % 256 === 0) {
+      if (progress) progress.check();
+      else signal?.throwIfAborted();
+    }
+    yield row;
+  }
+}
+
+function checkBinary(reads, source, descriptor, detail, progress, signal) {
+  const rows = checkedBinaryRows(reads.rows(source.id, source.bytes, descriptor), progress, signal);
   if (source.bytes === 0) invalid();
   if (source.profile === DOCX_SCALE_PROFILE) {
     if (!exact(detail, ["properties", "reasons", "unitCount", "excerpt_bytes"])) invalid();
@@ -88,7 +99,7 @@ function checkBinary(reads, source, descriptor, detail) {
   } else checkPdf(source, detail, rows, descriptor);
 }
 
-function checkSourceEvidence(reads, source, count, owner) {
+function checkSourceEvidence(reads, source, count, owner, progress) {
   const detail = JSON.parse(source.detail);
   if (JSON.stringify(detail) !== source.detail) invalid();
   if (source.outcome === "pending") {
@@ -106,7 +117,8 @@ function checkSourceEvidence(reads, source, count, owner) {
       detail,
       count.get(source.id, MD_SCALE_DESCRIPTOR.maxUnits + 1).n,
     );
-  else checkBinary(reads, source, descriptorForPath(source.path_key), detail);
+  else
+    checkBinary(reads, source, descriptorForPath(source.path_key), detail, progress, owner?.signal);
 }
 
 // Page by physical rows, including sparse and negative rowids. Keep the
@@ -173,7 +185,7 @@ export function verifyPracticalRows(db, reads, owner) {
   for (const { id } of sources) {
     if (progress) progress.check();
     else owner?.signal?.throwIfAborted();
-    checkSourceEvidence(reads, reads.one(id), count, owner);
+    checkSourceEvidence(reads, reads.one(id), count, owner, progress);
     if (progress) progress.cursor = id;
   }
   if (progress) {

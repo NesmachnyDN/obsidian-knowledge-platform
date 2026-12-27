@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { join } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 import fs from "node:fs";
@@ -10,7 +8,6 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
-  statSync,
   symlinkSync,
   truncateSync,
   writeFileSync,
@@ -20,8 +17,6 @@ import { invalidEvidencePage } from "../core/storage/practical-proof.mjs";
 import { COPIED_CORPUS_PROFILE } from "../core/source-coordinates.mjs";
 import { MD_SCALE_PROFILE } from "../core/extraction-profile.mjs";
 import { evidenceReference } from "../core/original-reference.mjs";
-import { extractDocxScale } from "../tools/internal/native-converter.mjs";
-import { withBatchedPdfSource } from "../tools/internal/batched-pdf-source.mjs";
 import { bindRestrictedAuthority } from "../tools/internal/named-pilot-authority.mjs";
 import { enableOrdinary } from "../tools/internal/ordinary-grant.mjs";
 import { writeCopiedCorpus } from "../tools/internal/candidate-named-mixed.mjs";
@@ -31,82 +26,21 @@ import {
   openCopiedCorpusReader,
   prepareCopiedCorpus,
 } from "../tools/internal/copied-corpus.mjs";
-import { frozen, localScalePeer } from "./check_docx_scale_peer.mjs";
-import { pdfAuthority, pdfUnits, publishWire } from "./support/practical-pdf.mjs";
+import { frozen } from "./check_docx_scale_peer.mjs";
+import { pdfUnits, publishWire } from "./support/practical-pdf.mjs";
 import { q } from "./support/markdown-pilot.mjs";
 import {
   context,
+  corpus,
   preparePrivateCopy,
   markdownCopy,
   withDatabase,
   captureAdmissionState,
+  measureWindow,
+  retainIndexWal,
 } from "./support/copied-corpus.mjs";
 import navigation from "../plugin/synthetic/native-file-handoff.cjs";
 
-async function corpus(t) {
-  const { vault, notes } = context(t);
-  const pdf = join(notes, "columns.pdf");
-  const doc = join(notes, "small.docx");
-  await promisify(execFile)("/usr/bin/python3", [
-    "-B",
-    "-c",
-    `from pathlib import Path
-import sys
-from tests.p1b_pdf_fixtures import fixtures
-from tests.docx_scale_fixtures import fixture
-Path(sys.argv[1]).write_bytes(fixtures()["columns-v2.pdf"])
-Path(sys.argv[2]).write_bytes(fixture("small"))`,
-    pdf,
-    doc,
-  ]);
-  const { root, token } = await preparePrivateCopy(vault);
-  const calls = [];
-  const adapters = {
-    batchedPdfExtractor(path, revision, sink, signal) {
-      assert.equal(path, pdf);
-      assert.equal(revision, pdfAuthority.sha256);
-      const allowed = new Map([[pdfAuthority.sha256, pdfAuthority.bytes]]);
-      return withBatchedPdfSource(path, revision, allowed, signal, async (source, verify) => {
-        let bytes = 0;
-        for await (const chunk of source) bytes += chunk.length;
-        assert.equal(bytes, pdfAuthority.bytes);
-        await verify();
-        calls.push("pdf");
-        return publishWire(revision, sink, pdfUnits);
-      });
-    },
-    async docxExtractor(path, revision, signal) {
-      assert.equal(path, doc);
-      assert.equal(revision, frozen.small.sha256);
-      calls.push("docx");
-      const allowed = new Map([[frozen.small.sha256, frozen.small.bytes]]);
-      const reply = await extractDocxScale(
-        path,
-        revision,
-        allowed,
-        signal,
-        localScalePeer,
-        () => {},
-      );
-      const gold = join(root, "peer-result.json");
-      writeFileSync(gold, JSON.stringify(reply), { mode: 0o600 });
-      await promisify(execFile)("/usr/bin/python3", [
-        "-B",
-        "-c",
-        `import json, sys
-from pathlib import Path
-from tests.check_docx_scale import check_gold
-check_gold(Path(sys.argv[1]).read_bytes(), "small", json.loads(Path(sys.argv[2]).read_bytes()))`,
-        path,
-        gold,
-      ]);
-      return reply;
-    },
-  };
-  const run = (current = token, signal) =>
-    maintainCopiedCorpus(root, { op: "reconcile", token: current }, adapters, signal);
-  return { root, token, vault, notes, pdf, doc, adapters, calls, run };
-}
 async function expireDuringProof(t, run, token, limit) {
   const result = await expireDiscovery(t, run, token, "at Object.check (", limit);
   assert.equal(result.token, token);
@@ -154,23 +88,57 @@ test("copied initial proof advances across closed owners and rejects a changed p
   await assert.rejects(run(token), /invalid-practical-evidence|invalid-scale-detail/u);
   assert.deepEqual(calls, ["pdf", "docx"]);
 });
-function measureWindow(t, root, label) {
-  const cpu = process.cpuUsage();
-  const start = performance.now();
-  return () => {
-    const { user, system } = process.cpuUsage(cpu);
-    const bytes = readdirSync(root).reduce((sum, name) => sum + statSync(join(root, name)).size, 0);
-    t.diagnostic(
-      JSON.stringify({
-        label,
-        elapsedMs: performance.now() - start,
-        cpuMicros: user + system,
-        peakRssKiB: process.resourceUsage().maxRSS,
-        cacheBytes: bytes,
-      }),
-    );
-  };
-}
+test("copied proof reports pressure with retained WAL and recovers", async (t) => {
+  const { root, run, calls } = await corpus(t);
+  const { token, summary } = await run();
+  const unchanged = captureAdmissionState(root);
+  const release = retainIndexWal(root);
+  try {
+    const expire = () => expireDuringProof(t, run, token, 1);
+    await expire();
+    await assert.rejects(expire(), /discovery-window-pressure/u);
+    unchanged();
+    assert.deepEqual((await run(token)).summary, summary);
+    await expire();
+  } finally {
+    release();
+  }
+  assert.deepEqual((await run(token)).summary, summary);
+  unchanged();
+  assert.deepEqual(calls, ["pdf", "docx"]);
+});
+
+test("dense PDF proof interrupts inside one source and retains only a verified prefix", async (t) => {
+  const { root, run, adapters, calls } = await corpus(t);
+  const first = pdfUnits[0];
+  const units = Array.from({ length: 1024 }, (_, i) => ({
+    ...first,
+    id: `p1l${i + 1}`,
+    locator: { ...first.locator, page: 1, line: i + 1 },
+  }));
+  adapters.batchedPdfExtractor = (_path, revision, sink) => publishWire(revision, sink, units);
+  const { token, summary } = await run();
+  const unchanged = captureAdmissionState(root);
+  const prefix = withDatabase(root, "index.sqlite", true, (db) => {
+    const rows = db.prepare("SELECT id,path_key FROM source ORDER BY id").all();
+    const pdf = rows.findIndex((row) => row.path_key === "columns.pdf");
+    const count = db.prepare("SELECT count(*) AS n FROM evidence WHERE source=?");
+    assert.equal(count.get(rows[pdf].id).n, 1024);
+    return rows[pdf - 1]?.id ?? "";
+  });
+  const controller = new AbortController();
+  t.mock.method(controller.signal, "throwIfAborted", () => {
+    if (new Error().stack.includes("checkPdf")) controller.abort(Error("cancel-dense-proof"));
+    if (controller.signal.aborted) throw controller.signal.reason;
+  });
+  await assert.rejects(run(token, controller.signal), /cancel-dense-proof/u);
+  await expireDiscovery(t, run, token, "checkPdf", 2);
+  assert.equal(validationCursor(root), prefix);
+  unchanged();
+  assert.deepEqual((await run(token)).summary, summary);
+  unchanged();
+  assert.deepEqual(calls, ["docx"]);
+});
 async function completeScaleWindows(t, root, run, token, label, unchangedToken = false) {
   const measure = measureWindow(t, root, label);
   for (let window = 1; window <= 21; window++) {
