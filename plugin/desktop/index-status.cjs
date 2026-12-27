@@ -48,9 +48,8 @@ function queryStats(reply, elapsedMs) {
   return { hits: reply.hits.length, withheld: reply.withheld, ms: Math.round(elapsedMs) };
 }
 
-function statusSections(snapshot) {
-  const { state, query, catalogued, maintenance, indexBytes } = snapshot;
-  const sizeLimit = snapshot.profile === MD_SCALE_PROFILE ? "1 MiB" : "64 KiB";
+function indexOverview(snapshot) {
+  const { state, catalogued, indexBytes } = snapshot;
   const overview = [
     LABELS[state],
     "Corpus freshness and completeness: unverified",
@@ -65,6 +64,20 @@ function statusSections(snapshot) {
             indexBytes +
             " bytes (DB and present SQLite sidecars; non-atomic)"),
   ];
+  if (snapshot.extractionFailure) {
+    const { kind, failed } = snapshot.extractionFailure;
+    const operation = kind === "selected" ? "Selected refresh" : "Full reconciliation";
+    overview.push(
+      `${operation}: ${failed} Markdown extraction failures. Full reconciliation required.`,
+    );
+  }
+  return overview;
+}
+
+function statusSections(snapshot) {
+  const { query, catalogued, maintenance } = snapshot;
+  const sizeLimit = snapshot.profile === MD_SCALE_PROFILE ? "1 MiB" : "64 KiB";
+  const overview = indexOverview(snapshot);
   const lines = [];
   if (maintenance) {
     const kind = maintenance.kind === "full" ? "Full reconciliation" : "Selected refresh";
@@ -155,6 +168,15 @@ function maintenanceStats(observation, catalogued, profile) {
   return { kind, at, changes: valid ? { processed, unchanged } : null };
 }
 
+function extractionFailureStats(state, profile, observation) {
+  if (state !== "failed" || profile !== MD_SCALE_PROFILE) return undefined;
+  const { kind, failed } = observation ?? {};
+  if (!Number.isSafeInteger(failed) || failed <= 0) return undefined;
+  if (kind === "full" || (kind === "selected" && failed <= MAX_MARKDOWN_BATCH))
+    return { kind, failed };
+  return undefined;
+}
+
 function statusSnapshot(state, count, previous, observation, bytes) {
   if (!Object.hasOwn(LABELS, state)) state = "unavailable";
   const catalogued =
@@ -172,8 +194,10 @@ function statusSnapshot(state, count, previous, observation, bytes) {
           ? previous.maintenance
           : null
         : maintenanceStats(observation, catalogued, previous.profile);
+  const extractionFailure = extractionFailureStats(state, previous.profile, observation);
   return {
     state,
+    ...(extractionFailure ? { extractionFailure } : {}),
     query: state === previous.state ? previous.query : null,
     catalogued,
     maintenance,
@@ -182,6 +206,7 @@ function statusSnapshot(state, count, previous, observation, bytes) {
 }
 
 function querySnapshot(reply, elapsedMs, previous) {
+  if (previous.extractionFailure) return previous;
   const query = queryStats(reply, elapsedMs);
   const retain = query && previous.state === "checked";
   return {

@@ -47,16 +47,29 @@ export function bindMarkdownActualization(
       ...(operations.profile ? { unsupported: receipt?.unsupported } : {}),
     };
   }
+  function extractionFailed(count, kind) {
+    requireFull();
+    report("failed", undefined, { kind, failed: count });
+    return false;
+  }
   function acceptFull(receipt) {
-    if (operations.profile === MD_SCALE_PROFILE && isReconciliationRequired(receipt))
-      return incomplete();
+    if (operations.profile === MD_SCALE_PROFILE) {
+      if (isReconciliationRequired(receipt)) return incomplete();
+      if (receipt?.outcomes?.failed) return extractionFailed(receipt.outcomes.failed, "full");
+    }
     full = false;
     return checked(fullObservation(receipt));
   }
   function acceptSelected(result) {
-    if (result.status === "reconciliation-required") requireFull();
-    else if (result.status === "updated") pending.clear();
-    else throw Error("BAD_RESPONSE");
+    if (operations.profile === MD_SCALE_PROFILE && result.status === "failed")
+      return extractionFailed(result.failed, "selected");
+    if (result.status === "reconciliation-required") {
+      requireFull();
+      return undefined;
+    }
+    if (result.status !== "updated") throw Error("BAD_RESPONSE");
+    pending.clear();
+    return { kind: "selected", at: Date.now(), changes: result.changes };
   }
   function failed(error, at, current, verified) {
     requireFull();
@@ -104,9 +117,8 @@ export function bindMarkdownActualization(
         if (!full && pending.size) {
           const result = await operations.selected([...pending], current);
           if (!current()) return incomplete();
-          acceptSelected(result);
-          if (result.status === "updated")
-            observation = { kind: "selected", at: Date.now(), changes: result.changes };
+          observation = acceptSelected(result);
+          if (observation === false) return false;
         }
         if (!full) return checked(observation);
         if (!allowFull) return incomplete();

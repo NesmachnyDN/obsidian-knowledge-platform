@@ -177,6 +177,18 @@ async function resumeKnown({ paths, memo, token, proof, publish, view, signal })
   return resumed;
 }
 
+function openRestrictedReadView(path, grant) {
+  return readNamedView(
+    path,
+    "restricted",
+    PRACTICAL_COORDINATES,
+    undefined,
+    true,
+    undefined,
+    grant,
+  );
+}
+
 // The hook runs only during the guarded open. The raw connection stays
 // inside this owner. Closing the view also retires all connection-local TEMP.
 function openOwner(root, token, signal, writing, selected) {
@@ -261,15 +273,7 @@ function openOwner(root, token, signal, writing, selected) {
         checkIdentity,
       );
     } else {
-      view = readNamedView(
-        paths.db,
-        "restricted",
-        PRACTICAL_COORDINATES,
-        undefined,
-        true,
-        undefined,
-        grant,
-      );
+      view = openRestrictedReadView(paths.db, grant);
     }
     prior.verify();
     checkpoint();
@@ -300,6 +304,7 @@ function openOwner(root, token, signal, writing, selected) {
       proof,
       prior,
       publish,
+      checkpoint,
       async discover() {
         if (signal && prior.count)
           resumed = await resumeKnown({ paths, memo, token, proof, publish, view, signal });
@@ -353,7 +358,18 @@ export async function maintainRestrictedWorker(coordinates, root, token, paths, 
       const selected = selectedReads(owner.paths, PRACTICAL_COORDINATES);
       const byPath = { get: proof.idFor, size: owner.prior.count };
       const authority = owner.publish(selected);
-      return await refreshRestrictedSelection(view, byPath, paths, selected, authority, signal);
+      const result = await refreshRestrictedSelection(
+        view,
+        byPath,
+        paths,
+        selected,
+        authority,
+        signal,
+      );
+      // COMMIT can append WAL frames after the publication fence. Check the
+      // original allowance and remaining reserve while the lease is still held.
+      owner.checkpoint();
+      return result;
     }
     const { observed, byPath, authority } = await owner.discover();
     const receipt = await reconcileRestricted(view, { byPath }, observed, authority, signal);

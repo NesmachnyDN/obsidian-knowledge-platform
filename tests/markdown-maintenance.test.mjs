@@ -90,6 +90,22 @@ test("reply validation preserves exact selected coverage and counts", () => {
   ])
     assert.equal(validMaintenanceReply(value, request), false);
 });
+test("selected extraction failures are bounded and exclusive to restricted scale maintenance", () => {
+  const result = { ...reconciliationRequired(), status: "failed", failed: 1 };
+  const valid = (value) =>
+    validMaintenanceReply({ token, result: value }, request, true, MD_SCALE_PROFILE);
+  assert(valid(result));
+  assert(!validMaintenanceReply({ token, result }, request, true));
+  assert(!validMaintenanceReply({ token, result }, request, false, MD_SCALE_PROFILE));
+  assert(
+    !validMaintenanceReply({ token: "b".repeat(64), result }, request, true, MD_SCALE_PROFILE),
+  );
+  for (const failed of [0, -1, 1.5, 2, "1"]) assert(!valid({ ...result, failed }));
+  assert(!valid({ ...result, changes: reply.result.changes }));
+  assert(!valid({ ...result, completeWithinPlan: true }));
+  assert(!valid({ ...result, corpusFreshness: "current" }));
+});
+
 test("ordinary-only full outcome receipt has exactly bounded scoped counters", () => {
   const request = { op: "reconcile", token };
   const outcomes = { complete: 3, empty: 1, partial: 1, pending: 0, failed: 1, unsupported: 0 };

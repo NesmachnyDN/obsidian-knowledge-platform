@@ -101,10 +101,10 @@ export function validMaintenanceReply(reply, request, ordinary = false, profile)
     return ["INCOMPATIBLE", "BAD_REQUEST", "MAINTENANCE_FAILED"].includes(reply.error);
   if (!exact(reply, ["token", "result"]) || !validToken(reply.token)) return false;
   if (request.op === "reconcile") return validFullResult(reply.result, ordinary, profile);
-  return validSelectedResult(reply, request);
+  return validSelectedResult(reply, request, ordinary && profile === MD_SCALE_PROFILE);
 }
 
-function validSelectedResult(reply, request) {
+function validSelectedResult(reply, request, restricted) {
   const r = reply.result;
   if (
     reply.token !== request.token ||
@@ -113,6 +113,14 @@ function validSelectedResult(reply, request) {
   )
     return false;
   if (r.status === "reconciliation-required") return isReconciliationRequired(r);
+  if (r.status === "failed")
+    return (
+      restricted &&
+      exact(r, ["status", "corpusFreshness", "completeWithinPlan", "failed"]) &&
+      Number.isSafeInteger(r.failed) &&
+      r.failed > 0 &&
+      r.failed <= request.paths.length
+    );
   return (
     exact(r, ["status", "corpusFreshness", "completeWithinPlan", "changes"]) &&
     r.status === "updated" &&

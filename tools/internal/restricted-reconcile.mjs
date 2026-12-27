@@ -187,7 +187,15 @@ export async function refreshRestrictedSelection(view, byPath, paths, selected, 
   if (!files) return reconciliationRequired();
   const targets = new Map(paths.map((path) => [path, byPath.get(path)]));
   await apply(view, targets, files, selected.read, authority.root, changes, signal);
+  const rows = view.indexedBatch([...targets.values()]);
+  let failed = 0;
+  for (const [i, pathKey] of paths.entries()) {
+    const status = classify(target(targets.get(pathKey), pathKey, files), rows[i]);
+    if (status.freshness !== "current") throw Error("refresh-not-ready");
+    if (status.outcome === "failed") failed++;
+  }
   selected.verify();
   authority.verify();
+  if (failed) return { ...reconciliationRequired(), status: "failed", failed };
   return { ...reconciliationRequired(), status: "updated", changes };
 }

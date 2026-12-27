@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { fileURLToPath } from "node:url";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { bindMarkdownActualization } from "../tools/internal/markdown-actualization.mjs";
+import { ownMaintenanceChild } from "../tools/internal/markdown-maintenance-child.mjs";
+import { executeRestrictedPracticalMaintenance } from "../tools/internal/markdown-maintenance-operation.mjs";
+import {
+  reconciliationRequired,
+  RESTRICTED_HARD_DEADLINE_MS,
+} from "../tools/internal/markdown-maintenance-protocol.mjs";
+import { spawnOwnedWorker } from "../tools/internal/owned-reader-launch.mjs";
+import statusApi from "../plugin/desktop/index-status.cjs";
+import { ItemView, statusHost } from "./support/pilot-host-harness.mjs";
 import {
   existsSync,
   lstatSync,
@@ -22,7 +35,7 @@ import {
   retiredAdmission,
   validPendingAdmission,
 } from "../core/admission-token.mjs";
-import { MD_SCALE_PROFILE } from "../core/extraction-profile.mjs";
+import { MD_SCALE_DESCRIPTOR, MD_SCALE_PROFILE } from "../core/extraction-profile.mjs";
 import { bindRestrictedAuthority } from "../tools/internal/named-pilot-authority.mjs";
 import { enableOrdinary } from "../tools/internal/ordinary-grant.mjs";
 import {
@@ -285,6 +298,147 @@ test(
     assert(!existsSync(checkpoint));
   },
 );
+
+function fixedMaintenance(root, request) {
+  const script = fileURLToPath(
+    new URL("../tools/markdown-maintenance-worker.mjs", import.meta.url),
+  );
+  const child = spawnOwnedWorker(process.execPath, script, root, ["ordinary-practical-markdown"], {
+    TMPDIR: root,
+    SQLITE_TMPDIR: root,
+  });
+  return ownMaintenanceChild(child, request, {
+    ordinary: true,
+    profile: MD_SCALE_PROFILE,
+    timeoutMs: RESTRICTED_HARD_DEADLINE_MS,
+  }).done;
+}
+
+for (const [reason, bytes] of [
+  ["invalid-utf8", Buffer.from([255])],
+  ["unit-limit", "x\n".repeat(MD_SCALE_DESCRIPTOR.maxUnits + 1)],
+]) {
+  test(`fixed selected worker reports ${reason} and blocks managed search until recovery`, async (t) => {
+    const { root, notes } = await context(t);
+    const key = "held.md";
+    const file = join(notes, key);
+    writeFileSync(file, "SEARCHABLE");
+    const h = statusHost(statusApi.VIEW_TYPE);
+    const status = statusApi.registerIndexStatus(
+      h.plugin,
+      ItemView,
+      () => true,
+      undefined,
+      undefined,
+      MD_SCALE_PROFILE,
+    );
+    t.after(status.dispose);
+    let current = token(root);
+    const operations = {
+      profile: MD_SCALE_PROFILE,
+      async verify() {
+        assert.equal(token(root), current);
+      },
+      async reconcile() {
+        const reply = await fixedMaintenance(root, { op: "reconcile", token: current });
+        current = reply.token;
+        return reply.result;
+      },
+      async selected(paths) {
+        const reply = await fixedMaintenance(root, { op: "selected", token: current, paths });
+        assert.deepEqual(reply.result, {
+          ...reconciliationRequired(),
+          status: "failed",
+          failed: 1,
+        });
+        return reply.result;
+      },
+      cataloguedCount: () => 1,
+      async close() {},
+    };
+    const coordinator = bindMarkdownActualization(operations, undefined, status.state);
+    t.after(() => coordinator.close());
+    assert(await coordinator.flush(true));
+    const peer = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
+    t.after(() => peer.close());
+    const row = peer.prepare("SELECT generation,outcome,detail FROM source");
+    const count = peer.prepare("SELECT count(*) AS n FROM evidence");
+    assert.equal(count.get().n, 1);
+    writeFileSync(file, bytes);
+    coordinator.hint("modify", key);
+    assert.equal(await coordinator.flush(false), false);
+    assert.equal(h.item.textContent, "OKP: error");
+    assert.match(h.item.title, /Selected refresh: 1 Markdown extraction failures/u);
+    const failed = row.get();
+    assert.equal(failed.outcome, "failed");
+    assert.equal(JSON.parse(failed.detail).reason, reason);
+    assert.equal(count.get().n, 0);
+    assert.equal(await coordinator.flush(false), false);
+    assert.equal(await coordinator.flush(true), false);
+    assert.match(h.item.title, /Full reconciliation: 1 Markdown extraction failures/u);
+    assert.deepEqual(row.get(), failed);
+    writeFileSync(file, "RESTORED");
+    assert(await coordinator.flush(true));
+    assert.equal(h.item.textContent, "OKP: search");
+    assert.equal(row.get().outcome, "complete");
+    assert.equal(count.get().n, 1);
+  });
+}
+
+test("fixed selected executor refuses reserve pressure after the final commit", async (t) => {
+  const { root, notes } = await context(t);
+  const file = join(notes, "held.md");
+  writeFileSync(file, "OLDER");
+  const initial = await maintainRestrictedMarkdown(root, token(root));
+  const request = { op: "selected", token: initial.token, paths: ["held.md"] };
+  const index = join(root, "index.sqlite");
+  const peer = new DatabaseSync(index, { readOnly: true });
+  t.after(() => peer.close());
+  peer.exec("BEGIN");
+  const row = peer.prepare("SELECT generation,outcome,rev FROM source");
+  const before = row.get();
+  writeFileSync(file, "NEWER");
+  const wal = index + "-wal";
+  const size = () => lstatSync(wal, { bigint: true, throwIfNoEntry: false })?.size ?? 0n;
+  const statfs = fs.statfsSync;
+  const exec = DatabaseSync.prototype.exec;
+  let beforeCommit, afterCommit;
+  t.mock.method(DatabaseSync.prototype, "exec", function (sql) {
+    if (sql !== "COMMIT" || this.location("main") !== index) return exec.call(this, sql);
+    const prior = size();
+    const result = exec.call(this, sql);
+    if (this.prepare("SELECT outcome FROM source").get().outcome === "complete") {
+      beforeCommit = prior;
+      afterCommit = size();
+    }
+    return result;
+  });
+  t.mock.method(fs, "statfsSync", (path, options) => {
+    const stat = statfs(path, options);
+    if (afterCommit !== undefined) stat.bavail = 0n;
+    return stat;
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(
+      executeRestrictedPracticalMaintenance(root, request, true),
+      /index-storage-pressure/u,
+    );
+    assert(afterCommit > beforeCommit);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(row.get(), before);
+  peer.exec("ROLLBACK");
+  const committed = row.get();
+  assert.equal(committed.outcome, "complete");
+  assert.notEqual(committed.generation, before.generation);
+  assert.equal(committed.rev, sourceDigest(Buffer.from("NEWER")));
+  const retry = await fixedMaintenance(root, request);
+  assert.deepEqual(retry.result.changes, { processed: 0, unchanged: 1 });
+  assert.deepEqual(row.get(), committed);
+});
 
 test("WAL pressure refuses excess bytes and unsafe sidecar replacement", (t) => {
   const root = mkdtempSync("/tmp/okp-wal-pressure-");
