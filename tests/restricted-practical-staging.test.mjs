@@ -25,6 +25,7 @@ import { spawnOwnedWorker } from "../tools/internal/owned-reader-launch.mjs";
 import { ownMaintenanceChild } from "../tools/internal/markdown-maintenance-child.mjs";
 import {
   validMaintenanceReply,
+  reconciliationRequired,
   RESTRICTED_WORK_WINDOW_MS,
   validMaintenanceOversized,
 } from "../tools/internal/markdown-maintenance-protocol.mjs";
@@ -392,10 +393,12 @@ test("operational snapshot fails closed and resumes committed generations", asyn
     return result;
   });
   try {
-    await assert.rejects(
-      executeRestrictedPracticalMaintenance(root, { op: "reconcile", token }, true),
-      /maintenance-window-expired/u,
+    const paused = await executeRestrictedPracticalMaintenance(
+      root,
+      { op: "reconcile", token },
+      true,
     );
+    assert.deepEqual(paused, { token: practicalToken(root), result: reconciliationRequired() });
   } finally {
     t.mock.restoreAll();
   }
@@ -539,6 +542,34 @@ test("restricted abort after loss of grant preserves exact claim for explicit re
   await assert.rejects(maintainRestrictedMarkdown(root, "0".repeat(64)));
 });
 
+test("restricted window expiry before owner admission leaves catalogue and index unmodified", async (t) => {
+  const { vault, notes } = context(t);
+  writeFileSync(join(notes, "note.md"), "TOKEN");
+  const root = await enableOrdinary(vault, "Notes", MD_SCALE_PROFILE);
+  bindScratch(t, root);
+  const token = practicalToken(root);
+  const catalog = join(root, "identity.json");
+  const before = readFileSync(catalog);
+  const peer = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
+  t.after(() => peer.close());
+  let calls = 0;
+  t.mock.method(performance, "now", () => (calls++ === 0 ? 0 : RESTRICTED_WORK_WINDOW_MS));
+  try {
+    const paused = await executeRestrictedPracticalMaintenance(
+      root,
+      { op: "reconcile", token },
+      true,
+    );
+    assert.deepEqual(paused, { token, result: reconciliationRequired() });
+  } finally {
+    t.mock.restoreAll();
+  }
+  assert.deepEqual(readFileSync(catalog), before);
+  assert.equal(peer.prepare("SELECT count(*) AS n FROM source").get().n, 0);
+  const full = await executeRestrictedPracticalMaintenance(root, { op: "reconcile", token }, true);
+  assert.equal(full.result.outcomes.complete, 1);
+});
+
 test("restricted staging interruption is bounded and subsequent batches retain committed generations", async (t) => {
   const { vault, notes } = context(t);
   for (let i = 0; i < 40; i++)
@@ -569,14 +600,12 @@ test("restricted staging interruption is bounded and subsequent batches retain c
       return result;
     });
     try {
-      await assert.rejects(
-        executeRestrictedPracticalMaintenance(
-          root,
-          { op: "reconcile", token: practicalToken(root) },
-          true,
-        ),
-        /maintenance-window-expired/u,
+      const paused = await executeRestrictedPracticalMaintenance(
+        root,
+        { op: "reconcile", token: practicalToken(root) },
+        true,
       );
+      assert.deepEqual(paused, { token: practicalToken(root), result: reconciliationRequired() });
     } finally {
       t.mock.restoreAll();
     }

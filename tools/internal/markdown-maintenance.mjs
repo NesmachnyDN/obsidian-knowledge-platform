@@ -26,6 +26,7 @@ import {
 import { ownMaintenanceChild } from "./markdown-maintenance-child.mjs";
 import {
   reconciliationRequired,
+  isReconciliationRequired,
   RESTRICTED_HARD_DEADLINE_MS,
   validMaintenanceOutcomes,
   validPaths,
@@ -199,6 +200,7 @@ function nextMaintenanceAuthority(root, reply, profile, asyncAuthority, authorit
 }
 
 function verifyMaintenanceOutcome(next, result, profile) {
+  if (profile === MD_SCALE_PROFILE && isReconciliationRequired(result)) return;
   if (
     next.vault !== undefined &&
     !validMaintenanceOutcomes(result?.outcomes, next.count ?? next.sources.length, profile)

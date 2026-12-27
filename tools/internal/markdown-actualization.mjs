@@ -1,4 +1,6 @@
 import { MARKDOWN_COORDINATES, MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
+import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
+import { isReconciliationRequired } from "./markdown-maintenance-protocol.mjs";
 
 // The caller supplies an already-owned asynchronous maintenance boundary.
 // Do not treat a Promise wrapper around synchronous I/O as thread offload.
@@ -44,6 +46,12 @@ export function bindMarkdownActualization(
       oversized: receipt?.oversized,
       ...(operations.profile ? { unsupported: receipt?.unsupported } : {}),
     };
+  }
+  function acceptFull(receipt) {
+    if (operations.profile === MD_SCALE_PROFILE && isReconciliationRequired(receipt))
+      return incomplete();
+    full = false;
+    return checked(fullObservation(receipt));
   }
   function acceptSelected(result) {
     if (result.status === "reconciliation-required") requireFull();
@@ -104,8 +112,7 @@ export function bindMarkdownActualization(
         if (!allowFull) return incomplete();
         const receipt = await operations.reconcile(current);
         if (!current()) return incomplete();
-        full = false;
-        return checked(fullObservation(receipt));
+        return acceptFull(receipt);
       } catch (error) {
         return failed(error, at, current, verified);
       } finally {

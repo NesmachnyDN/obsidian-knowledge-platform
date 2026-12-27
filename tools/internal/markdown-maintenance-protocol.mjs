@@ -14,11 +14,13 @@ import {
 // and filesystem loops, where a timer-based AbortSignal cannot fire.
 export const RESTRICTED_HARD_DEADLINE_MS = 240_000;
 export const RESTRICTED_WORK_WINDOW_MS = RESTRICTED_HARD_DEADLINE_MS - 20_000;
+export class RestrictedWorkWindowExpired extends Error {}
 export function restrictedWorkBudget() {
   const deadline = performance.now() + RESTRICTED_WORK_WINDOW_MS;
   return Object.freeze({
     throwIfAborted() {
-      if (performance.now() >= deadline) throw Error("maintenance-window-expired");
+      if (performance.now() >= deadline)
+        throw new RestrictedWorkWindowExpired("maintenance-window-expired");
     },
   });
 }
@@ -28,6 +30,14 @@ export const reconciliationRequired = () => ({
   corpusFreshness: "unverified",
   completeWithinPlan: false,
 });
+export function isReconciliationRequired(result) {
+  return (
+    exact(result, ["status", "corpusFreshness", "completeWithinPlan"]) &&
+    result.status === "reconciliation-required" &&
+    result.corpusFreshness === "unverified" &&
+    result.completeWithinPlan === false
+  );
+}
 export const validToken = (token) => typeof token === "string" && /^[a-f0-9]{64}$/u.test(token);
 export function validPaths(paths, coordinates = MARKDOWN_COORDINATES) {
   return (
@@ -74,6 +84,7 @@ export function validMaintenanceOversized(oversized, catalogued, profile) {
 function validFullResult(result, ordinary, profile) {
   if (!ordinary) return result === null;
   const practical = profile === MD_SCALE_PROFILE;
+  if (practical && isReconciliationRequired(result)) return true;
   const keys = practical ? ["outcomes", "oversized", "unsupported"] : ["outcomes", "oversized"];
   if (!exact(result, keys) || !validMaintenanceOutcomes(result.outcomes, undefined, profile))
     return false;
@@ -101,8 +112,7 @@ function validSelectedResult(reply, request) {
     r.completeWithinPlan !== false
   )
     return false;
-  if (r.status === "reconciliation-required")
-    return exact(r, ["status", "corpusFreshness", "completeWithinPlan"]);
+  if (r.status === "reconciliation-required") return isReconciliationRequired(r);
   return (
     exact(r, ["status", "corpusFreshness", "completeWithinPlan", "changes"]) &&
     r.status === "updated" &&

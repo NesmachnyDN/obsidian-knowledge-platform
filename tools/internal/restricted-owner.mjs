@@ -26,6 +26,7 @@ import {
 } from "./restricted-reconcile.mjs";
 import {
   reconciliationRequired,
+  RestrictedWorkWindowExpired,
   validPaths,
   validToken,
 } from "./markdown-maintenance-protocol.mjs";
@@ -230,6 +231,13 @@ function openOwner(root, token, signal, writing, selected) {
       prior,
       discovery,
       close,
+      pausedToken() {
+        // A pause may follow an atomic catalogue rotation. Rebind the exact
+        // current authority, without certifying source/index completeness.
+        checkIdentity();
+        active.verify();
+        return active.token;
+      },
       publish(observed) {
         const { changed, desired } = discovery ?? {};
         function verifyPrior() {
@@ -268,8 +276,9 @@ export async function maintainRestrictedWorker(coordinates, root, token, paths, 
   if (coordinates !== PRACTICAL_COORDINATES) throw Error("invalid-restricted-owner");
   if (paths !== undefined && !validPaths(paths, SCALE_MARKDOWN_COORDINATES))
     throw Error("invalid-refresh-hints");
-  const owner = openOwner(root, token, signal, true, paths);
+  let owner;
   try {
+    owner = openOwner(root, token, signal, true, paths);
     const { view, proof, discovery } = owner;
     if (paths) {
       if (paths.some((path) => !proof.idFor(path))) return reconciliationRequired();
@@ -281,7 +290,14 @@ export async function maintainRestrictedWorker(coordinates, root, token, paths, 
     const { observed, byPath } = discovery;
     const authority = owner.publish(observed);
     return await reconcileRestricted(view, { byPath }, observed, authority, signal);
+  } catch (error) {
+    if (!(error instanceof RestrictedWorkWindowExpired)) throw error;
+    // Before openOwner returns no catalogue publication has occurred. The
+    // parent must still rebind the original exact authority before retry.
+    const next = owner ? owner.pausedToken() : token;
+    if (paths) return reconciliationRequired();
+    return { token: next, paused: true };
   } finally {
-    owner.close();
+    owner?.close();
   }
 }

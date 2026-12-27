@@ -21,6 +21,7 @@ import {
   refreshSelectedCandidateMixed,
 } from "./candidate-named-mixed.mjs";
 import {
+  reconciliationRequired,
   restrictedWorkBudget,
   validMaintenanceRequest,
   validToken,
@@ -45,6 +46,8 @@ export async function executeRestrictedPracticalMaintenance(root, request, fixed
   const receipt = fixedWorker
     ? await maintainRestrictedMarkdown(root, request.token, undefined, signal)
     : await refreshRestrictedPracticalMarkdown(root, request.token);
+  if (fixedWorker && receipt.paused === true)
+    return { token: receipt.token, result: reconciliationRequired() };
   return {
     token: receipt.token,
     result: {
