@@ -127,7 +127,7 @@ export function persistentPracticalView(
 }
 export function persistentRestrictedOwner(path, grant, verifyWrite, verifyCleanup) {
   const owner = checkedRestrictedOwner(path, "restricted", PRACTICAL_COORDINATES, grant);
-  if (!owner || typeof verifyWrite !== "function" || typeof verifyCleanup !== "function")
+  if (!owner?.lease || typeof verifyWrite !== "function" || typeof verifyCleanup !== "function")
     throw Error("invalid-restricted-owner");
   return persistentView(path, "restricted", PRACTICAL_COORDINATES, {
     owner,
@@ -282,6 +282,7 @@ function bindPersistentView(
     fence,
     scale,
     cleanupFence,
+    owner && { lease: owner.lease, invalidate: storage.remove },
   );
   const practical = coordinates === PRACTICAL_COORDINATES;
   const guardClaims = practical && scope === "restricted" && Boolean(owner || verifyWrite);
@@ -369,6 +370,7 @@ function bindPersistentView(
     ...read,
     ...bindFixtureMaintenance(db, scope, boundWriter, scale ? fence : undefined),
     stage: staging.stage,
+    ...(owner ? { recoverRetiredClaim: admission.recoverRetired } : {}),
     replace: extraction.replace,
     remove,
     rename,

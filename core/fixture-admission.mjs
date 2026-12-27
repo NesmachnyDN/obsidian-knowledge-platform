@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { admissionToken, retiredAdmission } from "./admission-token.mjs";
 
 import { MD_PROFILE } from "./extraction-profile.mjs";
 import { transaction } from "./storage/lexical-storage.mjs";
@@ -18,6 +18,7 @@ export function bindFixtureAdmission(
   fence,
   guardRelease = false,
   cleanupFence = fence,
+  recovery,
 ) {
   const reserve = db.prepare(`UPDATE source SET detail=?
     WHERE id=? AND generation=? AND outcome='pending' AND detail=?`);
@@ -51,7 +52,7 @@ export function bindFixtureAdmission(
       (requiredProfile !== undefined && current.profile !== requiredProfile)
     )
       return null;
-    const token = JSON.stringify({ fixtureAdmission: randomUUID() });
+    const token = admissionToken(recovery?.lease);
     if (reserve.run(token, id, generation, VACANT).changes !== 1) return null;
     return {
       ...(guardRelease
@@ -84,6 +85,23 @@ export function bindFixtureAdmission(
       }
     },
     active,
+    recoverRetired(id, generation) {
+      if (!recovery) throw Error("invalid-restricted-owner");
+      return transaction(db, () => {
+        fence();
+        recovery.lease.verify();
+        const current = snapshot(id, generation);
+        if (current?.outcome !== "pending") return "refused";
+        if (current.detail === VACANT) return "vacant";
+        if (!retiredAdmission(current.detail, recovery.lease)) return "refused";
+        // Only this exact pending generation was observed under the lease
+        // and canonical transaction. Invalidate it, never reset a claim.
+        if (recovery.invalidate(id).changes !== 1) throw Error("refresh-not-ready");
+        fence();
+        recovery.lease.verify();
+        return "retired";
+      });
+    },
     release(id, generation, claim, failure) {
       // Token-constrained cleanup cannot unlock newer, replaced or complete evidence.
       try {

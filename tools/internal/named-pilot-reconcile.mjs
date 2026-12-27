@@ -70,7 +70,14 @@ export function publicationFence(checkOwner, original, maxBytes = MAX_SOURCE_BYT
 
 // A rotated catalogue retains the prior physical grant, while the current
 // authority owns the new exact catalogue and the prepared source stamps.
-export function restrictedPublicationFence(profile, prior, current, observed, checkStorage) {
+export function restrictedPublicationFence(
+  profile,
+  prior,
+  current,
+  observed,
+  checkStorage,
+  verifyLease,
+) {
   if (profile !== MD_SCALE_PROFILE) return undefined;
   const verify = publicationFence(
     (full) => {
@@ -83,6 +90,7 @@ export function restrictedPublicationFence(profile, prior, current, observed, ch
     MD_SCALE_DESCRIPTOR.maxBytes,
   );
   return (preparedPaths) => {
+    verifyLease?.();
     if (Array.isArray(preparedPaths)) checkStorage(prior.root);
     verify(preparedPaths);
   };

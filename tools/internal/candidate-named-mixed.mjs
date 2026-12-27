@@ -1,6 +1,7 @@
 // Mixed synthetic and restricted Markdown owners share the writer slot.
 import { lstatSync } from "node:fs";
 import { maintainRestrictedWorker, openRestrictedWorkerReader } from "./restricted-owner.mjs";
+import { leasedRestrictedOperation } from "./restricted-lease.mjs";
 import {
   CANDIDATE_MIXED_COORDINATES,
   PRACTICAL_COORDINATES,
@@ -68,13 +69,12 @@ async function practicalWrite(operation, root, ...args) {
 
 export const maintainRestrictedMarkdown = (root, token, paths, signal) =>
   practicalWrite(maintainRestrictedWorker, root, token, paths, signal);
-
 export const refreshPracticalNamedMixed = (root, adapters, move, signal, envelope, expected) =>
   practicalWrite(refreshNamed, root, adapters, move, signal, envelope, expected);
 export function refreshRestrictedPracticalMarkdown(root, expected, signal) {
   if (expected === undefined) throw Error("REVOKED");
   return practicalWrite(
-    refreshNamed,
+    leasedRestrictedOperation(refreshNamed, expected),
     root,
     undefined,
     undefined,
@@ -89,7 +89,7 @@ export const refreshSelectedPracticalMixed = (root, paths, adapters, signal, env
 export function refreshSelectedRestrictedPracticalMarkdown(root, paths, expected, signal) {
   if (expected === undefined) throw Error("REVOKED");
   return practicalWrite(
-    refreshSelected,
+    leasedRestrictedOperation(refreshSelected, expected),
     root,
     paths,
     undefined,
@@ -101,7 +101,6 @@ export function refreshSelectedRestrictedPracticalMarkdown(root, paths, expected
 }
 export const refreshCandidateNamedMixed = (...args) => refreshNamed(coordinates, ...args);
 export const refreshSelectedCandidateMixed = (...args) => refreshSelected(coordinates, ...args);
-
 function openNamedWriter(
   paths,
   coordinates,
@@ -135,7 +134,6 @@ function openNamedWriter(
     docxExtractor: bind(adapters?.docxExtractor),
   });
 }
-
 function requireAdapters(sources, adapters) {
   if (
     sources.some(
@@ -147,7 +145,6 @@ function requireAdapters(sources, adapters) {
   )
     throw Error("unavailable-extraction-profile");
 }
-
 function publishRefreshAuthority(refresh, indexed, move, coordinates, prior, profile) {
   const published = publishNamedPlan(refresh, indexed, move, coordinates, prior?.verify);
   if (prior && !published) {
@@ -184,6 +181,7 @@ async function refreshNamed(
   envelope,
   expected,
   profile,
+  verifyLease,
 ) {
   signal?.throwIfAborted();
   const bootstrap =
@@ -222,6 +220,7 @@ async function refreshNamed(
       () => authority,
       observed,
       checkStorageHeadroom,
+      verifyLease,
     );
     view = openNamedWriter(
       paths,
@@ -277,6 +276,7 @@ async function refreshSelected(
   envelope,
   expected,
   profile,
+  verifyLease,
 ) {
   signal?.throwIfAborted();
   if (
@@ -301,6 +301,7 @@ async function refreshSelected(
       () => undefined,
       selected,
       checkStorageHeadroom,
+      verifyLease,
     );
     view = openNamedWriter(paths, coordinates, adapters, selected, false, envelope, {
       authority,

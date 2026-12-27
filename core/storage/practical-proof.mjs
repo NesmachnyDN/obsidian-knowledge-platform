@@ -9,6 +9,7 @@ import {
   MD_SCALE_PROFILE,
 } from "../extraction-profile.mjs";
 import { exact } from "../evidence-shape.mjs";
+import { validPendingAdmission } from "../admission-token.mjs";
 import { checkedTerminal } from "../pdf-batched-wire.mjs";
 import { descriptorForPath } from "../practical-profiles.mjs";
 import { checkOwnerConnection } from "../source-coordinates.mjs";
@@ -116,10 +117,9 @@ export function verifyPracticalRows(db, reads, owner) {
     if (source.outcome === "pending") {
       if (
         source.detail !== "{}" &&
-        !(
-          exact(detail, ["fixtureAdmission"]) &&
-          typeof detail.fixtureAdmission === "string" &&
-          /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(detail.fixtureAdmission)
+        !validPendingAdmission(
+          detail,
+          source.scope === "restricted" && source.profile === MD_SCALE_PROFILE,
         )
       )
         invalid();

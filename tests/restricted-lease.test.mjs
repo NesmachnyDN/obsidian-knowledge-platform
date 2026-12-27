@@ -1,0 +1,244 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+
+import {
+  admissionToken,
+  retiredAdmission,
+  validPendingAdmission,
+} from "../core/admission-token.mjs";
+import { MD_SCALE_PROFILE } from "../core/extraction-profile.mjs";
+import { bindRestrictedAuthority } from "../tools/internal/named-pilot-authority.mjs";
+import { enableOrdinary } from "../tools/internal/ordinary-grant.mjs";
+import {
+  maintainRestrictedMarkdown,
+  refreshRestrictedPracticalMarkdown,
+  refreshSelectedRestrictedPracticalMarkdown,
+} from "../tools/internal/candidate-named-mixed.mjs";
+import { openRestrictedLease } from "../tools/internal/restricted-lease.mjs";
+
+async function context(t) {
+  const temp = mkdtempSync("/tmp/okp-lease-");
+  t.after(() => rmSync(temp, { force: true, recursive: true }));
+  const saved = Object.fromEntries(
+    ["XDG_CACHE_HOME", "TMPDIR", "SQLITE_TMPDIR"].map((key) => [key, process.env[key]]),
+  );
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const vault = join(temp, "Vault"),
+    notes = join(vault, "Notes");
+  mkdirSync(notes, { recursive: true, mode: 0o700 });
+  process.env.XDG_CACHE_HOME = temp;
+  const root = await enableOrdinary(vault, "Notes", MD_SCALE_PROFILE);
+  process.env.TMPDIR = root;
+  process.env.SQLITE_TMPDIR = root;
+  return { root, notes, lease: join(root, "restricted-lease.sqlite") };
+}
+
+function token(root) {
+  const authority = bindRestrictedAuthority(root);
+  try {
+    return authority.token;
+  } finally {
+    authority.close();
+  }
+}
+
+const childProgram = String.raw`
+import { DatabaseSync } from "node:sqlite";
+import { writeSync } from "node:fs";
+import { maintainRestrictedMarkdown } from "./tools/internal/candidate-named-mixed.mjs";
+const [root, token, selected] = process.argv.slice(1);
+const observer = new DatabaseSync(root + "/index.sqlite", { readOnly: true });
+const stmt = Object.getPrototypeOf(observer.prepare("SELECT 1"));
+const run = stmt.run;
+let reserved = false;
+stmt.run = function (...args) {
+  const result = run.apply(this, args);
+  if (this.sourceSQL.includes("UPDATE source SET detail=?") && args[0] !== "{}" && result.changes === 1)
+    reserved = true;
+  return result;
+};
+const connection = Object.getPrototypeOf(observer);
+const exec = connection.exec;
+connection.exec = function (sql) {
+  const result = exec.call(this, sql);
+  if (reserved && sql === "COMMIT") {
+    writeSync(1, "CLAIM\n");
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+  }
+  return result;
+};
+await maintainRestrictedMarkdown(root, token, selected === "yes" ? ["held.md"] : undefined);
+`;
+
+async function holdClaim(t, root, current, selected) {
+  const child = spawn(
+    process.execPath,
+    ["--input-type=module", "-e", childProgram, root, current, selected ? "yes" : "no"],
+    { cwd: new URL("..", import.meta.url), stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let stderr = "";
+  child.stderr.setEncoding("utf8").on("data", (chunk) => (stderr += chunk));
+  const closed = once(child, "close");
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await closed;
+  });
+  const ready = new Promise((resolve) =>
+    child.stdout.on("data", (chunk) => {
+      if (chunk.toString().includes("CLAIM")) resolve(true);
+    }),
+  );
+  assert.equal(await Promise.race([ready, closed.then(() => stderr || false)]), true);
+  return async () => {
+    assert(child.kill("SIGKILL"));
+    assert.deepEqual(await closed, [null, "SIGKILL"]);
+  };
+}
+
+for (const selected of [false, true]) {
+  test(
+    "restricted " + (selected ? "selected" : "full") + " recovers only a retired exact generation",
+    { timeout: 15000 },
+    async (t) => {
+      const { root, notes } = await context(t);
+      writeFileSync(join(notes, "held.md"), "OLDER");
+      writeFileSync(join(notes, "stable.md"), "STABLE");
+      const initial = await maintainRestrictedMarkdown(root, token(root));
+      const current = initial.token;
+      writeFileSync(join(notes, "held.md"), "NEWER");
+      const peer = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
+      t.after(() => peer.close());
+      const row = peer.prepare("SELECT * FROM source WHERE path_key=?");
+      const stable = row.get("stable.md");
+      const kill = await holdClaim(t, root, current, selected);
+      const held = row.get("held.md");
+      assert.equal(held.outcome, "pending");
+      assert(validPendingAdmission(JSON.parse(held.detail), true));
+      assert(!validPendingAdmission(JSON.parse(held.detail), false));
+      const fresh = () =>
+        maintainRestrictedMarkdown(root, current, selected ? ["held.md"] : undefined);
+      await assert.rejects(maintainRestrictedMarkdown(root, current), /restricted-writer-busy/u);
+      await assert.rejects(
+        maintainRestrictedMarkdown(root, current, ["held.md"]),
+        /restricted-writer-busy/u,
+      );
+      await assert.rejects(
+        refreshRestrictedPracticalMarkdown(root, current),
+        /restricted-writer-busy/u,
+      );
+      await assert.rejects(
+        refreshSelectedRestrictedPracticalMarkdown(root, ["held.md"], current),
+        /restricted-writer-busy/u,
+      );
+      assert.deepEqual(row.get("held.md"), held);
+      await kill();
+      await fresh();
+      const complete = row.get("held.md");
+      assert.equal(complete.id, held.id);
+      assert.notEqual(complete.generation, held.generation);
+      assert.equal(complete.rev, held.rev);
+      assert.equal(complete.outcome, "complete");
+      assert.deepEqual(row.get("stable.md"), stable);
+      assert.equal(
+        peer.prepare("SELECT count(*) AS n FROM evidence WHERE source=?").get(held.id).n,
+        1,
+      );
+      await fresh();
+      assert.deepEqual(row.get("held.md"), complete);
+    },
+  );
+}
+
+test(
+  "replacement lease never proves retirement of a tagged orphan",
+  { timeout: 15000 },
+  async (t) => {
+    const { root, notes, lease } = await context(t);
+    writeFileSync(join(notes, "held.md"), "TOKEN");
+    const initial = await maintainRestrictedMarkdown(root, token(root));
+    writeFileSync(join(notes, "held.md"), "CHANGED TOKEN");
+    const kill = await holdClaim(t, root, initial.token, true);
+    await kill();
+    const peer = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
+    t.after(() => peer.close());
+    const row = peer.prepare("SELECT * FROM source");
+    const held = row.get();
+    const old = lease + ".retained";
+    renameSync(lease, old);
+    await assert.rejects(maintainRestrictedMarkdown(root, initial.token), /refresh-not-ready/u);
+    assert.deepEqual(row.get(), held);
+    // Only restore the known original synthetic lease after both writers retired.
+    rmSync(lease);
+    renameSync(old, lease);
+    await maintainRestrictedMarkdown(root, initial.token);
+    assert.equal(row.get().outcome, "complete");
+  },
+);
+
+test("restricted lease refuses replaced or unsafe file identity and never admits a foreign claim", async (t) => {
+  const { root, lease } = await context(t);
+  const target = lease + ".untrusted";
+  writeFileSync(target, "synthetic untrusted", { mode: 0o600 });
+  const original = readFileSync(target);
+  symlinkSync(target, lease);
+  assert.throws(() => openRestrictedLease(root), /invalid-restricted-lease/u);
+  assert.deepEqual(readFileSync(target), original);
+  rmSync(lease);
+  const first = openRestrictedLease(root);
+  const held = admissionToken(first);
+  assert(!retiredAdmission(held, first));
+  assert.throws(() => openRestrictedLease(root), /restricted-writer-busy/u);
+  first.close();
+  assert.throws(first.verify, /invalid-restricted-lease/u);
+  const next = openRestrictedLease(root);
+  assert(retiredAdmission(held, next));
+  assert(!retiredAdmission(admissionToken(), next));
+  assert(!retiredAdmission(admissionToken({ id: "a".repeat(64), holder: first.holder }), next));
+  assert(!validPendingAdmission({ fixtureAdmission: "bad" }, true));
+  renameSync(lease, lease + ".retained");
+  assert.throws(next.verify, /ENOENT|invalid-restricted-lease/u);
+  next.close();
+});
+
+test(
+  "a deleted source with a retired exact claim is removed without extraction",
+  { timeout: 15000 },
+  async (t) => {
+    const { root, notes } = await context(t);
+    writeFileSync(join(notes, "held.md"), "TOKEN");
+    const initial = await maintainRestrictedMarkdown(root, token(root));
+    writeFileSync(join(notes, "held.md"), "CHANGED TOKEN");
+    const kill = await holdClaim(t, root, initial.token, true);
+    await kill();
+    rmSync(join(notes, "held.md"));
+    const result = await maintainRestrictedMarkdown(root, initial.token);
+    assert.equal(result.changes.removed, 1);
+    assert.equal(result.changes.processed, 0);
+    assert.equal(result.summary.planned, 0);
+    const peer = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
+    try {
+      assert.equal(peer.prepare("SELECT count(*) AS n FROM source").get().n, 0);
+      assert.equal(peer.prepare("SELECT count(*) AS n FROM evidence").get().n, 0);
+    } finally {
+      peer.close();
+    }
+  },
+);

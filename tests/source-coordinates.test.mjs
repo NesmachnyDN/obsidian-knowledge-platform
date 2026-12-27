@@ -730,7 +730,7 @@ test("restricted practical full and selected staging batch preserve individual p
   let writes = 0;
   const exec = DatabaseSync.prototype.exec;
   t.mock.method(DatabaseSync.prototype, "exec", function (sql) {
-    if (sql === "BEGIN IMMEDIATE") writes++;
+    if (sql === "BEGIN IMMEDIATE" && this.location("main")?.endsWith("/index.sqlite")) writes++;
     return exec.call(this, sql);
   });
   const put = (prefix) => {

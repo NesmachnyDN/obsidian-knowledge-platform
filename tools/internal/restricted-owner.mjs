@@ -19,6 +19,7 @@ import {
   saveRestrictedCatalog,
 } from "./markdown-catalog.mjs";
 import { restrictedPublicationFence, selectedReads } from "./named-pilot-reconcile.mjs";
+import { openRestrictedLease } from "./restricted-lease.mjs";
 import {
   checkStorageHeadroom,
   reconcileRestricted,
@@ -167,9 +168,11 @@ function openOwner(root, token, signal, writing, selected) {
     proof,
     discovery,
     fence,
-    checkVersion;
+    checkVersion,
+    lease;
   function checkIdentity() {
     checkVersion?.();
+    lease?.verify();
     if (active !== prior) prior.verifyCoordinates();
     active.checkCoordinates();
   }
@@ -182,25 +185,38 @@ function openOwner(root, token, signal, writing, selected) {
     try {
       view?.close();
     } finally {
-      active.close();
-      prior.close();
+      try {
+        active.close();
+        prior.close();
+      } finally {
+        lease?.close();
+      }
     }
   }
   try {
     const paths = pilotPaths(root, MD_SCALE_PROFILE);
-    const grant = bindRestrictedOwner(paths.db, prior, (db) => {
-      const version = db.prepare("PRAGMA data_version");
-      const initial = version.get().data_version;
-      checkVersion = () => {
-        if (version.get().data_version !== initial) throw Error("evidence-unavailable");
-      };
-      const budget = pageBudget(db, root, writing);
-      const loaded = loadRestrictedCatalogRows(paths.catalog, db, root, budget, checkpoint);
-      prior.checkFingerprint(loaded.observed);
-      proof = loaded.proof;
-      if (writing && !selected) discovery = observe(db, paths, proof, checkpoint, signal);
-      return proof;
-    });
+    if (writing) {
+      checkpoint();
+      lease = openRestrictedLease(root);
+    }
+    const grant = bindRestrictedOwner(
+      paths.db,
+      prior,
+      (db) => {
+        const version = db.prepare("PRAGMA data_version");
+        const initial = version.get().data_version;
+        checkVersion = () => {
+          if (version.get().data_version !== initial) throw Error("evidence-unavailable");
+        };
+        const budget = pageBudget(db, root, writing);
+        const loaded = loadRestrictedCatalogRows(paths.catalog, db, root, budget, checkpoint);
+        prior.checkFingerprint(loaded.observed);
+        proof = loaded.proof;
+        if (writing && !selected) discovery = observe(db, paths, proof, checkpoint, signal);
+        return proof;
+      },
+      lease,
+    );
     if (writing) {
       view = persistentRestrictedOwner(
         paths.db,

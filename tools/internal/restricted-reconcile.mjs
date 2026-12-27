@@ -36,11 +36,19 @@ function retire(view, byPath, changes, signal, root) {
       const obsolete = byPath.get(row.pathKey) !== row.id;
       if (obsolete) {
         checkStorageHeadroom(root);
-        if (!view.remove(row.id, row.generation)) throw Error("refresh-not-ready");
+        const retired = recoverPending(view, row);
+        if (!retired && !view.remove(row.id, row.generation)) throw Error("refresh-not-ready");
         changes.removed++;
       }
     }
   }
+}
+
+function recoverPending(view, row) {
+  if (row?.outcome !== "pending" || !view.recoverRetiredClaim) return false;
+  const recovery = view.recoverRetiredClaim(row.id, row.generation);
+  if (recovery === "refused") throw Error("refresh-not-ready");
+  return recovery === "retired";
 }
 
 function target(id, pathKey, files) {
@@ -55,8 +63,11 @@ async function apply(view, byPath, files, read, root, changes, signal) {
     const batch = entries.filter((entry, i) => {
       const previous = indexed[i];
       if (previous && previous.pathKey !== entry.pathKey) throw Error("refresh-not-ready");
+      if (previous?.outcome === "pending") {
+        recoverPending(view, previous);
+        return true;
+      }
       if (previous?.revision !== entry.revision) return true;
-      if (previous.outcome === "pending") return true;
       changes.unchanged++;
       return false;
     });
