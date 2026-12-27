@@ -4,6 +4,7 @@ import { closeSync, lstatSync, openSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  COPIED_CORPUS_PROFILE,
   isNamedSourceId,
   MAX_MARKDOWN_BATCH,
   PRACTICAL_COORDINATES,
@@ -13,6 +14,56 @@ import { sourceDigest } from "../../core/source-primitives.mjs";
 import { transaction } from "../../core/storage/lexical-storage.mjs";
 import { metadataFormat, privateRestrictedMetadataFile } from "./restricted-lease.mjs";
 import { checkStorageHeadroom, pageAllowance } from "./restricted-reconcile.mjs";
+
+import { pilotIndexStamp } from "./named-pilot-paths.mjs";
+import { RestrictedWorkWindowExpired } from "./markdown-maintenance-protocol.mjs";
+
+// An empty WAL can be created or removed by SQLite during open/close. A
+// nonempty WAL or rollback journal makes the main-file stamp insufficient.
+export function validationSnapshot(root, token) {
+  const [main, wal, , journal] = pilotIndexStamp(root, COPIED_CORPUS_PROFILE);
+  if (journal || (wal && wal.size !== 0n)) return null;
+  return sourceDigest(JSON.stringify([token, encodeStat(main)]));
+}
+
+export function initialValidation(root, token, before, memo, signal, verify) {
+  verify();
+  const snapshot = validationSnapshot(root, token);
+  const stable = snapshot && snapshot === before;
+  const cursor = stable ? memo.validation.resume(snapshot) : null;
+  return {
+    cursor,
+    identityPressure(expired) {
+      memo.identityPressure(token, expired);
+    },
+    checkIdentityWindow() {
+      try {
+        signal.throwIfAborted();
+      } catch (error) {
+        if (error instanceof RestrictedWorkWindowExpired) this.identityPressure(true);
+        throw error;
+      }
+    },
+    check() {
+      try {
+        signal.throwIfAborted();
+      } catch (error) {
+        if (
+          error instanceof RestrictedWorkWindowExpired &&
+          stable &&
+          this.cursor !== cursor &&
+          PRACTICAL_COORDINATES.id(this.cursor)
+        ) {
+          verify();
+          if (validationSnapshot(root, token) !== snapshot) throw Error("evidence-unavailable");
+          memo.validation.save(snapshot, this.cursor);
+          verify();
+        }
+        throw error;
+      }
+    },
+  };
+}
 
 const APPLICATION_ID = 0x4f4b4431;
 const NAME = "restricted-discovery.sqlite";
@@ -289,6 +340,16 @@ function bindCheckpoint(db, sameFile, file, path, root, verify, binding, coordin
   }
 
   const progress = schedule(db, binding, checkpoint, coordinates);
+  function pressure(phase, token, expired) {
+    const marker = sourceDigest(JSON.stringify([binding, phase, token]));
+    const previous = progress.cursorFor(marker);
+    if (expired && previous === "") throw Error("discovery-window-pressure");
+    if (expired || previous === "") {
+      progress.save(expired ? marker : token, "");
+      stable = file();
+      checkpoint();
+    }
+  }
   const validation =
     coordinates === PRACTICAL_COORDINATES &&
     bindValidation(db, binding, checkpoint, () => {
@@ -298,17 +359,13 @@ function bindCheckpoint(db, sameFile, file, path, root, verify, binding, coordin
     validation,
     walk: validation && { db, binding, batch, checkpoint },
     page: progress.page,
+    // Copied writers use the scheduling slot for pressure only. A successful
+    // phase clears its own marker without erasing a later phase's expiry.
+    catalogPressure(token, expired) {
+      pressure("catalog-pressure", token, expired);
+    },
     identityPressure(token, expired) {
-      // The copied owner does not use Markdown retry scheduling. Keep this
-      // marker independent of the evidence cursor and the sealed walk.
-      const marker = sourceDigest(JSON.stringify([binding, "identity-pressure", token]));
-      const previous = progress.cursorFor(marker);
-      if (expired && previous === "") throw Error("discovery-window-pressure");
-      if (expired || previous === "") {
-        progress.save(expired ? marker : token, "");
-        stable = file();
-        checkpoint();
-      }
+      pressure("identity-pressure", token, expired);
     },
     advance(token, cursor) {
       flush();

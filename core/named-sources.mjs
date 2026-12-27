@@ -155,11 +155,13 @@ export function bindNamedSources(db, scope, coordinates, envelope, owner) {
   }
   function readSnapshot(work) {
     const before = version.get().data_version;
+    let verified = false;
     try {
       const result = transaction(
         db,
         () => {
           verifyWrite();
+          verified = true;
           return work();
         },
         true,
@@ -167,7 +169,10 @@ export function bindNamedSources(db, scope, coordinates, envelope, owner) {
       if (version.get().data_version !== before) throw Error("evidence-unavailable");
       return result;
     } catch (error) {
-      validatedVersion = undefined;
+      // A rolled-back read callback (including work-window expiry) does not
+      // invalidate a successful same-version proof. Guarded claim cleanup
+      // can reuse it without starting new, expired validation work.
+      if (!verified || version.get().data_version !== before) validatedVersion = undefined;
       throw error;
     }
   }

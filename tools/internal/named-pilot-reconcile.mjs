@@ -31,6 +31,13 @@ export function bindOriginalExtractor(adapter, lookup, required = false) {
   };
 }
 
+export function bindRequiredOriginalExtractors(adapters, lookup) {
+  return {
+    batchedPdfExtractor: bindOriginalExtractor(adapters.batchedPdfExtractor, lookup, true),
+    docxExtractor: bindOriginalExtractor(adapters.docxExtractor, lookup, true),
+  };
+}
+
 export function selectedReads(paths, coordinates) {
   return paths.grant
     ? ordinaryInventory(paths.grant)

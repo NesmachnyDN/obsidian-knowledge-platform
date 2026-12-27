@@ -166,9 +166,12 @@ function prepareRestrictedCatalogScan(path, visit, coordinates = SCALE_MARKDOWN_
 }
 
 // The worker proves uniqueness and the host verifies selected coordinates.
-export function observeRestrictedCatalogEntries(path, visit, coordinates) {
+export function observeRestrictedCatalogEntries(path, visit, coordinates, checkpoint) {
   const { device, maxBytes, parser } = prepareRestrictedCatalogScan(path, visit, coordinates);
-  const observed = visitInventoryFile(path, device, maxBytes, parser.accept);
+  const observed = visitInventoryFile(path, device, maxBytes, (chunk) => {
+    checkpoint?.();
+    parser.accept(chunk);
+  });
   return { ...observed, count: parser.count() };
 }
 
@@ -214,10 +217,9 @@ export function catalogFingerprintAsync(path) {
   return catalogRead(path, digestInventoryFileAsync);
 }
 
-// Only after a successful restricted canonical/uniqueness observation: rehash
-// exact physical bytes without repeating record parsing or applying legacy caps.
-export function restrictedCatalogFingerprint(path) {
+export function restrictedCatalogFingerprint(path, checkpoint) {
   const { device, maxBytes } = restrictedCatalogExtent(path);
+  if (checkpoint) return visitInventoryFile(path, device, maxBytes, () => checkpoint());
   return digestInventoryFile(path, device, maxBytes);
 }
 
@@ -226,8 +228,6 @@ export function restrictedCatalogFingerprintAsync(path) {
   return digestInventoryFileAsync(path, device, maxBytes);
 }
 
-// Connection-local TEMP is not an authority; require private placement.
-// Caller owns page budget, retirement, and grant/storage checkpoints.
 const restrictedRows = new WeakMap();
 
 export function privateTempRoot(root) {
@@ -385,7 +385,7 @@ export function restrictedIdentities(proof) {
 export function loadRestrictedCatalogRows(path, db, root, pages, checkpoint, coordinates) {
   const proof = prepareRestrictedCatalogRows(db, root, pages, checkpoint, coordinates);
   try {
-    const observed = observeRestrictedCatalogEntries(path, proof.add, coordinates);
+    const observed = observeRestrictedCatalogEntries(path, proof.add, coordinates, checkpoint);
     proof.seal(observed.count);
     return { proof, observed };
   } catch (error) {

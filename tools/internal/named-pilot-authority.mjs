@@ -14,6 +14,7 @@ import {
 import { unchanged } from "../fixture-inventory.mjs";
 import { pilotLocation, pilotPaths } from "./named-pilot-paths.mjs";
 import { ordinaryRoot } from "./ordinary-grant.mjs";
+import { RestrictedWorkWindowExpired } from "./markdown-maintenance-protocol.mjs";
 import { MD_PROFILE, MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 import {
   observeCatalog,
@@ -105,21 +106,30 @@ export function withOrdinaryWriter(root, admitted, work) {
 
 // Streaming authorities retain only the descriptor fingerprint and count.
 // The worker separately proves global uniqueness on its owned connection.
-export function bindRestrictedAuthority(root, expected, published, profile = MD_SCALE_PROFILE) {
+export function bindRestrictedAuthority(
+  root,
+  expected,
+  published,
+  profile = MD_SCALE_PROFILE,
+  checkpoint,
+) {
   if (![MD_SCALE_PROFILE, COPIED_CORPUS_PROFILE].includes(profile))
     throw Error("INVALID_GRANT_PROFILE");
+  checkpoint?.();
   const { identities } = coordinates(root, profile);
   const initial = observeRestrictedCatalogEntries(
     join(root, "identity.json"),
     () => {},
     catalogProfile(PRACTICAL_COORDINATES, profile),
+    checkpoint,
   );
+  checkpoint?.();
   if (published) {
     unchanged(published.stat, initial.stat);
     if (published.digest !== initial.digest) throw Error("REVOKED");
   }
   const authority = bindStreamed(root, expected, identities, initial, profile);
-  authority.verify();
+  authority.verify(checkpoint);
   return authority;
 }
 
@@ -256,13 +266,20 @@ function bindObservedAuthority(
     retire();
     throw Error("REVOKED");
   }
-  function verify() {
+  function verify(checkpoint) {
     if (retired) throw Error("REVOKED");
     if (checking) throw Error("BUSY");
     try {
       checkCoordinates();
-      indexBytes = checkFingerprint(fingerprint(catalog));
-    } catch {
+      const observed =
+        streamed && checkpoint ? fingerprint(catalog, checkpoint) : fingerprint(catalog);
+      indexBytes = checkFingerprint(observed);
+      checkpoint?.();
+    } catch (error) {
+      if (error instanceof RestrictedWorkWindowExpired) {
+        retire();
+        throw error;
+      }
       failed();
     }
   }

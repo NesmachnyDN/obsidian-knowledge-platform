@@ -89,6 +89,14 @@ operation. There is no aggregate source or byte cap. Directory reads,
 source observations and SQLite pages retain the existing deadline, storage
 reserve and grant checks.
 
+Copied writer admission checks the work window before the authority scan,
+throughout descriptor reads and during the TEMP uniqueness proof. Both scans
+restart from the beginning. Under the private lease, the discovery memo records
+an admission expiry against the requested token. A second expiry before a
+successful admission reports `discovery-window-pressure`. The marker grants
+no authority. Every retry verifies the grant, exact catalogue fingerprint and
+both uniqueness constraints before using the proof.
+
 A copied writer can resume the initial per-source proof after a cooperative
 pause. The private discovery memo records the last fully checked UUID in
 ascending order, bound to the lease, authority token and main database stamp.
