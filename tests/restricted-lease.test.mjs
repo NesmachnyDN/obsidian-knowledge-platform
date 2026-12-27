@@ -407,7 +407,12 @@ test("fixed selected executor refuses reserve pressure after the final commit", 
     if (sql !== "COMMIT" || this.location("main") !== index) return exec.call(this, sql);
     const prior = size();
     const result = exec.call(this, sql);
-    if (this.prepare("SELECT outcome FROM source").get().outcome === "complete") {
+    const row = this.prepare("SELECT outcome,rev FROM source").get();
+    if (
+      afterCommit === undefined &&
+      row.outcome === "complete" &&
+      row.rev === sourceDigest(Buffer.from("NEWER"))
+    ) {
       beforeCommit = prior;
       afterCommit = size();
     }

@@ -52,8 +52,7 @@ export function bindNamedSources(db, scope, coordinates, envelope, owner) {
   checkOwnerConnection(db, owner);
   corpusByteLimit(coordinates, scope, envelope);
   const columns = "id,path_key AS pathKey,rev AS revision,profile,outcome,generation";
-  const indexedSql = `SELECT ${columns} FROM source WHERE scope=? ORDER BY id LIMIT ?`;
-  const indexed = db.prepare(indexedSql);
+  const indexed = db.prepare(`SELECT ${columns} FROM source WHERE scope=? ORDER BY id LIMIT ?`);
   const detail =
     coordinates === PRACTICAL_COORDINATES
       ? "CASE WHEN outcome IN ('failed','partial') THEN detail END AS detail"
@@ -65,7 +64,8 @@ export function bindNamedSources(db, scope, coordinates, envelope, owner) {
     db.prepare(
       `SELECT ${columns},${detail} FROM source WHERE scope=? AND id>? ORDER BY id LIMIT ?`,
     );
-  const one = restricted && db.prepare(`SELECT ${columns} FROM source WHERE scope=? AND id=?`);
+  const one =
+    restricted && db.prepare(`SELECT ${columns},${detail} FROM source WHERE scope=? AND id=?`);
   const foreign = db.prepare("SELECT 1 FROM source WHERE scope<>? LIMIT 1");
   function checkRow(count, id, pathKey, revision, profile, generation) {
     if (
