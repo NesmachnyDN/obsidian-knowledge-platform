@@ -98,17 +98,19 @@ function manifest(items, overrides = {}) {
 function fixture(items, observe = () => ({ revision, identity })) {
   const data = new Map(items.map(({ metadata, bytes }) => [metadata.file, bytes]));
   const calls = [];
+  const memberNames = [];
   const input = {
     manifest: manifest(items),
     rootId,
     key,
     observe,
     readEntry(name, length) {
+      memberNames.push(name);
       calls.push(length);
       return data.get(name);
     },
   };
-  return { input, calls };
+  return { input, calls, memberNames };
 }
 function assertCorrupt(input) {
   const observations = [];
@@ -441,17 +443,20 @@ test("representative one MiB synthetic evidence remains bounded and aggregate-on
 
 test("legacy windows resume at the next member, bind the manifest, and replay deterministically", () => {
   const items = Array.from({ length: 65 }, (_, i) => item(entry(`docs/${i}.docx`)));
-  const { input, calls } = fixture(items);
+  const { input, calls, memberNames } = fixture(items);
+  const expectedNames = items.map(({ metadata }) => metadata.file);
   const first = inspectLegacyDryRunWindow(input);
   assert.equal(first.processed, 64);
   assert.equal(first.counts.incomplete, 64);
-  assert.equal(calls.length, 64);
+  assert.deepEqual(memberNames, expectedNames.slice(0, 64));
   const last = inspectLegacyDryRunWindow(input, first.continuation);
   assert.equal(last.processed, 1);
   assert.equal(last.counts.incomplete, 1);
   assert.equal(last.continuation, null);
-  assert.equal(calls.length, 65);
+  assert.deepEqual(memberNames, expectedNames);
+  const replayStart = memberNames.length;
   assert.deepEqual(inspectLegacyDryRunWindow(input, first.continuation), last);
+  assert.deepEqual(memberNames.slice(replayStart), expectedNames.slice(64));
   const changed = { ...input, manifest: manifest(items.toReversed()) };
   for (const [candidate, token] of [
     [changed, first.continuation],
@@ -473,19 +478,20 @@ test("legacy windows defer oversized members but resume budget-limited work with
   const items = Array.from({ length: 6 }, (_, i) =>
     item(entry(`docs/${i}.docx`), { bytes: i === 0 ? 9 * mb : 8 * mb }),
   );
-  const { input, calls } = fixture(items);
+  const { input, memberNames } = fixture(items);
+  const expectedNames = items.slice(1).map(({ metadata }) => metadata.file);
   const first = inspectLegacyDryRunWindow(input);
   assert.equal(first.processed, 5);
   assert.equal(first.attemptedBytes, 32 * mb);
   assert.equal(first.counts.budgetDeferred, 1);
   assert.equal(first.counts.corrupt, 4);
-  assert.equal(calls.length, 4);
+  assert.deepEqual(memberNames, expectedNames.slice(0, 4));
   const next = inspectLegacyDryRunWindow(input, first.continuation);
   assert.equal(next.processed, 1);
   assert.equal(next.attemptedBytes, 8 * mb);
   assert.equal(next.counts.corrupt, 1);
   assert.equal(next.continuation, null);
-  assert.equal(calls.length, 5);
+  assert.deepEqual(memberNames, expectedNames);
   const empty = fixture([]);
   assert.equal(inspectLegacyDryRunWindow(empty.input).continuation, null);
 });
