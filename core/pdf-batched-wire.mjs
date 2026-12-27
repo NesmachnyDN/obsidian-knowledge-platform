@@ -2,9 +2,9 @@ import { BATCHED_PDF_PROFILE, checkedBatchedPdfUnit } from "./extraction-profile
 import { BATCHED_PDF_DESCRIPTOR } from "./evidence-locator.mjs";
 import { exact } from "./evidence-shape.mjs";
 import { frameReader } from "./bounded-frames.mjs";
+import { checkReplayCoverage, MAX_PDF_TRANSCRIPT, verifiedReplay } from "./synthetic-replay.mjs";
 
 const MAX_PAYLOAD = 16 * 1024 ** 2;
-const MAX_WIRE = 128 * 1024 ** 2;
 const MAX_FRAMES = 126;
 const MAX_UNITS = BATCHED_PDF_DESCRIPTOR.maxUnits;
 const MAX_EXCERPT = BATCHED_PDF_DESCRIPTOR.maxExcerpts;
@@ -97,6 +97,34 @@ function trustedSuccess(status) {
 // A receipt is usable only by the exact synchronous sink certified by this wire.
 const receipts = new WeakMap();
 const failureReceipts = new WeakMap();
+const replayReceipts = new WeakMap();
+export function certifiedPdfReplayReceipt(receipt, stage, claim) {
+  const binding = replayReceipts.get(receipt);
+  return binding !== undefined && binding.stage === stage && binding.claim === claim;
+}
+
+export function replayPdf(authority, context, sink, signal) {
+  const { stage, discard } = sink;
+  const { claim } = context;
+  const { frame, summary } = verifiedReplay(authority, context, signal);
+  const parser = parsePdf(claim.revision, { stage, discard }, false);
+  try {
+    for (let offset = 0; offset < frame.length; offset += 65536) {
+      signal?.throwIfAborted();
+      parser.push(frame.subarray(offset, offset + 65536));
+    }
+    parser.end();
+    signal?.throwIfAborted();
+    const receipt = parser.takeTerminal();
+    const { outcome, reason, pages, units, excerpt_bytes } = receipt;
+    checkReplayCoverage(summary, outcome, [reason], pages, units, excerpt_bytes);
+    replayReceipts.set(receipt, { stage, claim });
+    return receipt;
+  } catch (error) {
+    parser.abort();
+    throw error;
+  }
+}
 export function certifiedPdfFailureReceipt(receipt, stage) {
   return failureReceipts.get(receipt) === stage;
 }
@@ -106,6 +134,23 @@ export function certifiedPdfReceipt(receipt, stage) {
 
 /** Internal transport only. Stage/discard are synchronous provisional sink operations. */
 export function pdfBatchedWire(revision, { stage, discard }, candidateFailure = false) {
+  const { takeTerminal, ...wire } = parsePdf(revision, { stage, discard }, candidateFailure);
+  return {
+    ...wire,
+    finish(status) {
+      if (!trustedSuccess(status)) wire.abort();
+      const receipt = takeTerminal();
+      if (receipt.outcome === "failed") {
+        // Only after clean EOF and the exact supervised child retirement.
+        discard();
+        failureReceipts.set(receipt, stage);
+      } else receipts.set(receipt, stage);
+      return receipt;
+    },
+  };
+}
+
+function parsePdf(revision, { stage, discard }, candidateFailure) {
   requireWire(
     typeof revision === "string" && /^[0-9a-f]{64}$/.test(revision) && revision.length === 64,
   );
@@ -144,7 +189,12 @@ export function pdfBatchedWire(revision, { stage, discard }, candidateFailure = 
   return {
     push(chunk) {
       if (failed) return;
-      if (ended || terminal || !Buffer.isBuffer(chunk) || (bytes += chunk.length) > MAX_WIRE) {
+      if (
+        ended ||
+        terminal ||
+        !Buffer.isBuffer(chunk) ||
+        (bytes += chunk.length) > MAX_PDF_TRANSCRIPT
+      ) {
         reader.fail();
         return;
       }
@@ -159,17 +209,11 @@ export function pdfBatchedWire(revision, { stage, discard }, candidateFailure = 
     abort() {
       reader.fail();
     },
-    finish(status) {
-      if (!ended || finished || !terminal || !trustedSuccess(status)) reader.fail();
+    takeTerminal() {
+      if (!ended || finished || !terminal) reader.fail();
       requireWire(!failed);
       finished = true;
-      const receipt = Object.freeze({ ...terminal });
-      if (receipt.outcome === "failed") {
-        // Only after clean EOF and the exact supervised child retirement.
-        discard();
-        failureReceipts.set(receipt, stage);
-      } else receipts.set(receipt, stage);
-      return receipt;
+      return Object.freeze({ ...terminal });
     },
   };
 }

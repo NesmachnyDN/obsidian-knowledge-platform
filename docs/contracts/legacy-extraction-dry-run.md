@@ -125,3 +125,69 @@ aggregate receipt together, must not log the token, and must keep the original
 manifest unchanged across a scan. Replaying a token repeats read-only work;
 no source or evidence mutation occurs. This enables bounded forward scanning
 without increasing the per-member ceiling or claiming migration compatibility.
+
+### Current-profile replay for public synthetic qualification
+
+The #188 dispatch 8120421042 covers a separate in-memory qualification
+path for the existing batched PDF and scale DOCX profiles. The trusted
+fixture owner opens `persistentPracticalView(path, "public", { create,
+syntheticReplay: { key, admit } })` with a dedicated local 32-byte Buffer
+key. This option excludes live binary adapters, expanded corpus envelopes
+and restricted scope. Use the ordinary named stage and replace operations,
+including the independent original observer. Markdown follows its existing
+route. The dry-run and legacy Docling replies have no publication path.
+
+The synchronous `admit` callback receives the frozen active identity
+`{ scope, id, pathKey, revision, profile }`. The caller must independently
+authorize the public synthetic UUID and path, establish producer custody,
+and select the exact current producer, build, runtime and options before
+consulting retained data. Return null to deny, or the same identity with
+these additional fields.
+
+- `original` is the current original Buffer. Its length must match the
+  observation and its SHA-256 must equal the revision.
+- `producer`, `build`, `runtime` and `options` are independently pinned
+  lowercase SHA-256 identifiers for the exact producer and configuration.
+- `retained` contains `transcript` and `mac` Buffers plus `coverage`.
+  The transcript is the entire length-prefixed PDF wire through terminal
+  and EOF, or one compact DOCX scale JSON frame. Coverage contains
+  `outcome`, ordered `reasons`, `pages`, `units` and `excerptBytes`.
+  PDF has a single reason and the terminal page count. DOCX uses null
+  pages. Only validated partial results and complete DOCX results qualify.
+
+The 32-byte HMAC-SHA256 covers UTF-8 `okp:public-synthetic:practical-replay:v1`
+followed by a zero byte and UTF-8 compact JSON of this ordered array.
+
+```text
+[scope, id, pathKey, revision, originalLength, profile,
+ producer, build, runtime, options,
+ [outcome, reasons, pages, units, excerptBytes],
+ transcriptLength, transcriptSha256]
+```
+
+Lengths count bytes and the transcript digest is lowercase hexadecimal.
+The owner supplies a previously authenticated record. A matching tag
+binds the record to the independently pinned identity. Extraction fidelity
+and compatibility require separate producer evidence. The generation and
+private admission token belong to the current publication attempt, so
+rebuilding a fresh derived file can reuse the same authenticated transcript.
+
+The verifier uses the existing Apache-2.0 core source digest, practical
+coordinates, bounded PDF parser and DOCX structural checks, plus Node
+22.24.0 built-in crypto (MIT, bundled components under their own licenses).
+It takes one bounded transcript snapshot before parsing, at most 128 MiB
+for PDF or 24 MiB for DOCX. The caller must enforce those limits before
+providing buffers. PDF feeds the existing parser in 64 KiB chunks and
+requires a separate receipt for the exact claim and provisional sink.
+The live worker success and deterministic failure receipts remain separate.
+Both formats compare authenticated coverage with validated results and
+recheck the original observation and active claim in the canonical writer.
+Cancellation and validation failures roll back provisional publication.
+
+The synthetic tests use hand-authored bytes and frames, including a
+two-page PDF and ordered DOCX paragraphs. They exercise canonical FTS
+repair, separate-file rebuild, typed original resolution, duplicate
+publication, tampering, malformed authenticated frames and late changes.
+The bounded copy, hashing and parsing are synchronous. Peak memory,
+latency at profile limits, producer capture, compatibility with historical
+artifacts, private storage and actual host use remain outside this slice.

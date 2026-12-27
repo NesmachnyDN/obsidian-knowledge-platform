@@ -1,6 +1,8 @@
 import { checkedMarkdownScale } from "./markdown.mjs";
 import { MD_SCALE_PROFILE, BATCHED_PDF_PROFILE } from "./extraction-profile.mjs";
-import { checkedDocxScaleExcerptBytes } from "./docx-scale-evidence.mjs";
+import { checkedDocxScaleExcerptBytes, checkedDocxScaleFrame } from "./docx-scale-evidence.mjs";
+import { bindReplayAuthority, verifiedReplay, checkReplayCoverage } from "./synthetic-replay.mjs";
+import { replayPdf } from "./pdf-batched-wire.mjs";
 import { descriptorForPath } from "./practical-profiles.mjs";
 import { checkedScaleRead, sourceDigest } from "./source-primitives.mjs";
 import {
@@ -20,12 +22,28 @@ function binaryBytes(read, claim, descriptor) {
   return bytes;
 }
 
+export function replayAdapters(scope, config, pdfExtractor, docxExtractor, envelope) {
+  if (pdfExtractor !== undefined || docxExtractor !== undefined || envelope !== undefined)
+    throw Error("invalid-synthetic-replay");
+  const authority = bindReplayAuthority(scope, config);
+  return {
+    replay: true,
+    pdfExtractor: (context, sink, signal) => replayPdf(authority, context, sink, signal),
+    async docxExtractor(context, signal) {
+      const { frame, summary } = verifiedReplay(authority, context, signal);
+      const result = checkedDocxScaleFrame(frame, context.claim.revision);
+      signal?.throwIfAborted();
+      return { result, summary };
+    },
+  };
+}
+
 // One acquired claim, one revision-bound adapter, one publication transaction.
 export function bindPracticalPublication(
   db,
   storage,
   admission,
-  { pdfExtractor, docxExtractor, readSnapshot, scope, envelope, verifyWrite, owner },
+  { pdfExtractor, docxExtractor, readSnapshot, scope, envelope, verifyWrite, owner, replay },
 ) {
   checkOwnerConnection(db, owner);
   const limit = corpusByteLimit(PRACTICAL_COORDINATES, scope, envelope);
@@ -41,7 +59,11 @@ export function bindPracticalPublication(
       signal?.throwIfAborted();
       return admission.active(id, generation, claim);
     }
-    let bytes, result;
+    function beforeCommit() {
+      verifyWrite?.([pathKey]);
+      if (replay) signal?.throwIfAborted();
+    }
+    let bytes, result, summary;
     if (profile === MD_SCALE_PROFILE) {
       const raw = Buffer.from(checkedScaleRead(read, pathKey));
       if (sourceDigest(raw) !== revision) throw Error("revision-mismatch");
@@ -52,7 +74,8 @@ export function bindPracticalPublication(
       bytes = binaryBytes(read, claim, descriptor);
       if (profile !== BATCHED_PDF_PROFILE) {
         if (!readSnapshot(eligible)) return false;
-        result = await docxExtractor(pathKey, revision, signal);
+        if (replay) ({ result, summary } = await docxExtractor({ claim, bytes }, signal));
+        else result = await docxExtractor(pathKey, revision, signal);
       }
     }
     const identity = () => {
@@ -67,6 +90,8 @@ export function bindPracticalPublication(
         if (profile !== MD_SCALE_PROFILE) {
           const excerpt_bytes = checkedDocxScaleExcerptBytes(result, revision);
           const { outcome, reasons, units } = result;
+          if (replay)
+            checkReplayCoverage(summary, outcome, reasons, null, units.length, excerpt_bytes);
           result = {
             outcome,
             properties: [],
@@ -78,15 +103,27 @@ export function bindPracticalPublication(
         }
         storage.complete(id, revision, scope, generation, bytes, result, profile, pathKey);
         // The owner revalidates the prepared original before the transaction commits.
-        verifyWrite?.([pathKey]);
+        beforeCommit();
         return true;
       });
     db.exec("BEGIN IMMEDIATE");
     try {
       if (!eligible()) throw Error("stale-candidate-claim");
       budget(bytes);
-      const extract = (rev, sink, abort) => pdfExtractor(pathKey, rev, sink, abort);
-      const terminal = await publishPdfUnits(db, storage, id, revision, extract, signal, true);
+      const extract = (rev, sink, abort) =>
+        replay
+          ? pdfExtractor({ claim, bytes }, sink, abort)
+          : pdfExtractor(pathKey, rev, sink, abort);
+      const terminal = await publishPdfUnits(
+        db,
+        storage,
+        id,
+        revision,
+        extract,
+        signal,
+        true,
+        replay ? claim : undefined,
+      );
       if (!identity()) throw Error("stale-candidate-claim");
       storage.finish(
         id,
@@ -105,7 +142,7 @@ export function bindPracticalPublication(
         profile,
         pathKey,
       );
-      verifyWrite?.([pathKey]);
+      beforeCommit();
       db.exec("COMMIT");
       return true;
     } catch (error) {
