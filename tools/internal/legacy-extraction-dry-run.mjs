@@ -32,14 +32,14 @@ function invalid() {
 // The donor canonical wire format orders Unicode scalar keys, including
 // integer-looking keys; ordinary JSON.stringify(object) cannot do that.
 function scalarOrder(a, b) {
-  const x = [...a],
-    y = [...b];
-  const n = Math.min(x.length, y.length);
-  for (let i = 0; i < n; i++) {
-    const delta = x[i].codePointAt(0) - y[i].codePointAt(0);
-    if (delta) return delta;
+  let offset = 0;
+  while (offset < a.length && offset < b.length) {
+    const left = a.codePointAt(offset);
+    const right = b.codePointAt(offset);
+    if (left !== right) return left - right;
+    offset += left > 0xffff ? 2 : 1;
   }
-  return x.length - y.length;
+  return a.length - b.length;
 }
 
 function canonical(value, depth = 0) {
@@ -65,13 +65,46 @@ function mac(key, input) {
   return createHmac("sha256", key).update(input).digest("hex");
 }
 
+// Each manifest record uses two braces, three colons, two internal commas
+// and at most one separator. Reserve 32 tokens for the envelope and header.
+const MANIFEST_TOKENS = LEGACY_ENTRIES * 8 + 32;
+const MEMBER_TOKENS = 131072;
+
+// Adapt the pre-parse guard in core/docx-scale-evidence.mjs. JSON.parse
+// still checks the grammar. Ignore quoted punctuation and escaped quotes.
+function checkJsonShape(text, limit) {
+  let depth = 0;
+  let tokens = 0;
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (char === '"') {
+      quoted = !quoted;
+      continue;
+    }
+    if (quoted) {
+      if (char === "\\") i++;
+      continue;
+    }
+    if (!"{}[],:".includes(char)) continue;
+    tokens++;
+    if (tokens > limit) invalid();
+    if (char === "{" || char === "[") depth++;
+    if (char === "}" || char === "]") depth--;
+    if (depth > 24 || depth < 0) invalid();
+  }
+  if (depth || quoted) invalid();
+}
+
 function unwrap(raw, max, key) {
   if (!Buffer.isBuffer(raw) || !raw.length || raw.length > max) invalid();
   const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(raw);
+  checkJsonShape(text, max === MANIFEST_BYTES ? MANIFEST_TOKENS : MEMBER_TOKENS);
   const envelope = JSON.parse(text);
-  if (!exact(envelope, ["body", "mac"]) || !digest(envelope.mac) || canonical(envelope) !== text)
-    invalid();
-  const expected = mac(key, canonical(envelope.body));
+  if (!exact(envelope, ["body", "mac"]) || !digest(envelope.mac)) invalid();
+  const body = canonical(envelope.body, 1);
+  if (text !== '{"body":' + body + ',"mac":"' + envelope.mac + '"}') invalid();
+  const expected = mac(key, body);
   if (!timingSafeEqual(Buffer.from(envelope.mac, "hex"), Buffer.from(expected, "hex"))) invalid();
   return envelope.body;
 }
@@ -190,18 +223,15 @@ function sourceBinding(s, entry, rootId) {
   );
 }
 
+// Until the pinned element schemas are verified, only an empty reply
+// can establish coverage without interpreting an unknown collection item.
 function reportedComplete(s, status) {
   return (
-    Array.isArray(s.blocks) &&
-    s.blocks.length <= 65536 &&
-    Array.isArray(s.properties) &&
-    Array.isArray(s.wikiLinks) &&
-    Array.isArray(s.diagnostics) &&
-    s.diagnostics.length === 0 &&
-    (s.pageCount === null || (Number.isSafeInteger(s.pageCount) && s.pageCount > 0)) &&
-    (status === "ok"
-      ? s.blocks.length > 0
-      : s.blocks.length === 0 && s.properties.length === 0 && s.wikiLinks.length === 0)
+    status === "empty" &&
+    [s.blocks, s.properties, s.wikiLinks, s.diagnostics].every(
+      (collection) => Array.isArray(collection) && collection.length === 0,
+    ) &&
+    (s.pageCount === null || (Number.isSafeInteger(s.pageCount) && s.pageCount > 0))
   );
 }
 

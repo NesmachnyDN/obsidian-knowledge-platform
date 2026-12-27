@@ -28,8 +28,10 @@ anything or produce an evidence package.
   pinned producer identity. These are not inferred from the donor.
   Observations cannot grant a new scope. Compare exact revision and
   extractor/profile/options/build/runtime identities. Verify the
-  reported complete/empty status and source binding, but do not assume
-  that an old block/locator is a canonical OKP unit.
+  source binding and reported status. Until the pinned collection element
+  schemas are verified, only an `empty` reply with four empty arrays can
+  reach identity-match-unqualified. All `ok` replies remain incomplete at
+  the coverage step, including those with plausible nonempty blocks.
 - Report aggregate counts only: corrupt, unsupported, out-of-scope,
   observation-unavailable, stale, identity-mismatch, incomplete,
   identity-match-unqualified, budget-deferred. Classification first checks the byte budget, then
@@ -46,6 +48,25 @@ anything or produce an evidence package.
   deferred, not treated as corrupt or complete. No resource/profile
   limit for normal OKP changes. This is a conservative first-pass report,
   not a resumable complete inventory or representative resource proof.
+
+Before JSON parsing, the dry-run counts braces, brackets, commas and
+colons outside strings and limits nesting to 24 containers. The manifest
+limit is 65,568 structural tokens, allowing eight per record plus 32 for
+the header and envelope. The member limit is 131,072 tokens, a local
+allocation bound allowing roughly two tokens per slot for a flat array
+of 65,536 empty objects. Dense valid members may exceed this limit.
+Structural refusal aborts a manifest or counts a member as corrupt.
+These limits bound graph construction alongside the byte caps. Peak RSS
+and CPU still require measurement on the pinned runtime.
+
+The handwritten `wireMember` fixtures use the supplied v2 storage and
+protocol 5 field descriptions attributed above to the OKS pin. The source
+key signs UTF-8 `source` followed by a zero byte and `docs/a.docx`.
+Each HMAC-SHA256 signs the literal UTF-8 body with 32 bytes of value 7.
+The filename binds the source key and SHA-256 of the entire member envelope.
+The ordering vector places `10` before `2` and U+E000 before U+10000.
+The deliberately unknown block tests authentication independently of
+coverage. Comparison against the pinned donor source remains outstanding.
 
 Tests use only synthetic authenticated wire fixtures and a bounded
 in-memory reader, with independent expected dispositions, no app launch

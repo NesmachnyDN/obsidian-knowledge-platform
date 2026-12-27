@@ -106,6 +106,19 @@ function fixture(items, observe = () => ({ revision, identity })) {
   };
   return { input, calls };
 }
+function assertCorrupt(input) {
+  const observations = [];
+  const report = inspectLegacyDryRun({
+    ...input,
+    observe(path) {
+      observations.push(path);
+      return { revision, identity };
+    },
+  });
+  assert.deepEqual(observations, []);
+  assert.equal(report.counts.corrupt, 1);
+}
+
 function disposition(value, expected, observe) {
   const { input, calls } = fixture([item(value)], observe);
   const report = inspectLegacyDryRun(input);
@@ -120,7 +133,7 @@ function disposition(value, expected, observe) {
 }
 
 test("authenticated exact identity is only an unqualified candidate, not an import", () => {
-  const report = disposition(entry(), "identityMatchUnqualified");
+  const report = disposition(entry(), "incomplete");
   const encoded = JSON.stringify(report);
   for (const secret of ["exclusive marker", "docs/a.docx", revision, rootId])
     assert(!encoded.includes(secret));
@@ -155,6 +168,19 @@ test("no path escape, unsupported format, absent observation or unverified autho
   disposition(entry(), "observationUnavailable", () => {
     throw Error("private detail");
   });
+});
+
+test("signed malformed and unverified collection elements cannot establish coverage", () => {
+  for (const field of ["blocks", "properties", "wikiLinks"]) {
+    for (const element of [null, 42, {}, { unknown: true }]) {
+      const source = { [field]: [element] };
+      disposition(entry("a.docx", { source }), "incomplete");
+      disposition(
+        entry("a.docx", { status: "empty", source: { blocks: [], ...source } }),
+        "incomplete",
+      );
+    }
+  }
 });
 
 test("partial, failed, malformed binding and unknown coverage remain incomplete", () => {
@@ -204,9 +230,9 @@ test("invalid manifest authentication, canonical encoding, foreign root, duplica
 
 test("entry missing, byte/digest tampering, foreign signed root and mismatched source key fail closed", () => {
   const value = item(entry());
-  const { input } = fixture([value], () => assert.fail("no observation of corrupt source"));
+  const { input } = fixture([value]);
   for (const raw of [null, Buffer.alloc(value.bytes.length), value.bytes.subarray(1)])
-    assert.equal(inspectLegacyDryRun({ ...input, readEntry: () => raw }).counts.corrupt, 1);
+    assertCorrupt({ ...input, readEntry: () => raw });
   const bytes = envelope({ schema, rootId: sha("foreign"), entry: entry() });
   const foreign = {
     bytes,
@@ -216,8 +242,7 @@ test("entry missing, byte/digest tampering, foreign signed root and mismatched s
       bytes: bytes.length,
     },
   };
-  const bad = fixture([foreign]);
-  assert.equal(inspectLegacyDryRun(bad.input).counts.corrupt, 1);
+  assertCorrupt(fixture([foreign]).input);
   const wrongKey = sign("source\0different.docx");
   const mismatch = {
     bytes: value.bytes,
@@ -227,7 +252,7 @@ test("entry missing, byte/digest tampering, foreign signed root and mismatched s
       bytes: value.bytes.length,
     },
   };
-  assert.equal(inspectLegacyDryRun(fixture([mismatch]).input).counts.corrupt, 1);
+  assertCorrupt(fixture([mismatch]).input);
 });
 
 test("bounded declared bytes defer large entries and all work beyond 32 MiB", () => {
@@ -264,13 +289,67 @@ test("signed filename rejects suffixes and a rehashed invalid entry MAC is still
       bytes: bytes.length,
     },
   };
-  const denied = fixture([forged], () => assert.fail("not authenticated"));
-  assert.equal(inspectLegacyDryRun(denied.input).counts.corrupt, 1);
+  assertCorrupt(fixture([forged]).input);
+});
+
+// Handwritten wire bytes follow the supplied v2 envelope and protocol 5
+// fields. Sign the literal body, never a reserialized parsed object.
+function wireMember(blocks) {
+  const path = "docs/a.docx";
+  const sourceKey = sign(Buffer.from("source\0docs/a.docx", "utf8"));
+  const producer =
+    `{"buildId":"${identity.buildId}","optionsDigest":"${identity.optionsDigest}",` +
+    `"profileId":"${DOCX_SCALE_PROFILE}","runtimeId":"${identity.runtimeId}",` +
+    '"schema":"oks-p1-attachment-cache-v1"}';
+  const source =
+    `{"blocks":${blocks},"diagnostics":[],"extractionStatus":"ok","pageCount":null,` +
+    `"profileId":"${DOCX_SCALE_PROFILE}","properties":[],"scopeId":"${rootId}",` +
+    `"sha256":"${revision}","sourceId":"${path}","sourceType":"docx",` +
+    `"vaultRelativePath":"${path}","wikiLinks":[]}`;
+  const reply =
+    `{"error":null,"operation":"extract","protocolVersion":5,"requestId":"${"a".repeat(48)}",` +
+    `"source":${source},"status":"ok"}`;
+  const body =
+    `{"entry":{"identity":${producer},"reply":${reply},"sha256":"${revision}",` +
+    `"sourceId":"${path}"},"rootId":"${rootId}","schema":"${schema}"}`;
+  const bytes = Buffer.from(`{"body":${body},"mac":"${sign(body)}"}`);
+  const file = `entry-${sourceKey}-${sha(bytes)}`;
+  const header =
+    `{"entries":[{"bytes":${bytes.length},"file":"${file}","key":"${sourceKey}"}],` +
+    `"rootId":"${rootId}","schema":"${schema}","totalBytes":${bytes.length}}`;
+  const { input } = fixture([{ bytes, metadata: { file, key: sourceKey, bytes: bytes.length } }]);
+  input.manifest = Buffer.from(`{"body":${header},"mac":"${sign(header)}"}`);
+  return input;
+}
+
+test("signed wire bytes require scalar key order, including integer-looking keys", () => {
+  const ordered = wireMember('[{"10":0,"2":1,"\ue000":2,"𐀀":3}]');
+  assert.equal(inspectLegacyDryRun(ordered).counts.incomplete, 1);
+  assertCorrupt(wireMember('[{"2":1,"10":0,"\ue000":2,"𐀀":3}]'));
+  assertCorrupt(wireMember('[{"10":0,"2":1,"𐀀":3,"\ue000":2}]'));
+});
+
+test("dense and deeply nested frames fail before observation or manifest reads", () => {
+  const dense = "[" + "{},".repeat(70000) + "{}]";
+  const deep = "[".repeat(25) + "0" + "]".repeat(25);
+  for (const shape of [dense, deep]) {
+    assertCorrupt(wireMember(shape));
+    const { input, calls } = fixture([]);
+    input.manifest = Buffer.from(`{"body":${shape},"mac":"${sign(shape)}"}`);
+    assert.throws(() => inspectLegacyDryRun(input), /legacy-manifest-invalid/u);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("quoted punctuation and escaped quotes do not consume structural tokens", () => {
+  const text = '"\\{}[],:'.repeat(20000);
+  const input = wireMember(`[${JSON.stringify(text)}]`);
+  assert.equal(inspectLegacyDryRun(input).counts.incomplete, 1);
 });
 
 test("representative one MiB synthetic evidence remains bounded and aggregate-only", () => {
   const evidence = { blocks: [{ kind: "synthetic", text: "Ж".repeat(512 * 1024) }] };
-  const report = disposition(entry("large.docx", { source: evidence }), "identityMatchUnqualified");
+  const report = disposition(entry("large.docx", { source: evidence }), "incomplete");
   assert(report.attemptedBytes > 1024 ** 2 && report.attemptedBytes < 2 * 1024 ** 2);
   assert(JSON.stringify(report).length < 1000);
 });
