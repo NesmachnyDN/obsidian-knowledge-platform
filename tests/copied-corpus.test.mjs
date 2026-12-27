@@ -179,6 +179,26 @@ function measureWindow(t, root, label) {
   };
 }
 
+// Every cooperative pause is an incomplete result, not a coverage receipt.
+async function completeScaleWindows(t, root, run, token, label, unchangedToken = false) {
+  const measure = measureWindow(t, root, label);
+  for (let window = 1; window <= 21; window++) {
+    const sample = measureWindow(t, root, `${label}-window-${window}`);
+    const result = await run(token);
+    sample();
+    if (unchangedToken) assert.equal(result.token, token);
+    if (!result.paused) {
+      measure();
+      assert.ok(result.summary, "completed window must report coverage");
+      return result;
+    }
+    assert.deepEqual(result, { token: result.token, paused: true });
+    assert.equal(typeof result.token, "string");
+    token = result.token;
+  }
+  assert.fail(`${label} did not complete within 21 cooperative windows`);
+}
+
 function walkStatus(root) {
   const db = new DatabaseSync(join(root, "restricted-discovery.sqlite"), { readOnly: true });
   try {
@@ -453,10 +473,7 @@ test(
     const adapters = { batchedPdfExtractor: assert.fail, docxExtractor: assert.fail };
     const run = (current, signal) =>
       maintainCopiedCorpus(root, { op: "reconcile", token: current }, adapters, signal);
-    const measure = measureWindow(t, root, "initial");
-    let result = await run(token);
-    for (let retry = 0; result.paused && retry < 20; retry++) result = await run(result.token);
-    measure();
+    const result = await completeScaleWindows(t, root, run, token, "initial");
     assert.equal(result.summary.planned, count);
     assert.equal(result.summary.outcomes.complete, count);
     assert.equal(result.summary.freshness.current, count);
@@ -475,11 +492,14 @@ test(
     const pause = measureWindow(t, root, "proof-pause");
     await expireDuringProof(t, run, result.token, 128);
     pause();
-    const restart = measureWindow(t, root, "restart");
-    const replay = await run(result.token);
-    restart();
+    const replay = await completeScaleWindows(t, root, run, result.token, "restart", true);
     assert.equal(replay.changes.processed, 0);
-    assert.equal(replay.changes.unchanged, count);
+    assert.equal(replay.changes.removed, 0);
+    assert.equal(replay.changes.moved, 0);
+    // Changes describe this call, not the already committed application prefix.
+    // Full unchanged membership is established by coverage and generation equality.
+    assert.ok(Number.isSafeInteger(replay.changes.unchanged));
+    assert.ok(replay.changes.unchanged >= 0 && replay.changes.unchanged <= count);
     assert.deepEqual(replay.summary, result.summary);
     const reopened = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
     try {

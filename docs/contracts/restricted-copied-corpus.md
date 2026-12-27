@@ -104,8 +104,13 @@ private cache. It provides no protection against a writer who can forge cache
 metadata. A hard interruption can lose the current window's progress.
 
 Run `OKP_COPIED_SCALE=1 node --test tests/copied-corpus.test.mjs` for the
-10,001-note synthetic case. Diagnostics report elapsed time, process CPU,
-process high-water RSS and cache file sizes at window boundaries. They omit
+10,001-note synthetic case. Initial and unchanged replay must complete
+within 21 cooperative calls each, preserving the returned authority token
+and never reporting coverage on a pause. Changes counters describe the
+current call; full unchanged replay is checked against complete coverage
+and all original source generations. Diagnostics report elapsed time, process CPU,
+process high-water RSS and cache file sizes at individual window boundaries
+and for the complete operation. They omit
 transient peak disk use and do not establish native worker resource costs.
 
 ## Search and handoff
