@@ -1,4 +1,6 @@
 import { MARKDOWN_COORDINATES, MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
+import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
+import { isReconciliationRequired } from "./markdown-maintenance-protocol.mjs";
 
 // The caller supplies an already-owned asynchronous maintenance boundary.
 // Do not treat a Promise wrapper around synchronous I/O as thread offload.
@@ -42,12 +44,32 @@ export function bindMarkdownActualization(
       at: Date.now(),
       outcomes: receipt?.outcomes,
       oversized: receipt?.oversized,
+      ...(operations.profile ? { unsupported: receipt?.unsupported } : {}),
     };
   }
+  function extractionFailed(count, kind) {
+    requireFull();
+    report("failed", undefined, { kind, failed: count });
+    return false;
+  }
+  function acceptFull(receipt) {
+    if (operations.profile === MD_SCALE_PROFILE) {
+      if (isReconciliationRequired(receipt)) return incomplete();
+      if (receipt?.outcomes?.failed) return extractionFailed(receipt.outcomes.failed, "full");
+    }
+    full = false;
+    return checked(fullObservation(receipt));
+  }
   function acceptSelected(result) {
-    if (result.status === "reconciliation-required") requireFull();
-    else if (result.status === "updated") pending.clear();
-    else throw Error("BAD_RESPONSE");
+    if (operations.profile === MD_SCALE_PROFILE && result.status === "failed")
+      return extractionFailed(result.failed, "selected");
+    if (result.status === "reconciliation-required") {
+      requireFull();
+      return undefined;
+    }
+    if (result.status !== "updated") throw Error("BAD_RESPONSE");
+    pending.clear();
+    return { kind: "selected", at: Date.now(), changes: result.changes };
   }
   function failed(error, at, current, verified) {
     requireFull();
@@ -95,16 +117,14 @@ export function bindMarkdownActualization(
         if (!full && pending.size) {
           const result = await operations.selected([...pending], current);
           if (!current()) return incomplete();
-          acceptSelected(result);
-          if (result.status === "updated")
-            observation = { kind: "selected", at: Date.now(), changes: result.changes };
+          observation = acceptSelected(result);
+          if (observation === false) return false;
         }
         if (!full) return checked(observation);
         if (!allowFull) return incomplete();
         const receipt = await operations.reconcile(current);
         if (!current()) return incomplete();
-        full = false;
-        return checked(fullObservation(receipt));
+        return acceptFull(receipt);
       } catch (error) {
         return failed(error, at, current, verified);
       } finally {

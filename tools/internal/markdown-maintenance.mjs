@@ -4,7 +4,11 @@ import { mixedWriterMode } from "./mixed-pilot-mode.mjs";
 import { spawnOwnedWorker } from "./owned-reader-launch.mjs";
 import { admitPortableWorker, checkPortableWorker } from "./portable-worker.mjs";
 import { fileURLToPath } from "node:url";
-import { bindNamedPilotAuthority, bindNamedPilotAuthorityAsync } from "./named-pilot-authority.mjs";
+import {
+  bindNamedPilotAuthority,
+  bindNamedPilotAuthorityAsync,
+  bindRestrictedAuthorityAsync,
+} from "./named-pilot-authority.mjs";
 import {
   MARKDOWN_COORDINATES,
   SCALE_MARKDOWN_COORDINATES,
@@ -22,6 +26,8 @@ import {
 import { ownMaintenanceChild } from "./markdown-maintenance-child.mjs";
 import {
   reconciliationRequired,
+  isReconciliationRequired,
+  RESTRICTED_HARD_DEADLINE_MS,
   validMaintenanceOutcomes,
   validPaths,
   validToken,
@@ -98,7 +104,8 @@ export async function preparePortableNamedMixedMaintenance(
 
 function launchPortableMarkdown(executable, root, coordinates) {
   const mode = restrictedProfile(coordinates) ? "ordinary-practical-markdown" : "ordinary";
-  return spawnOwnedWorker(executable, worker, root, ordinaryRoot(root) ? [mode] : [], {});
+  const env = restrictedProfile(coordinates) ? { TMPDIR: root, SQLITE_TMPDIR: root } : {};
+  return spawnOwnedWorker(executable, worker, root, ordinaryRoot(root) ? [mode] : [], env);
 }
 
 function restrictedProfile(coordinates) {
@@ -121,13 +128,14 @@ async function reservePortableOwner(
   try {
     const ticket = await admit();
     checkPortableWorker(ticket, root);
-    authority = await bindNamedPilotAuthorityAsync(
-      root,
-      expected,
-      authorityCoordinates(coordinates),
-      envelope,
-      restrictedProfile(coordinates),
-    );
+    authority = restrictedProfile(coordinates)
+      ? await bindRestrictedAuthorityAsync(root, expected)
+      : await bindNamedPilotAuthorityAsync(
+          root,
+          expected,
+          authorityCoordinates(coordinates),
+          envelope,
+        );
     checkPortableWorker(ticket, root);
     if (authority.vault !== vault) throw Error("REVOKED");
     const operations = ownedMaintenance(
@@ -179,7 +187,25 @@ function maintenanceMode(coordinates) {
     : coordinates === MARKDOWN_COORDINATES
       ? {}
       : { mixed: true, ...(coordinates === PRACTICAL_COORDINATES ? { practical: true } : {}) };
-  return { profile, authorityMode, flags, timeoutMs: extended ? 240_000 : 60_000 };
+  const timeoutMs = profile ? RESTRICTED_HARD_DEADLINE_MS : extended ? 240_000 : 60_000;
+  return { profile, authorityMode, flags, timeoutMs };
+}
+
+function nextMaintenanceAuthority(root, reply, profile, asyncAuthority, authorityMode, authority) {
+  return profile
+    ? bindRestrictedAuthorityAsync(root, reply.token)
+    : asyncAuthority
+      ? bindNamedPilotAuthorityAsync(root, reply.token, authorityMode, authority.envelope)
+      : bindNamedPilotAuthority(root, reply.token, authorityMode, authority.envelope);
+}
+
+function verifyMaintenanceOutcome(next, result, profile) {
+  if (profile === MD_SCALE_PROFILE && isReconciliationRequired(result)) return;
+  if (
+    next.vault !== undefined &&
+    !validMaintenanceOutcomes(result?.outcomes, next.count ?? next.sources.length, profile)
+  )
+    throw Error("BAD_RESPONSE");
 }
 
 function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = false) {
@@ -249,6 +275,7 @@ function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = 
       operation.child = ownMaintenanceChild(child, request, {
         cancelled: !dispatchAllowed(current),
         ordinary: authority.vault !== undefined,
+        profile,
         timeoutMs,
       });
       if (closed) operation.child.cancel();
@@ -259,23 +286,19 @@ function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = 
         else authority.verify();
       } else {
         authority.verifyCoordinates();
-        const next = asyncAuthority
-          ? await bindNamedPilotAuthorityAsync(
-              root,
-              reply.token,
-              authorityMode,
-              authority.envelope,
-              profile,
-            )
-          : bindNamedPilotAuthority(root, reply.token, authorityMode, authority.envelope);
+        let next = nextMaintenanceAuthority(
+          root,
+          reply,
+          profile,
+          asyncAuthority,
+          authorityMode,
+          authority,
+        );
+        if (profile || asyncAuthority) next = await next;
         try {
           if (closed) throw Error("CLOSED");
           authority.verifyCoordinates();
-          if (
-            next.vault !== undefined &&
-            !validMaintenanceOutcomes(reply.result?.outcomes, next.sources.length)
-          )
-            throw Error("BAD_RESPONSE");
+          verifyMaintenanceOutcome(next, reply.result, profile);
         } catch (error) {
           next.close();
           throw error;
@@ -302,7 +325,7 @@ function ownedMaintenance(root, coordinates, start, authority, asyncAuthority = 
           // Reuse the already verified identity catalogue; no extra I/O.
           cataloguedCount() {
             if (closed || active || checking) throw Error("REVOKED");
-            return authority.sources.length;
+            return authority.count ?? authority.sources.length;
           },
           checkedIndexBytes() {
             if (closed || active || checking) throw Error("REVOKED");

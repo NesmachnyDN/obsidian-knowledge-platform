@@ -140,13 +140,13 @@ function matchExpression(term) {
   return /^\p{L}[\p{L}\p{M}]*$/u.test(term) ? `(${quoted} OR "${term}.")` : quoted;
 }
 
-// Keep only a decision per rejected source and small identity metadata for
-// accepted sources. Each accepted source yields at least one of MAX_RESULTS
-// hits. Neither parsed Properties nor excerpts are kept in this query cache.
-function* scaleCandidates(storage, admit, expression, predicate) {
+// The operational reader evicts decisions as it ranks. A cache miss repeats
+// the same lookup within the read transaction, preserving ranking and filters.
+function* scaleCandidates(storage, admit, expression, predicate, owner) {
   const decisions = new Map();
   for (const { sourceId, rowid } of storage.scaleRead.matches(expression)) {
     if (!decisions.has(sourceId)) {
+      if (owner && decisions.size === MAX_RESULTS) decisions.delete(decisions.keys().next().value);
       if (decisions.size >= MAX_SOURCES) throw Error("invalid-scale-index");
       const source = storage.one(sourceId);
       if (!source) throw Error("invalid-scale-index");
@@ -168,7 +168,7 @@ function* ordinaryCandidates(storage, admit, expression, predicate) {
   }
 }
 
-export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES) {
+export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES, owner) {
   function search(term, predicate = null, limit = MAX_RESULTS, withSpan = false) {
     validation(term, predicate, limit);
     if (withSpan && (coordinates !== PRACTICAL_COORDINATES || limit > 5))
@@ -176,7 +176,7 @@ export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES)
     const hits = [];
     const candidates = storage.scaleRead ? scaleCandidates : ordinaryCandidates;
     const expression = matchExpression(term);
-    for (const hit of candidates(storage, admit, expression, predicate)) {
+    for (const hit of candidates(storage, admit, expression, predicate, owner)) {
       hits.push({
         sourceId: hit.sourceId,
         ...pathFields(hit.sourceId, hit.path_key, coordinates),

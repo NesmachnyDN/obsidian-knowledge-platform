@@ -7,7 +7,7 @@ import { validMaintenanceReply } from "./markdown-maintenance-protocol.mjs";
 export function ownMaintenanceChild(
   child,
   request,
-  { timeoutMs = 60_000, cancelled = false, ordinary = false } = {},
+  { timeoutMs = 60_000, cancelled = false, ordinary = false, profile } = {},
 ) {
   const done = Promise.withResolvers();
   let failure,
@@ -26,7 +26,8 @@ export function ownMaintenanceChild(
   const reader = frameReader(
     MAX_RESPONSE_BYTES,
     (message) => {
-      if (reply || !validMaintenanceReply(message, request, ordinary)) return stop("BAD_RESPONSE");
+      if (reply || !validMaintenanceReply(message, request, ordinary, profile))
+        return stop("BAD_RESPONSE");
       reply = message;
       if (message.error) stop(message.error);
     },

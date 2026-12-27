@@ -12,6 +12,7 @@ import {
   SCALE_MARKDOWN_COORDINATES,
 } from "../../core/source-coordinates.mjs";
 import {
+  maintainRestrictedMarkdown,
   refreshPracticalNamedMixed,
   refreshRestrictedPracticalMarkdown,
   refreshSelectedRestrictedPracticalMarkdown,
@@ -19,7 +20,12 @@ import {
   refreshCandidateNamedMixed,
   refreshSelectedCandidateMixed,
 } from "./candidate-named-mixed.mjs";
-import { validMaintenanceRequest, validToken } from "./markdown-maintenance-protocol.mjs";
+import {
+  reconciliationRequired,
+  restrictedWorkBudget,
+  validMaintenanceRequest,
+  validToken,
+} from "./markdown-maintenance-protocol.mjs";
 import { bindNamedPilotAuthority } from "./named-pilot-authority.mjs";
 
 // Called only after runtime admission by the fixed Markdown worker.
@@ -28,20 +34,27 @@ export function executeMarkdownMaintenance(root, request) {
 }
 
 // The fixed restricted worker admits only scale Markdown paths and grants.
-export async function executeRestrictedPracticalMaintenance(root, request) {
+export async function executeRestrictedPracticalMaintenance(root, request, fixedWorker = false) {
   if (!validMaintenanceRequest(request, SCALE_MARKDOWN_COORDINATES)) throw Error("BAD_REQUEST");
+  const signal = fixedWorker ? restrictedWorkBudget() : undefined;
   if (request.op === "selected") {
-    const result = await refreshSelectedRestrictedPracticalMarkdown(
-      root,
-      request.paths,
-      request.token,
-    );
+    const result = fixedWorker
+      ? await maintainRestrictedMarkdown(root, request.token, request.paths, signal)
+      : await refreshSelectedRestrictedPracticalMarkdown(root, request.paths, request.token);
     return { token: request.token, result };
   }
-  const receipt = await refreshRestrictedPracticalMarkdown(root, request.token);
+  const receipt = fixedWorker
+    ? await maintainRestrictedMarkdown(root, request.token, undefined, signal)
+    : await refreshRestrictedPracticalMarkdown(root, request.token);
+  if (fixedWorker && receipt.paused === true)
+    return { token: receipt.token, result: reconciliationRequired() };
   return {
     token: receipt.token,
-    result: { outcomes: receipt.summary.outcomes, oversized: receipt.oversized },
+    result: {
+      outcomes: receipt.summary.outcomes,
+      oversized: receipt.oversized,
+      ...(fixedWorker ? { unsupported: receipt.unsupported } : {}),
+    },
   };
 }
 

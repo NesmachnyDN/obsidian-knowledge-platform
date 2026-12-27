@@ -1,0 +1,201 @@
+import { lstatSync, statfsSync } from "node:fs";
+import { join } from "node:path";
+import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
+import { MAX_MARKDOWN_BATCH, PRACTICAL_COORDINATES } from "../../core/source-coordinates.mjs";
+import { classify } from "../../core/current-coverage.mjs";
+import {
+  CURRENT_OUTCOMES,
+  CURRENT_FRESHNESS,
+  completeWithinPlan,
+} from "../../core/coverage-contract.mjs";
+import { reconciliationRequired } from "./markdown-maintenance-protocol.mjs";
+import { captureSelectedFiles, stagePending } from "./named-pilot-reconcile.mjs";
+
+// Keep a reserve for SQLite/WAL growth and claim cleanup. This is a pressure
+// check, not a reservation against concurrent filesystem users.
+export function checkStorageHeadroom(root) {
+  const { bavail, bsize } = statfsSync(root, { bigint: true });
+  const available = bavail * bsize - 64n * 1024n ** 2n;
+  if (available < 0n) throw Error("index-storage-pressure");
+  return available;
+}
+
+// Check the physical WAL before admitting another transaction and again
+// before publication. SQLite can append frames during COMMIT itself.
+export function bindWalPressure(root, available) {
+  const path = join(root, "index.sqlite-wal");
+  const allowance = available / 4n;
+  function check() {
+    const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (stat && (!stat.isFile() || stat.nlink !== 1n || stat.size > allowance))
+      throw Error("index-storage-pressure");
+  }
+  check();
+  return check;
+}
+
+export function pageAllowance(db, schema, available, existing = 0n) {
+  const max = 4294967294n;
+  const { page_size } = db.prepare("PRAGMA " + schema + ".page_size").get();
+  const pages = existing + available / (4n * BigInt(page_size));
+  if (pages <= existing) throw Error("index-storage-pressure");
+  return Number(pages > max ? max : pages);
+}
+
+function* pages(view, signal) {
+  let after = "";
+  for (;;) {
+    signal?.throwIfAborted();
+    const rows = view.indexedPage(after);
+    if (!rows.length) return;
+    after = rows.at(-1).id;
+    yield rows;
+  }
+}
+
+function retire(view, byPath, changes, signal, root) {
+  for (const rows of pages(view, signal)) {
+    for (const row of rows) {
+      const obsolete = byPath.get(row.pathKey) !== row.id;
+      if (obsolete) {
+        checkStorageHeadroom(root);
+        const retired = recoverPending(view, row);
+        if (!retired && !view.remove(row.id, row.generation)) throw Error("refresh-not-ready");
+        changes.removed++;
+      }
+    }
+  }
+}
+
+function recoverPending(view, row) {
+  if (row?.outcome !== "pending" || !view.recoverRetiredClaim) return false;
+  const recovery = view.recoverRetiredClaim(row.id, row.generation);
+  if (recovery === "refused") throw Error("refresh-not-ready");
+  return recovery === "retired";
+}
+
+function target(id, pathKey, files) {
+  return { id, pathKey, profile: MD_SCALE_PROFILE, revision: files.get(pathKey).revision };
+}
+
+async function apply(view, byPath, files, read, root, changes, signal) {
+  const entries = [];
+  async function flush() {
+    signal?.throwIfAborted();
+    const indexed = view.indexedBatch(entries.map(({ id }) => id));
+    const batch = entries.filter((entry, i) => {
+      const previous = indexed[i];
+      if (previous && previous.pathKey !== entry.pathKey) throw Error("refresh-not-ready");
+      if (previous?.outcome === "pending") {
+        recoverPending(view, previous);
+        return true;
+      }
+      if (previous?.revision !== entry.revision) return true;
+      changes.unchanged++;
+      return false;
+    });
+    entries.length = 0;
+    if (!batch.length) return;
+    checkStorageHeadroom(root);
+    // Restricted owner has no aggregate original-byte budget. Publish this
+    // bounded staged group now; committed generations survive the next window.
+    const pending = stagePending(view, batch, changes);
+    for (const { id, generation } of pending) {
+      signal?.throwIfAborted();
+      checkStorageHeadroom(root);
+      if (!(await view.replace(id, generation, read, signal))) throw Error("refresh-not-ready");
+      changes.processed++;
+    }
+  }
+  const rows = byPath.rows ? byPath.rows() : byPath;
+  for (const row of rows) {
+    const { pathKey, id } = byPath.rows ? row : { pathKey: row[0], id: row[1] };
+    entries.push(target(id, pathKey, files));
+    if (entries.length === MAX_MARKDOWN_BATCH) await flush();
+  }
+  if (entries.length) await flush();
+}
+
+function summary(view, byPath, observed, signal) {
+  const outcomes = Object.fromEntries(CURRENT_OUTCOMES.map((key) => [key, 0]));
+  const freshness = Object.fromEntries(CURRENT_FRESHNESS.map((key) => [key, 0]));
+  let planned = 0;
+  view.visitIndexed((row) => {
+    signal?.throwIfAborted();
+    const { id, pathKey } = row;
+    if (byPath.get(pathKey) !== id) throw Error("refresh-not-ready");
+    const status = classify(target(id, pathKey, observed.files), row);
+    if (status.freshness !== "current") throw Error("refresh-not-ready");
+    outcomes[status.outcome]++;
+    freshness[status.freshness]++;
+    planned++;
+  });
+  if (planned !== byPath.size) throw Error("refresh-not-ready");
+  return {
+    basis: PRACTICAL_COORDINATES.basis,
+    planned,
+    excluded: observed.excluded,
+    unplanned: 0,
+    outcomes,
+    freshness,
+    completeWithinPlan:
+      !observed.unsupported &&
+      !observed.oversized.size &&
+      completeWithinPlan(planned, 0, outcomes, freshness),
+  };
+}
+
+export async function reconcileRestricted(view, plan, observed, authority, signal) {
+  const byPath = plan.byPath ?? new Map(plan.sources.map(({ id, pathKey }) => [pathKey, id]));
+  const changes = { processed: 0, unchanged: 0, removed: 0, moved: 0 };
+  retire(view, byPath, changes, signal, authority.root);
+  await apply(view, byPath, observed.files, observed.read, authority.root, changes, signal);
+  const coverage = summary(view, byPath, observed, signal);
+  observed.verify();
+  authority.verify();
+  return {
+    changes,
+    summary: coverage,
+    token: authority.token,
+    oversized: observed.oversized.size,
+    ...(observed.unsupported === undefined ? {} : { unsupported: observed.unsupported }),
+  };
+}
+
+// A retry may advance existing identities independently of the full walk.
+// No removals, new identities, or coverage claims are allowed here.
+export async function resumeRestrictedPage(view, targets, selected, authority, signal) {
+  const changes = { processed: 0, unchanged: 0 };
+  await apply(view, targets, selected.files, selected.read, authority.root, changes, signal);
+  selected.verify();
+  authority.verify();
+}
+
+export async function refreshRestrictedSelection(view, byPath, paths, selected, authority, signal) {
+  const requested = new Set(paths);
+  const changes = { processed: 0, unchanged: 0 };
+  let count = 0;
+  let mismatch = false;
+  view.visitIndexed(({ pathKey, id, outcome }) => {
+    signal?.throwIfAborted();
+    count++;
+    if (byPath.get(pathKey) !== id || (outcome === "pending" && !requested.has(pathKey)))
+      mismatch = true;
+  });
+  if (mismatch || count !== byPath.size) return reconciliationRequired();
+  const files = captureSelectedFiles(selected, paths, true);
+  if (!files) return reconciliationRequired();
+  const targets = new Map(paths.map((path) => [path, byPath.get(path)]));
+  await apply(view, targets, files, selected.read, authority.root, changes, signal);
+  const rows = view.indexedBatch([...targets.values()]);
+  let failed = 0;
+  for (const [i, pathKey] of paths.entries()) {
+    const status = classify(target(targets.get(pathKey), pathKey, files), rows[i]);
+    if (status.freshness !== "current") throw Error("refresh-not-ready");
+    if (status.outcome === "failed") failed++;
+  }
+  selected.verify();
+  authority.verify();
+  if (failed) return { ...reconciliationRequired(), status: "failed", failed };
+  return { ...reconciliationRequired(), status: "updated", changes };
+}

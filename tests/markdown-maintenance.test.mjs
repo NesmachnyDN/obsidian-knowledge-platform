@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { MD_SCALE_PROFILE } from "../core/extraction-profile.mjs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
@@ -89,6 +90,22 @@ test("reply validation preserves exact selected coverage and counts", () => {
   ])
     assert.equal(validMaintenanceReply(value, request), false);
 });
+test("selected extraction failures are bounded and exclusive to restricted scale maintenance", () => {
+  const result = { ...reconciliationRequired(), status: "failed", failed: 1 };
+  const valid = (value) =>
+    validMaintenanceReply({ token, result: value }, request, true, MD_SCALE_PROFILE);
+  assert(valid(result));
+  assert(!validMaintenanceReply({ token, result }, request, true));
+  assert(!validMaintenanceReply({ token, result }, request, false, MD_SCALE_PROFILE));
+  assert(
+    !validMaintenanceReply({ token: "b".repeat(64), result }, request, true, MD_SCALE_PROFILE),
+  );
+  for (const failed of [0, -1, 1.5, 2, "1"]) assert(!valid({ ...result, failed }));
+  assert(!valid({ ...result, changes: reply.result.changes }));
+  assert(!valid({ ...result, completeWithinPlan: true }));
+  assert(!valid({ ...result, corpusFreshness: "current" }));
+});
+
 test("ordinary-only full outcome receipt has exactly bounded scoped counters", () => {
   const request = { op: "reconcile", token };
   const outcomes = { complete: 3, empty: 1, partial: 1, pending: 0, failed: 1, unsupported: 0 };
@@ -119,6 +136,19 @@ test("ordinary-only full outcome receipt has exactly bounded scoped counters", (
   assert(
     validMaintenanceOutcomes(Object.fromEntries(Object.keys(outcomes).map((key) => [key, 0])), 0),
   );
+});
+test("only the restricted scale full route can return an explicitly incomplete receipt", () => {
+  const request = { op: "reconcile", token };
+  const pause = { token, result: reconciliationRequired() };
+  assert(validMaintenanceReply(pause, request, true, MD_SCALE_PROFILE));
+  assert.equal(validMaintenanceReply(pause, request, true), false);
+  assert.equal(validMaintenanceReply(pause, request, false, MD_SCALE_PROFILE), false);
+  for (const result of [
+    { ...pause.result, completeWithinPlan: true },
+    { ...pause.result, outcomes: {} },
+    { ...pause.result, corpusFreshness: "current" },
+  ])
+    assert.equal(validMaintenanceReply({ token, result }, request, true, MD_SCALE_PROFILE), false);
 });
 test("successful reply does not settle until actual child close", async (t) => {
   const { child, operation, send } = childHarness(t);

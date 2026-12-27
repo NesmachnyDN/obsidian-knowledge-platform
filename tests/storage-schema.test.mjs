@@ -142,6 +142,7 @@ test("copied storage source resources load outside their checkout and missing SQ
     "pdf-batched-wire.mjs",
     "bounded-frames.mjs",
     "source-coordinates.mjs",
+    "admission-token.mjs",
     "storage/practical-proof.mjs",
     "storage/scale-reads.mjs",
     "storage/lexical-storage.mjs",

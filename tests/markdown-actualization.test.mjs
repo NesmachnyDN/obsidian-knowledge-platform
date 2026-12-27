@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { MD_SCALE_PROFILE } from "../core/extraction-profile.mjs";
+import { reconciliationRequired } from "../tools/internal/markdown-maintenance-protocol.mjs";
 import { bindMarkdownActualization } from "../tools/internal/markdown-actualization.mjs";
 
 const path = "Note.md";
@@ -135,4 +137,33 @@ test("owner-local reporting observes actual successful operations, not verificat
   assert.deepEqual(selected.changes, { processed: 1, unchanged: 0 });
   await c.close();
   assert.deepEqual(events.at(-1), ["unavailable"]);
+});
+
+test("restricted cooperative pause remains stale until a successful full retry", async () => {
+  const events = [];
+  let attempt = 0;
+  const outcomes = { complete: 1, empty: 0, partial: 0, pending: 0, failed: 0, unsupported: 0 };
+  const c = bindMarkdownActualization(
+    {
+      profile: MD_SCALE_PROFILE,
+      async verify() {},
+      async reconcile() {
+        return ++attempt === 1
+          ? reconciliationRequired()
+          : { outcomes, oversized: 0, unsupported: 0 };
+      },
+      cataloguedCount: () => 1,
+      async close() {},
+    },
+    undefined,
+    (...args) => events.push(args),
+  );
+  assert.equal(await c.flush(true), false);
+  assert.deepEqual(events.at(-1), ["stale"]);
+  assert(!events.some(([status]) => status === "checked"));
+  assert.equal(await c.flush(false), false);
+  assert.equal(attempt, 1);
+  assert(await c.flush(true));
+  assert.deepEqual(events.at(-1)[2].outcomes, outcomes);
+  await c.close();
 });

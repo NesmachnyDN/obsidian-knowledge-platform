@@ -1,6 +1,7 @@
-// Inactive synthetic candidate. The owner must establish exclusive writer ownership
-// and complete outer native retirement before acknowledging maintenance.
+// Mixed synthetic and restricted Markdown owners share the writer slot.
 import { lstatSync } from "node:fs";
+import { maintainRestrictedWorker, openRestrictedWorkerReader } from "./restricted-owner.mjs";
+import { leasedRestrictedOperation } from "./restricted-lease.mjs";
 import {
   CANDIDATE_MIXED_COORDINATES,
   PRACTICAL_COORDINATES,
@@ -48,9 +49,13 @@ import {
 import { markdownEditorTarget } from "./markdown-editor-target.mjs";
 import { reconciliationRequired, validPaths } from "./markdown-maintenance-protocol.mjs";
 import { validSearch } from "../fixture-child-protocol.mjs";
+import {
+  reconcileRestricted,
+  refreshRestrictedSelection,
+  checkStorageHeadroom,
+} from "./restricted-reconcile.mjs";
 
 const coordinates = CANDIDATE_MIXED_COORDINATES;
-
 const writers = new Set();
 async function practicalWrite(operation, root, ...args) {
   if (writers.has(root)) throw Error("candidate-writer-busy");
@@ -62,12 +67,14 @@ async function practicalWrite(operation, root, ...args) {
   }
 }
 
+export const maintainRestrictedMarkdown = (root, token, paths, signal) =>
+  practicalWrite(maintainRestrictedWorker, root, token, paths, signal);
 export const refreshPracticalNamedMixed = (root, adapters, move, signal, envelope, expected) =>
   practicalWrite(refreshNamed, root, adapters, move, signal, envelope, expected);
 export function refreshRestrictedPracticalMarkdown(root, expected, signal) {
   if (expected === undefined) throw Error("REVOKED");
   return practicalWrite(
-    refreshNamed,
+    leasedRestrictedOperation(refreshNamed, expected),
     root,
     undefined,
     undefined,
@@ -82,7 +89,7 @@ export const refreshSelectedPracticalMixed = (root, paths, adapters, signal, env
 export function refreshSelectedRestrictedPracticalMarkdown(root, paths, expected, signal) {
   if (expected === undefined) throw Error("REVOKED");
   return practicalWrite(
-    refreshSelected,
+    leasedRestrictedOperation(refreshSelected, expected),
     root,
     paths,
     undefined,
@@ -94,7 +101,6 @@ export function refreshSelectedRestrictedPracticalMarkdown(root, paths, expected
 }
 export const refreshCandidateNamedMixed = (...args) => refreshNamed(coordinates, ...args);
 export const refreshSelectedCandidateMixed = (...args) => refreshSelected(coordinates, ...args);
-
 function openNamedWriter(
   paths,
   coordinates,
@@ -128,7 +134,6 @@ function openNamedWriter(
     docxExtractor: bind(adapters?.docxExtractor),
   });
 }
-
 function requireAdapters(sources, adapters) {
   if (
     sources.some(
@@ -140,7 +145,6 @@ function requireAdapters(sources, adapters) {
   )
     throw Error("unavailable-extraction-profile");
 }
-
 function publishRefreshAuthority(refresh, indexed, move, coordinates, prior, profile) {
   const published = publishNamedPlan(refresh, indexed, move, coordinates, prior?.verify);
   if (prior && !published) {
@@ -161,6 +165,13 @@ function publishRefreshAuthority(refresh, indexed, move, coordinates, prior, pro
   return authority;
 }
 
+function preparePublication(refresh, view, move, coordinates, prior, profile) {
+  if (profile === MD_SCALE_PROFILE) checkStorageHeadroom(refresh.paths.root);
+  const indexed = profile === MD_SCALE_PROFILE ? undefined : view.indexedSources();
+  const authority = publishRefreshAuthority(refresh, indexed, move, coordinates, prior, profile);
+  return { indexed, authority };
+}
+
 async function refreshNamed(
   coordinates,
   root,
@@ -170,6 +181,7 @@ async function refreshNamed(
   envelope,
   expected,
   profile,
+  verifyLease,
 ) {
   signal?.throwIfAborted();
   const bootstrap =
@@ -202,7 +214,14 @@ async function refreshNamed(
           unchanged(stat, lstatSync(paths.db, { bigint: true }));
         };
       });
-    const verifyWrite = restrictedPublicationFence(profile, prior, () => authority, observed);
+    const verifyWrite = restrictedPublicationFence(
+      profile,
+      prior,
+      () => authority,
+      observed,
+      checkStorageHeadroom,
+      verifyLease,
+    );
     view = openNamedWriter(
       paths,
       coordinates,
@@ -213,26 +232,33 @@ async function refreshNamed(
       { onCreate, authority: prior, verifyWrite },
     );
     prior?.verify();
-    const indexed = view.indexedSources();
-    authority = publishRefreshAuthority(refresh, indexed, move, coordinates, prior, profile);
-    const changes = await writeCandidatePlan(
-      coordinates,
-      paths,
-      plan,
-      observed,
-      view,
-      indexed,
-      authority,
-      adapters,
-      signal,
-      openBatchedPdfIndex,
-    );
-    return finishNamedRefresh(view, plan, observed, authority, changes);
+    const publication = preparePublication(refresh, view, move, coordinates, prior, profile);
+    authority = publication.authority;
+    return await finishRefresh(refresh, view, publication.indexed, authority, adapters, signal);
   } finally {
     prior?.close();
     authority?.close();
     view?.close();
   }
+}
+
+async function finishRefresh(refresh, view, indexed, authority, adapters, signal) {
+  const { paths, plan, observed } = refresh;
+  if (authority.profile === MD_SCALE_PROFILE)
+    return await reconcileRestricted(view, plan, observed, authority, signal);
+  const changes = await writeCandidatePlan(
+    refresh.catalogCoordinates,
+    paths,
+    plan,
+    observed,
+    view,
+    indexed,
+    authority,
+    adapters,
+    signal,
+    openBatchedPdfIndex,
+  );
+  return finishNamedRefresh(view, plan, observed, authority, changes);
 }
 
 function bindOwnerAuthority(root, coordinates, envelope, expected, profile) {
@@ -250,6 +276,7 @@ async function refreshSelected(
   envelope,
   expected,
   profile,
+  verifyLease,
 ) {
   signal?.throwIfAborted();
   if (
@@ -268,12 +295,28 @@ async function refreshSelected(
     if (pathsRequested.some((path) => !byPath.has(path))) return required;
     const selected = selectedRefreshReads(paths, coordinates, authority, pathsRequested);
     if (!selected) return required;
-    const verifyWrite = restrictedPublicationFence(profile, authority, () => undefined, selected);
+    const verifyWrite = restrictedPublicationFence(
+      profile,
+      authority,
+      () => undefined,
+      selected,
+      checkStorageHeadroom,
+      verifyLease,
+    );
     view = openNamedWriter(paths, coordinates, adapters, selected, false, envelope, {
       authority,
       verifyWrite,
     });
     authority.verify();
+    if (profile === MD_SCALE_PROFILE)
+      return await refreshRestrictedSelection(
+        view,
+        byPath,
+        pathsRequested,
+        selected,
+        authority,
+        signal,
+      );
     const indexed = view.indexedSources();
     if (
       selectionNeedsReconciliation(
@@ -328,26 +371,27 @@ async function refreshSelected(
 }
 
 // A retained reader amortizes the committed proof until its physical authority retires.
-function openOwnerReader(root, coordinates, verified, expected, envelope, profile) {
-  const authority = bindOwnerAuthority(root, coordinates, envelope, expected, profile);
-  let view;
+function openOwnerReader(root, coordinates, verified, expected, envelope, profile, worker) {
+  const authority =
+    worker?.prior ?? bindOwnerAuthority(root, coordinates, envelope, expected, profile);
+  let view = worker?.view;
   function close() {
     view?.close();
     view = undefined;
     authority.close();
   }
   try {
-    const before = pilotIndexStamp(root, profile);
+    const before = worker?.before ?? pilotIndexStamp(root, profile);
     const paths = pilotPaths(root, profile);
     const { db, sources } = paths;
     const practical = coordinates === PRACTICAL_COORDINATES;
-    if (practical)
+    if (!worker && practical)
       view = readPracticalNamedView(
         db,
         authority.scope,
         bindPracticalEnvelope(db, authority.scope, authority.envelope),
       );
-    else
+    else if (!worker)
       view = verified
         ? readAdmittedNamedCandidates(db, authority.scope, coordinates, authority.sources)
         : readCandidateMixedView(db, authority.scope);
@@ -358,7 +402,7 @@ function openOwnerReader(root, coordinates, verified, expected, envelope, profil
       verifyIndexStamp(stamp, pilotIndexStamp(root, profile));
     };
     const catalog = authority.sources;
-    const admission = new Map(catalog.map(({ id, pathKey }) => [id, pathKey]));
+    const admission = worker?.proof ?? new Map(catalog.map(({ id, pathKey }) => [id, pathKey]));
     function guarded(work) {
       try {
         verify();
@@ -407,7 +451,9 @@ function openOwnerReader(root, coordinates, verified, expected, envelope, profil
     return {
       search,
       resolve: (ref, project = markdownEditorTarget) =>
-        guarded(() => resolveNamedOriginal(view, catalog, paths, coordinates, ref, project)),
+        guarded(() =>
+          resolveNamedOriginal(view, catalog ?? admission, paths, coordinates, ref, project),
+        ),
       close,
     };
   } catch (error) {
@@ -418,8 +464,11 @@ function openOwnerReader(root, coordinates, verified, expected, envelope, profil
 
 export const openPracticalNamedReader = (root, expected, envelope) =>
   openOwnerReader(root, PRACTICAL_COORDINATES, false, expected, envelope);
-export const openRestrictedPracticalMarkdownReader = (root, expected) =>
-  openOwnerReader(root, PRACTICAL_COORDINATES, true, expected, undefined, MD_SCALE_PROFILE);
+export function openRestrictedPracticalMarkdownReader(root, expected, fixedWorker = false) {
+  const worker = fixedWorker ? openRestrictedWorkerReader(root, expected) : undefined;
+  const profile = MD_SCALE_PROFILE;
+  return openOwnerReader(root, PRACTICAL_COORDINATES, true, expected, undefined, profile, worker);
+}
 
 export function searchCandidateNamedMixed(root, query, mode = "strict") {
   const reader = openOwnerReader(root, coordinates, mode === "verified");

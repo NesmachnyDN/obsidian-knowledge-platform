@@ -1,5 +1,4 @@
 import { mixedReaderMode, searchEnvelope, RESTRICTED_PRACTICAL_MODE } from "./mixed-pilot-mode.mjs";
-import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 // Named parent: authority and owned transport only, no storage.
 import { fileURLToPath } from "node:url";
 import { supportedRuntime, validMarkdownPilotRoot } from "../fixture-child-protocol.mjs";
@@ -15,7 +14,11 @@ import {
   bindMarkdownObservedChild,
   bindNamedMixedObservedChild,
 } from "./markdown-observed-session.mjs";
-import { bindNamedPilotAuthority, bindNamedPilotAuthorityAsync } from "./named-pilot-authority.mjs";
+import {
+  bindNamedPilotAuthority,
+  bindNamedPilotAuthorityAsync,
+  bindRestrictedAuthorityAsync,
+} from "./named-pilot-authority.mjs";
 import { spawnOwnedReader } from "./owned-reader-launch.mjs";
 import { validToken } from "./markdown-maintenance-protocol.mjs";
 import {
@@ -97,13 +100,14 @@ async function startPortableNamedReader(root, ticket, expected, mode, current) {
   const restricted = mode === RESTRICTED_PRACTICAL_MODE;
   let binding;
   try {
-    binding = await bindNamedPilotAuthorityAsync(
-      root,
-      expected,
-      mixedSearchCoordinates(mode),
-      searchEnvelope(mode),
-      restricted ? MD_SCALE_PROFILE : undefined,
-    );
+    binding = restricted
+      ? await bindRestrictedAuthorityAsync(root, expected)
+      : await bindNamedPilotAuthorityAsync(
+          root,
+          expected,
+          mixedSearchCoordinates(mode),
+          searchEnvelope(mode),
+        );
   } catch (error) {
     if (error?.message === "REVOKED") throw error;
     throw Error("BAD_REQUEST");

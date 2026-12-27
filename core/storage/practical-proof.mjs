@@ -9,8 +9,10 @@ import {
   MD_SCALE_PROFILE,
 } from "../extraction-profile.mjs";
 import { exact } from "../evidence-shape.mjs";
+import { validPendingAdmission } from "../admission-token.mjs";
 import { checkedTerminal } from "../pdf-batched-wire.mjs";
 import { descriptorForPath } from "../practical-profiles.mjs";
+import { checkOwnerConnection } from "../source-coordinates.mjs";
 import { MAX_SOURCES } from "../source-primitives.mjs";
 
 function invalid() {
@@ -85,7 +87,8 @@ function checkBinary(reads, source, descriptor, detail) {
   } else checkPdf(source, detail, rows, descriptor);
 }
 
-export function verifyPracticalRows(db, reads) {
+export function verifyPracticalRows(db, reads, owner) {
+  checkOwnerConnection(db, owner);
   // Validate physical column types and lengths before projecting even one binary row.
   const bad = db.prepare(`SELECT 1 FROM evidence e JOIN source s ON s.id=e.source
     WHERE s.profile<>? AND (s.outcome NOT IN ('partial','complete') OR typeof(e.unit)<>'text'
@@ -105,17 +108,19 @@ export function verifyPracticalRows(db, reads) {
   )
     invalid();
   const count = db.prepare("SELECT count(*) AS n FROM evidence WHERE source=?");
-  for (const { id } of db.prepare("SELECT id FROM source LIMIT ?").iterate(MAX_SOURCES + 1)) {
+  for (const { id } of db
+    .prepare("SELECT id FROM source LIMIT ?")
+    .iterate(owner ? -1 : MAX_SOURCES + 1)) {
+    owner?.signal?.throwIfAborted();
     const source = reads.one(id);
     const detail = JSON.parse(source.detail);
     if (JSON.stringify(detail) !== source.detail) invalid();
     if (source.outcome === "pending") {
       if (
         source.detail !== "{}" &&
-        !(
-          exact(detail, ["fixtureAdmission"]) &&
-          typeof detail.fixtureAdmission === "string" &&
-          /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(detail.fixtureAdmission)
+        !validPendingAdmission(
+          detail,
+          source.scope === "restricted" && source.profile === MD_SCALE_PROFILE,
         )
       )
         invalid();

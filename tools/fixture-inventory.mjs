@@ -118,11 +118,18 @@ function inventoryReadFailed(error) {
   throw error;
 }
 
-function checkedInventoryFile(path, device, maxBytes, read, skipAbove) {
+function checkedInventoryFile(path, device, maxBytes, read, skipAbove, reuse) {
   const { stat, limit, verify } = inventoryFile(path, device, maxBytes);
   // Ordinary discovery may explicitly omit an observed oversized source.
   // Its owner must recheck this exact stamp before reporting the exclusion.
   if (skipAbove !== undefined && stat.size > BigInt(skipAbove)) return { stat, oversized: true };
+  const cached = reuse?.(stat);
+  if (cached !== undefined) {
+    if (typeof cached !== "string" || !/^[0-9a-f]{64}$/u.test(cached))
+      throw Error("invalid-discovery-checkpoint");
+    unchanged(stat, lstatSync(path, { bigint: true }));
+    return { stat, digest: cached, reused: true };
+  }
   try {
     return finishInventoryFile(path, stat, read(path, limit, verify));
   } catch (error) {
@@ -143,17 +150,31 @@ export function readInventoryFile(path, device, maxBytes, skipAbove) {
   );
 }
 
-export function digestInventoryFile(path, device, maxBytes, skipAbove) {
-  return checkedInventoryFile(path, device, maxBytes, digestFixtureFile, skipAbove);
+export function digestInventoryFile(path, device, maxBytes, skipAbove, reuse) {
+  return checkedInventoryFile(path, device, maxBytes, digestFixtureFile, skipAbove, reuse);
 }
 
-export async function digestInventoryFileAsync(path, device, maxBytes, collectBytes = false) {
+// A trusted synchronous observer consumes the same bounded digest chunks.
+// Chunks are borrowed only during the callback; no bytes may be retained.
+export function visitInventoryFile(path, device, maxBytes, visit) {
+  return checkedInventoryFile(path, device, maxBytes, (file, max, verify) =>
+    digestFixtureFile(file, max, verify, visit),
+  );
+}
+
+export async function digestInventoryFileAsync(
+  path,
+  device,
+  maxBytes,
+  collectBytes = false,
+  visit,
+) {
   const { stat, limit, verify } = inventoryFile(path, device, maxBytes);
   try {
     return finishInventoryFile(
       path,
       stat,
-      await digestFixtureFileAsync(path, limit, verify, collectBytes),
+      await digestFixtureFileAsync(path, limit, verify, collectBytes, visit),
     );
   } catch (error) {
     inventoryReadFailed(error);

@@ -70,9 +70,16 @@ export function publicationFence(checkOwner, original, maxBytes = MAX_SOURCE_BYT
 
 // A rotated catalogue retains the prior physical grant, while the current
 // authority owns the new exact catalogue and the prepared source stamps.
-export function restrictedPublicationFence(profile, prior, current, observed) {
+export function restrictedPublicationFence(
+  profile,
+  prior,
+  current,
+  observed,
+  checkStorage,
+  verifyLease,
+) {
   if (profile !== MD_SCALE_PROFILE) return undefined;
-  return publicationFence(
+  const verify = publicationFence(
     (full) => {
       const rotated = current();
       if (rotated) prior.verifyCoordinates();
@@ -82,6 +89,11 @@ export function restrictedPublicationFence(profile, prior, current, observed) {
     observed.original,
     MD_SCALE_DESCRIPTOR.maxBytes,
   );
+  return (preparedPaths) => {
+    verifyLease?.();
+    if (Array.isArray(preparedPaths)) checkStorage(prior.root);
+    verify(preparedPaths);
+  };
 }
 
 export function selectionNeedsReconciliation(indexed, byPath, selectedIds) {
@@ -165,7 +177,7 @@ export function stageTargets(indexed, sources, moved, changes) {
   });
 }
 
-function stagePending(view, targets, changes) {
+export function stagePending(view, targets, changes) {
   const pending = [];
   for (let offset = 0; offset < targets.length; offset += MAX_MARKDOWN_BATCH) {
     const group = targets.slice(offset, offset + MAX_MARKDOWN_BATCH);
@@ -283,7 +295,10 @@ export function prepareNamedRefresh(root, move, coordinates, envelope, boundSour
         bindPracticalEnvelope(paths.sources, "public", envelope),
       );
   const next = reconcileCatalog(previous, observed.files, move, catalogCoordinates);
-  const plan = currentPlan(next.sources, observed, coordinates);
+  const plan =
+    profile === MD_SCALE_PROFILE
+      ? { sources: next.sources, excluded: observed.excluded }
+      : currentPlan(next.sources, observed, coordinates);
   return { paths, previous, observed, next, plan, mixed, envelope, catalogCoordinates };
 }
 
@@ -294,9 +309,11 @@ export function publishNamedPlan(
   coordinates,
   verifyPrior,
 ) {
-  const before = new Map(previous.map((entry) => [entry.id, entry.pathKey]));
-  if (move !== undefined && indexed.some((row) => before.get(row.id) !== row.pathKey))
-    throw Error("refresh-before-move");
+  if (move !== undefined) {
+    const before = new Map(previous.map((entry) => [entry.id, entry.pathKey]));
+    if (indexed.some((row) => before.get(row.id) !== row.pathKey))
+      throw Error("refresh-before-move");
+  }
   observed.verify();
   if (next.changed)
     return saveCatalog(

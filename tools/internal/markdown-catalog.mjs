@@ -1,5 +1,5 @@
 // Owner-held identity metadata only; derived search/evidence remains in SQLite.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -7,7 +7,9 @@ import {
   fstatSync,
   lstatSync,
   openSync,
+  realpathSync,
   renameSync,
+  statfsSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -16,14 +18,26 @@ import { isDeepStrictEqual } from "node:util";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { exact } from "../../core/evidence-shape.mjs";
 import { MAX_SOURCES, sourceDigest } from "../../core/source-primitives.mjs";
-import { MARKDOWN_COORDINATES, corpusByteLimit } from "../../core/source-coordinates.mjs";
+import {
+  MARKDOWN_COORDINATES,
+  MAX_MARKDOWN_BATCH,
+  SCALE_MARKDOWN_COORDINATES,
+  corpusByteLimit,
+} from "../../core/source-coordinates.mjs";
 import {
   digestInventoryFile,
   digestInventoryFileAsync,
   readInventoryFile,
+  visitInventoryFile,
 } from "../fixture-inventory.mjs";
 
 const MAX_CATALOG_BYTES = 16 * 1024 * 1024;
+
+function validCatalogRecord(entry, coordinates) {
+  return (
+    exact(entry, ["id", "pathKey"]) && coordinates.id(entry.id) && coordinates.path(entry.pathKey)
+  );
+}
 
 export function validateMarkdownCatalog(value, coordinates = MARKDOWN_COORDINATES, envelope) {
   corpusByteLimit(coordinates, "public", envelope);
@@ -41,13 +55,7 @@ export function validateMarkdownCatalog(value, coordinates = MARKDOWN_COORDINATE
   const ids = new Set(),
     paths = new Set();
   for (const entry of value.sources) {
-    if (
-      !exact(entry, ["id", "pathKey"]) ||
-      !coordinates.id(entry.id) ||
-      !coordinates.path(entry.pathKey) ||
-      ids.has(entry.id) ||
-      paths.has(entry.pathKey)
-    )
+    if (!validCatalogRecord(entry, coordinates) || ids.has(entry.id) || paths.has(entry.pathKey))
       throw Error("invalid-markdown-catalog");
     ids.add(entry.id);
     paths.add(entry.pathKey);
@@ -71,6 +79,107 @@ function decodeCatalog(bytes, coordinates, envelope) {
 
 export function loadCatalog(path, coordinates, envelope) {
   return decodeCatalog(catalogRead(path).bytes, coordinates, envelope);
+}
+
+// Canonical bounded records: 1024 UTF-8 path bytes, JSON escaping, UUID/framing.
+// Observation is not admission; owner must prove uniqueness and membership.
+const CATALOG_PREFIX = Buffer.from('{"version":1,"sources":[');
+const CATALOG_SUFFIX = Buffer.from("}\n");
+const MAX_RECORD_BYTES = 4096;
+
+function catalogRecordParser(visit) {
+  const record = Buffer.alloc(MAX_RECORD_BYTES);
+  let phase = "prefix",
+    offset = 0,
+    length = 0,
+    count = 0;
+  let quoted = false,
+    escaped = false;
+  function invalid() {
+    throw Error("invalid-markdown-catalog");
+  }
+  function frame(byte, expected, next) {
+    if (byte !== expected[offset++]) invalid();
+    if (offset === expected.length) {
+      phase = next;
+      offset = 0;
+    }
+  }
+  function finishRecord() {
+    const bytes = record.subarray(0, length);
+    const row = JSON.parse(catalogText(bytes));
+    if (
+      !validCatalogRecord(row, SCALE_MARKDOWN_COORDINATES) ||
+      !bytes.equals(Buffer.from(JSON.stringify({ id: row.id, pathKey: row.pathKey })))
+    )
+      invalid();
+    if (!Number.isSafeInteger(++count)) invalid();
+    if (visit(Object.freeze(row))?.then) throw Error("invalid-catalog-visitor");
+    length = 0;
+    phase = "separator";
+  }
+  function part(byte) {
+    if (length === record.length) invalid();
+    record[length++] = byte;
+    if (escaped) escaped = false;
+    else if (quoted && byte === 92) escaped = true;
+    else if (byte === 34) quoted = !quoted;
+    else if (!quoted && byte === 125) finishRecord();
+  }
+  function begin(byte) {
+    if (byte !== 123) invalid();
+    length = 0;
+    phase = "record";
+    part(byte);
+  }
+  function step(byte) {
+    if (phase === "prefix") frame(byte, CATALOG_PREFIX, "start");
+    else if (phase === "suffix") frame(byte, CATALOG_SUFFIX, "done");
+    else if (phase === "record") part(byte);
+    else if (phase === "start" || phase === "separator" || phase === "required") {
+      if (byte === 93 && phase !== "required") phase = "suffix";
+      else if (byte === 44 && phase === "separator") phase = "required";
+      else if (phase !== "separator") begin(byte);
+      else invalid();
+    } else invalid();
+  }
+  return {
+    accept(chunk) {
+      for (const byte of chunk) step(byte);
+    },
+    count() {
+      if (phase !== "done") invalid();
+      return count;
+    },
+  };
+}
+
+function restrictedCatalogExtent(path) {
+  const device = lstatSync(dirname(path), { bigint: true }).dev;
+  const maxBytes = Number(lstatSync(path, { bigint: true }).size);
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw Error("invalid-markdown-catalog");
+  return { device, maxBytes };
+}
+
+function prepareRestrictedCatalogScan(path, visit) {
+  if (typeof visit !== "function") throw Error("invalid-catalog-visitor");
+  return { ...restrictedCatalogExtent(path), parser: catalogRecordParser(visit) };
+}
+
+// Streaming records require an independent uniqueness proof. The worker
+// supplies that proof and the host checks the selected coordinates.
+export function observeRestrictedCatalogEntries(path, visit) {
+  const { device, maxBytes, parser } = prepareRestrictedCatalogScan(path, visit);
+  const observed = visitInventoryFile(path, device, maxBytes, parser.accept);
+  return { ...observed, count: parser.count() };
+}
+
+// The host counterpart yields during the same bounded digest reads; it does
+// not load SQLite or retain the entire catalogue in the renderer.
+export async function observeRestrictedCatalogEntriesAsync(path, visit) {
+  const { device, maxBytes, parser } = prepareRestrictedCatalogScan(path, visit);
+  const observed = await digestInventoryFileAsync(path, device, maxBytes, false, parser.accept);
+  return { ...observed, count: parser.count() };
 }
 
 function fingerprint({ bytes, stat }) {
@@ -99,8 +208,7 @@ export async function observeCatalogAsync(path, coordinates, envelope) {
   return { sources: validateMarkdownCatalog(parsed, coordinates, envelope), ...observed };
 }
 
-// A previously validated catalogue is unchanged only if its exact bytes and
-// descriptor identity still match; a second decode cannot add evidence.
+// Revalidate exact bytes and descriptor identity; no second decode needed.
 export function catalogFingerprint(path) {
   return catalogRead(path, digestInventoryFile);
 }
@@ -109,18 +217,188 @@ export function catalogFingerprintAsync(path) {
   return catalogRead(path, digestInventoryFileAsync);
 }
 
-// A single owner commits the complete catalogue before derived reconciliation.
-// Normal process interruption cannot expose a partially written JSON document.
-export function saveCatalog(path, sources, coordinates, envelope, verifyPrior) {
-  const value = { version: 1, sources, ...(envelope === undefined ? {} : { envelope }) };
-  validateMarkdownCatalog(value, coordinates, envelope);
-  const bytes = Buffer.from(JSON.stringify(value) + "\n");
-  if (bytes.length > MAX_CATALOG_BYTES) throw Error("catalog-byte-limit");
+// Only after a successful restricted canonical/uniqueness observation: rehash
+// exact physical bytes without repeating record parsing or applying legacy caps.
+export function restrictedCatalogFingerprint(path) {
+  const { device, maxBytes } = restrictedCatalogExtent(path);
+  return digestInventoryFile(path, device, maxBytes);
+}
+
+export function restrictedCatalogFingerprintAsync(path) {
+  const { device, maxBytes } = restrictedCatalogExtent(path);
+  return digestInventoryFileAsync(path, device, maxBytes);
+}
+
+// Connection-local TEMP is not an authority; require private placement.
+// Caller owns page budget, retirement, and grant/storage checkpoints.
+const restrictedRows = new WeakMap();
+
+export function privateTempRoot(root) {
+  const stat = lstatSync(root, { bigint: true });
+  if (
+    process.env.SQLITE_TMPDIR !== root ||
+    process.env.TMPDIR !== root ||
+    realpathSync(root) !== root ||
+    !stat.isDirectory() ||
+    stat.uid !== BigInt(process.getuid()) ||
+    (stat.mode & 0o777n) !== 0o700n
+  )
+    throw Error("invalid-catalog-scratch");
+  return `${stat.dev}:${stat.ino}`;
+}
+
+function prepareIdentityTable(db, root, pages) {
+  if (!Number.isSafeInteger(pages) || pages < 1 || pages > 4294967294)
+    throw Error("invalid-catalog-page-budget");
+  if (db.isTransaction || db.prepare("SELECT 1 FROM temp.sqlite_schema LIMIT 1").get())
+    throw Error("catalog-scratch-busy");
+  db.exec("PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-2048");
+  const { page_size: size } = db.prepare("PRAGMA temp.page_size").get();
+  const { bavail, bsize } = statfsSync(root, { bigint: true });
+  if (BigInt(pages) * BigInt(size) > bavail * bsize) throw Error("index-storage-pressure");
+  const max = db.prepare(`PRAGMA temp.max_page_count=${pages}`).get().max_page_count;
+  if (
+    max !== pages ||
+    db.prepare("PRAGMA temp_store").get().temp_store !== 1 ||
+    db.prepare("PRAGMA temp.cache_size").get().cache_size !== -2048
+  )
+    throw Error("invalid-catalog-page-budget");
+  db.exec(
+    "CREATE TEMP TABLE okp_owner_identity(id TEXT NOT NULL UNIQUE,path_key TEXT NOT NULL UNIQUE)",
+  );
+}
+
+function identityPages(db, check, table) {
+  const page = db.prepare(
+    `SELECT id,path_key AS pathKey FROM temp.${table} WHERE path_key>? ORDER BY path_key LIMIT ?`,
+  );
+  return function* () {
+    let after = "";
+    for (;;) {
+      check();
+      const rows = page.all(after, MAX_MARKDOWN_BATCH);
+      if (!rows.length) return;
+      after = rows.at(-1).pathKey;
+      yield* rows;
+    }
+  };
+}
+
+export function prepareRestrictedCatalogRows(db, root, pages, checkpoint) {
+  if (typeof checkpoint !== "function") throw Error("invalid-catalog-checkpoint");
+  const identity = privateTempRoot(root);
+  let failed = false;
+  function check() {
+    if (failed) throw Error("invalid-catalog-proof");
+    try {
+      checkpoint();
+      if (privateTempRoot(root) !== identity) throw Error("invalid-catalog-scratch");
+    } catch (error) {
+      failed = true;
+      throw error;
+    }
+  }
+  check();
+  prepareIdentityTable(db, root, pages);
+  return bindIdentityRows(db, check, "okp_owner_identity");
+}
+
+// The desired set shares the prior proof's checked placement and page budget.
+export function prepareDesiredRows(prior) {
+  const bound = restrictedRows.get(prior);
+  if (!bound || bound.table !== "okp_owner_identity") throw Error("invalid-catalog-proof");
+  bound.ready();
+  const { db } = bound;
+  db.exec(
+    "CREATE TEMP TABLE okp_owner_desired(id TEXT NOT NULL UNIQUE,path_key TEXT NOT NULL UNIQUE)",
+  );
+  return bindIdentityRows(db, bound.ready, "okp_owner_desired");
+}
+
+function bindIdentityRows(db, check, table) {
+  let failed = false;
+  const insert = db.prepare(`INSERT INTO temp.${table}(id,path_key) VALUES(?,?)`);
+  const find = db.prepare(`SELECT path_key AS pathKey FROM temp.${table} WHERE id=?`);
+  const byPath = db.prepare(`SELECT id FROM temp.${table} WHERE path_key=?`);
+  let count = 0,
+    sealed = false;
+  function ready() {
+    if (failed || !sealed) throw Error("invalid-catalog-proof");
+    check();
+  }
+  const proof = Object.freeze({
+    add(row) {
+      if (sealed || failed) throw Error("invalid-catalog-proof");
+      try {
+        if (count % MAX_MARKDOWN_BATCH === 0) check();
+        if (!validCatalogRecord(row, SCALE_MARKDOWN_COORDINATES))
+          throw Error("invalid-markdown-catalog");
+        insert.run(row.id, row.pathKey);
+        if (!Number.isSafeInteger(++count)) throw Error("invalid-markdown-catalog");
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    },
+    seal(expectedCount) {
+      if (failed || sealed || expectedCount !== count) throw Error("invalid-catalog-proof");
+      check();
+      sealed = true;
+    },
+    get(id) {
+      ready();
+      if (!SCALE_MARKDOWN_COORDINATES.id(id)) throw Error("invalid-markdown-catalog");
+      return find.get(id)?.pathKey;
+    },
+    idFor(pathKey) {
+      ready();
+      if (!SCALE_MARKDOWN_COORDINATES.path(pathKey)) throw Error("invalid-markdown-catalog");
+      return byPath.get(pathKey)?.id;
+    },
+    close() {
+      if (!restrictedRows.delete(proof)) return;
+      failed = true;
+      db.exec(`DROP TABLE temp.${table}`);
+    },
+  });
+  restrictedRows.set(proof, {
+    db,
+    table,
+    ready,
+    rows: identityPages(db, ready, table),
+    count: () => count,
+  });
+  return proof;
+}
+
+export function restrictedIdentities(proof) {
+  const bound = restrictedRows.get(proof);
+  if (!bound) throw Error("invalid-catalog-proof");
+  bound.ready();
+  return { rows: bound.rows, size: bound.count() };
+}
+
+// Bind the entire canonical descriptor scan to the provisional TEMP proof.
+// A malformed/replaced catalogue or duplicate row cannot return a sealed proof.
+export function loadRestrictedCatalogRows(path, db, root, pages, checkpoint) {
+  const proof = prepareRestrictedCatalogRows(db, root, pages, checkpoint);
+  try {
+    const observed = observeRestrictedCatalogEntries(path, proof.add);
+    proof.seal(observed.count);
+    return { proof, observed };
+  } catch (error) {
+    proof.close();
+    throw error;
+  }
+}
+
+// Atomic catalogue publication precedes derived reconciliation.
+function publishCatalog(path, write, verifyPrior) {
   const temporary = path + "." + randomUUID();
   const fd = openSync(temporary, "wx", 0o600);
   let published = false;
   try {
-    writeFileSync(fd, bytes);
+    const digest = write(fd);
     fsyncSync(fd);
     verifyPrior?.();
     renameSync(temporary, path);
@@ -131,11 +409,70 @@ export function saveCatalog(path, sources, coordinates, envelope, verifyPrior) {
     } finally {
       closeSync(dir);
     }
-    if (verifyPrior) return { stat: fstatSync(fd, { bigint: true }), digest: sourceDigest(bytes) };
+    if (verifyPrior) return { stat: fstatSync(fd, { bigint: true }), digest };
   } finally {
     closeSync(fd);
     if (!published) unlinkSync(temporary);
   }
+}
+
+export function saveCatalog(path, sources, coordinates, envelope, verifyPrior) {
+  const value = { version: 1, sources, ...(envelope === undefined ? {} : { envelope }) };
+  validateMarkdownCatalog(value, coordinates, envelope);
+  const bytes = Buffer.from(JSON.stringify(value) + "\n");
+  if (bytes.length > MAX_CATALOG_BYTES) throw Error("catalog-byte-limit");
+  return publishCatalog(
+    path,
+    (fd) => {
+      writeFileSync(fd, bytes);
+      return verifyPrior ? sourceDigest(bytes) : undefined;
+    },
+    verifyPrior,
+  );
+}
+
+// The owner must also bind discovery and revalidate the prior catalogue.
+export function saveRestrictedCatalog(path, proof, verifyPrior) {
+  const bound = restrictedRows.get(proof);
+  if (!bound || typeof verifyPrior !== "function") throw Error("invalid-catalog-proof");
+  bound.ready();
+  return publishCatalog(
+    path,
+    (fd) => {
+      const hash = createHash("sha256");
+      const available = () => {
+        const { bavail, bsize } = statfsSync(dirname(path), { bigint: true });
+        return bavail * bsize - 64n * 1024n ** 2n;
+      };
+      const allowance = available() / 4n;
+      let written = 0n;
+      function write(bytes) {
+        const length = BigInt(Buffer.byteLength(bytes));
+        if (written + length > allowance || length > available())
+          throw Error("index-storage-pressure");
+        writeFileSync(fd, bytes);
+        written += length;
+        hash.update(bytes);
+      }
+      write(CATALOG_PREFIX);
+      let count = 0;
+      for (const row of bound.rows()) {
+        if (!validCatalogRecord(row, SCALE_MARKDOWN_COORDINATES))
+          throw Error("invalid-markdown-catalog");
+        const { id, pathKey } = row;
+        if (count++) write(",");
+        write(JSON.stringify({ id, pathKey }));
+      }
+      if (count !== bound.count()) throw Error("invalid-catalog-proof");
+      write("]");
+      write(CATALOG_SUFFIX);
+      return hash.digest("hex");
+    },
+    () => {
+      bound.ready();
+      verifyPrior();
+    },
+  );
 }
 
 export function reconcileCatalog(previous, files, move, coordinates = MARKDOWN_COORDINATES) {

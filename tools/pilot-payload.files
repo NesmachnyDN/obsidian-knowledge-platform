@@ -1,4 +1,5 @@
 LICENSE
+core/admission-token.mjs
 core/bounded-frames.mjs
 core/coverage-contract.mjs
 core/current-coverage.mjs
@@ -90,6 +91,10 @@ tools/internal/portable-markdown-pilot.mjs
 tools/internal/portable-worker.mjs
 tools/internal/practical-presentation.mjs
 tools/internal/prepare-pilot-fixture.mjs
+tools/internal/restricted-discovery.mjs
+tools/internal/restricted-lease.mjs
+tools/internal/restricted-owner.mjs
+tools/internal/restricted-reconcile.mjs
 tools/markdown-inventory.mjs
 tools/markdown-maintenance-worker.mjs
 tools/markdown-pilot.mjs

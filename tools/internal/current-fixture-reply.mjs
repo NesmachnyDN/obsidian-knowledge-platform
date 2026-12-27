@@ -146,8 +146,15 @@ function validControlReply(message, op, id, scope, limit, mixed) {
   );
 }
 
+function validObservedResult(result, byId, basis, mode, limit) {
+  return mode === "verified"
+    ? validCandidateResult(result, limit)
+    : exact(result, ["summary", "hits"]) && validSummary(result.summary, byId.size, basis);
+}
+
 function bindReply(byId, basis, mode = "strict", mixed = false) {
   return (message, op, id, scope, limit) => {
+    if (!message || typeof message !== "object") return false;
     if (op === "close" || message.ok === false)
       return validControlReply(message, op, id, scope, limit, mixed);
     return (
@@ -156,13 +163,16 @@ function bindReply(byId, basis, mode = "strict", mixed = false) {
       message.id === id &&
       message.ok === true &&
       Array.isArray(message.result?.hits) &&
-      (mode === "verified"
-        ? validCandidateResult(message.result, limit)
-        : exact(message.result, ["summary", "hits"]) &&
-          validSummary(message.result.summary, byId.size, basis)) &&
+      validObservedResult(message.result, byId, basis, mode, limit) &&
       message.result.hits.length <= limit &&
       (mixed !== PRACTICAL_COORDINATES || uniquePracticalHits(message.result.hits)) &&
-      message.result.hits.every((hit) => hitValid(hit, byId, mixed))
+      message.result.hits.every((hit) =>
+        byId
+          ? hitValid(hit, byId, mixed)
+          : SCALE_MARKDOWN_COORDINATES.id(hit?.sourceId) &&
+            SCALE_MARKDOWN_COORDINATES.path(hit.sourcePath) &&
+            validPracticalHit(hit, hit.sourcePath),
+      )
     );
   };
 }
@@ -202,6 +212,22 @@ export function mixedSearchCoordinates(mode) {
     ? CANDIDATE_MIXED_COORDINATES
     : isNamedMixedSearchMode(mode);
 }
+// The asynchronous host checks exact membership before delivery. This
+// framing check still validates the full Markdown shape and locator.
+export function streamedPracticalReply() {
+  const validate = bindReply(
+    undefined,
+    PRACTICAL_COORDINATES.basis,
+    "verified",
+    PRACTICAL_COORDINATES,
+  );
+  return (message, op, id, scope, limit) =>
+    scope === "restricted" &&
+    ["search", "close"].includes(op) &&
+    sizeWithin(message, MAX_RESPONSE_BYTES) &&
+    validate(message, op, id, scope, limit);
+}
+
 export function restrictedPracticalObservedReply(sources) {
   validateMarkdownCatalog({ version: 1, sources }, SCALE_MARKDOWN_COORDINATES);
   return namedObservedReply(sources, PRACTICAL_COORDINATES, "verified", "restricted");

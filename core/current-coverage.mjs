@@ -88,7 +88,7 @@ function diagnostics(row) {
   throw Error("invalid-current-diagnostics");
 }
 
-function classify(entry, row) {
+export function classify(entry, row) {
   if (entry.profile === null)
     return {
       outcome: "unsupported",

@@ -50,13 +50,15 @@ export function readFixtureFile(path, maxBytes, verify) {
 }
 
 // Rehash all exact bytes without allocating a catalogue-sized buffer.
-export function digestFixtureFile(path, maxBytes, verify) {
+export function digestFixtureFile(path, maxBytes, verify, visit) {
   return withFixtureFile(path, maxBytes, verify, (fd, max) => {
     // Small sources already fit in one bounded buffer, including the growth
     // sentinel. Retain the streaming path for larger admitted catalogues.
     if (max < CHUNK_BYTES) {
       const bytes = collect(fd, max);
-      return { digest: hash("sha256", bytes, "hex"), length: bytes.length };
+      const digest = hash("sha256", bytes, "hex");
+      visit?.(bytes);
+      return { digest, length: bytes.length };
     }
     const digest = createHash("sha256");
     const buffer = Buffer.allocUnsafe(Math.min(max + 1, CHUNK_BYTES));
@@ -66,7 +68,9 @@ export function digestFixtureFile(path, maxBytes, verify) {
       if (!count) break;
       length += count;
       if (length > max) throw Error("input-byte-limit");
-      digest.update(buffer.subarray(0, count));
+      const chunk = buffer.subarray(0, count);
+      digest.update(chunk);
+      visit?.(chunk);
     }
     return { digest: digest.digest("hex"), length };
   });
@@ -74,7 +78,7 @@ export function digestFixtureFile(path, maxBytes, verify) {
 
 // Host-only alternative: descriptor reads yield to the event loop, with the
 // same bounded growth sentinel and identity checks as the synchronous path.
-export async function digestFixtureFileAsync(path, max, verify, collectBytes = false) {
+export async function digestFixtureFileAsync(path, max, verify, collectBytes = false, visit) {
   const fd = await open(path, READ_FLAGS);
   let buffer;
   try {
@@ -95,7 +99,9 @@ export async function digestFixtureFileAsync(path, max, verify, collectBytes = f
       if (!bytesRead) break;
       length += bytesRead;
       if (length > max) throw Error("input-byte-limit");
-      digest.update(buffer.subarray(offset, offset + bytesRead));
+      const chunk = buffer.subarray(offset, offset + bytesRead);
+      digest.update(chunk);
+      visit?.(chunk);
     }
     verify(await fd.stat({ bigint: true }));
     return {

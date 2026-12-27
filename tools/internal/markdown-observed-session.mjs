@@ -13,6 +13,7 @@ import {
   markdownObservedReply,
   practicalMixedObservedReply,
   restrictedPracticalObservedReply,
+  streamedPracticalReply,
   namedMixedObservedReply,
   candidateMixedObservedReply,
 } from "./current-fixture-reply.mjs";
@@ -84,11 +85,7 @@ export function bindNamedMixedObservedChild(
   candidate = false,
 ) {
   const restricted = candidate === RESTRICTED_PRACTICAL_MODE;
-  if (
-    restricted &&
-    (mode !== "verified" || binding.scope !== "restricted" || binding.profile !== MD_SCALE_PROFILE)
-  )
-    throw Error("REVOKED");
+  if (restricted) verifyRestrictedBinding(binding, mode, asyncAuthority);
   const searchMode = restricted ? candidate : mixedReaderMode(candidate, mode);
   if (binding.envelope !== searchEnvelope(searchMode)) throw Error("REVOKED");
   const practical = isPracticalSearchMode(searchMode);
@@ -117,6 +114,16 @@ export function bindNamedMixedObservedChild(
   };
 }
 
+function verifyRestrictedBinding(binding, mode, asyncAuthority) {
+  if (
+    mode !== "verified" ||
+    binding.scope !== "restricted" ||
+    binding.profile !== MD_SCALE_PROFILE ||
+    (!binding.sources && (!asyncAuthority || typeof binding.verifyHits !== "function"))
+  )
+    throw Error("REVOKED");
+}
+
 function mixedProtocolOptions(binding, restricted, practical, candidate, mode) {
   return {
     markdownOriginal: restricted
@@ -127,7 +134,9 @@ function mixedProtocolOptions(binding, restricted, practical, candidate, mode) {
           ? candidateMixedOriginalProtocol
           : namedMixedOriginalProtocol,
     validateReply: restricted
-      ? restrictedPracticalObservedReply(binding.sources)
+      ? binding.sources
+        ? restrictedPracticalObservedReply(binding.sources)
+        : streamedPracticalReply()
       : (practical
           ? practicalMixedObservedReply
           : candidate

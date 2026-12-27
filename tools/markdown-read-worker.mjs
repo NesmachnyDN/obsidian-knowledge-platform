@@ -29,7 +29,7 @@ const channel = fixturePipe(
   true,
 );
 if (error) channel.send(responseError(0, error), channel.disconnect);
-else bind(channel, root, mode, token, true);
+else bind(channel, root, mode, token, true, true);
 
 function startupError() {
   if (!supportedRuntime()) return "INCOMPATIBLE";

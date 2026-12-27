@@ -1,4 +1,5 @@
 import { MARKDOWN_COORDINATES, MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
+import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 import { MAX_SOURCES } from "../../core/source-primitives.mjs";
 import { CURRENT_OUTCOMES } from "../../core/coverage-contract.mjs";
 import {
@@ -8,11 +9,35 @@ import {
   MAX_RESPONSE_BYTES,
 } from "../fixture-child-protocol.mjs";
 
+// Leave time for guarded claim cleanup and worker retirement before the
+// parent hard deadline. A monotonic check also works inside synchronous SQLite
+// and filesystem loops, where a timer-based AbortSignal cannot fire.
+export const RESTRICTED_HARD_DEADLINE_MS = 240_000;
+export const RESTRICTED_WORK_WINDOW_MS = RESTRICTED_HARD_DEADLINE_MS - 20_000;
+export class RestrictedWorkWindowExpired extends Error {}
+export function restrictedWorkBudget() {
+  const deadline = performance.now() + RESTRICTED_WORK_WINDOW_MS;
+  return Object.freeze({
+    throwIfAborted() {
+      if (performance.now() >= deadline)
+        throw new RestrictedWorkWindowExpired("maintenance-window-expired");
+    },
+  });
+}
+
 export const reconciliationRequired = () => ({
   status: "reconciliation-required",
   corpusFreshness: "unverified",
   completeWithinPlan: false,
 });
+export function isReconciliationRequired(result) {
+  return (
+    exact(result, ["status", "corpusFreshness", "completeWithinPlan"]) &&
+    result.status === "reconciliation-required" &&
+    result.corpusFreshness === "unverified" &&
+    result.completeWithinPlan === false
+  );
+}
 export const validToken = (token) => typeof token === "string" && /^[a-f0-9]{64}$/u.test(token);
 export function validPaths(paths, coordinates = MARKDOWN_COORDINATES) {
   return (
@@ -33,46 +58,53 @@ export function validMaintenanceRequest(request, coordinates = MARKDOWN_COORDINA
   );
 }
 // Full ordinary-owner reconciliation has already computed these scoped counts.
-export function validMaintenanceOutcomes(counts, expected) {
-  if (!exact(counts, CURRENT_OUTCOMES)) return false;
-  const values = CURRENT_OUTCOMES.map((key) => counts[key]);
-  if (!values.every((n) => Number.isSafeInteger(n) && n >= 0 && n <= MAX_SOURCES)) return false;
-  const total = values.reduce((sum, n) => sum + n, 0);
-  return total <= MAX_SOURCES && (expected === undefined || total === expected);
+function countLimit(profile) {
+  return profile === MD_SCALE_PROFILE ? Number.MAX_SAFE_INTEGER : MAX_SOURCES;
 }
 
-export function validMaintenanceOversized(oversized, catalogued) {
+export function validMaintenanceOutcomes(counts, expected, profile) {
+  const limit = countLimit(profile);
+  if (!exact(counts, CURRENT_OUTCOMES)) return false;
+  const values = CURRENT_OUTCOMES.map((key) => counts[key]);
+  if (!values.every((n) => Number.isSafeInteger(n) && n >= 0 && n <= limit)) return false;
+  const total = values.reduce((sum, n) => sum + n, 0);
+  return total <= limit && (expected === undefined || total === expected);
+}
+
+export function validMaintenanceOversized(oversized, catalogued, profile) {
   return (
     Number.isSafeInteger(oversized) &&
     oversized >= 0 &&
     Number.isSafeInteger(catalogued) &&
     catalogued >= 0 &&
-    oversized + catalogued <= MAX_SOURCES
+    oversized + catalogued <= countLimit(profile)
   );
 }
 
-function validFullResult(result, ordinary) {
+function validFullResult(result, ordinary, profile) {
   if (!ordinary) return result === null;
+  const practical = profile === MD_SCALE_PROFILE;
+  if (practical && isReconciliationRequired(result)) return true;
+  const keys = practical ? ["outcomes", "oversized", "unsupported"] : ["outcomes", "oversized"];
+  if (!exact(result, keys) || !validMaintenanceOutcomes(result.outcomes, undefined, profile))
+    return false;
+  const total = Object.values(result.outcomes).reduce((a, b) => a + b, 0);
   return (
-    exact(result, ["outcomes", "oversized"]) &&
-    validMaintenanceOutcomes(result.outcomes) &&
-    validMaintenanceOversized(
-      result.oversized,
-      Object.values(result.outcomes).reduce((a, b) => a + b, 0),
-    )
+    validMaintenanceOversized(result.oversized, total, profile) &&
+    (!practical || validMaintenanceOversized(result.unsupported, result.oversized + total, profile))
   );
 }
 
-export function validMaintenanceReply(reply, request, ordinary = false) {
+export function validMaintenanceReply(reply, request, ordinary = false, profile) {
   if (!sizeWithin(reply, MAX_RESPONSE_BYTES)) return false;
   if (exact(reply, ["error"]))
     return ["INCOMPATIBLE", "BAD_REQUEST", "MAINTENANCE_FAILED"].includes(reply.error);
   if (!exact(reply, ["token", "result"]) || !validToken(reply.token)) return false;
-  if (request.op === "reconcile") return validFullResult(reply.result, ordinary);
-  return validSelectedResult(reply, request);
+  if (request.op === "reconcile") return validFullResult(reply.result, ordinary, profile);
+  return validSelectedResult(reply, request, ordinary && profile === MD_SCALE_PROFILE);
 }
 
-function validSelectedResult(reply, request) {
+function validSelectedResult(reply, request, restricted) {
   const r = reply.result;
   if (
     reply.token !== request.token ||
@@ -80,8 +112,15 @@ function validSelectedResult(reply, request) {
     r.completeWithinPlan !== false
   )
     return false;
-  if (r.status === "reconciliation-required")
-    return exact(r, ["status", "corpusFreshness", "completeWithinPlan"]);
+  if (r.status === "reconciliation-required") return isReconciliationRequired(r);
+  if (r.status === "failed")
+    return (
+      restricted &&
+      exact(r, ["status", "corpusFreshness", "completeWithinPlan", "failed"]) &&
+      Number.isSafeInteger(r.failed) &&
+      r.failed > 0 &&
+      r.failed <= request.paths.length
+    );
   return (
     exact(r, ["status", "corpusFreshness", "completeWithinPlan", "changes"]) &&
     r.status === "updated" &&
