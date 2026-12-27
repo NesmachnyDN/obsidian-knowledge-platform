@@ -34,10 +34,10 @@ function retire(view, byPath, changes, signal, root) {
   for (const rows of pages(view, signal)) {
     for (const row of rows) {
       const obsolete = byPath.get(row.pathKey) !== row.id;
-      if (obsolete || row.outcome === "pending") {
+      if (obsolete) {
         checkStorageHeadroom(root);
         if (!view.remove(row.id, row.generation)) throw Error("refresh-not-ready");
-        if (obsolete) changes.removed++;
+        changes.removed++;
       }
     }
   }
@@ -47,49 +47,39 @@ function target(id, pathKey, files) {
   return { id, pathKey, profile: MD_SCALE_PROFILE, revision: files.get(pathKey).revision };
 }
 
-function stageTargets(view, byPath, files, root, changes, signal) {
+async function apply(view, byPath, files, read, root, changes, signal) {
   const entries = [];
-  function flush() {
+  async function flush() {
     signal?.throwIfAborted();
     const indexed = view.indexedBatch(entries.map(({ id }) => id));
     const batch = entries.filter((entry, i) => {
       const previous = indexed[i];
       if (previous && previous.pathKey !== entry.pathKey) throw Error("refresh-not-ready");
       if (previous?.revision !== entry.revision) return true;
-      if (previous.outcome === "pending") {
-        checkStorageHeadroom(root);
-        if (!view.remove(entry.id, previous.generation)) throw Error("refresh-not-ready");
-        return true;
-      }
+      if (previous.outcome === "pending") return true;
       changes.unchanged++;
       return false;
     });
     entries.length = 0;
     if (!batch.length) return;
     checkStorageHeadroom(root);
-    stagePending(view, batch, changes);
-  }
-  const rows = byPath.rows ? byPath.rows() : byPath;
-  for (const row of rows) {
-    const { pathKey, id } = byPath.rows ? row : { pathKey: row[0], id: row[1] };
-    entries.push(target(id, pathKey, files));
-    if (entries.length === MAX_MARKDOWN_BATCH) flush();
-  }
-  if (entries.length) flush();
-}
-
-async function apply(view, byPath, files, read, root, changes, signal) {
-  stageTargets(view, byPath, files, root, changes, signal);
-  // All obsolete revisions are retired before any new bytes are published.
-  // Committed generations serve as the checkpoint on a subsequent refresh.
-  for (const rows of pages(view, signal)) {
-    for (const { id, outcome, generation, pathKey } of rows) {
-      if (outcome !== "pending" || byPath.get(pathKey) !== id) continue;
+    // Restricted owner has no aggregate original-byte budget. Publish this
+    // bounded staged group now; committed generations survive the next window.
+    const pending = stagePending(view, batch, changes);
+    for (const { id, generation } of pending) {
+      signal?.throwIfAborted();
       checkStorageHeadroom(root);
       if (!(await view.replace(id, generation, read, signal))) throw Error("refresh-not-ready");
       changes.processed++;
     }
   }
+  const rows = byPath.rows ? byPath.rows() : byPath;
+  for (const row of rows) {
+    const { pathKey, id } = byPath.rows ? row : { pathKey: row[0], id: row[1] };
+    entries.push(target(id, pathKey, files));
+    if (entries.length === MAX_MARKDOWN_BATCH) await flush();
+  }
+  if (entries.length) await flush();
 }
 
 function summary(view, byPath, observed, signal) {

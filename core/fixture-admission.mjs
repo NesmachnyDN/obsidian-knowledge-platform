@@ -5,17 +5,26 @@ import { transaction } from "./storage/lexical-storage.mjs";
 
 const VACANT = "{}";
 
+export function hasPendingClaim(source) {
+  return source?.outcome === "pending" && source.detail !== VACANT;
+}
+
 // Pending detail is private to the lifecycle and is never published by the lexical reader.
 // Source revision and fixed extractor/options profile are both bound to the private claim.
 // Scope, generation and optional shared epoch are selected by snapshot and fence.
-export function bindFixtureAdmission(db, snapshot, fence, guardRelease = false) {
+export function bindFixtureAdmission(
+  db,
+  snapshot,
+  fence,
+  guardRelease = false,
+  cleanupFence = fence,
+) {
   const reserve = db.prepare(`UPDATE source SET detail=?
     WHERE id=? AND generation=? AND outcome='pending' AND detail=?`);
   const held = guardRelease
     ? db.prepare("SELECT count(*) AS total FROM source WHERE detail=?")
     : null;
-  function active(id, generation, claim) {
-    fence();
+  function matches(id, generation, claim) {
     const current = snapshot(id, generation);
     return (
       current?.outcome === "pending" &&
@@ -28,6 +37,10 @@ export function bindFixtureAdmission(db, snapshot, fence, guardRelease = false) 
       current.path_key === claim.pathKey &&
       current.detail === claim.token
     );
+  }
+  function active(id, generation, claim) {
+    fence();
+    return matches(id, generation, claim);
   }
   function acquireOne(id, generation, requiredProfile) {
     fence();
@@ -80,9 +93,10 @@ export function bindFixtureAdmission(db, snapshot, fence, guardRelease = false) 
             // Its continued presence requires the same full active identity.
             const { total } = held.get(claim.token);
             if (total === 0) return;
+            cleanupFence();
             if (
               total !== 1 ||
-              !active(id, generation, claim) ||
+              !matches(id, generation, claim) ||
               reserve.run(VACANT, id, generation, claim.token).changes !== 1
             )
               throw Error("fixture-admission-identity-mismatch");

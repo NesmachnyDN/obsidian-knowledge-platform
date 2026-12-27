@@ -18,7 +18,7 @@ import {
   transaction,
 } from "./storage/lexical-storage.mjs";
 import { bindFixtureMaintenance } from "./storage/fixture-repair.mjs";
-import { bindFixtureAdmission } from "./fixture-admission.mjs";
+import { bindFixtureAdmission, hasPendingClaim } from "./fixture-admission.mjs";
 import { bindFixtureWriter } from "./storage/shared-fixture-binding.mjs";
 import { bindPracticalPublication, ownedPracticalView } from "./practical-publication.mjs";
 import { checkedScaleRead } from "./source-primitives.mjs";
@@ -125,13 +125,15 @@ export function persistentPracticalView(
     docxExtractor,
   });
 }
-export function persistentRestrictedOwner(path, grant, verifyWrite) {
+export function persistentRestrictedOwner(path, grant, verifyWrite, verifyCleanup) {
   const owner = checkedRestrictedOwner(path, "restricted", PRACTICAL_COORDINATES, grant);
-  if (!owner || typeof verifyWrite !== "function") throw Error("invalid-restricted-owner");
+  if (!owner || typeof verifyWrite !== "function" || typeof verifyCleanup !== "function")
+    throw Error("invalid-restricted-owner");
   return persistentView(path, "restricted", PRACTICAL_COORDINATES, {
     owner,
     verifyOpen: owner.authority.checkCoordinates,
     verifyWrite,
+    verifyCleanup,
   });
 }
 
@@ -196,6 +198,7 @@ function persistentView(
     onCreate,
     verifyOpen,
     verifyWrite,
+    verifyCleanup,
     owner,
   } = {},
 ) {
@@ -219,6 +222,7 @@ function persistentView(
       pdfExtractor,
       docxExtractor,
       verifyWrite,
+      verifyCleanup,
     });
     return view;
   } catch (error) {
@@ -233,7 +237,7 @@ function bindPersistentView(
   db,
   scope,
   coordinates,
-  { create, boundWriter, pdfExtractor, docxExtractor, envelope, verifyWrite, owner },
+  { create, boundWriter, pdfExtractor, docxExtractor, envelope, verifyWrite, verifyCleanup, owner },
 ) {
   const bindingFence = bindFixtureWriter(db, scope, create, boundWriter);
   const scale = guardedCoordinates(coordinates);
@@ -243,10 +247,20 @@ function bindPersistentView(
     : null;
   if (scale) markdown.readSnapshot(() => {});
   else if (coordinates !== MARKDOWN_COORDINATES) markdown?.verifyWrite();
-  function fence() {
+  function identityFence() {
     bindingFence();
     markdown?.verifyWrite();
+  }
+  function fence() {
+    identityFence();
     verifyWrite?.();
+  }
+  function cleanupFence() {
+    identityFence();
+    // Owner cleanup never publishes evidence or acquires new work.
+    // Retain every authority and identity check, but do not require a live work budget.
+    if (owner) verifyCleanup();
+    else verifyWrite?.();
   }
   const read = bindReadOperations(db, storage, scope, boundWriter, coordinates, markdown);
   function snapshot(id, generation, requireExtractor = false) {
@@ -267,7 +281,10 @@ function bindPersistentView(
     (id, generation) => snapshot(id, generation, true),
     fence,
     scale,
+    cleanupFence,
   );
+  const practical = coordinates === PRACTICAL_COORDINATES;
+  const guardClaims = practical && scope === "restricted" && Boolean(owner || verifyWrite);
   const staging = bindStaging(db, storage, fence, {
     scope,
     coordinates,
@@ -276,8 +293,8 @@ function bindPersistentView(
     docxExtractor,
     owner,
     verifyWrite,
+    guardClaims,
   });
-  const practical = coordinates === PRACTICAL_COORDINATES;
   const extraction = practical
     ? {
         replace: bindPracticalPublication(db, storage, admission, {
@@ -300,7 +317,8 @@ function bindPersistentView(
   function remove(id, generation) {
     return transaction(db, () => {
       fence();
-      if (!snapshot(id, generation)) return false;
+      const source = snapshot(id, generation);
+      if (!source || (guardClaims && hasPendingClaim(source))) return false;
       storage.remove(id);
       verifyWrite?.();
       return true;

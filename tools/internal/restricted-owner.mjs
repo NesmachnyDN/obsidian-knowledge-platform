@@ -167,11 +167,14 @@ function openOwner(root, token, signal, writing, selected) {
     discovery,
     fence,
     checkVersion;
-  function checkpoint() {
-    signal?.throwIfAborted();
+  function checkIdentity() {
     checkVersion?.();
     if (active !== prior) prior.verifyCoordinates();
     active.checkCoordinates();
+  }
+  function checkpoint() {
+    signal?.throwIfAborted();
+    checkIdentity();
     checkStorageHeadroom(root);
   }
   function close() {
@@ -198,10 +201,15 @@ function openOwner(root, token, signal, writing, selected) {
       return proof;
     });
     if (writing) {
-      view = persistentRestrictedOwner(paths.db, grant, (keys) => {
-        checkpoint();
-        fence(keys);
-      });
+      view = persistentRestrictedOwner(
+        paths.db,
+        grant,
+        (keys) => {
+          checkpoint();
+          fence(keys);
+        },
+        checkIdentity,
+      );
     } else {
       view = readNamedView(
         paths.db,

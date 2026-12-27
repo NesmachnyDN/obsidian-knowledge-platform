@@ -19,6 +19,7 @@ import {
   isNamedSourceId,
 } from "./source-coordinates.mjs";
 import { transaction } from "./storage/lexical-storage.mjs";
+import { hasPendingClaim } from "./fixture-admission.mjs";
 const DIGEST = /^[0-9a-f]{64}$/u;
 const GENERATION = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 
@@ -83,7 +84,7 @@ export function bindStaging(
   db,
   storage,
   fence,
-  { scope, coordinates, boundWriter, pdfExtractor, docxExtractor, owner, verifyWrite },
+  { scope, coordinates, boundWriter, pdfExtractor, docxExtractor, owner, verifyWrite, guardClaims },
 ) {
   checkOwnerConnection(db, owner);
   const count = db.prepare("SELECT count(*) AS total FROM source");
@@ -118,6 +119,7 @@ export function bindStaging(
       coordinates,
     });
     if (source?.rev === revision) return { generation: source.generation, outcome: source.outcome };
+    if (guardClaims && hasPendingClaim(source)) throw Error("refresh-not-ready");
     if (!owner && !source && count.get().total >= MAX_SOURCES) throw Error("source-count-limit");
     const generation = randomUUID();
     storage.stage(id, revision, scope, generation, profile, target);

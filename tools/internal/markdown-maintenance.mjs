@@ -26,6 +26,7 @@ import {
 import { ownMaintenanceChild } from "./markdown-maintenance-child.mjs";
 import {
   reconciliationRequired,
+  RESTRICTED_HARD_DEADLINE_MS,
   validMaintenanceOutcomes,
   validPaths,
   validToken,
@@ -185,7 +186,8 @@ function maintenanceMode(coordinates) {
     : coordinates === MARKDOWN_COORDINATES
       ? {}
       : { mixed: true, ...(coordinates === PRACTICAL_COORDINATES ? { practical: true } : {}) };
-  return { profile, authorityMode, flags, timeoutMs: extended ? 240_000 : 60_000 };
+  const timeoutMs = profile ? RESTRICTED_HARD_DEADLINE_MS : extended ? 240_000 : 60_000;
+  return { profile, authorityMode, flags, timeoutMs };
 }
 
 function nextMaintenanceAuthority(root, reply, profile, asyncAuthority, authorityMode, authority) {

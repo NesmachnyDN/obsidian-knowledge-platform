@@ -14,6 +14,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import { MD_SCALE_PROFILE, MD_SCALE_DESCRIPTOR } from "../core/extraction-profile.mjs";
+import { bindFixtureAdmission } from "../core/fixture-admission.mjs";
 import { MAX_SOURCES, MAX_CORPUS_BYTES } from "../core/source-primitives.mjs";
 import { persistentPracticalView, readPracticalNamedView } from "../core/fixture-lifecycle.mjs";
 import {
@@ -24,8 +25,10 @@ import { spawnOwnedWorker } from "../tools/internal/owned-reader-launch.mjs";
 import { ownMaintenanceChild } from "../tools/internal/markdown-maintenance-child.mjs";
 import {
   validMaintenanceReply,
+  RESTRICTED_WORK_WINDOW_MS,
   validMaintenanceOversized,
 } from "../tools/internal/markdown-maintenance-protocol.mjs";
+import { executeRestrictedPracticalMaintenance } from "../tools/internal/markdown-maintenance-operation.mjs";
 import { bindNamedMixedObservedChild } from "../tools/internal/markdown-observed-session.mjs";
 import { RESTRICTED_PRACTICAL_MODE } from "../tools/internal/mixed-pilot-mode.mjs";
 import { PRACTICAL_COORDINATES } from "../core/source-coordinates.mjs";
@@ -152,11 +155,20 @@ test("restricted reconciliation pauses under disk pressure and reuses committed 
   assert.equal(inserted, 18);
   assert.equal(peer.prepare("SELECT count(*) AS n FROM evidence").get().n, 17);
   assert.equal(checkpoint.length, 17);
-  assert.deepEqual(pages, [0, 16, 16]);
+  assert.deepEqual(pages, [0]);
+  assert.equal(peer.prepare("SELECT count(*) AS n FROM source").get().n, 32);
+  assert.equal(
+    peer.prepare("SELECT count(*) AS n FROM source WHERE outcome='pending' AND detail<>'{}'").get()
+      .n,
+    0,
+  );
   const token = practicalToken(root);
   const receipt = await refreshRestrictedPracticalMarkdown(root, token);
   assert.deepEqual(receipt.changes, { processed: 18, unchanged: 17, removed: 0, moved: 0 });
-  assert.deepEqual(committed.all().slice(0, 17), checkpoint);
+  assert.deepEqual(
+    committed.all().filter(({ id }) => checkpoint.some((row) => row.id === id)),
+    checkpoint,
+  );
   assert.equal(receipt.summary.completeWithinPlan, true);
   const reader = openRestrictedPracticalMarkdownReader(root, token);
   try {
@@ -355,7 +367,8 @@ test("operational snapshot fails closed and resumes committed generations", asyn
   await assert.rejects(maintainRestrictedMarkdown(root, token), /invalid-markdown-entry/u);
   rmSync(escape);
   assert.deepEqual(readFileSync(catalog), initial);
-  const controller = new AbortController();
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
   const peer = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
   t.after(() => peer.close());
   const committed = peer.prepare(
@@ -375,23 +388,34 @@ test("operational snapshot fails closed and resumes committed generations", asyn
   t.mock.method(statements, "run", function (...args) {
     const result = run.apply(this, args);
     if (this.sourceSQL.includes("INSERT INTO evidence") && ++inserted === 3)
-      controller.abort(Error("interrupted"));
+      now = RESTRICTED_WORK_WINDOW_MS;
     return result;
   });
   try {
-    await assert.rejects(maintainRestrictedMarkdown(root, token, undefined, controller.signal));
+    await assert.rejects(
+      executeRestrictedPracticalMaintenance(root, { op: "reconcile", token }, true),
+      /maintenance-window-expired/u,
+    );
   } finally {
     t.mock.restoreAll();
   }
   assert(pages.includes(16));
   assert(pages.every((length) => length <= 16));
+  assert.equal(
+    peer.prepare("SELECT count(*) AS n FROM source WHERE outcome='pending' AND detail<>'{}'").get()
+      .n,
+    0,
+  );
   const checkpoint = committed.all();
   assert.equal(checkpoint.length, 2);
   const current = practicalToken(root);
   const resumed = await maintainRestrictedMarkdown(root, current);
   assert.equal(resumed.changes.unchanged, 2);
   assert.equal(resumed.changes.processed, 17);
-  assert.deepEqual(committed.all().slice(0, 2), checkpoint);
+  assert.deepEqual(
+    committed.all().filter(({ id }) => checkpoint.some((row) => row.id === id)),
+    checkpoint,
+  );
   assert.equal(resumed.token, current);
   assert.equal(resumed.summary.completeWithinPlan, true);
   writeFileSync(join(notes, "bad.md"), Buffer.from([255]));
@@ -403,4 +427,184 @@ test("operational snapshot fails closed and resumes committed generations", asyn
   rmSync(join(root, "grant.json"));
   await assert.rejects(maintainRestrictedMarkdown(root, incomplete.token));
   assert.throws(() => openRestrictedPracticalMarkdownReader(root, incomplete.token, true));
+});
+
+for (const selected of [false, true]) {
+  test(`operational ${selected ? "selected" : "full"} refresh preserves competing claim`, async (t) => {
+    const { vault, notes } = context(t);
+    const key = "held.md";
+    const file = join(notes, key);
+    writeFileSync(file, "SYNTHETIC");
+    const root = await enableOrdinary(vault, "Notes", MD_SCALE_PROFILE);
+    bindScratch(t, root);
+    const peer = new DatabaseSync(join(root, "index.sqlite"));
+    t.after(() => peer.close());
+    const row = peer.prepare("SELECT * FROM source");
+    const controller = new AbortController();
+    const statements = Object.getPrototypeOf(row);
+    const run = statements.run;
+    let staged = false;
+    t.mock.method(statements, "run", function (...args) {
+      const result = run.apply(this, args);
+      if (this.sourceSQL.includes("INSERT INTO source")) staged = true;
+      return result;
+    });
+    const connections = Object.getPrototypeOf(peer);
+    const exec = connections.exec;
+    t.mock.method(connections, "exec", function (sql) {
+      const result = exec.call(this, sql);
+      if (staged && sql === "COMMIT") controller.abort(Error("interrupted"));
+      return result;
+    });
+    try {
+      await assert.rejects(
+        maintainRestrictedMarkdown(root, practicalToken(root), undefined, controller.signal),
+      );
+    } finally {
+      t.mock.restoreAll();
+    }
+    const pending = row.get();
+    assert.equal(pending.outcome, "pending");
+    const snapshot = peer.prepare("SELECT * FROM source WHERE id=? AND generation=?");
+    const admission = bindFixtureAdmission(
+      peer,
+      (id, generation) => snapshot.get(id, generation),
+      () => {},
+      true,
+    );
+    const claim = admission.acquire(pending.id, pending.generation);
+    assert(claim);
+    const held = row.get();
+    const refresh = () =>
+      maintainRestrictedMarkdown(root, practicalToken(root), selected ? [key] : undefined);
+    const boundedRefresh = () =>
+      selected
+        ? refreshSelectedRestrictedPracticalMarkdown(root, [key], practicalToken(root))
+        : refreshRestrictedPracticalMarkdown(root, practicalToken(root));
+    async function checkHeld() {
+      for (const attempt of [refresh, boundedRefresh]) {
+        await assert.rejects(attempt(), /refresh-not-ready/u);
+        assert.deepEqual(row.get(), held);
+      }
+    }
+    await checkHeld();
+    writeFileSync(file, "CHANGED SYNTHETIC");
+    await checkHeld();
+    if (!selected) {
+      rmSync(file);
+      await checkHeld();
+      writeFileSync(file, "SYNTHETIC");
+    }
+    admission.release(pending.id, pending.generation, claim);
+    await refresh();
+    assert.equal(row.get().outcome, "complete");
+  });
+}
+
+test("restricted abort after loss of grant preserves exact claim for explicit recovery", async (t) => {
+  const { vault, notes } = context(t);
+  writeFileSync(join(notes, "note.md"), "TOKEN");
+  const root = await enableOrdinary(vault, "Notes", MD_SCALE_PROFILE);
+  bindScratch(t, root);
+  const peer = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
+  t.after(() => peer.close());
+  const row = peer.prepare("SELECT id,generation,detail,outcome FROM source");
+  const statements = Object.getPrototypeOf(row);
+  const run = statements.run;
+  const controller = new AbortController();
+  let held;
+  t.mock.method(statements, "run", function (...args) {
+    const result = run.apply(this, args);
+    if (this.sourceSQL.includes("INSERT INTO evidence")) {
+      held = row.get();
+      assert.notEqual(held.detail, "{}");
+      rmSync(join(root, "grant.json"));
+      controller.abort(Error("cancel after revocation"));
+    }
+    return result;
+  });
+  try {
+    await assert.rejects(
+      maintainRestrictedMarkdown(root, practicalToken(root), undefined, controller.signal),
+      {
+        code: "FIXTURE_ADMISSION_RECOVERY_REQUIRED",
+      },
+    );
+  } finally {
+    t.mock.restoreAll();
+  }
+  assert.deepEqual(row.get(), held);
+  assert.equal(held.outcome, "pending");
+  assert.equal(peer.prepare("SELECT count(*) AS n FROM evidence").get().n, 0);
+  await assert.rejects(maintainRestrictedMarkdown(root, "0".repeat(64)));
+});
+
+test("restricted staging interruption is bounded and subsequent batches retain committed generations", async (t) => {
+  const { vault, notes } = context(t);
+  for (let i = 0; i < 40; i++)
+    writeFileSync(join(notes, String(i).padStart(2, "0") + ".md"), "TOKEN " + i);
+  const root = await enableOrdinary(vault, "Notes", MD_SCALE_PROFILE);
+  bindScratch(t, root);
+  const peer = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
+  t.after(() => peer.close());
+  const rows = peer.prepare(
+    "SELECT id,path_key,generation,detail,outcome FROM source ORDER BY path_key",
+  );
+  const statements = Object.getPrototypeOf(rows);
+  const run = statements.run;
+  const connections = Object.getPrototypeOf(peer);
+  const exec = connections.exec;
+  async function interruptStage(batch) {
+    let now = 0;
+    t.mock.method(performance, "now", () => now);
+    let staged = 0;
+    t.mock.method(statements, "run", function (...args) {
+      const result = run.apply(this, args);
+      if (this.sourceSQL.includes("VALUES(?,?,?,?,?,?,0,'pending','{}')")) staged++;
+      return result;
+    });
+    t.mock.method(connections, "exec", function (sql) {
+      const result = exec.call(this, sql);
+      if (sql === "COMMIT" && staged === batch * 16) now = RESTRICTED_WORK_WINDOW_MS;
+      return result;
+    });
+    try {
+      await assert.rejects(
+        executeRestrictedPracticalMaintenance(
+          root,
+          { op: "reconcile", token: practicalToken(root) },
+          true,
+        ),
+        /maintenance-window-expired/u,
+      );
+    } finally {
+      t.mock.restoreAll();
+    }
+  }
+  // Retire the first attempt after staging, before any extraction.
+  await interruptStage(1);
+  assert.equal(rows.all().length, 16);
+  assert(rows.all().every(({ outcome, detail }) => outcome === "pending" && detail === "{}"));
+  // Another attempt publishes the first window before staging the next one.
+  await interruptStage(1);
+  const checkpoint = rows.all().filter(({ outcome }) => outcome === "complete");
+  assert.equal(checkpoint.length, 16);
+  assert.equal(rows.all().length, 32);
+  assert.equal(rows.all().filter(({ outcome }) => outcome === "pending").length, 16);
+  writeFileSync(join(notes, "00.md"), "CHANGED");
+  rmSync(join(notes, "01.md"));
+  const receipt = await maintainRestrictedMarkdown(root, practicalToken(root));
+  assert.equal(receipt.summary.planned, 39);
+  assert.equal(receipt.summary.completeWithinPlan, true);
+  assert.deepEqual(
+    rows
+      .all()
+      .filter(({ path_key }) => checkpoint.slice(2).some((row) => row.path_key === path_key)),
+    checkpoint.slice(2),
+  );
+  assert.notEqual(rows.all()[0].generation, checkpoint[0].generation);
+  assert.equal(
+    rows.all().some(({ path_key }) => path_key === "01.md"),
+    false,
+  );
 });

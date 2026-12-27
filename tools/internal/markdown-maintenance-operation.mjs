@@ -20,7 +20,11 @@ import {
   refreshCandidateNamedMixed,
   refreshSelectedCandidateMixed,
 } from "./candidate-named-mixed.mjs";
-import { validMaintenanceRequest, validToken } from "./markdown-maintenance-protocol.mjs";
+import {
+  restrictedWorkBudget,
+  validMaintenanceRequest,
+  validToken,
+} from "./markdown-maintenance-protocol.mjs";
 import { bindNamedPilotAuthority } from "./named-pilot-authority.mjs";
 
 // Called only after runtime admission by the fixed Markdown worker.
@@ -31,14 +35,15 @@ export function executeMarkdownMaintenance(root, request) {
 // The fixed restricted worker admits only scale Markdown paths and grants.
 export async function executeRestrictedPracticalMaintenance(root, request, fixedWorker = false) {
   if (!validMaintenanceRequest(request, SCALE_MARKDOWN_COORDINATES)) throw Error("BAD_REQUEST");
+  const signal = fixedWorker ? restrictedWorkBudget() : undefined;
   if (request.op === "selected") {
     const result = fixedWorker
-      ? await maintainRestrictedMarkdown(root, request.token, request.paths)
+      ? await maintainRestrictedMarkdown(root, request.token, request.paths, signal)
       : await refreshSelectedRestrictedPracticalMarkdown(root, request.paths, request.token);
     return { token: request.token, result };
   }
   const receipt = fixedWorker
-    ? await maintainRestrictedMarkdown(root, request.token)
+    ? await maintainRestrictedMarkdown(root, request.token, undefined, signal)
     : await refreshRestrictedPracticalMarkdown(root, request.token);
   return {
     token: receipt.token,

@@ -9,6 +9,20 @@ import {
   MAX_RESPONSE_BYTES,
 } from "../fixture-child-protocol.mjs";
 
+// Leave time for guarded claim cleanup and worker retirement before the
+// parent hard deadline. A monotonic check also works inside synchronous SQLite
+// and filesystem loops, where a timer-based AbortSignal cannot fire.
+export const RESTRICTED_HARD_DEADLINE_MS = 240_000;
+export const RESTRICTED_WORK_WINDOW_MS = RESTRICTED_HARD_DEADLINE_MS - 20_000;
+export function restrictedWorkBudget() {
+  const deadline = performance.now() + RESTRICTED_WORK_WINDOW_MS;
+  return Object.freeze({
+    throwIfAborted() {
+      if (performance.now() >= deadline) throw Error("maintenance-window-expired");
+    },
+  });
+}
+
 export const reconciliationRequired = () => ({
   status: "reconciliation-required",
   corpusFreshness: "unverified",
