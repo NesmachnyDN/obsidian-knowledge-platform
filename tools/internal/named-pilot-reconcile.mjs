@@ -21,6 +21,16 @@ import {
 import { MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
 import { MAX_SOURCE_BYTES } from "../../core/source-primitives.mjs";
 
+export function bindOriginalExtractor(adapter, lookup, required = false) {
+  if (!adapter && !required) return undefined;
+  if (typeof adapter !== "function") throw Error("unavailable-extraction-profile");
+  return (key, revision, ...args) => {
+    const original = lookup(key);
+    if (original.revision !== revision) throw Error("revision-mismatch");
+    return adapter(original.path, revision, ...args);
+  };
+}
+
 export function selectedReads(paths, coordinates) {
   return paths.grant
     ? ordinaryInventory(paths.grant)

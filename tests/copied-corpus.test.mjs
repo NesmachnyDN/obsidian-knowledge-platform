@@ -7,7 +7,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
+  statSync,
   symlinkSync,
   truncateSync,
   writeFileSync,
@@ -20,6 +22,7 @@ import { extractDocxScale } from "../tools/internal/native-converter.mjs";
 import { withBatchedPdfSource } from "../tools/internal/batched-pdf-source.mjs";
 import { bindRestrictedAuthority } from "../tools/internal/named-pilot-authority.mjs";
 import { enableOrdinary } from "../tools/internal/ordinary-grant.mjs";
+import { RESTRICTED_WORK_WINDOW_MS } from "../tools/internal/markdown-maintenance-protocol.mjs";
 import {
   maintainCopiedCorpus,
   openCopiedCorpusReader,
@@ -115,6 +118,133 @@ check_gold(Path(sys.argv[1]).read_bytes(), "small", json.loads(Path(sys.argv[2])
     maintainCopiedCorpus(root, { op: "reconcile", token: current }, adapters, signal);
   return { root, token, vault, notes, pdf, doc, adapters, calls, run };
 }
+
+// Advance the monotonic clock at a specific proof boundary, independent of
+// filesystem speed and of the number of grant checks during owner setup.
+async function expireDuringProof(t, run, token, limit) {
+  let checks = 0;
+  let now = 0;
+  const clock = t.mock.method(performance, "now", () => now);
+  try {
+    const result = await run(token, {
+      throwIfAborted() {
+        if (new Error().stack.includes("verifyPracticalRows") && ++checks === limit)
+          now = RESTRICTED_WORK_WINDOW_MS;
+      },
+    });
+    assert.equal(checks, limit);
+    assert.deepEqual(result, { token, paused: true });
+  } finally {
+    clock.mock.restore();
+  }
+}
+
+function validationCursor(root) {
+  const db = new DatabaseSync(join(root, "restricted-discovery.sqlite"), { readOnly: true });
+  try {
+    return db.prepare("SELECT cursor FROM validation").get().cursor;
+  } finally {
+    db.close();
+  }
+}
+
+test("copied initial proof advances across closed owners and rejects a changed prefix", async (t) => {
+  const { root, run, calls, notes } = await corpus(t);
+  writeFileSync(join(notes, "a.md"), "PROOF\n");
+  const { token } = await run();
+  await expireDuringProof(t, run, token, 2);
+  const first = validationCursor(root);
+  await expireDuringProof(t, run, token, 2);
+  assert.ok(validationCursor(root) > first);
+  const result = await run(token);
+  assert.equal(result.changes.unchanged, 3);
+  assert.deepEqual(calls, ["pdf", "docx"]);
+  await expireDuringProof(t, run, token, 2);
+  const id = validationCursor(root);
+  const db = new DatabaseSync(join(root, "index.sqlite"));
+  try {
+    assert.equal(db.prepare("UPDATE source SET detail='{}' WHERE id=?").run(id).changes, 1);
+  } finally {
+    db.close();
+  }
+  await assert.rejects(run(token), /invalid-practical-evidence|invalid-scale-detail/u);
+  assert.deepEqual(calls, ["pdf", "docx"]);
+});
+
+function measureWindow(t, root, label) {
+  const cpu = process.cpuUsage();
+  const start = performance.now();
+  return () => {
+    const { user, system } = process.cpuUsage(cpu);
+    const bytes = readdirSync(root).reduce((sum, name) => sum + statSync(join(root, name)).size, 0);
+    t.diagnostic(
+      JSON.stringify({
+        label,
+        elapsedMs: performance.now() - start,
+        cpuMicros: user + system,
+        peakRssKiB: process.resourceUsage().maxRSS,
+        cacheBytes: bytes,
+      }),
+    );
+  };
+}
+
+test(
+  "copied reconciliation exceeds both former aggregate limits and reuses committed evidence",
+  { skip: process.env.OKP_COPIED_SCALE !== "1" },
+  async (t) => {
+    const { vault, notes } = context(t);
+    const count = 10_001;
+    const body = Buffer.alloc(27 * 1024, 32);
+    body.write("SCALEMARK\n");
+    for (let i = 0; i < count; i++) writeFileSync(join(notes, `${i}.md`), body);
+    const { root, token } = await prepareCopiedCorpus(vault, "Notes");
+    process.env.TMPDIR = process.env.SQLITE_TMPDIR = root;
+    const adapters = { batchedPdfExtractor: assert.fail, docxExtractor: assert.fail };
+    const run = (current, signal) =>
+      maintainCopiedCorpus(root, { op: "reconcile", token: current }, adapters, signal);
+    const measure = measureWindow(t, root, "initial");
+    let result = await run(token);
+    for (let retry = 0; result.paused && retry < 20; retry++) result = await run(result.token);
+    measure();
+    assert.equal(result.summary.planned, count);
+    assert.equal(result.summary.outcomes.complete, count);
+    assert.equal(result.summary.freshness.current, count);
+    assert.equal(result.summary.completeWithinPlan, true);
+    const db = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
+    let generations;
+    try {
+      const totals = db.prepare("SELECT count(*) AS n,sum(bytes) AS bytes FROM source").get();
+      assert.equal(totals.n, count);
+      assert.equal(totals.bytes, count * body.length);
+      assert.ok(totals.bytes > 256 * 1024 ** 2);
+      generations = db.prepare("SELECT id,generation FROM source ORDER BY id").all();
+    } finally {
+      db.close();
+    }
+    const pause = measureWindow(t, root, "proof-pause");
+    await expireDuringProof(t, run, result.token, 128);
+    pause();
+    const restart = measureWindow(t, root, "restart");
+    const replay = await run(result.token);
+    restart();
+    assert.equal(replay.changes.processed, 0);
+    assert.equal(replay.changes.unchanged, count);
+    assert.deepEqual(replay.summary, result.summary);
+    const reopened = new DatabaseSync(join(root, "index.sqlite"), { readOnly: true });
+    try {
+      assert.deepEqual(
+        reopened.prepare("SELECT id,generation FROM source ORDER BY id").all(),
+        generations,
+      );
+    } finally {
+      reopened.close();
+    }
+    const reader = openCopiedCorpusReader(root, replay.token);
+    t.after(reader.close);
+    assert.equal(reader.search(q("SCALEMARK")).hits[0].excerpt, "SCALEMARK");
+  },
+);
 
 test("copied corpus publishes once and resolves structural and page evidence", async (t) => {
   const { root, vault, notes, run, calls, token, pdf } = await corpus(t);

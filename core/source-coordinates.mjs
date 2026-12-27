@@ -139,7 +139,7 @@ export function checkOwnerConnection(db, owner) {
     throw Error("invalid-restricted-owner");
 }
 
-export function bindRestrictedOwner(path, authority, attach, lease, signal) {
+export function bindRestrictedOwner(path, authority, attach, lease, signal, initialProof) {
   if (
     authority.scope !== "restricted" ||
     ![MD_SCALE_PROFILE, COPIED_CORPUS_PROFILE].includes(authority.profile) ||
@@ -155,6 +155,7 @@ export function bindRestrictedOwner(path, authority, attach, lease, signal) {
     mixed: authority.profile === COPIED_CORPUS_PROFILE,
     lease,
     signal,
+    initialProof: lease && authority.profile === COPIED_CORPUS_PROFILE ? initialProof : undefined,
     attach(db) {
       if (attachedOwners.has(owner)) throw Error("invalid-restricted-owner");
       owner.admission = attach(db);

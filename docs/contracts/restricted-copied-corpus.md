@@ -53,6 +53,22 @@ the same grant and catalogue through `bindRestrictedAuthority` with the
 copied profile. Recheck the authorized physical coordinates before retry.
 Pending evidence remains unavailable until recovered under the lease.
 
+A copied writer can resume the initial per-source proof after a cooperative
+pause. The private discovery memo records the last fully checked UUID in
+ascending order, bound to the lease, authority token and main database stamp.
+Reuse requires an unchanged main file, an absent or empty WAL and no rollback
+journal at open and proof entry. A changed snapshot restarts the proof. The
+writer still checks global metadata, evidence shape, catalogue uniqueness and
+all source identities. Readers and peer-triggered revalidation run the full
+proof. The memo checksum detects accidental corruption within the trusted
+private cache. It provides no protection against a writer who can forge cache
+metadata. A hard interruption can lose the current window's progress.
+
+Run `OKP_COPIED_SCALE=1 node --test tests/copied-corpus.test.mjs` for the
+10,001-note synthetic case. Diagnostics report elapsed time, process CPU,
+process high-water RSS and cache file sizes at window boundaries. They omit
+transient peak disk use and do not establish native worker resource costs.
+
 ## Search and handoff
 
 `openCopiedCorpusReader(root, token)` owns a guarded verified-candidate

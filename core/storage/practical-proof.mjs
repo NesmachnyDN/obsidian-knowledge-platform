@@ -87,6 +87,23 @@ function checkBinary(reads, source, descriptor, detail) {
   } else checkPdf(source, detail, rows, descriptor);
 }
 
+function checkSourceEvidence(reads, source, count, owner) {
+  const detail = JSON.parse(source.detail);
+  if (JSON.stringify(detail) !== source.detail) invalid();
+  if (source.outcome === "pending") {
+    if (
+      source.detail !== "{}" &&
+      !validPendingAdmission(
+        detail,
+        source.scope === "restricted" && (source.profile === MD_SCALE_PROFILE || owner?.mixed),
+      )
+    )
+      invalid();
+  } else if (source.profile === MD_SCALE_PROFILE)
+    checkScaleDetail(source.outcome, detail, count.get(source.id).n);
+  else checkBinary(reads, source, descriptorForPath(source.path_key), detail);
+}
+
 export function verifyPracticalRows(db, reads, owner) {
   checkOwnerConnection(db, owner);
   // Validate physical column types and lengths before projecting even one binary row.
@@ -108,24 +125,18 @@ export function verifyPracticalRows(db, reads, owner) {
   )
     invalid();
   const count = db.prepare("SELECT count(*) AS n FROM evidence WHERE source=?");
-  for (const { id } of db
-    .prepare("SELECT id FROM source LIMIT ?")
-    .iterate(owner ? -1 : MAX_SOURCES + 1)) {
-    owner?.signal?.throwIfAborted();
-    const source = reads.one(id);
-    const detail = JSON.parse(source.detail);
-    if (JSON.stringify(detail) !== source.detail) invalid();
-    if (source.outcome === "pending") {
-      if (
-        source.detail !== "{}" &&
-        !validPendingAdmission(
-          detail,
-          source.scope === "restricted" && (source.profile === MD_SCALE_PROFILE || owner?.mixed),
-        )
-      )
-        invalid();
-    } else if (source.profile === MD_SCALE_PROFILE)
-      checkScaleDetail(source.outcome, detail, count.get(id).n);
-    else checkBinary(reads, source, descriptorForPath(source.path_key), detail);
+  // Only the first writer snapshot can resume. A peer-triggered revalidation
+  // on this connection must start from the beginning.
+  const progress = owner?.initialProof?.();
+  if (progress) owner.initialProof = undefined;
+  const sources = progress
+    ? db.prepare("SELECT id FROM source WHERE id>? ORDER BY id").iterate(progress.cursor ?? "")
+    : db.prepare("SELECT id FROM source LIMIT ?").iterate(owner ? -1 : MAX_SOURCES + 1);
+  for (const { id } of sources) {
+    if (progress) progress.check();
+    else owner?.signal?.throwIfAborted();
+    checkSourceEvidence(reads, reads.one(id), count, owner);
+    if (progress) progress.cursor = id;
   }
+  progress?.check();
 }

@@ -25,6 +25,7 @@ import { validCandidateMixedReference } from "../../core/original-reference.mjs"
 import { isDeepStrictEqual } from "node:util";
 import { bindNamedPilotAuthority, prepareNamedBootstrap } from "./named-pilot-authority.mjs";
 import {
+  bindOriginalExtractor,
   currentPlan,
   finishNamedRefresh,
   prepareNamedRefresh,
@@ -115,23 +116,15 @@ function openNamedWriter(
       create,
       docxExtractor: adapters?.docxExtractor,
     });
-  function bind(adapter) {
-    if (!adapter) return undefined;
-    if (typeof adapter !== "function") throw Error("unavailable-extraction-profile");
-    return (key, revision, ...args) => {
-      const original = observed.original(key, coordinates.maxBytes(key));
-      if (original.revision !== revision) throw Error("revision-mismatch");
-      return adapter(original.path, revision, ...args);
-    };
-  }
+  const lookup = (key) => observed.original(key, coordinates.maxBytes(key));
   return persistentPracticalView(paths.db, paths.scope, {
     create,
     onCreate,
     verifyOpen: authority?.checkCoordinates,
     verifyWrite,
     envelope: bindPracticalEnvelope(paths.db, paths.scope, envelope),
-    pdfExtractor: bind(adapters?.batchedPdfExtractor),
-    docxExtractor: bind(adapters?.docxExtractor),
+    pdfExtractor: bindOriginalExtractor(adapters?.batchedPdfExtractor, lookup),
+    docxExtractor: bindOriginalExtractor(adapters?.docxExtractor, lookup),
   });
 }
 function requireAdapters(sources, adapters) {

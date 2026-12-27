@@ -3,7 +3,12 @@
 import { closeSync, lstatSync, openSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { MAX_MARKDOWN_BATCH, SCALE_MARKDOWN_COORDINATES } from "../../core/source-coordinates.mjs";
+import {
+  isNamedSourceId,
+  MAX_MARKDOWN_BATCH,
+  PRACTICAL_COORDINATES,
+  SCALE_MARKDOWN_COORDINATES,
+} from "../../core/source-coordinates.mjs";
 import { sourceDigest } from "../../core/source-primitives.mjs";
 import { transaction } from "../../core/storage/lexical-storage.mjs";
 import { metadataFormat, privateRestrictedMetadataFile } from "./restricted-lease.mjs";
@@ -23,8 +28,21 @@ export function decodeStat(value) {
   return Object.fromEntries(stampKeys.map((key, i) => [key, BigInt(values[i])]));
 }
 
-function prepare(db, binding) {
-  const existing = metadataFormat(db, 4);
+function checkedDiscoveryVersion(db, mixed) {
+  const { id, version, rows } = metadataFormat(db, 5);
+  const tables = ["binding", "observation", "progress", "validation"];
+  if (
+    id !== APPLICATION_ID ||
+    !(mixed ? [1, 2, 3] : [1, 2]).includes(version) ||
+    rows.length !== version + 1 ||
+    rows.some(({ name, type }, index) => type !== "table" || name !== tables[index])
+  )
+    throw Error("invalid-discovery-checkpoint");
+  return version;
+}
+
+function prepare(db, binding, mixed) {
+  const existing = metadataFormat(db, 5);
   if (!existing.rows.length && existing.id === 0 && existing.version === 0) {
     transaction(db, () => {
       db.exec("CREATE TABLE binding (stamp TEXT NOT NULL) STRICT");
@@ -35,21 +53,19 @@ function prepare(db, binding) {
       db.exec("PRAGMA application_id=" + APPLICATION_ID + "; PRAGMA user_version=1");
     });
   }
-  const { id, version, rows } = metadataFormat(db, 4);
-  if (
-    id !== APPLICATION_ID ||
-    (version !== 1 && version !== 2) ||
-    rows.length !== version + 1 ||
-    rows[0].name !== "binding" ||
-    rows[1].name !== "observation" ||
-    (version === 2 && rows[2].name !== "progress") ||
-    rows.some(({ type }) => type !== "table")
-  )
-    throw Error("invalid-discovery-checkpoint");
+  const version = checkedDiscoveryVersion(db, mixed);
   const stamps = db.prepare("SELECT stamp FROM binding LIMIT 2").all();
   if (stamps.length !== 1 || stamps[0].stamp !== binding)
     throw Error("invalid-discovery-checkpoint");
   upgradeProgress(db, version);
+  if (mixed && version < 3) {
+    transaction(db, () => {
+      db.exec(
+        "CREATE TABLE validation (snapshot TEXT NOT NULL, cursor TEXT NOT NULL, proof TEXT NOT NULL) STRICT",
+      );
+      db.exec("PRAGMA user_version=3");
+    });
+  }
 }
 
 // Upgrade only the disposable, lease-bound memo after checking its v1 binding.
@@ -152,12 +168,46 @@ export function openDiscoveryCheckpoint(
     const limit = pageAllowance(db, "main", checkStorageHeadroom(root), BigInt(page_count));
     if (db.prepare("PRAGMA main.max_page_count=" + limit).get().max_page_count !== limit)
       throw Error("index-storage-pressure");
-    prepare(db, lease.id);
+    prepare(db, lease.id, coordinates === PRACTICAL_COORDINATES);
     return bindCheckpoint(db, sameFile, file, path, root, verify, lease.id, coordinates);
   } catch (error) {
     db.close();
     throw error;
   }
+}
+
+// A validation cursor is meaningful only for the exact unchanged physical index.
+// Keep it separate from discovery hints, which may survive index writes.
+function bindValidation(db, binding, checkpoint, committed) {
+  const state = db.prepare("SELECT snapshot,cursor,proof FROM validation LIMIT 2");
+  const store = db.prepare("INSERT INTO validation VALUES (?,?,?)");
+  const proof = (snapshot, cursor) =>
+    sourceDigest(JSON.stringify([binding, "validation-v1", snapshot, cursor]));
+  return {
+    resume(snapshot) {
+      checkpoint();
+      const rows = state.all();
+      if (!rows.length) return null;
+      const row = rows[0];
+      if (
+        rows.length !== 1 ||
+        !DIGEST.test(row.snapshot) ||
+        !isNamedSourceId(row.cursor) ||
+        row.proof !== proof(row.snapshot, row.cursor)
+      )
+        throw Error("invalid-discovery-checkpoint");
+      return row.snapshot === snapshot ? row.cursor : null;
+    },
+    save(snapshot, cursor) {
+      checkpoint();
+      transaction(db, () => {
+        db.exec("DELETE FROM validation");
+        store.run(snapshot, cursor, proof(snapshot, cursor));
+      });
+      committed();
+      checkpoint();
+    },
+  };
 }
 
 function bindCheckpoint(db, sameFile, file, path, root, verify, binding, coordinates) {
@@ -206,7 +256,13 @@ function bindCheckpoint(db, sameFile, file, path, root, verify, binding, coordin
   }
 
   const progress = schedule(db, binding, checkpoint, coordinates);
+  const validation =
+    coordinates === PRACTICAL_COORDINATES &&
+    bindValidation(db, binding, checkpoint, () => {
+      stable = file();
+    });
   return {
+    validation,
     page: progress.page,
     advance(token, cursor) {
       flush();

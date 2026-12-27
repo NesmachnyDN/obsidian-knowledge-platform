@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { sourceDigest } from "../../core/source-primitives.mjs";
 import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 import {
   COPIED_CORPUS_PROFILE,
@@ -19,7 +20,11 @@ import {
   restrictedIdentities,
   saveRestrictedCatalog,
 } from "./markdown-catalog.mjs";
-import { restrictedPublicationFence, selectedReads } from "./named-pilot-reconcile.mjs";
+import {
+  bindOriginalExtractor,
+  restrictedPublicationFence,
+  selectedReads,
+} from "./named-pilot-reconcile.mjs";
 import { openRestrictedLease } from "./restricted-lease.mjs";
 import {
   bindWalPressure,
@@ -191,20 +196,10 @@ function openRestrictedReadView(path, grant) {
   );
 }
 
-// The hook runs only during the guarded open. The raw connection stays
-// inside this owner. Closing the view also retires all connection-local TEMP.
 function bindAdapters(adapters, check) {
-  function bind(extract) {
-    if (typeof extract !== "function") throw Error("unavailable-extraction-profile");
-    return (key, revision, ...args) => {
-      const original = check(key);
-      if (original.revision !== revision) throw Error("revision-mismatch");
-      return extract(original.path, revision, ...args);
-    };
-  }
   return {
-    batchedPdfExtractor: bind(adapters.batchedPdfExtractor),
-    docxExtractor: bind(adapters.docxExtractor),
+    batchedPdfExtractor: bindOriginalExtractor(adapters.batchedPdfExtractor, check, true),
+    docxExtractor: bindOriginalExtractor(adapters.docxExtractor, check, true),
   };
 }
 
@@ -223,6 +218,50 @@ function closeOwnerResources(view, memo, active, prior, lease) {
       }
     }
   }
+}
+
+// An empty WAL can be created or removed by SQLite during open/close. A
+// nonempty WAL or rollback journal makes the main-file stamp insufficient.
+function validationSnapshot(root, token) {
+  const [main, wal, , journal] = pilotIndexStamp(root, COPIED_CORPUS_PROFILE);
+  if (journal || (wal && wal.size !== 0n)) return null;
+  return sourceDigest(JSON.stringify([token, encodeStat(main)]));
+}
+
+function initialValidation(root, token, before, memo, signal, verify) {
+  verify();
+  const snapshot = validationSnapshot(root, token);
+  const stable = snapshot && snapshot === before;
+  const cursor = stable ? memo.validation.resume(snapshot) : null;
+  return {
+    cursor,
+    check() {
+      try {
+        signal.throwIfAborted();
+      } catch (error) {
+        if (
+          error instanceof RestrictedWorkWindowExpired &&
+          stable &&
+          this.cursor !== cursor &&
+          PRACTICAL_COORDINATES.id(this.cursor)
+        ) {
+          verify();
+          if (validationSnapshot(root, token) !== snapshot) throw Error("evidence-unavailable");
+          memo.validation.save(snapshot, this.cursor);
+          verify();
+        }
+        throw error;
+      }
+    },
+  };
+}
+
+function bindVersionFence(db) {
+  const version = db.prepare("PRAGMA data_version");
+  const initial = version.get().data_version;
+  return () => {
+    if (version.get().data_version !== initial) throw Error("evidence-unavailable");
+  };
 }
 
 function openOwner(root, token, signal, writing, selected, profile, adapters) {
@@ -264,15 +303,13 @@ function openOwner(root, token, signal, writing, selected, profile, adapters) {
       lease = openRestrictedLease(root, profile);
       checkWal = bindWalPressure(root, checkStorageHeadroom(root));
     }
+    const mixedWriter = writing && profile === COPIED_CORPUS_PROFILE;
+    const before = mixedWriter ? validationSnapshot(root, token) : null;
     const grant = bindRestrictedOwner(
       paths.db,
       prior,
       (db) => {
-        const version = db.prepare("PRAGMA data_version");
-        const initial = version.get().data_version;
-        checkVersion = () => {
-          if (version.get().data_version !== initial) throw Error("evidence-unavailable");
-        };
+        checkVersion = bindVersionFence(db);
         const budget = pageBudget(db, root, writing);
         const loaded = loadRestrictedCatalogRows(
           paths.catalog,
@@ -284,7 +321,7 @@ function openOwner(root, token, signal, writing, selected, profile, adapters) {
         );
         prior.checkFingerprint(loaded.observed);
         proof = loaded.proof;
-        if (writing && !selected) {
+        if (writing && (!selected || mixedWriter)) {
           memo = openDiscoveryCheckpoint(root, lease, checkIdentity, coordinates);
           connection = db;
         }
@@ -292,6 +329,9 @@ function openOwner(root, token, signal, writing, selected, profile, adapters) {
       },
       lease,
       signal,
+      mixedWriter
+        ? () => initialValidation(root, token, before, memo, signal, checkIdentity)
+        : undefined,
     );
     if (writing) {
       view = persistentRestrictedOwner(
