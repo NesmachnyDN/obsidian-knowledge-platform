@@ -160,9 +160,17 @@ test("authentic Docling or changed producer identity must not be relabeled", () 
 });
 
 test("no path escape, unsupported format, absent observation or unverified authority", () => {
-  for (const path of ["../a.docx", "/a.docx", ".obsidian/a.docx", "a\\b.docx"])
-    disposition(entry(path), "outOfScope", () => assert.fail("not an admitted coordinate"));
-  disposition(entry("a.xlsx"), "unsupported", () => assert.fail("unsupported"));
+  const observations = [];
+  function observe(path) {
+    observations.push(path);
+    return { revision, identity };
+  }
+  for (const path of ["../a.docx", "/a.docx", ".obsidian/a.docx", "a\\b.docx"]) {
+    disposition(entry(path), "outOfScope", observe);
+    assert.deepEqual(observations, [], path);
+  }
+  disposition(entry("a.xlsx"), "unsupported", observe);
+  assert.deepEqual(observations, [], "a.xlsx");
   disposition(entry(), "outOfScope", () => null);
   disposition(entry(), "observationUnavailable", () => undefined);
   disposition(entry(), "observationUnavailable", () => {
