@@ -231,7 +231,9 @@ function reportedComplete(s, status) {
     [s.blocks, s.properties, s.wikiLinks, s.diagnostics].every(
       (collection) => Array.isArray(collection) && collection.length === 0,
     ) &&
-    (s.pageCount === null || (Number.isSafeInteger(s.pageCount) && s.pageCount > 0))
+    (s.sourceType === "pdf"
+      ? Number.isSafeInteger(s.pageCount) && s.pageCount > 0
+      : s.pageCount === null)
   );
 }
 

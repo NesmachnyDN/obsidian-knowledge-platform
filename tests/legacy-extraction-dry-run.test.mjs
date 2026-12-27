@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import { inspectLegacyDryRun } from "../tools/internal/legacy-extraction-dry-run.mjs";
 import { DOCX_SCALE_PROFILE } from "../core/docx-scale-evidence.mjs";
+import { BATCHED_PDF_PROFILE, MD_SCALE_DESCRIPTOR } from "../core/extraction-profile.mjs";
 
 const key = Buffer.alloc(32, 7);
 const sha = (data) => createHash("sha256").update(data).digest("hex");
@@ -197,14 +198,42 @@ test("partial, failed, malformed binding and unknown coverage remain incomplete"
   for (const source of [
     { sha256: sha("other") },
     { sourceId: "other.docx" },
+    { vaultRelativePath: "other.docx" },
     { scopeId: sha("foreign") },
+    { profileId: "other" },
     { diagnostics: ["partial"] },
-    { blocks: [] },
     { extractionStatus: "partial" },
     { sourceType: "pdf" },
-  ])
+    { pageCount: 1 },
+  ]) {
     disposition(entry("a.docx", { source }), "incomplete");
+    disposition(
+      entry("a.docx", { status: "empty", source: { blocks: [], ...source } }),
+      "incomplete",
+    );
+  }
+  disposition(entry("a.docx", { source: { blocks: [] } }), "incomplete");
   disposition(entry("a.docx", { status: "empty" }), "incomplete");
+});
+
+test("signed empty replies require format-specific page metadata", () => {
+  for (const [path, sourceType, profileId, validCount, invalidCounts] of [
+    ["a.docx", "docx", DOCX_SCALE_PROFILE, null, [1]],
+    ["a.md", "markdown", MD_SCALE_DESCRIPTOR.profile, null, [1]],
+    ["a.pdf", "pdf", BATCHED_PDF_PROFILE, 1, [null, 0, -1, 1.5, "1"]],
+  ]) {
+    const producer = { ...identity, profileId };
+    const observe = () => ({ revision, identity: producer });
+    function empty(pageCount) {
+      return entry(path, {
+        identity: producer,
+        status: "empty",
+        source: { sourceType, pageCount, blocks: [] },
+      });
+    }
+    disposition(empty(validCount), "identityMatchUnqualified", observe);
+    for (const count of invalidCounts) disposition(empty(count), "incomplete", observe);
+  }
 });
 
 test("invalid manifest authentication, canonical encoding, foreign root, duplicate member and traversal denied before any entry read", () => {

@@ -30,8 +30,11 @@ anything or produce an evidence package.
   extractor/profile/options/build/runtime identities. Verify the
   source binding and reported status. Until the pinned collection element
   schemas are verified, only an `empty` reply with four empty arrays can
-  reach identity-match-unqualified. All `ok` replies remain incomplete at
-  the coverage step, including those with plausible nonempty blocks.
+  reach identity-match-unqualified. The dry-run requires `pageCount` to be
+  null for Markdown and DOCX and a positive safe integer for PDF. A
+  contradictory page count yields incomplete at the coverage step. All
+  `ok` replies remain incomplete, including those with plausible nonempty
+  blocks.
 - Report aggregate counts only: corrupt, unsupported, out-of-scope,
   observation-unavailable, stale, identity-mismatch, incomplete,
   identity-match-unqualified, budget-deferred. Classification first checks the byte budget, then
