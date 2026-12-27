@@ -9,7 +9,7 @@ import {
 import { MD_SCALE_DESCRIPTOR, SCALE_DETAIL_BYTES } from "../extraction-profile.mjs";
 import { V8_PROFILES } from "../practical-profiles.mjs";
 import { admitsHighlight } from "../highlight-work.mjs";
-import { verifyPracticalRows } from "./practical-proof.mjs";
+import { invalidEvidencePage, verifyPracticalRows } from "./practical-proof.mjs";
 const SCALE_IDENTITY_LIMITS = Object.freeze({
   id: 36,
   path_key: 1024,
@@ -101,7 +101,7 @@ function verifyScaleMetadataBounds(db, mixed, scope, envelope, owner) {
 
 function verifyBoundScaleEvidence(db, mixed, owner) {
   owner?.signal?.throwIfAborted();
-  verifyScaleEvidenceMetadata(db);
+  verifyScaleEvidenceMetadata(db, owner?.signal);
   owner?.signal?.throwIfAborted();
   if (mixed) return verifyPracticalRows(db, bindScaleReads(db, true), owner);
 }
@@ -143,7 +143,7 @@ export function verifyScaleSourceMetadata(db) {
   }
 }
 
-function verifyScaleEvidenceMetadata(db) {
+function verifyScaleEvidenceMetadata(db, signal) {
   const { maxUnits } = MD_SCALE_DESCRIPTOR;
   // Comparing the original unit bytes to their canonical ASCII construction
   // catches malformed UTF-8, NUL suffixes, noncanonical numbers and aliases.
@@ -152,7 +152,7 @@ function verifyScaleEvidenceMetadata(db) {
   const ordinal = "CAST(substr(e.unit,2) AS INTEGER)";
   const bad = db.prepare(`SELECT 1 FROM evidence e LEFT JOIN source s ON s.id=e.source
     LEFT JOIN evidence p ON p.source=e.source AND p.unit='h'||(${ordinal}-1)
-    WHERE s.id IS NULL OR (s.profile=? AND (typeof(e.unit)<>'text' OR octet_length(e.unit)>6
+    WHERE e.rowid BETWEEN ? AND ? AND (s.id IS NULL OR (s.profile=? AND (typeof(e.unit)<>'text' OR octet_length(e.unit)>6
     OR ${ordinal} NOT BETWEEN 1 AND ?
     OR CAST(e.unit AS BLOB)<>CAST('h'||${ordinal} AS BLOB)
     OR e.locator IS NOT NULL OR e.label IS NOT NULL OR typeof(e.body)<>'text'
@@ -160,15 +160,21 @@ function verifyScaleEvidenceMetadata(db) {
     OR e.start<0 OR e.end<=e.start OR e.end>s.bytes OR e.line<${ordinal} OR e.line>e.start+1
     OR (e.line=1 AND e.start<>0) OR octet_length(e.body)<>e.end-e.start OR s.outcome NOT IN ('complete','partial')
     OR (${ordinal}>1 AND (p.rowid IS NULL OR p.rowid>=e.rowid OR e.start<=p.end OR e.line<=p.line
-    OR e.line-p.line>e.start-p.end OR (e.line=p.line+1 AND e.start-p.end>2))))) LIMIT 1`);
-  const aggregate = db.prepare(`SELECT 1 FROM evidence e JOIN source s ON s.id=e.source
-    WHERE s.profile=? GROUP BY e.source HAVING count(*)>? OR sum(octet_length(e.body))>s.bytes
-    OR max(${ordinal})<>count(*) LIMIT 1`);
-  if (
-    bad.get(MD_SCALE_DESCRIPTOR.profile, maxUnits) ||
-    aggregate.get(MD_SCALE_DESCRIPTOR.profile, maxUnits)
-  )
+    OR e.line-p.line>e.start-p.end OR (e.line=p.line+1 AND e.start-p.end>2)))))) LIMIT 1`);
+  if (invalidEvidencePage(db, signal, bad, MD_SCALE_DESCRIPTOR.profile, maxUnits))
     throw Error("invalid-scale-evidence");
+
+  // Aggregate each Markdown source independently. The extra row proves overflow
+  // even for a damaged index. Never group the entire evidence table in one call.
+  const aggregate = db.prepare(`SELECT count(*) AS units, sum(octet_length(e.body)) AS bytes,
+    max(${ordinal}) AS last FROM (SELECT unit,body FROM evidence WHERE source=? LIMIT ?) e`);
+  for (const source of db.prepare("SELECT id,bytes,profile FROM source ORDER BY id").iterate()) {
+    signal?.throwIfAborted();
+    if (source.profile !== MD_SCALE_DESCRIPTOR.profile) continue;
+    const { units, bytes, last } = aggregate.get(source.id, maxUnits + 1);
+    if (units > maxUnits || bytes > source.bytes || (units && last !== units))
+      throw Error("invalid-scale-evidence");
+  }
 }
 
 export const MATCH_ROWS = `FROM lexical JOIN evidence ON evidence.rowid=lexical.rowid
@@ -221,7 +227,7 @@ export function bindScaleReads(db, mixed = false) {
     CAST(x'ff' AS TEXT),CAST(x'fe' AS TEXT)) AS BLOB) AS marked
     FROM lexical WHERE rowid=CAST(? AS INTEGER) AND lexical MATCH ?`);
   const budget = db.prepare(
-    "SELECT count(*) AS units, coalesce(sum(octet_length(body)),0) AS bytes FROM evidence WHERE source=?",
+    "SELECT count(*) AS units, coalesce(sum(octet_length(body)),0) AS bytes FROM (SELECT body FROM evidence WHERE source=? LIMIT ?)",
   );
   function evidence(row) {
     if (!row) return undefined;
@@ -237,7 +243,7 @@ export function bindScaleReads(db, mixed = false) {
     };
   }
   function* rows(id, bytes, descriptor = MD_SCALE_DESCRIPTOR) {
-    const count = budget.get(id);
+    const count = budget.get(id, descriptor.maxUnits + 1);
     if (
       !Number.isSafeInteger(bytes) ||
       bytes < 0 ||

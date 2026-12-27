@@ -117,7 +117,11 @@ expiries without advancing the same stable proof position, including before
 the first UUID, report `discovery-window-pressure`. Progress or completion
 clears the stall marker. The writer still checks global metadata, evidence
 shape, catalogue uniqueness and
-all source identities. The initial identity projection starts from the first
+all source identities. Evidence row checks use indexed physical ranges of at
+most 256 rows with cooperative window checks; per-source aggregates include
+at most the profile unit bound plus one overflow witness. Repeated expiry
+before the resumable source proof reports admission pressure, not coverage.
+The initial identity projection starts from the first
 UUID on each attempt. A second expiry in that projection under the same
 lease and authority token reports `discovery-window-pressure`. A successful
 projection clears the marker. Admission and projection retain independent

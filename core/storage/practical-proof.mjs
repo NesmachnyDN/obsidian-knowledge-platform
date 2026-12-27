@@ -7,6 +7,7 @@ import {
   checkedBatchedPdfUnit,
   checkScaleDetail,
   MD_SCALE_PROFILE,
+  MD_SCALE_DESCRIPTOR,
 } from "../extraction-profile.mjs";
 import { exact } from "../evidence-shape.mjs";
 import { validPendingAdmission } from "../admission-token.mjs";
@@ -100,22 +101,57 @@ function checkSourceEvidence(reads, source, count, owner) {
     )
       invalid();
   } else if (source.profile === MD_SCALE_PROFILE)
-    checkScaleDetail(source.outcome, detail, count.get(source.id).n);
+    checkScaleDetail(
+      source.outcome,
+      detail,
+      count.get(source.id, MD_SCALE_DESCRIPTOR.maxUnits + 1).n,
+    );
   else checkBinary(reads, source, descriptorForPath(source.path_key), detail);
 }
 
-export function verifyPracticalRows(db, reads, owner) {
-  checkOwnerConnection(db, owner);
+// Page by physical rows, including sparse and negative rowids. Keep the
+// endpoints exact across the full SQLite integer range and never read bodies here.
+export function invalidEvidencePage(db, signal, bad, ...parameters) {
+  const page = db.prepare("SELECT rowid FROM evidence WHERE rowid>=? ORDER BY rowid LIMIT 256");
+  page.setReadBigInts(true);
+  let first = -(1n << 63n);
+  for (;;) {
+    signal?.throwIfAborted();
+    const rows = page.all(first);
+    if (!rows.length) return false;
+    const last = rows.at(-1).rowid;
+    if (bad.get(first, last, ...parameters)) return true;
+    if (last === (1n << 63n) - 1n) return false;
+    first = last + 1n;
+  }
+}
+
+function verifyBinaryMetadata(db, signal) {
   // Validate physical column types and lengths before projecting even one binary row.
-  const bad = db.prepare(`SELECT 1 FROM evidence e JOIN source s ON s.id=e.source
-    WHERE s.profile<>? AND (s.outcome NOT IN ('partial','complete') OR typeof(e.unit)<>'text'
+  const bad = db.prepare(`SELECT 1 FROM evidence e CROSS JOIN source s ON s.id=e.source
+    WHERE e.rowid BETWEEN ? AND ? AND s.profile<>? AND (s.outcome NOT IN ('partial','complete') OR typeof(e.unit)<>'text'
     OR typeof(e.body)<>'text' OR octet_length(e.body)>${DOCX_STORAGE_BYTES.body} OR typeof(e.locator)<>'text'
     OR octet_length(e.locator)>CASE WHEN s.profile=? THEN ${DOCX_STORAGE_BYTES.locator} ELSE 512 END
     OR octet_length(e.unit)>CASE WHEN s.profile=? THEN ${DOCX_STORAGE_BYTES.unit} ELSE 12 END
     OR e.start IS NOT NULL OR e.end IS NOT NULL OR e.line IS NOT NULL
     OR CASE WHEN s.profile=? THEN typeof(e.label)<>'text' OR octet_length(e.label)>${DOCX_STORAGE_BYTES.label} ELSE e.label IS NOT NULL END) LIMIT 1`);
-  if (bad.get(MD_SCALE_PROFILE, DOCX_SCALE_PROFILE, DOCX_SCALE_PROFILE, DOCX_SCALE_PROFILE))
+  if (
+    invalidEvidencePage(
+      db,
+      signal,
+      bad,
+      MD_SCALE_PROFILE,
+      DOCX_SCALE_PROFILE,
+      DOCX_SCALE_PROFILE,
+      DOCX_SCALE_PROFILE,
+    )
+  )
     invalid();
+}
+
+export function verifyPracticalRows(db, reads, owner) {
+  checkOwnerConnection(db, owner);
+  verifyBinaryMetadata(db, owner?.signal);
   if (
     db
       .prepare(
@@ -124,7 +160,9 @@ export function verifyPracticalRows(db, reads, owner) {
       .get()
   )
     invalid();
-  const count = db.prepare("SELECT count(*) AS n FROM evidence WHERE source=?");
+  const count = db.prepare(
+    "SELECT count(*) AS n FROM (SELECT rowid FROM evidence WHERE source=? LIMIT ?)",
+  );
   // Only the first writer snapshot can resume. A peer-triggered revalidation
   // on this connection must start from the beginning.
   const progress = owner?.initialProof?.();
