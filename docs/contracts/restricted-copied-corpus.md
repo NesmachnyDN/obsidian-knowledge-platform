@@ -73,8 +73,14 @@ coverage, the owner checks the entire retained membership and original
 stamps against the live tree, including excluded zero-length binaries.
 Changes to a directory or source invalidate the observation and require
 a fresh walk. The existing per-source publication checks still apply.
-Retirement and application cursors skip committed work only. Coverage
-counts resume only for the same walk, token and unchanged physical index
+Retirement and application cursors skip committed work only. If a pending
+source exhausts the window during application, the sealed walk records its
+UUID and revision under the current authority token. A second expiry on that
+source and revision before publication reports `discovery-window-pressure`.
+The marker survives readmission and the preliminary sweep. Publication of
+that source, advancement of the application cursor or a new authority clears
+it. A retry still checks the committed index and reuses published evidence.
+Coverage counts resume only for the same walk, token and unchanged physical index
 under the initial proof conditions below. A peer change requires a new
 coverage scan. After expiry in the final sweep, a retry of the same sealed
 walk with unchanged catalogue membership and complete coverage tied to the

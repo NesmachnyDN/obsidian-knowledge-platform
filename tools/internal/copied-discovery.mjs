@@ -269,8 +269,22 @@ function reconciliationProgress(store, state, indexSnapshot) {
   return {
     retired: state.retired,
     applied: state.applied,
+    applicationExpiry(id, revision) {
+      const previous = state.applicationStall;
+      if (previous?.id === id && previous.revision === revision)
+        throw new DiscoveryPressure("discovery-window-pressure");
+      state.applicationStall = { id, revision };
+      store.batch(() => store.save(state));
+    },
+    applicationCommitted(id) {
+      // A later source can expire before the batch cursor advances.
+      if (state.applicationStall?.id !== id) return;
+      delete state.applicationStall;
+      store.batch(() => store.save(state));
+    },
     advance(phase, cursor) {
       state[phase] = cursor;
+      if (phase === "applied") delete state.applicationStall;
       state.coverage = null;
       store.batch(() => store.save(state));
     },
@@ -306,6 +320,7 @@ function finish(store, grant, snapshot, state, prior, checkpoint, indexSnapshot)
   const observed = ordinaryInventory(grant, true, snapshot);
   function rotated(token, pressure = null) {
     state.token = token;
+    delete state.applicationStall;
     state.changed = false;
     state.pressure = pressure;
     store.batch(() => store.save(state));

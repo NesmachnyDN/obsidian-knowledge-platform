@@ -7,7 +7,10 @@ import {
   CURRENT_FRESHNESS,
   completeWithinPlan,
 } from "../../core/coverage-contract.mjs";
-import { reconciliationRequired } from "./markdown-maintenance-protocol.mjs";
+import {
+  reconciliationRequired,
+  RestrictedWorkWindowExpired,
+} from "./markdown-maintenance-protocol.mjs";
 import { captureSelectedFiles, stagePending } from "./named-pilot-reconcile.mjs";
 
 // Keep a reserve for SQLite/WAL growth and claim cleanup. This is a pressure
@@ -84,6 +87,7 @@ function target(id, pathKey, files) {
 }
 
 async function apply(view, byPath, files, read, root, changes, signal) {
+  const progress = byPath.progress;
   const entries = [];
   async function flush() {
     signal?.throwIfAborted();
@@ -105,14 +109,22 @@ async function apply(view, byPath, files, read, root, changes, signal) {
     // Restricted owner has no aggregate original-byte budget. Publish this
     // bounded staged group now; committed generations survive the next window.
     const pending = stagePending(view, batch, changes);
+    const revisions = progress && new Map(batch.map(({ id, revision }) => [id, revision]));
     for (const { id, generation } of pending) {
-      signal?.throwIfAborted();
-      checkStorageHeadroom(root);
-      if (!(await view.replace(id, generation, read, signal))) throw Error("refresh-not-ready");
+      try {
+        signal?.throwIfAborted();
+        checkStorageHeadroom(root);
+        if (!(await view.replace(id, generation, read, signal))) throw Error("refresh-not-ready");
+      } catch (error) {
+        // The writer has already rolled back provisional evidence and released its claim.
+        if (error instanceof RestrictedWorkWindowExpired && progress)
+          progress.applicationExpiry(id, revisions.get(id));
+        throw error;
+      }
       changes.processed++;
+      progress?.applicationCommitted(id);
     }
   }
-  const progress = byPath.progress;
   const rows = byPath.rows ? byPath.rows(progress?.applied) : byPath;
   for (const row of rows) {
     const { pathKey, id } = byPath.rows ? row : { pathKey: row[0], id: row[1] };

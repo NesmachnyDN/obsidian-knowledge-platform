@@ -277,6 +277,97 @@ export function currentToken(root) {
   return authority.token;
 }
 
+export async function checkApplicationPressure(t, count) {
+  const { root, run, token, notes, doc, adapters, calls } = await corpus(t);
+  rmSync(doc);
+  // The PDF is last in path order. Its batch is either full or a one-source tail.
+  for (let i = 1; i < count; i++) writeFileSync(join(notes, `a${i}.md`), "PREFIX\n");
+  const extract = adapters.batchedPdfExtractor;
+  let now = 0;
+  let admitted = false;
+  let swept = false;
+  let attempts = 0;
+  const clock = t.mock.method(performance, "now", () => now);
+  const stackLimit = Error.stackTraceLimit;
+  Error.stackTraceLimit = 40;
+  const signal = new AbortController().signal;
+  t.mock.method(signal, "throwIfAborted", () => {
+    const stack = new Error().stack;
+    if (!admitted && stack.includes("loadRestrictedCatalogRows")) {
+      admitted = true;
+      now += 60_000;
+    }
+    if (!swept && liveSweepPhase(stack) === "publication") {
+      swept = true;
+      now += 60_000;
+    }
+  });
+  adapters.batchedPdfExtractor = (path, revision, sink, work) => {
+    attempts++;
+    assert.ok(admitted && swept);
+    assert.equal(now, 120_000);
+    now += 100_000;
+    work.throwIfAborted();
+    return extract(path, revision, sink, work);
+  };
+  const retry = (current) => {
+    now = 0;
+    admitted = swept = false;
+    return run(current, signal);
+  };
+  const inspect = () =>
+    withDatabase(root, "index.sqlite", true, (db) => {
+      const rows = db
+        .prepare("SELECT path_key,id,rev,generation,outcome,detail FROM source ORDER BY path_key")
+        .all();
+      assert.equal(rows.length, count);
+      assert.ok(rows.slice(0, -1).every((row) => row.outcome === "complete"));
+      const pending = rows.at(-1);
+      assert.equal(pending.path_key, "columns.pdf");
+      assert.equal(pending.outcome, "pending");
+      assert.equal(pending.detail, "{}");
+      assert.equal(db.prepare("SELECT count(*) AS n FROM evidence").get().n, count - 1);
+      return rows;
+    });
+  let paused, before;
+  try {
+    paused = await retry(token);
+    assert.deepEqual(paused, { token: currentToken(root), paused: true });
+    before = inspect();
+    const { id, rev } = before.at(-1);
+    const state = walkStatus(root).state;
+    assert.equal(state.token, paused.token);
+    assert.deepEqual(state.applicationStall, { id, revision: rev });
+    assert.equal(state.applied, count === 17 ? "a9.md" : undefined);
+    await assert.rejects(retry(paused.token), /discovery-window-pressure/u);
+    assert.equal(attempts, 2);
+    assert.deepEqual(inspect(), before);
+    assert.deepEqual(calls, []);
+  } finally {
+    adapters.batchedPdfExtractor = extract;
+    Error.stackTraceLimit = stackLimit;
+    clock.mock.restore();
+  }
+  const recovered = await run(paused.token);
+  assert.equal(recovered.token, paused.token);
+  assert.equal(recovered.changes.processed, 1);
+  assert.equal(recovered.summary.planned, count);
+  assert.deepEqual(calls, ["pdf"]);
+  assert.equal((await run(paused.token)).changes.unchanged, count);
+  assert.deepEqual(calls, ["pdf"]);
+  withDatabase(root, "index.sqlite", true, (db) => {
+    const rows = db
+      .prepare("SELECT path_key,id,rev,generation,outcome,detail FROM source ORDER BY path_key")
+      .all();
+    assert.deepEqual(rows.slice(0, -1), before.slice(0, -1));
+    assert.equal(rows.at(-1).generation, before.at(-1).generation);
+    assert.equal(
+      db.prepare("SELECT count(*) AS n FROM evidence").get().n,
+      count - 1 + pdfUnits.length,
+    );
+  });
+}
+
 export function cumulativePublicationClock(t) {
   const signal = new AbortController().signal;
   const phases = new Set();

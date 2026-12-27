@@ -41,6 +41,7 @@ import {
   validationCursor,
   currentToken,
   cumulativePublicationClock,
+  checkApplicationPressure,
   liveSweepPhase,
   measureWindow,
   retainIndexWal,
@@ -179,6 +180,11 @@ test("evidence range proof includes sparse signed SQLite endpoints", () => {
     db.close();
   }
 });
+for (const count of [16, 17]) {
+  test(`copied application reports repeated expiry with ${count} sources`, async (t) => {
+    await checkApplicationPressure(t, count);
+  });
+}
 test("copied publication expiry releases exact claim and resumes", async (t) => {
   const { vault, notes } = context(t);
   writeFileSync(join(notes, "only.md"), "CLEANUPMARK\n");
