@@ -304,6 +304,12 @@ function finish(store, grant, snapshot, state, prior, checkpoint, indexSnapshot)
   };
   const desired = changed ? prepareDesiredRows(prior, byPath) : undefined;
   const observed = ordinaryInventory(grant, true, snapshot);
+  function rotated(token, pressure = null) {
+    state.token = token;
+    state.changed = false;
+    state.pressure = pressure;
+    store.batch(() => store.save(state));
+  }
   function verify() {
     checkpoint();
     checkMembership(store, state);
@@ -335,11 +341,22 @@ function finish(store, grant, snapshot, state, prior, checkpoint, indexSnapshot)
       get: changed ? byPath.get : prior.idFor,
       progress: reconciliationProgress(store, state, indexSnapshot),
     },
-    publish(work) {
+    publish(work, recoveryToken) {
       try {
         return boundedUnit(store, "publication", work);
       } catch (error) {
-        if (error.message === "fixture-inventory-changed" || error.code === "ENOENT")
+        if (error instanceof RestrictedWorkWindowExpired || error instanceof DiscoveryPressure) {
+          // A committed rename changes authority even if the full rebind expired.
+          // Carry the sealed walk and its pressure forward under the receipt token.
+          const token = recoveryToken();
+          if (token) {
+            rotated(token, "publication");
+            // Always return the new token following a committed rotation.
+            // Repeated pressure remains recorded for the next full admission.
+            if (error instanceof DiscoveryPressure)
+              throw new RestrictedWorkWindowExpired("maintenance-window-expired");
+          }
+        } else if (error.message === "fixture-inventory-changed" || error.code === "ENOENT")
           store.batch(store.clear);
         throw error;
       }
@@ -350,12 +367,7 @@ function finish(store, grant, snapshot, state, prior, checkpoint, indexSnapshot)
       excluded: state.excluded,
       unsupported: state.unsupported,
     },
-    rotated(token) {
-      state.token = token;
-      state.changed = false;
-      state.pressure = null;
-      store.batch(() => store.save(state));
-    },
+    rotated,
   };
 }
 

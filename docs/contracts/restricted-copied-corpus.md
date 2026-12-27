@@ -106,7 +106,10 @@ consumption, post-open verification, publication, rotation and final
 verification check the window during descriptor reads. A pause after
 atomic replacement returns a retry token derived from the exact published
 descriptor and digest after checking the physical grant and lease. The
-next invocation must admit that catalogue in full before using it.
+sealed walk retains publication pressure under that token. The next invocation
+must admit the catalogue in full before using the walk. A repeated publication
+expiry reports `discovery-window-pressure`. A missing original during the
+completion sweep invalidates the walk and requires fresh discovery.
 
 A copied writer can resume the initial per-source proof after a cooperative
 pause. The private discovery memo records the last fully checked UUID in

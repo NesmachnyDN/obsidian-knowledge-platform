@@ -15,13 +15,10 @@ import {
 } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { invalidEvidencePage } from "../core/storage/practical-proof.mjs";
-import { COPIED_CORPUS_PROFILE } from "../core/source-coordinates.mjs";
 import { MD_SCALE_PROFILE } from "../core/extraction-profile.mjs";
 import { evidenceReference } from "../core/original-reference.mjs";
-import { bindRestrictedAuthority } from "../tools/internal/named-pilot-authority.mjs";
 import { enableOrdinary } from "../tools/internal/ordinary-grant.mjs";
 import { writeCopiedCorpus } from "../tools/internal/candidate-named-mixed.mjs";
-import { RESTRICTED_WORK_WINDOW_MS } from "../tools/internal/markdown-maintenance-protocol.mjs";
 import {
   maintainCopiedCorpus,
   openCopiedCorpusReader,
@@ -37,24 +34,19 @@ import {
   markdownCopy,
   withDatabase,
   captureAdmissionState,
+  completeScaleWindows,
+  walkStatus,
+  expireDiscovery,
+  expireDuringProof,
+  validationCursor,
+  currentToken,
+  cumulativePublicationClock,
+  liveSweepPhase,
   measureWindow,
   retainIndexWal,
 } from "./support/copied-corpus.mjs";
 import navigation from "../plugin/synthetic/native-file-handoff.cjs";
 
-async function expireDuringProof(t, run, token, limit) {
-  const result = await expireDiscovery(t, run, token, "at Object.check (", limit);
-  assert.equal(result.token, token);
-}
-
-function validationCursor(root) {
-  return withDatabase(
-    root,
-    "restricted-discovery.sqlite",
-    true,
-    (db) => db.prepare("SELECT cursor FROM validation").get().cursor,
-  );
-}
 test("copied proof reports repeated stalls before and after cursor progress", async (t) => {
   const { root, run, calls } = await corpus(t);
   const { token } = await run();
@@ -142,75 +134,6 @@ test("dense PDF proof interrupts inside one source and retains only a verified p
   unchanged();
   assert.deepEqual(calls, ["docx"]);
 });
-async function completeScaleWindows(t, root, run, token, label, unchangedToken = false) {
-  const measure = measureWindow(t, root, label);
-  for (let window = 1; window <= 21; window++) {
-    const sample = measureWindow(t, root, `${label}-window-${window}`);
-    const result = await run(token);
-    sample();
-    if (unchangedToken) assert.equal(result.token, token);
-    if (!result.paused) {
-      measure();
-      assert.ok(result.summary, "completed window must report coverage");
-      return result;
-    }
-    assert.deepEqual(result, { token: result.token, paused: true });
-    assert.equal(typeof result.token, "string");
-    token = result.token;
-  }
-  assert.fail(`${label} did not complete within 21 cooperative windows`);
-}
-function walkStatus(root) {
-  return withDatabase(root, "restricted-discovery.sqlite", true, (db) => {
-    const rows = db.prepare("SELECT path_key FROM walk WHERE kind=? ORDER BY path_key");
-    const keys = (kind) => rows.all(kind).map(({ path_key }) => path_key);
-    const state = db.prepare("SELECT stamp FROM walk WHERE kind='state'").get();
-    return {
-      directories: keys("directory"),
-      observed: keys("observed"),
-      state: state && JSON.parse(state.stamp),
-    };
-  });
-}
-// Node names the same lexical sweep differently when invoked as the raw
-// preliminary method rather than through the completion callback.
-function liveSweepPhase(stack) {
-  if (
-    !stack.includes("boundedUnit") ||
-    !["at verify (", "at Object.verify [as verifyPrior] ("].some((frame) => stack.includes(frame))
-  )
-    return undefined;
-  return stack.includes("verifyPrior") ? "publication" : "completion";
-}
-async function expireDiscovery(t, run, token, boundary, limit, liveSweep = false) {
-  let now = 0;
-  let checks = 0;
-  const clock = t.mock.method(performance, "now", () => now);
-  const stackLimit = Error.stackTraceLimit;
-  if (
-    /^(loadRestrictedCatalogRows|bindRestricted|checkedRestrictedOwner|verifyCatalogue|verifyPrior)/u.test(
-      boundary,
-    )
-  )
-    Error.stackTraceLimit = 40;
-  try {
-    const signal = new AbortController().signal;
-    t.mock.method(signal, "throwIfAborted", () => {
-      const stack = new Error().stack;
-      if (stack.includes(boundary) && (!liveSweep || liveSweepPhase(stack))) {
-        if (++checks === limit) now = RESTRICTED_WORK_WINDOW_MS;
-      }
-    });
-    const result = await run(token, signal);
-    assert.equal(checks, limit);
-    assert.equal(result.paused, true);
-    return result;
-  } finally {
-    Error.stackTraceLimit = stackLimit;
-    clock.mock.restore();
-  }
-}
-
 test("dense evidence admission pauses between pages and reports repeated pressure", async (t) => {
   const { vault, notes } = context(t);
   writeFileSync(join(notes, "dense.md"), "DENSE\n".repeat(4096));
@@ -381,11 +304,6 @@ test("copied restart rejects a missing queued child before catalogue publication
   assert.equal(reader.search(q("QUEUED")).hits[0].sourcePath, "z.md");
 });
 
-function currentToken(root) {
-  const authority = bindRestrictedAuthority(root, undefined, undefined, COPIED_CORPUS_PROFILE);
-  authority.close();
-  return authority.token;
-}
 for (const boundary of [
   "bindRestrictedAuthority",
   "loadRestrictedCatalogRows",
@@ -485,6 +403,44 @@ test("copied rotation returns the exact new token when rebinding expires", async
   assert.equal(result.changes.processed, 2);
   assert.deepEqual(calls, ["pdf", "docx"]);
 });
+for (const priorPressure of [false, true]) {
+  test(
+    "copied rotation retains publication pressure across full readmission, prior=" + priorPressure,
+    async (t) => {
+      const { root, run, token, calls } = await corpus(t);
+      if (priorPressure) {
+        await expireDiscovery(t, run, token, "saveRestrictedCatalog", 2);
+        assert.equal(walkStatus(root).state.pressure, "publication");
+        assert.equal(currentToken(root), token);
+      }
+      const { signal, phases, beginReadmission, restore } = cumulativePublicationClock(t);
+      let paused;
+      try {
+        paused = await run(token, signal);
+        assert.deepEqual([...phases], ["publication", "binding"]);
+        assert.deepEqual(paused, { token: currentToken(root), paused: true });
+        assert.notEqual(paused.token, token);
+        const walk = walkStatus(root);
+        assert.equal(walk.state.token, paused.token);
+        assert.equal(walk.state.pressure, "publication");
+        const unchanged = captureAdmissionState(root);
+        beginReadmission();
+        await assert.rejects(run(paused.token, signal), /discovery-window-pressure/u);
+        assert.deepEqual([...phases], ["binding", "publication"]);
+        assert.deepEqual(walkStatus(root), walk);
+        unchanged();
+        assert.deepEqual(calls, []);
+      } finally {
+        restore();
+      }
+      const recovered = await run(paused.token);
+      assert.equal(recovered.token, paused.token);
+      assert.equal(recovered.changes.processed, 2);
+      assert.deepEqual(calls, ["pdf", "docx"]);
+    },
+  );
+}
+
 test("copied discovery reports pressure on repeated directory expiry", async (t) => {
   const { root, run, token, calls } = await corpus(t);
   await expireDiscovery(t, run, token, "walkEntries", 2);
@@ -548,6 +504,47 @@ test("copied completion retry fits one live sweep and rejects a changed prefix",
     assert.deepEqual(calls, ["pdf", "docx"]);
   }
 });
+test("copied completion retry clears a missing original and reconciles removal", async (t) => {
+  const { root, run, calls, pdf } = await corpus(t);
+  const { token } = await run();
+  await expireDiscovery(t, run, token, "reconcileRestricted", 2, true);
+  assert.equal(walkStatus(root).state.pressure, "completion");
+  let deleted = false;
+  const original = fs.lstatSync;
+  const stackLimit = Error.stackTraceLimit;
+  Error.stackTraceLimit = 40;
+  const stat = t.mock.method(fs, "lstatSync", (path, ...args) => {
+    // Delete after descriptor ancestry has been checked, immediately before
+    // the final stamp read for this original (not before checking the root).
+    if (
+      !deleted &&
+      String(path).endsWith("/columns.pdf") &&
+      liveSweepPhase(new Error().stack) === "completion"
+    ) {
+      deleted = true;
+      rmSync(pdf);
+    }
+    return original(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(run(token), { code: "ENOENT" });
+  } finally {
+    stat.mock.restore();
+    syncBuiltinESMExports();
+    Error.stackTraceLimit = stackLimit;
+  }
+  assert.equal(deleted, true);
+  assert.equal(walkStatus(root).state, undefined);
+  const recovered = await run(token);
+  assert.equal(recovered.changes.removed, 1);
+  assert.equal(recovered.summary.planned, 1);
+  assert.deepEqual(calls, ["pdf", "docx"]);
+  const reader = openCopiedCorpusReader(root, recovered.token);
+  t.after(reader.close);
+  assert.deepEqual(reader.search(q("PAGE-TWO-42")).hits, []);
+});
+
 test("copied completion rechecks the live tree after coverage starts", async (t) => {
   const { root, run, token, notes, calls } = await corpus(t);
   const file = join(notes, "a.md");

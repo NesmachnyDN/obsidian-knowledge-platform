@@ -39,7 +39,6 @@ import {
   validPaths,
   validToken,
 } from "./markdown-maintenance-protocol.mjs";
-
 import {
   decodeStat,
   encodeStat,
@@ -48,9 +47,7 @@ import {
   validationSnapshot,
   verifyOpenedCatalogue,
 } from "./restricted-discovery.mjs";
-
-// Only metadata is spooled. All three projections share the same bounded
-// keyset walk; the root directory has the empty path key.
+// The root directory has the empty path key.
 function snapshotRows(db, checkpoint) {
   db.exec(`CREATE TEMP TABLE okp_owner_snapshot(
     path_key TEXT PRIMARY KEY NOT NULL, kind TEXT NOT NULL, stamp TEXT NOT NULL, revision TEXT
@@ -185,7 +182,6 @@ async function resumeKnown({ paths, memo, token, proof, publish, view, signal })
   }
   return resumed;
 }
-
 function closeOwnerResources(view, memo, active, prior, lease) {
   try {
     view?.close();
@@ -202,7 +198,6 @@ function closeOwnerResources(view, memo, active, prior, lease) {
     }
   }
 }
-
 function bindVersionFence(db) {
   const version = db.prepare("PRAGMA data_version");
   const initial = version.get().data_version;
@@ -210,7 +205,6 @@ function bindVersionFence(db) {
     if (version.get().data_version !== initial) throw Error("evidence-unavailable");
   };
 }
-
 function pauseDiscovery(memo, token, mixedWriter, prior, active, resumed) {
   if (!mixedWriter && prior.count && active === prior && !resumed) memo.advance(token, "");
   else memo.flush();
@@ -220,6 +214,11 @@ function ownerOperations(options, session) {
   const { root, profile, paths, prior, view, proof, checkpoint, mixedWriter, signal, memo } =
     options;
   const { token, discoverCopied, connection, close, checkIdentity, leaseRecoveryCheck } = options;
+  function recoveryToken() {
+    if (!session.published) return undefined;
+    leaseRecoveryCheck();
+    return publishedRecoveryToken(root, session.published, prior);
+  }
   function publish(observed, discovery) {
     function verifyPrior() {
       if (mixedWriter) memo.verifyCatalogue(prior, "publish-pressure", checkpoint);
@@ -271,7 +270,7 @@ function ownerOperations(options, session) {
         : observe(connection, paths, proof, checkpoint, signal, memo);
       memo.flush();
       const authority = mixedWriter
-        ? discovery.publish(() => publish(discovery.observed, discovery))
+        ? discovery.publish(() => publish(discovery.observed, discovery), recoveryToken)
         : publish(discovery.observed, discovery);
       if (mixedWriter && discovery.changed) discovery.rotated(authority.token);
       session.preparing = false;
@@ -282,10 +281,7 @@ function ownerOperations(options, session) {
       memo?.retire();
     },
     pausedToken() {
-      if (mixedWriter && session.published) {
-        leaseRecoveryCheck();
-        return publishedRecoveryToken(root, session.published, prior);
-      }
+      if (mixedWriter && session.published) return recoveryToken();
       checkIdentity();
       if (!mixedWriter) session.active.verify();
       if (session.preparing)
@@ -457,7 +453,11 @@ async function refreshOwnerSelection(owner, paths, signal) {
 
 function restrictedWorkerError(error, owner, token, paths, progress) {
   if (!(error instanceof RestrictedWorkWindowExpired)) {
-    if (error.message === "refresh-not-ready" || error.message === "fixture-inventory-changed")
+    if (
+      error.code === "ENOENT" ||
+      error.message === "refresh-not-ready" ||
+      error.message === "fixture-inventory-changed"
+    )
       progress?.invalidate();
     throw error;
   }

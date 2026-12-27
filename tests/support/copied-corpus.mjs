@@ -13,6 +13,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { COPIED_CORPUS_PROFILE } from "../../core/source-coordinates.mjs";
+import { bindRestrictedAuthority } from "../../tools/internal/named-pilot-authority.mjs";
+import { RESTRICTED_WORK_WINDOW_MS } from "../../tools/internal/markdown-maintenance-protocol.mjs";
 import { maintainCopiedCorpus, prepareCopiedCorpus } from "../../tools/internal/copied-corpus.mjs";
 import { extractDocxScale } from "../../tools/internal/native-converter.mjs";
 import { withBatchedPdfSource } from "../../tools/internal/batched-pdf-source.mjs";
@@ -123,6 +126,38 @@ export function withDatabase(root, name, readOnly, work) {
     db.close();
   }
 }
+export function walkStatus(root) {
+  return withDatabase(root, "restricted-discovery.sqlite", true, (db) => {
+    const rows = db.prepare("SELECT path_key FROM walk WHERE kind=? ORDER BY path_key");
+    const keys = (kind) => rows.all(kind).map(({ path_key }) => path_key);
+    const state = db.prepare("SELECT stamp FROM walk WHERE kind='state'").get();
+    return {
+      directories: keys("directory"),
+      observed: keys("observed"),
+      state: state && JSON.parse(state.stamp),
+    };
+  });
+}
+
+export async function completeScaleWindows(t, root, run, token, label, unchangedToken = false) {
+  const measure = measureWindow(t, root, label);
+  for (let window = 1; window <= 21; window++) {
+    const sample = measureWindow(t, root, `${label}-window-${window}`);
+    const result = await run(token);
+    sample();
+    if (unchangedToken) assert.equal(result.token, token);
+    if (!result.paused) {
+      measure();
+      assert.ok(result.summary, "completed window must report coverage");
+      return result;
+    }
+    assert.deepEqual(result, { token: result.token, paused: true });
+    assert.equal(typeof result.token, "string");
+    token = result.token;
+  }
+  assert.fail(`${label} did not complete within 21 cooperative windows`);
+}
+
 export function measureWindow(t, root, label) {
   const cpu = process.cpuUsage();
   const start = performance.now();
@@ -181,5 +216,97 @@ export function captureAdmissionState(root) {
   return () => {
     assert.deepEqual(readFileSync(catalogue), before);
     assert.deepEqual(generations(), initial);
+  };
+}
+
+// Node names the same lexical sweep differently when invoked as the raw
+// preliminary method rather than through the completion callback.
+export function liveSweepPhase(stack) {
+  if (
+    !stack.includes("boundedUnit") ||
+    !["at verify (", "at Object.verify [as verifyPrior] ("].some((frame) => stack.includes(frame))
+  )
+    return undefined;
+  return stack.includes("verifyPrior") ? "publication" : "completion";
+}
+export async function expireDiscovery(t, run, token, boundary, limit, liveSweep = false) {
+  let now = 0;
+  let checks = 0;
+  const clock = t.mock.method(performance, "now", () => now);
+  const stackLimit = Error.stackTraceLimit;
+  if (
+    /^(loadRestrictedCatalogRows|bindRestricted|checkedRestrictedOwner|verifyCatalogue|verifyPrior)/u.test(
+      boundary,
+    )
+  )
+    Error.stackTraceLimit = 40;
+  try {
+    const signal = new AbortController().signal;
+    t.mock.method(signal, "throwIfAborted", () => {
+      const stack = new Error().stack;
+      if (stack.includes(boundary) && (!liveSweep || liveSweepPhase(stack))) {
+        if (++checks === limit) now = RESTRICTED_WORK_WINDOW_MS;
+      }
+    });
+    const result = await run(token, signal);
+    assert.equal(checks, limit);
+    assert.equal(result.paused, true);
+    return result;
+  } finally {
+    Error.stackTraceLimit = stackLimit;
+    clock.mock.restore();
+  }
+}
+
+export async function expireDuringProof(t, run, token, limit) {
+  const result = await expireDiscovery(t, run, token, "at Object.check (", limit);
+  assert.equal(result.token, token);
+}
+
+export function validationCursor(root) {
+  return withDatabase(
+    root,
+    "restricted-discovery.sqlite",
+    true,
+    (db) => db.prepare("SELECT cursor FROM validation").get().cursor,
+  );
+}
+export function currentToken(root) {
+  const authority = bindRestrictedAuthority(root, undefined, undefined, COPIED_CORPUS_PROFILE);
+  authority.close();
+  return authority.token;
+}
+
+export function cumulativePublicationClock(t) {
+  const signal = new AbortController().signal;
+  const phases = new Set();
+  let readmission = false;
+  const stackLimit = Error.stackTraceLimit;
+  Error.stackTraceLimit = 40;
+  const clock = t.mock.method(performance, "now", () => phases.size * 120_000);
+  t.mock.method(signal, "throwIfAborted", () => {
+    const stack = new Error().stack;
+    if (
+      stack.includes("bindRestrictedAuthority") &&
+      (readmission || stack.includes("at publish ("))
+    )
+      phases.add("binding");
+    if (
+      stack.includes("saveRestrictedCatalog") ||
+      (readmission && liveSweepPhase(stack) === "publication")
+    )
+      phases.add("publication");
+  });
+  return {
+    signal,
+    phases,
+    beginReadmission() {
+      phases.clear();
+      readmission = true;
+    },
+    restore() {
+      Error.stackTraceLimit = stackLimit;
+      clock.mock.restore();
+    },
   };
 }
