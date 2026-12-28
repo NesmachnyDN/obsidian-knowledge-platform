@@ -246,7 +246,7 @@ export function bindScaleReads(db, mixed = false) {
   const all = db.prepare(`SELECT ${fields} FROM evidence WHERE source=? ORDER BY rowid LIMIT ?`);
   const selected = db.prepare(`SELECT ${fields} FROM evidence WHERE source=? AND unit=?`);
   const matched = db.prepare(`SELECT source.id AS sourceId,evidence.rowid ${MATCH_ROWS}`);
-  const titleRanked = mixed && bindTitleRanking(db);
+  let titleRanked;
   const matchedSource = db.prepare(
     `SELECT source.id AS sourceId,evidence.rowid ${MATCH_FILTER} AND source.id=? ${MATCH_ORDER}`,
   );
@@ -311,12 +311,14 @@ export function bindScaleReads(db, mixed = false) {
             countSourcePhrases(db, MATCH_FILTER, expression, phrases, ids),
         }
       : {}),
-    matches: (term, sourceId, titleTerm) =>
-      sourceId !== undefined
-        ? matchedSource.iterate(term, sourceId)
-        : titleTerm !== undefined && titleRanked
-          ? titleRanked.iterate(term, titleTerm)
-          : matched.iterate(term),
+    matches(term, sourceId, titleTerm) {
+      if (sourceId !== undefined) return matchedSource.iterate(term, sourceId);
+      if (mixed && titleTerm !== undefined) {
+        titleRanked ??= bindTitleRanking(db);
+        return titleRanked.iterate(term, titleTerm);
+      }
+      return matched.iterate(term);
+    },
     hit: (rowid) => evidence(hit.get(rowid)),
   };
 }

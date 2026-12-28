@@ -12,6 +12,7 @@ const {
   createStatus,
   createResults,
   resultButton,
+  displayedExcerpt,
   copiedResultDetails,
   expansionButton,
   sourceMatchesButton,
@@ -63,44 +64,6 @@ function clippedExcerpt(text) {
   const prefix = points.slice(0, EXCERPT_POINTS - 1);
   if (prefix.at(-1) === "\r" && points[prefix.length] === "\n") prefix.pop();
   return { text: prefix.join("") + "…", clipped: true };
-}
-
-// The preview disclosure is presentation metadata, not part of the bounded
-// excerpt: keep it separate so a long label/locator prefix can never truncate
-// the disclosure that explains the excerpt window. The interval is the
-// delivered window [offset, offset + excerpt.length) in the full UTF-16 unit
-// of preview.length units; a complete window keeps the short kind label.
-// `disclosure` is the legacy metadata prefix ("meta: " / "FTS match — ") used
-// for an unclipped collapsed excerpt; `trailing` joins the exact delivered
-// excerpt after the same metadata ("meta — " / "FTS match — "), matching the
-// existing complete-window wording and the clipped/expanded forms.
-function previewDisclosure(hit) {
-  const p = hit.preview;
-  const label = {
-    "fts-match": "FTS match",
-    "span-too-wide": "First window (FTS span exceeds window)",
-    "span-resource-limit": "First window (FTS preview resource limit)",
-    "span-unavailable": "First window (FTS span unverified)",
-  }[p.kind];
-  // Only a window starting at zero can cover the entire UTF-16 unit.
-  if (p.offset === 0 && hit.excerpt.length === p.length)
-    return { disclosure: label + " — ", trailing: label + " — " };
-  const meta =
-    label +
-    " [" +
-    p.offset +
-    ", " +
-    (p.offset + hit.excerpt.length) +
-    ") of " +
-    p.length +
-    " UTF-16 units";
-  return { disclosure: meta + ": ", trailing: meta + " — " };
-}
-
-function displayedExcerpt(hit) {
-  return hit.preview
-    ? { ...previewDisclosure(hit), excerpt: hit.excerpt }
-    : { disclosure: "", trailing: "", excerpt: hit.excerpt };
 }
 
 // One legacy final line, same wording for complete and partial windows. The
