@@ -4,6 +4,9 @@ import locale from "../tools/internal/search-locale.cjs";
 import highlight from "../tools/internal/search-highlight.cjs";
 import presentation from "../tools/internal/search-presentation.cjs";
 import entry from "../plugin/desktop/entry.cjs";
+import observedModal from "../plugin/synthetic/observed-search-modal.cjs";
+import { DOCX_SCALE_PROFILE } from "../core/docx-scale-evidence.mjs";
+import { presentPractical } from "../tools/internal/practical-presentation.mjs";
 import { Modal } from "./support/modal-test-double.mjs";
 import { fixture } from "./support/copied-desktop-fixture.mjs";
 
@@ -100,6 +103,70 @@ test("verified copied preview highlights safely in both collapsed and expanded t
     "word",
   );
   assert.deepEqual(marks(body), []);
+});
+
+test("partial DOCX handoff preserves the full delivered window and structural address in RU and EN", async (t) => {
+  const excerpt = "a".repeat(63) + " word " + "b".repeat(443);
+  const text = "x".repeat(10) + excerpt + "y".repeat(78);
+  const { hits } = presentPractical({
+    hits: [
+      {
+        sourceId: "00000000-0000-4000-8000-000000000001",
+        id: "h1",
+        sourcePath: "Note.docx",
+        profile: DOCX_SCALE_PROFILE,
+        locator: {
+          part: "word/document.xml",
+          path: [2, 1, 3],
+          startChar: 0,
+          endChar: 600,
+          cellRange: [1, 3],
+        },
+        label: "text",
+        excerpt: text,
+        matchSpan: [74, 78],
+      },
+    ],
+  });
+  for (const [language, expected] of [
+    [
+      "ru",
+      "Запрос открытия DOCX принят. Требуется совместимый просмотрщик; отображение не подтверждено.\n" +
+        "Note.docx: word/document.xml [2.1.3] символы [0,600) ячейка [1,3)\n" +
+        "Совпадение [10, 522) из 600 единиц UTF-16: ",
+    ],
+    [
+      "en",
+      "DOCX opening request accepted. Compatible viewer required; display unverified.\n" +
+        "Note.docx: word/document.xml [2.1.3] chars [0,600) cell [1,3)\n" +
+        "FTS match [10, 522) of 600 UTF-16 units: ",
+    ],
+  ]) {
+    const { host, session, operations } = fixture(t, text, "Note.docx");
+    const search = session.search;
+    session.search = async () => ({ ...(await search()), hits });
+    session.pinFile = operations.pinFile;
+    const notice = observedModal.createDocxNotice(host.Notice);
+    t.after(notice.clear);
+    const modal = observedModal.createObservedSearchModal(
+      host.CaptureModal,
+      host.plugin.app,
+      session,
+      async () => ({ kind: "native-docx-handoff", status: "accepted" }),
+      () => {},
+      notice.show,
+      () => true,
+      language,
+    );
+    modal.open();
+    t.after(() => modal.close());
+    modal.input.value = "word";
+    await modal.search();
+    await modal.results.children[0].children[0].activate("Enter");
+    assert.equal(modal.closed, true);
+    assert.equal(host.notices.length, 1);
+    assert.equal(host.notices[0].text, expected + excerpt);
+  }
 });
 
 test("actual shared copied modal uses locale for controls, verified results and invalidation", async (t) => {

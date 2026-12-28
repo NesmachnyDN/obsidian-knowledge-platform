@@ -70,6 +70,7 @@ const RU = Object.freeze({
   "First window (FTS span exceeds window)": "Начальный фрагмент (совпадение длиннее окна)",
   "First window (FTS preview resource limit)": "Начальный фрагмент (ограничение ресурсов)",
   "First window (FTS span unverified)": "Начальный фрагмент (совпадение не подтверждено)",
+  " of ": " из ",
   "UTF-16 units": "единиц UTF-16",
   "Page ": "Страница ",
   "page ": "страница ",

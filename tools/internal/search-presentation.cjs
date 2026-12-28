@@ -179,7 +179,8 @@ function previewDisclosure(hit, locale) {
     p.offset +
     ", " +
     (p.offset + hit.excerpt.length) +
-    ") of " +
+    ")" +
+    translate(locale, " of ") +
     p.length +
     " " +
     translate(locale, "UTF-16 units");
