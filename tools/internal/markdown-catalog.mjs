@@ -340,7 +340,7 @@ function bindIdentityRows(db, check, table, coordinates = SCALE_MARKDOWN_COORDIN
       ready();
       return findPath(id);
     },
-    filterPage: bindIdentityPageFilter(ready, findPath),
+    filterPage: bindIdentityPageFilter(db, table, ready, coordinates.id),
     idFor(pathKey) {
       ready();
       if (!coordinates.path(pathKey)) throw Error("invalid-markdown-catalog");

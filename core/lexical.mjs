@@ -215,16 +215,31 @@ function candidateSelection(request, coordinates, titleTerm) {
   };
 }
 
+function projectedProperty(row, key) {
+  let property;
+  try {
+    property = JSON.parse(row.property);
+  } catch {
+    throw Error("invalid-scale-detail");
+  }
+  if (property?.key !== key) throw Error("invalid-scale-detail");
+  // The full canonical detail was validated inside the reader snapshot.
+  // Recheck the selected MD property with the same typed metadata contract.
+  if (row.profile === MD_SCALE_PROFILE)
+    checkScaleDetail(row.outcome, { properties: [property] }, 1);
+  return property;
+}
+
 function* admittedPropertyPages(storage, admitPage, owner, key) {
   let page = [];
   function* properties() {
     owner.signal?.throwIfAborted();
     for (const { row } of admitPage(page)) {
       owner.signal?.throwIfAborted();
-      yield* scaleDetail(row, 1).properties;
+      yield projectedProperty(row, key);
     }
   }
-  for (const row of storage.scaleRead.propertySources(key, owner)) {
+  for (const row of storage.scaleRead.propertyEntries(key, owner)) {
     owner.signal?.throwIfAborted();
     page.push({ id: row.id, scope: row.scope, pathKey: row.path_key, row });
     if (page.length === MAX_MARKDOWN_BATCH) {
@@ -265,7 +280,14 @@ function validateQuery(term, predicate, limit, withSpan, coordinates, storage, a
     throw Error("invalid-projection");
 }
 
-export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES, owner, admitPage) {
+export function lexicalReader(
+  storage,
+  admit,
+  coordinates = FIXTURE_COORDINATES,
+  owner,
+  admitPage,
+  resolveAutomatic = resolveProperty,
+) {
   function search(term, predicate = null, limit = MAX_RESULTS, withSpan = false, request = null) {
     const automatic = predicate?.type === "auto";
     validateQuery(term, predicate, limit, withSpan, coordinates, storage, automatic);
@@ -278,7 +300,7 @@ export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES,
       withSpan ? term.normalize("NFKC").toLowerCase() : undefined,
     );
     if (automatic)
-      predicate = resolveProperty(
+      predicate = resolveAutomatic(
         predicate,
         admittedProperties(storage, admit, owner, predicate.key, admitPage),
       );

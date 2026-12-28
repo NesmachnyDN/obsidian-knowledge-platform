@@ -5,6 +5,7 @@ import {
   guardedPropertyQuery,
   PropertyQueryError,
   resolveProperty,
+  prepareOwnedPropertyMemo,
 } from "../core/property-query.mjs";
 import { COPIED_CORPUS_PROFILE } from "../core/source-coordinates.mjs";
 import { validRequest, validSearch, VERSION, RUNTIME } from "../tools/fixture-child-protocol.mjs";
@@ -233,4 +234,46 @@ test("owned IPC accepts fixed property errors only for an in-flight automatic se
     child.emit("close");
     await session.exited;
   }
+});
+
+test("one owned type derivation reuses only the exact snapshot and sealed authority", () => {
+  let checks = 0,
+    revoked = false;
+  const admitted = {
+    filterPage(page) {
+      assert.deepEqual(page, []);
+      checks++;
+      if (revoked) throw Error("REVOKED");
+    },
+  };
+  function forbidden() {
+    return {
+      [Symbol.iterator]() {
+        throw Error("unexpected-rescan");
+      },
+    };
+  }
+  const numbers = [{ key: "k", type: "number", value: 18 }];
+  const first = prepareOwnedPropertyMemo(undefined, 1, admitted);
+  assert.deepEqual(first.resolve(auto("18"), numbers), { key: "k", type: "number", value: 18 });
+  const retained = first.accepted();
+  const repeat = prepareOwnedPropertyMemo(retained, 1, admitted);
+  assert.deepEqual(repeat.resolve(auto("19"), forbidden()), {
+    key: "k",
+    type: "number",
+    value: 19,
+  });
+  assert.equal(checks, 1);
+  assert.throws(() => repeat.resolve(auto("invalid"), forbidden()), {
+    message: "INVALID_PROPERTY_VALUE",
+  });
+  const next = prepareOwnedPropertyMemo(retained, 2, admitted);
+  assert.throws(() => next.resolve(auto("18"), forbidden()), /unexpected-rescan/u);
+  const differentOwner = prepareOwnedPropertyMemo(retained, 1, {});
+  assert.throws(() => differentOwner.resolve(auto("18"), forbidden()), /unexpected-rescan/u);
+  assert.throws(() => repeat.resolve({ ...auto("18"), key: "other" }, []), {
+    message: "UNKNOWN_PROPERTY",
+  });
+  revoked = true;
+  assert.throws(() => repeat.resolve(auto("19"), forbidden()), /REVOKED/u);
 });

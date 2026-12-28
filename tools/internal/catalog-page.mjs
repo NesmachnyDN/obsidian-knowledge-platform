@@ -18,15 +18,25 @@ export function identityPages(db, check, table) {
 }
 
 // Check the same physical authority at both ends of a bounded page.
-export function bindIdentityPageFilter(ready, findPath) {
+export function bindIdentityPageFilter(db, table, ready, validId) {
+  const placeholders = Array(MAX_MARKDOWN_BATCH).fill("?").join(",");
+  const lookup = db.prepare(
+    `SELECT id,path_key AS pathKey FROM temp.${table} WHERE id IN (${placeholders})`,
+  );
   return (entries) => {
     if (!Array.isArray(entries) || entries.length > MAX_MARKDOWN_BATCH)
       throw Error("invalid-catalog-proof");
     ready();
-    const admitted = entries.filter(({ id, pathKey }) => {
-      const found = findPath(id);
-      return found !== undefined && found === pathKey;
+    const ids = entries.map(({ id }) => {
+      if (!validId(id)) throw Error("invalid-markdown-catalog");
+      return id;
     });
+    const rows = new Map(
+      lookup
+        .all(...ids, ...Array(MAX_MARKDOWN_BATCH - ids.length).fill(null))
+        .map(({ id, pathKey }) => [id, pathKey]),
+    );
+    const admitted = entries.filter(({ id, pathKey }) => rows.has(id) && rows.get(id) === pathKey);
     ready();
     return admitted;
   };

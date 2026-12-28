@@ -12,7 +12,12 @@ import {
 } from "../core/source-coordinates.mjs";
 import { evidenceReference } from "../core/original-reference.mjs";
 import { openCopiedCorpusReader } from "../tools/internal/copied-corpus.mjs";
-import { context, markdownCopy, maintainSyntheticCopiedCorpus } from "./support/copied-corpus.mjs";
+import {
+  context,
+  markdownCopy,
+  maintainSyntheticCopiedCorpus,
+  withDatabase,
+} from "./support/copied-corpus.mjs";
 import { q } from "./support/markdown-pilot.mjs";
 
 test("Linux Markdown leaf punctuation preserves the other coordinate boundaries", () => {
@@ -84,7 +89,12 @@ test("copied automatic properties cross admitted pages, preserving explicit resu
   const { vault, notes } = context(t);
   for (let i = 0; i < MAX_MARKDOWN_BATCH * 2 + 1; i++) {
     const value = i === MAX_MARKDOWN_BATCH * 2 ? '"18"' : "18";
-    writeFileSync(join(notes, i + ".md"), "---\nqty: 18\nconflict: " + value + "\n---\nMARKER\n");
+    writeFileSync(
+      join(notes, i + ".md"),
+      '---\nqty: 18\nlabel: "18"\nflag: true\nitems: [18, 19]\nempty: null\nday: 2024-02-29\nword: "тест"\nquote: \'a"b\'\nconflict: ' +
+        value +
+        "\n---\nMARKER\n",
+    );
   }
   const { root, token, run } = await markdownCopy(vault);
   const initial = await run(token);
@@ -95,10 +105,32 @@ test("copied automatic properties cross admitted pages, preserving explicit resu
     const automatic = reader.search(query("qty", "18"));
     assert.equal(automatic.hits.length, 5);
     assert.deepEqual(automatic, reader.search(query("qty", 18, "number")));
+    for (const [key, raw, value, type] of [
+      ["label", "18", "18", "string"],
+      ["flag", "true", true, "boolean"],
+      ["items", "18", 18, "list"],
+      ["empty", "null", null, "null"],
+      ["day", "2024-02-29", "2024-02-29", "date"],
+      ["word", "тест", "тест", "string"],
+      ["quote", 'a"b', 'a"b', "string"],
+    ]) {
+      const result = reader.search(query(key, raw));
+      assert.equal(result.hits.length, 5);
+      assert.deepEqual(result, reader.search(query(key, value, type)));
+    }
     assert.throws(() => reader.search(query("conflict", "18")), { message: "AMBIGUOUS_PROPERTY" });
     assert.throws(() => reader.search(query("missing", "18")), { message: "UNKNOWN_PROPERTY" });
     assert.throws(() => reader.search(query("qty", "18x")), { message: "INVALID_PROPERTY_VALUE" });
     assert.deepEqual(reader.search(query("qty", "18")), automatic);
+    // Peer corruption of another property must not be hidden by projecting only
+    // the requested key; the complete canonical snapshot/owner fence still runs.
+    withDatabase(root, "index.sqlite", false, (db) => {
+      db.exec("UPDATE source SET detail=json_set(detail,'$.properties[1].type','invalid')");
+    });
+    assert.throws(
+      () => reader.search(query("qty", "18")),
+      /REVOKED|invalid-scale-detail|evidence-unavailable|invalid-practical-evidence/u,
+    );
   } finally {
     reader.close();
   }
