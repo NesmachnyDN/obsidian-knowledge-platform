@@ -6,6 +6,8 @@ import {
   emptyCopiedFormatOutcomes,
   validCopiedFormatOutcomes,
 } from "../core/coverage-contract.mjs";
+import { PRACTICAL_COORDINATES } from "../core/source-coordinates.mjs";
+import { reconcileRestricted } from "../tools/internal/restricted-reconcile.mjs";
 import { corpus, expireDiscovery, walkStatus } from "./support/copied-corpus.mjs";
 
 test("copied retry reuses committed batches and resumes coverage", async (t) => {
@@ -32,4 +34,72 @@ test("copied retry reuses committed batches and resumes coverage", async (t) => 
   assert.deepEqual(result.summary.byFormat, expected);
   assert.equal(result.changes.processed, 0);
   assert.deepEqual(calls, ["pdf", "docx"]);
+});
+
+test("legacy aggregate-only coverage restarts metadata pass without replaying application", async () => {
+  const paths = ["a.md", "b.pdf", "c.docx"];
+  const rows = paths.map((pathKey, i) => ({
+    id: String(i + 1),
+    pathKey,
+    revision: "a".repeat(64),
+    profile: PRACTICAL_COORDINATES.profile(pathKey),
+    outcome: "complete",
+  }));
+  const ids = new Map(rows.map(({ pathKey, id }) => [pathKey, id]));
+  const requestedPages = [];
+  const saved = [];
+  const progress = {
+    retired: "3",
+    applied: "c.docx",
+    coverage: () => ({
+      cursor: "2",
+      planned: 2,
+      outcomes: { pending: 0, complete: 2, partial: 0, empty: 0, failed: 0, unsupported: 0 },
+      freshness: { current: 2, stale: 0, unverified: 0 },
+    }),
+    saveCoverage: (value) => saved.push(structuredClone(value)),
+    advance: () => assert.fail("committed retire/application cursor was replayed"),
+  };
+  const view = {
+    indexedPage(after) {
+      requestedPages.push(after);
+      return after === "" ? rows.slice(0, 2) : after === "2" ? rows.slice(2) : [];
+    },
+  };
+  const byPath = {
+    size: rows.length,
+    get: (pathKey) => ids.get(pathKey),
+    rows(after) {
+      assert.equal(after, "c.docx");
+      return [];
+    },
+    progress,
+  };
+  const observed = {
+    files: { get: () => ({ revision: "a".repeat(64) }) },
+    excluded: 0,
+    unsupported: 0,
+    oversized: { size: 0 },
+    verify() {},
+  };
+  const result = await reconcileRestricted(view, { byPath }, observed, {
+    root: "/synthetic",
+    token: "b".repeat(64),
+    verify() {},
+  });
+  const expected = emptyCopiedFormatOutcomes();
+  for (const format of ["Markdown", "PDF", "DOCX"]) expected[format].complete = 1;
+  assert.deepEqual(requestedPages, ["3", "", "2", "3"]);
+  assert.deepEqual(
+    saved.map(({ cursor, planned }) => ({ cursor, planned })),
+    [
+      { cursor: "2", planned: 2 },
+      { cursor: "3", planned: 3 },
+    ],
+  );
+  assert.equal(validCopiedFormatOutcomes(saved.at(-1).byFormat, saved.at(-1).outcomes), true);
+  assert.deepEqual(result.summary.byFormat, expected);
+  assert.deepEqual(result.changes, { processed: 0, unchanged: 0, removed: 0, moved: 0 });
+  assert.equal(progress.retired, "3");
+  assert.equal(progress.applied, "c.docx");
 });
