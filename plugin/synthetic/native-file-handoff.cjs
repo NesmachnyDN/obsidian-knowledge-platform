@@ -280,6 +280,16 @@ async function navigateBinary(original, hit, current, verify, openBinary, signal
 }
 
 async function navigateOriginal(app, session, hit, current, recheck, binary) {
+  if (session.pinFile) {
+    const permitted = current;
+    if (!permitted()) throw Error("REVOKED");
+    const verifyFile = session.pinFile(hit.sourcePath);
+    current = () => {
+      if (!permitted()) return false;
+      verifyFile();
+      return true;
+    };
+  }
   const check = async () => {
     if (!current()) throw Error("REVOKED");
     const target = await session.original(hit, current);

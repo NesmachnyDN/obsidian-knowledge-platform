@@ -532,6 +532,7 @@ export function createOrdinaryHost(t, vault) {
           return session;
         };
         const { reconcile } = pilot.operations;
+        if (typeof reconcile !== "function") return pilot;
         pilot.operations.reconcile = (current) => {
           reconciliations++;
           return reconcile(current);
@@ -545,6 +546,7 @@ export function createOrdinaryHost(t, vault) {
       Plugin: class {},
       Modal: h.CaptureModal,
       ItemView,
+      Notice: h.Notice,
       FileSystemAdapter,
       apiVersion: "1.16.2",
     },

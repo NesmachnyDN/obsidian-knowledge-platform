@@ -11,7 +11,7 @@ import {
   CANDIDATE_MIXED_COORDINATES,
   SCALE_MARKDOWN_COORDINATES,
 } from "../../core/source-coordinates.mjs";
-import { unchanged } from "../fixture-inventory.mjs";
+import { readInventoryFile, unchanged } from "../fixture-inventory.mjs";
 import { pilotLocation, pilotPaths } from "./named-pilot-paths.mjs";
 import { ordinaryRoot } from "./ordinary-grant.mjs";
 import { RestrictedWorkWindowExpired } from "./markdown-maintenance-protocol.mjs";
@@ -26,6 +26,21 @@ import {
   observeRestrictedCatalogEntries,
   observeRestrictedCatalogEntriesAsync,
 } from "./markdown-catalog.mjs";
+
+// Check the fixed desktop grant before pilotPaths can resolve its selection.
+// The isolated owner must keep the private grant immutable during admission.
+export function checkCopiedGrant(root) {
+  const directory = lstatSync(root, { bigint: true });
+  const { bytes } = readInventoryFile(join(root, "grant.json"), directory.dev, 8192);
+  const grant = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  if (
+    grant.vault !== "/pilot/Copy" ||
+    grant.subtree !== "Notes" ||
+    grant.profile !== COPIED_CORPUS_PROFILE ||
+    !bytes.equals(Buffer.from(JSON.stringify(grant)))
+  )
+    throw Error("REVOKED");
+}
 
 function coordinates(root, allowOrdinary) {
   const paths = pilotPaths(root, allowOrdinary);
@@ -148,10 +163,16 @@ export function publishedRecoveryToken(root, published, prior) {
   }
 }
 
-export async function bindRestrictedAuthorityAsync(root, expected) {
-  const { identities } = coordinates(root, MD_SCALE_PROFILE);
-  const initial = await observeRestrictedCatalogEntriesAsync(join(root, "identity.json"), () => {});
-  const authority = bindStreamed(root, expected, identities, initial, MD_SCALE_PROFILE);
+export async function bindRestrictedAuthorityAsync(root, expected, profile = MD_SCALE_PROFILE) {
+  if (![MD_SCALE_PROFILE, COPIED_CORPUS_PROFILE].includes(profile))
+    throw Error("INVALID_GRANT_PROFILE");
+  const { identities } = coordinates(root, profile);
+  const initial = await observeRestrictedCatalogEntriesAsync(
+    join(root, "identity.json"),
+    () => {},
+    catalogProfile(PRACTICAL_COORDINATES, profile),
+  );
+  const authority = bindStreamed(root, expected, identities, initial, profile);
   await authority.verifyAsync();
   return authority;
 }

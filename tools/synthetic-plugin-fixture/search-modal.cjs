@@ -179,6 +179,7 @@ function closeModal(modal, plugin, dismissed) {
   modal.closed = true;
   modal.navigation?.abort();
   modal.hits = [];
+  modal.pins = undefined;
   modal.contentEl.empty();
   // Keep the command occupied until the owned worker and operation have retired.
   const stopped = plugin.stopFixture();
@@ -240,7 +241,21 @@ function completeNavigation(modal, outcome, observed, hit, presentDocx, current)
   else throw Error("MISMATCH");
 }
 
-function renderResultRow(modal, row, hit, plugin, observed, response, hits) {
+// Local generation checks alone cannot authorize disclosure of previously
+// delivered evidence. Reuse the copied owner's existing admission check.
+function canDisclose(modal, plugin, current, verify) {
+  if (!current()) return false;
+  try {
+    if (plugin.authorizeDisclosure && !plugin.authorizeDisclosure()) throw Error("REVOKED");
+    verify?.();
+    return current();
+  } catch {
+    if (!modal.closed) modal.close();
+    return false;
+  }
+}
+
+function renderResultRow(modal, row, hit, plugin, observed, response, hits, verify) {
   const { disclosure, trailing, excerpt } = displayedExcerpt(hit);
   const location = resultLocation(hit, plugin, observed, response);
   // A preview disclosure explains the delivered window and is never clipped.
@@ -260,7 +275,7 @@ function renderResultRow(modal, row, hit, plugin, observed, response, hits) {
   // Both controls are native `button` elements, so Enter/Space keyboard
   // activation is provided by the host; the handler only guards staleness.
   button.addEventListener("click", () => {
-    if (current()) return modal.select(hit);
+    if (canDisclose(modal, plugin, current, verify)) return modal.select(hit);
   });
   if (!clipped.clipped) return;
   let open = false;
@@ -269,12 +284,50 @@ function renderResultRow(modal, row, hit, plugin, observed, response, hits) {
     attr: { type: "button", "aria-expanded": "false", style: RESULT_BUTTON_STYLE },
   });
   toggle.addEventListener("click", () => {
-    if (!current()) return;
+    if (!canDisclose(modal, plugin, current, verify)) return;
     open = !open;
     button.textContent = prefix + (open ? excerpt : clipped.text);
     toggle.textContent = open ? "Show less" : "Show more";
     toggle.setAttribute("aria-expanded", String(open));
   });
+}
+
+function searchTitle(plugin) {
+  if (plugin.copied) return "OKP copied corpus search (read-only)";
+  return plugin.verified ? "OKP synthetic verified-candidate search" : "OKP synthetic search";
+}
+
+function searchLabel(plugin) {
+  if (plugin.copied) return "Search Markdown, PDF and DOCX";
+  return plugin.mixed ? "Search mixed fixtures" : "Search Markdown fixtures";
+}
+
+async function selectResult(modal, plugin, observed, hit) {
+  if (modal.closed || modal.busy || !modal.hits.includes(hit)) return;
+  const generation = modal.generation;
+  const current = () =>
+    !modal.closed && modal.generation === generation && modal.hits.includes(hit);
+  // Retain the rendered row's original pin across the asynchronous host
+  // request, including synchronous Notice publication and modal fallback.
+  const verify = modal.pins?.[modal.hits.indexOf(hit)];
+  const permitted = () => canDisclose(modal, plugin, current, verify);
+  if (!permitted()) return;
+  modal.setBusy(true);
+  if (plugin.namedMixed) modal.navigation = new AbortController();
+  modal.status.textContent = "Opening…";
+  try {
+    const outcome = await plugin.open(hit, current, modal.navigation?.signal);
+    if (permitted())
+      completeNavigation(modal, outcome, observed, hit, plugin.presentDocx, permitted);
+  } catch {
+    if (current()) {
+      modal.clear();
+      modal.status.textContent = "Result unavailable. Search again.";
+    }
+  } finally {
+    modal.navigation = undefined;
+    modal.setBusy(false);
+  }
 }
 
 function createSearchModal(Modal, plugin, dismissed, observed = false) {
@@ -289,16 +342,14 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       this.busy = false;
       if (plugin.waitForIdle) this.idle = Promise.resolve();
       this.generation = 0;
-      this.setTitle(
-        plugin.verified ? "OKP synthetic verified-candidate search" : "OKP synthetic search",
-      );
+      this.setTitle(searchTitle(plugin));
       if (plugin.verified)
         this.contentEl.createEl("p", {
           text: "Verified candidates only. Corpus freshness and completeness unverified.",
         });
       const form = this.contentEl.createEl("form");
       const label = form.createEl("label", {
-        text: plugin.mixed ? "Search mixed fixtures" : "Search Markdown fixtures",
+        text: searchLabel(plugin),
       });
       this.input = label.createEl("input", { attr: { type: "text", maxlength: "256" } });
       this.filter = propertyInputs(form);
@@ -325,6 +376,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       this.navigation?.abort();
       this.shown = false;
       this.hits = [];
+      this.pins = undefined;
       this.results.empty();
       if (observed) this.coverage.textContent = "";
     }
@@ -375,7 +427,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       plugin.query = query;
       try {
         const response = await plugin.search(current);
-        if (!current()) return;
+        if (!canDisclose(this, plugin, current)) return;
         this.render(response);
       } catch (error) {
         if (current()) {
@@ -392,8 +444,17 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
 
     render(response) {
       const hits = observed ? response.hits : response;
+      // Check every selected original before publishing any part of the reply.
+      // Keep the same pins for later disclosure from the rendered rows.
+      const pins =
+        plugin.pinDisclosure &&
+        hits.map((hit, index) =>
+          plugin.pinDisclosure(hit.sourcePath, response.originalStamps?.[index] ?? null),
+        );
+      if (this.closed) return;
       if (observed) this.coverage.textContent = plugin.coverageText(response);
       this.hits = hits;
+      this.pins = pins;
       this.shown = true;
       this.status.textContent = hits.length
         ? "Select a result."
@@ -402,32 +463,15 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
           : observed
             ? "No current matches."
             : "No results.";
-      for (const hit of hits) {
-        renderResultRow(this, this.results.createEl("li"), hit, plugin, observed, response, hits);
+      for (const [index, hit] of hits.entries()) {
+        const row = this.results.createEl("li");
+        renderResultRow(this, row, hit, plugin, observed, response, hits, pins?.[index]);
       }
+      pins?.forEach((verify) => verify());
     }
 
-    async select(hit) {
-      if (this.closed || this.busy || !this.hits.includes(hit)) return;
-      const generation = this.generation;
-      const current = () =>
-        !this.closed && this.generation === generation && this.hits.includes(hit);
-      this.setBusy(true);
-      if (plugin.namedMixed) this.navigation = new AbortController();
-      this.status.textContent = "Opening…";
-      try {
-        const outcome = await plugin.open(hit, current, this.navigation?.signal);
-        if (current())
-          completeNavigation(this, outcome, observed, hit, plugin.presentDocx, current);
-      } catch {
-        if (current()) {
-          this.clear();
-          this.status.textContent = "Result unavailable. Search again.";
-        }
-      } finally {
-        this.navigation = undefined;
-        this.setBusy(false);
-      }
+    select(hit) {
+      return selectResult(this, plugin, observed, hit);
     }
 
     onClose() {
