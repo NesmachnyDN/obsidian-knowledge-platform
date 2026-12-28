@@ -1,4 +1,10 @@
-import { mixedReaderMode, searchEnvelope, RESTRICTED_PRACTICAL_MODE } from "./mixed-pilot-mode.mjs";
+import {
+  mixedReaderMode,
+  searchEnvelope,
+  RESTRICTED_PRACTICAL_MODE,
+  restrictedReadProfile,
+} from "./mixed-pilot-mode.mjs";
+import { COPIED_CORPUS_PROFILE } from "../../core/source-coordinates.mjs";
 // Named parent: authority and owned transport only, no storage.
 import { fileURLToPath } from "node:url";
 import { supportedRuntime, validMarkdownPilotRoot } from "../fixture-child-protocol.mjs";
@@ -93,15 +99,19 @@ export function startPortableRestrictedPracticalFixture(root, ticket, expected, 
   return startPortableNamedReader(root, ticket, expected, RESTRICTED_PRACTICAL_MODE, current);
 }
 
+export function startPortableCopiedCorpusReader(root, ticket, expected, current = () => true) {
+  return startPortableNamedReader(root, ticket, expected, COPIED_CORPUS_PROFILE, current);
+}
+
 async function startPortableNamedReader(root, ticket, expected, mode, current) {
   checkPortableWorker(ticket, root);
   if (!validToken(expected)) throw Error("BAD_REQUEST");
   const mixed = isNamedMixedSearchMode(mode);
-  const restricted = mode === RESTRICTED_PRACTICAL_MODE;
+  const restricted = restrictedReadProfile(mode);
   let binding;
   try {
     binding = restricted
-      ? await bindRestrictedAuthorityAsync(root, expected)
+      ? await bindRestrictedAuthorityAsync(root, expected, restricted)
       : await bindNamedPilotAuthorityAsync(
           root,
           expected,
@@ -122,12 +132,11 @@ async function startPortableNamedReader(root, ticket, expected, mode, current) {
   return launchNamedReader(
     root,
     mode,
-    (root, mode, token) =>
-      restricted
-        ? spawnPortableRestrictedPracticalReader(ticket, root, token)
-        : mixed
-          ? spawnPortableNamedMixedReader(ticket, root, token, mode)
-          : spawnPortableReader(ticket, root, mode, token),
+    (root, mode, token) => {
+      if (restricted) return spawnPortableRestrictedPracticalReader(ticket, root, token, mode);
+      if (mixed) return spawnPortableNamedMixedReader(ticket, root, token, mode);
+      return spawnPortableReader(ticket, root, mode, token);
+    },
     binding,
     true,
   );
@@ -154,7 +163,7 @@ function launchNamedReader(root, mode, launch, binding, asyncAuthority = false) 
   let child;
   try {
     child = launch(root, mode, binding.token);
-    const restricted = mode === RESTRICTED_PRACTICAL_MODE;
+    const restricted = restrictedReadProfile(mode);
     const session =
       restricted || isNamedMixedSearchMode(mode)
         ? bindNamedMixedObservedChild(

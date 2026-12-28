@@ -3,7 +3,7 @@ import {
   mixedReaderMode,
   isPracticalSearchMode,
   searchEnvelope,
-  RESTRICTED_PRACTICAL_MODE,
+  restrictedReadProfile,
 } from "./mixed-pilot-mode.mjs";
 import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 // Consumer of an already-owned framed channel and separately checked synthetic
@@ -84,8 +84,8 @@ export function bindNamedMixedObservedChild(
   mode = "strict",
   candidate = false,
 ) {
-  const restricted = candidate === RESTRICTED_PRACTICAL_MODE;
-  if (restricted) verifyRestrictedBinding(binding, mode, asyncAuthority);
+  const restricted = restrictedReadProfile(candidate);
+  if (restricted) verifyRestrictedBinding(binding, mode, asyncAuthority, restricted);
   const searchMode = restricted ? candidate : mixedReaderMode(candidate, mode);
   if (binding.envelope !== searchEnvelope(searchMode)) throw Error("REVOKED");
   const practical = isPracticalSearchMode(searchMode);
@@ -109,16 +109,17 @@ export function bindNamedMixedObservedChild(
       true,
       asyncAuthority,
     ),
-    ...(restricted ? { profile: MD_SCALE_PROFILE } : { mixed: true }),
+    ...(restricted ? { profile: restricted } : { mixed: true }),
     searchMode,
   };
 }
 
-function verifyRestrictedBinding(binding, mode, asyncAuthority) {
+function verifyRestrictedBinding(binding, mode, asyncAuthority, profile) {
   if (
     mode !== "verified" ||
     binding.scope !== "restricted" ||
-    binding.profile !== MD_SCALE_PROFILE ||
+    binding.profile !== profile ||
+    (profile !== MD_SCALE_PROFILE && binding.sources !== undefined) ||
     (!binding.sources && (!asyncAuthority || typeof binding.verifyHits !== "function"))
   )
     throw Error("REVOKED");
@@ -126,17 +127,18 @@ function verifyRestrictedBinding(binding, mode, asyncAuthority) {
 
 function mixedProtocolOptions(binding, restricted, practical, candidate, mode) {
   return {
-    markdownOriginal: restricted
-      ? restrictedPracticalOriginalProtocol
-      : practical
-        ? practicalMixedOriginalProtocol
-        : candidate
-          ? candidateMixedOriginalProtocol
-          : namedMixedOriginalProtocol,
+    markdownOriginal:
+      restricted === MD_SCALE_PROFILE
+        ? restrictedPracticalOriginalProtocol
+        : practical
+          ? practicalMixedOriginalProtocol
+          : candidate
+            ? candidateMixedOriginalProtocol
+            : namedMixedOriginalProtocol,
     validateReply: restricted
       ? binding.sources
         ? restrictedPracticalObservedReply(binding.sources)
-        : streamedPracticalReply()
+        : streamedPracticalReply(restricted)
       : (practical
           ? practicalMixedObservedReply
           : candidate

@@ -38,7 +38,7 @@ import {
   selectedReads,
 } from "./named-pilot-reconcile.mjs";
 import { openBatchedPdfIndex } from "./batched-pdf-index.mjs";
-import { unchanged } from "../fixture-inventory.mjs";
+import { unchanged, inventoryStamp } from "../fixture-inventory.mjs";
 import { observeNamed } from "../markdown-inventory.mjs";
 import { resolveNamedOriginal } from "./current-original.mjs";
 import {
@@ -426,6 +426,13 @@ function openOwnerReader(root, coordinates, verified, expected, envelope, profil
             corpusFreshness: "unverified",
             completeWithinPlan: false,
             ...result,
+            ...(profile === COPIED_CORPUS_PROFILE && withSpan
+              ? {
+                  originalStamps: result.hits.map((hit) =>
+                    inventoryStamp(selected.files.get(hit.sourcePath).stat),
+                  ),
+                }
+              : {}),
           };
         }
         const observed = observeNamed(

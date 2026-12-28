@@ -35,9 +35,11 @@ core/storage/schema/0007-index.sql
 core/storage/shared-fixture-binding.mjs
 package-lock.json
 package.json
+plugin/desktop/copied-read.cjs
 plugin/desktop/index-status.cjs
 plugin/synthetic/native-file-handoff.cjs
 plugin/synthetic/observed-pilot.cjs
+plugin/synthetic/observed-registration.cjs
 plugin/synthetic/observed-search-modal.cjs
 tools/enable-ordinary.mjs
 tools/fixture-child-protocol.mjs

@@ -13,12 +13,14 @@ import {
   BATCHED_PDF_PROFILE,
   DOCX_PROFILE,
   MD_PROFILE,
+  MD_SCALE_PROFILE,
   PDF_PROFILE,
 } from "../../core/extraction-profile.mjs";
 import { checkedDocxUnit } from "../../core/docx-evidence.mjs";
 import { fixtureProfile } from "../fixture-inventory.mjs";
 import { extname } from "node:path";
 import {
+  COPIED_CORPUS_PROFILE,
   PRACTICAL_COORDINATES,
   SCALE_MARKDOWN_COORDINATES,
   FIXTURE_COORDINATES,
@@ -152,7 +154,13 @@ function validObservedResult(result, byId, basis, mode, limit) {
     : exact(result, ["summary", "hits"]) && validSummary(result.summary, byId.size, basis);
 }
 
-function bindReply(byId, basis, mode = "strict", mixed = false) {
+function bindReply(
+  byId,
+  basis,
+  mode = "strict",
+  mixed = false,
+  streamed = SCALE_MARKDOWN_COORDINATES,
+) {
   return (message, op, id, scope, limit) => {
     if (!message || typeof message !== "object") return false;
     if (op === "close" || message.ok === false)
@@ -169,8 +177,8 @@ function bindReply(byId, basis, mode = "strict", mixed = false) {
       message.result.hits.every((hit) =>
         byId
           ? hitValid(hit, byId, mixed)
-          : SCALE_MARKDOWN_COORDINATES.id(hit?.sourceId) &&
-            SCALE_MARKDOWN_COORDINATES.path(hit.sourcePath) &&
+          : streamed.id(hit?.sourceId) &&
+            streamed.path(hit.sourcePath) &&
             validPracticalHit(hit, hit.sourcePath),
       )
     );
@@ -212,20 +220,36 @@ export function mixedSearchCoordinates(mode) {
     ? CANDIDATE_MIXED_COORDINATES
     : isNamedMixedSearchMode(mode);
 }
-// The asynchronous host checks exact membership before delivery. This
-// framing check still validates the full Markdown shape and locator.
-export function streamedPracticalReply() {
+// The asynchronous host checks exact membership before delivery. Framing
+// validates the admitted path, evidence shape and locator for each hit.
+export function streamedPracticalReply(profile = MD_SCALE_PROFILE) {
+  if (![MD_SCALE_PROFILE, COPIED_CORPUS_PROFILE].includes(profile)) throw Error("REVOKED");
   const validate = bindReply(
     undefined,
     PRACTICAL_COORDINATES.basis,
     "verified",
     PRACTICAL_COORDINATES,
+    profile === COPIED_CORPUS_PROFILE ? PRACTICAL_COORDINATES : SCALE_MARKDOWN_COORDINATES,
   );
-  return (message, op, id, scope, limit) =>
-    scope === "restricted" &&
-    ["search", "close"].includes(op) &&
-    sizeWithin(message, MAX_RESPONSE_BYTES) &&
-    validate(message, op, id, scope, limit);
+  return (message, op, id, scope, limit) => {
+    if (
+      scope !== "restricted" ||
+      !["search", "close"].includes(op) ||
+      !sizeWithin(message, MAX_RESPONSE_BYTES)
+    )
+      return false;
+    if (profile !== COPIED_CORPUS_PROFILE || op !== "search" || message?.ok !== true)
+      return validate(message, op, id, scope, limit);
+    const { originalStamps, ...result } = message.result ?? {};
+    if (
+      !Array.isArray(result.hits) ||
+      !Array.isArray(originalStamps) ||
+      originalStamps.length !== result.hits.length ||
+      !originalStamps.every((stamp) => typeof stamp === "string" && /^[a-f0-9]{64}$/u.test(stamp))
+    )
+      return false;
+    return validate({ ...message, result }, op, id, scope, limit);
+  };
 }
 
 export function restrictedPracticalObservedReply(sources) {

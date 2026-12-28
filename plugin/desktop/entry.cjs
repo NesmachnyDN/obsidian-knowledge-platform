@@ -10,6 +10,7 @@ const PLUGIN_ID = "okp-basic-search";
 // Synthetic admission retains the exact isolated host checks.
 function developmentHostAllowed(apiVersion, runtime = process, interfaces = networkInterfaces) {
   return (
+    runtime.env.OKP_COPIED_READ_ONLY === undefined &&
     runtime.env.OKP_SYNTHETIC_HOST === "1" &&
     runtime.type === "renderer" &&
     runtime.platform === "linux" &&
@@ -95,6 +96,18 @@ function loadPayload(directory, ItemView, env = process.env, Notice, ordinary = 
   // Never fall back to Markdown if the explicitly selected bind fails.
   const mixed = flag !== undefined;
   const payload = ownedDirectory(join(directory, "payload"));
+  if (env.OKP_COPIED_READ_ONLY !== undefined) {
+    if (!ordinary || env.OKP_COPIED_READ_ONLY !== "1") throw Error("HOST_NOT_ADMITTED");
+    const { bindCopiedRead } = require(join(payload, "plugin/desktop/copied-read.cjs"));
+    const { registerCopiedReadPilot } = require(
+      join(payload, "plugin/synthetic/observed-pilot.cjs"),
+    );
+    return {
+      bind: bindCopiedRead,
+      register: (Modal, plugin, root, start, operations) =>
+        registerCopiedReadPilot(Modal, plugin, root, start, operations, Notice),
+    };
+  }
   const bind = mixed
     ? require(join(payload, "tools/internal/native-mixed-launcher.mjs"))[binder]
     : require(join(payload, "tools/internal/portable-markdown-pilot.mjs"))[
@@ -136,6 +149,12 @@ function createDesktopPlugin(
       if (admitHost() !== true) throw Error("HOST_NOT_ADMITTED");
       if (this.#retired) throw Error("REVOKED");
       const ordinary = ordinaryHostAllowed(apiVersion);
+      if (process.env.OKP_COPIED_READ_ONLY !== undefined) {
+        if (!ordinary || process.env.OKP_COPIED_READ_ONLY !== "1") throw Error("HOST_NOT_ADMITTED");
+        if (this.app.vault.configDir !== ".obsidian") throw Error("INVALID_CONFIG_DIR");
+        if (this.app.vault.adapter.getBasePath() !== "/pilot/Architecture-Knowledge-Pilot")
+          throw Error("REVOKED");
+      }
       const location = locate(this, FileSystemAdapter, ordinary);
       if (this.#retired || this.#owner) throw Error("REVOKED");
       // Install the settlement receipt before invoking any loader or bind.
