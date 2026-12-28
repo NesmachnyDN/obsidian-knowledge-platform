@@ -36,6 +36,7 @@ core/synthetic-replay.mjs
 package-lock.json
 package.json
 plugin/desktop/copied-read.cjs
+plugin/desktop/copied-search-view.cjs
 plugin/desktop/index-status.cjs
 plugin/synthetic/native-file-handoff.cjs
 plugin/synthetic/observed-pilot.cjs

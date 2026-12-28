@@ -337,7 +337,6 @@ function createOwnedSurface(Modal, app, session, vaultRoot, guards, release, qua
 }
 
 function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary, status) {
-  const mixed = Boolean(binary);
   const { app } = plugin;
   const copied = maintenance?.profile === COPIED_CORPUS_PROFILE;
   const clearReceipt = binary?.notice?.clear ?? (() => {});
@@ -391,7 +390,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
       throw error;
     }
   }
-  async function prepare(refreshOnly = false) {
+  async function prepare(refreshOnly = false, Surface = Modal) {
     if (!canPrepare(opening, admitted, owned, active, refreshOnly)) return;
     const settled = Promise.withResolvers();
     const attempt = { invalidated: false, done: settled.promise };
@@ -402,8 +401,9 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
       if (refreshOnly) invalidateForRefresh(maintenance, active);
       if (owned) await releaseClosedPilot(owned, active, release);
       const ready = current() && (copied || (await maintenance.flush(true, current)));
+      const show = (session) => publish(session, Surface);
       if (current() && ready && !refreshOnly)
-        await openManaged(start, current, (session) => (owned = session), publish, retireStartup);
+        await openManaged(start, current, (session) => (owned = session), show, retireStartup);
     } catch (error) {
       status?.state(error?.message === "REVOKED" ? "unavailable" : "failed");
       throw Error("PILOT_UNAVAILABLE");
@@ -424,7 +424,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
       throw Error("PILOT_UNAVAILABLE");
     }
   }
-  function publish(session) {
+  function publish(session, Surface = Modal) {
     const getActive = () => active;
     const readerFailed = () => {
       if (disposed || owned !== session || active?.closed) return;
@@ -439,7 +439,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
       status,
       readerFailed,
     };
-    active = createOwnedSurface(Modal, app, session, vaultRoot, guards, release, quarantine);
+    active = createOwnedSurface(Surface, app, session, vaultRoot, guards, release, quarantine);
     active.open();
     if (copied && session.failed?.()) readerFailed();
   }
@@ -465,14 +465,14 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
     maintenance?.hint?.("uncertain");
     const pending = [opening?.done, owned?.exited, active?.idle];
     active?.close();
-    if (maintenance || mixed) {
+    if (maintenance || binary) {
       closing = retireManagedRegistration(pending, maintenance, () => quarantined);
       if (binary?.notice) closing = binary.notice.retirement(closing);
     }
     return closing;
   }
   const actions = registration.registerOwnedActions(plugin, {
-    mixed,
+    mixed: Boolean(binary),
     maintenance,
     prepare,
     open,
