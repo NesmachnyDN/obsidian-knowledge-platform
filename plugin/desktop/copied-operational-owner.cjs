@@ -203,8 +203,13 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
 
   try {
     receipt = createCopiedOperationalReceipt();
-    await restoreReader(await receipt.pinReceipt());
+    // The receipt authenticates the committed catalogue. Changes observed by
+    // a previous owner or made while closed may still be absent from it.
+    requireAccess(admitted());
+    await receipt.readReceipt();
+    requireAccess(admitted());
     index = createCopiedIndexCoordinator({
+      requireReconciliation: true,
       admitted,
       readReceipt: receipt.readReceipt,
       publishReceipt: receipt.publishReceipt,

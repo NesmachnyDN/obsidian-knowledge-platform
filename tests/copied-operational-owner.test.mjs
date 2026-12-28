@@ -143,7 +143,7 @@ function fixture() {
         await state.window?.promise;
         if (state.workerFailure) throw Error("private");
         state.writer = false;
-        return { token: b, result: state.result ?? complete };
+        return { token: state.nextToken ?? b, result: state.result ?? complete };
       },
     },
   });
@@ -154,12 +154,21 @@ function fixture() {
     "../synthetic/observed-pilot.cjs": pilot,
     "../../tools/fixture-inventory.mjs": { unchanged: assert.equal },
   });
-  return { calls, state, vault, create: () => createCopiedOperationalOwner(class {}, plugin) };
+  const create = () => createCopiedOperationalOwner(class {}, plugin);
+  async function createReconciled() {
+    const owner = await create();
+    state.nextToken = state.token;
+    assert.equal((await owner.resume()).phase, "reconciled");
+    state.nextToken = undefined;
+    calls.length = 0;
+    return owner;
+  }
+  return { calls, state, vault, create, createReconciled };
 }
 
 test("retire the exact reader before writing, pause at the boundary, rebind and resume", async () => {
   const h = fixture();
-  const owner = await h.create();
+  const owner = await h.createReconciled();
   await assert.rejects(h.create(), /REVOKED/u);
   const phases = [];
   const unsubscribe = owner.subscribe(({ phase }) => phases.push(phase));
@@ -173,7 +182,7 @@ test("retire the exact reader before writing, pause at the boundary, rebind and 
   const run = owner.start();
   assert.equal(owner.start(), run);
   assert.equal(owner.checkAdmission(), false);
-  assert.deepEqual(h.calls, ["bind:1", "revoke:1"]);
+  assert.deepEqual(h.calls, ["revoke:1"]);
   h.state.search.resolve();
   await old;
   await owner.searchIn((id) => results.push(id));
@@ -183,7 +192,7 @@ test("retire the exact reader before writing, pause at the boundary, rebind and 
   assert.equal(owner.pause(), run);
   h.state.window.resolve();
   assert.equal((await run).phase, "paused");
-  assert.deepEqual(h.calls, ["bind:1", "revoke:1", "close:1", "window", "publish", "bind:2"]);
+  assert.deepEqual(h.calls, ["revoke:1", "close:1", "window", "publish", "bind:2"]);
   await owner.searchIn((id) => results.push(id));
   assert.deepEqual(results, [2]);
   h.state.writer = undefined;
@@ -199,7 +208,7 @@ test("retire the exact reader before writing, pause at the boundary, rebind and 
 
 test("Pause before launch preserves a visible change through an immediately paused Resume", async () => {
   const h = fixture();
-  const owner = await h.create();
+  const owner = await h.createReconciled();
   const hits = [];
   const search = () => owner.searchIn((id) => hits.push(id));
   async function checkDirtyPause(operation) {
@@ -209,12 +218,12 @@ test("Pause before launch preserves a visible change through an immediately paus
     assert.equal(owner.checkAdmission(), false);
     await search();
     assert.deepEqual(hits, []);
-    assert.deepEqual(h.calls, ["bind:1", "revoke:1", "close:1"]);
+    assert.deepEqual(h.calls, ["revoke:1", "close:1"]);
   }
 
   h.state.retirement = Promise.withResolvers();
   const changed = owner.notify("modify", "a.md");
-  assert.deepEqual(h.calls, ["bind:1", "revoke:1"]);
+  assert.deepEqual(h.calls, ["revoke:1"]);
   assert.equal(owner.pause(), changed);
   h.state.retirement.resolve();
   await checkDirtyPause(changed);
@@ -236,13 +245,56 @@ test("Pause before launch preserves a visible change through an immediately paus
   assert.equal(owner.checkAdmission(), true);
   await search();
   assert.deepEqual(hits, [2]);
-  assert.deepEqual(h.calls.slice(3), ["window", "publish", "bind:2"]);
+  assert.deepEqual(h.calls.slice(2), ["window", "publish", "bind:2"]);
   await owner.dispose();
+});
+
+test("same-cache restart fences search until Resume completes the pending plan", async () => {
+  const h = fixture();
+  const first = await h.createReconciled();
+  const changed = first.notify("create", "new.md");
+  assert.equal(first.pause(), changed);
+  assert.equal((await changed).dirty, true);
+  await first.dispose();
+  assert.equal(h.state.token, a);
+  assert.deepEqual(h.calls, ["revoke:1", "close:1"]);
+
+  const reopened = await h.create();
+  const hits = [];
+  const search = () => reopened.searchIn((id) => hits.push(id));
+  assert.equal(reopened.snapshot().phase, "paused");
+  assert.equal(reopened.snapshot().dirty, true);
+  assert.equal(reopened.checkAdmission(), false);
+  await reopened.start();
+  await search();
+  assert.deepEqual(hits, []);
+  assert.deepEqual(h.calls, ["revoke:1", "close:1"]);
+
+  h.state.entered = Promise.withResolvers();
+  h.state.window = Promise.withResolvers();
+  h.state.result = { status: "paused" };
+  const checkpoint = reopened.resume();
+  await h.state.entered.promise;
+  reopened.pause();
+  h.state.window.resolve();
+  assert.equal((await checkpoint).dirty, true);
+  assert.equal(reopened.checkAdmission(), false);
+  await search();
+  assert.deepEqual(hits, []);
+  assert.equal(h.state.generation, 1);
+
+  h.state.result = complete;
+  assert.equal((await reopened.resume()).phase, "reconciled");
+  assert.equal(reopened.checkAdmission(), true);
+  await search();
+  assert.deepEqual(hits, [2]);
+  assert.deepEqual(h.calls.slice(2), ["window", "publish", "window", "publish", "bind:2"]);
+  await reopened.dispose();
 });
 
 test("visible changes fence a paused reader and only Resume restarts maintenance", async () => {
   const h = fixture();
-  const owner = await h.create();
+  const owner = await h.createReconciled();
   h.state.entered = Promise.withResolvers();
   h.state.window = Promise.withResolvers();
   h.state.result = { status: "paused" };
@@ -277,7 +329,7 @@ test("visible changes fence a paused reader and only Resume restarts maintenance
 
 test("visible changes coalesce, including a rename out of scope, with bounded follow-up", async () => {
   const h = fixture();
-  const owner = await h.create();
+  const owner = await h.createReconciled();
   for (const path of [".obsidian/app.json", "notes/.hidden/a.md", "../a.md", "/a.md"]) {
     assert.equal(owner.notify("modify", path), undefined);
   }
@@ -302,7 +354,7 @@ test("visible changes coalesce, including a rename out of scope, with bounded fo
 for (const failure of ["publishFailure", "workerFailure", "invalid"]) {
   test(`${failure} prevents rebind and retains failure on unload`, async () => {
     const h = fixture();
-    const owner = await h.create();
+    const owner = await h.createReconciled();
     h.state[failure] = true;
     await assert.rejects(owner.start(), /INDEX_UNAVAILABLE/u);
     assert.equal(owner.snapshot().phase, "unavailable");
@@ -320,7 +372,7 @@ for (const failure of ["publishFailure", "workerFailure", "invalid"]) {
 
 test("a rejected reader retirement prevents the writer and retains the reservation", async () => {
   const h = fixture();
-  const owner = await h.create();
+  const owner = await h.createReconciled();
   h.state.retirement = Promise.withResolvers();
   const running = owner.start();
   h.state.retirement.reject(Error("private"));
@@ -330,18 +382,32 @@ test("a rejected reader retirement prevents the writer and retains the reservati
   await assert.rejects(h.create(), /REVOKED/u);
 });
 
+test("startup rejects an invalid receipt before binding or launching maintenance", async () => {
+  const h = fixture();
+  h.state.invalid = true;
+  await assert.rejects(h.create(), /PILOT_UNAVAILABLE/u);
+  assert.deepEqual(h.calls, []);
+  h.state.invalid = false;
+  const owner = await h.create();
+  assert.equal(owner.checkAdmission(), false);
+  await owner.dispose();
+});
+
 test("grant replacement during bind closes the partial reader", async () => {
   const h = fixture();
   h.state.onBind = () => {
     h.state.stamp = "replacement";
   };
-  await assert.rejects(h.create(), /PILOT_UNAVAILABLE/u);
-  assert.deepEqual(h.calls, ["bind:1", "close:1"]);
+  const owner = await h.create();
+  await assert.rejects(owner.resume(), /INDEX_UNAVAILABLE/u);
+  assert.equal(owner.checkAdmission(), false);
+  assert.deepEqual(h.calls, ["window", "publish", "bind:1", "close:1"]);
+  await owner.dispose();
 });
 
 test("unload during a window waits for publication and skips restoration", async () => {
   const h = fixture();
-  const owner = await h.create();
+  const owner = await h.createReconciled();
   h.state.entered = Promise.withResolvers();
   h.state.window = Promise.withResolvers();
   const run = owner.start();

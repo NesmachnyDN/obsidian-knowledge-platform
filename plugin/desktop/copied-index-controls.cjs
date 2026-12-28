@@ -52,7 +52,7 @@ function mountIndexControls(parent, owner, current) {
     const phase = Object.hasOwn(LABELS, snapshot?.phase) ? snapshot.phase : "unavailable";
     status.textContent = `Index status · ${LABELS[phase]}`;
     if (phase === "paused" && snapshot.dirty)
-      status.textContent += " · Changes pending · Resume to restore search";
+      status.textContent += " · Reconciliation required · Resume to restore search";
     if (phase === "reconciled") {
       const text = coverage(snapshot.aggregate);
       if (text) status.createEl("div", { text, attr: { style: SECONDARY } });

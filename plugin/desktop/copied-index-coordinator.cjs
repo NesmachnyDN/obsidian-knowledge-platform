@@ -82,6 +82,10 @@ function createReaderLifecycle(retireReader, restoreReader) {
   };
 }
 
+function coveredRevisionFor(result, observed, dirty, revision) {
+  return result?.status === "reconciled" ? observed : dirty ? undefined : revision;
+}
+
 function createCopiedIndexCoordinator({
   admitted,
   readReceipt,
@@ -90,13 +94,14 @@ function createCopiedIndexCoordinator({
   restoreReader,
   runWindow = reconcileCopiedWindow,
   report = () => {},
+  requireReconciliation = false,
 }) {
-  let phase = "idle",
+  let phase = requireReconciliation ? "paused" : "idle",
     aggregate = null,
     pending,
     disposed = false,
     pauseRequested = false,
-    dirty = false;
+    dirty = requireReconciliation;
   let retirement,
     revision = 0;
   const reader = createReaderLifecycle(retireReader, restoreReader);
@@ -143,9 +148,9 @@ function createCopiedIndexCoordinator({
           reconcile(value, runWindow, requireAdmission, publishReceipt, reader.markUncertain),
       );
       if (disposed) return snapshot();
-      // A zero-window pause can restore only a reader that was already clean.
-      // A completed window must cover the latest change before rebind.
-      const coveredRevision = result ? observed : dirty ? undefined : revision;
+      // A checkpoint can precede discovery of a new source. Only a completed
+      // plan can clear a pending change or the fence established at startup.
+      const coveredRevision = coveredRevisionFor(result, observed, dirty, revision);
       if (coveredRevision === revision) await restore(currentToken);
       if (disposed) return snapshot();
       dirty = coveredRevision !== revision;
