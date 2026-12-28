@@ -186,6 +186,15 @@ fixed corpus limit or admit private sources through a public/synthetic envelope.
   subset is not full-copy completion. Preserve the donor and copied originals;
   keep the working Vault absent. Production admission remains separate #104.
 
+### Autonomous operational index lifecycle in Obsidian
+
+[Owner decision (2026-12-28), P1-OPS-INDEX-01 (#204)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/204): the operational product owns indexing, search and recovery. Windmill, RDC, Engineering Bridge, LiteLLM and OpenCode are engineering-only tools, not dependencies of the installed plugin. The historical bounded synthetic P1 phase-close remains valid; operational manual-acceptance readiness requires the following additional **pilot** qualification, not a retroactive change to that historical acceptance.
+
+1. Finish explicitly scoped full-copy reconciliation and report final source dispositions and usable evidence; deliver and qualify read-only mixed search/navigation (#202). Record and prioritize genuine coverage defects (#203), without weakening the native security boundary or pretending partial/failed documents are fully searchable.
+2. Reuse the same admitted copied-corpus grant, canonical catalogue, coordinated writer, SQLite/FTS index, durable maintenance/checkpoint and qualified local native adapters. Hand off the existing cache only after confirmed writer retirement. The installed plugin owns the operation through its local bounded worker; no new permanent index, mandatory service, network/model call or external engineering scheduler. Preserve exact root/profile/receipt and host/resource admission; fail closed if the qualified worker cannot run.
+3. Expose Start/reconcile, progress and current outcomes, pause/cancel and resume through the existing native Obsidian status/sidebar and commands (#108/#109). No invented percentage when the plan is unknown. Resume after app restart; preserve committed generations, exclusive writer ownership, safe reader coordination and explicit stale/partial/failed states. Reconcile authorized changes/deletions via existing revision-aware mechanics; test mutable inputs on separate synthetic fixtures, never edit the protected full-copy originals to simulate changes.
+4. Verify exact accepted package in the actual separate Obsidian instance with no engineering services involved in runtime operation: UI start, progress, pause/resume, close/reopen, change/delete on authorized fixtures, search and original navigation; measure resource bounds and recovery. Keep the working Vault absent. Manual acceptance is ready only after this evidence and the full-copy coverage report are available; production admission remains separate #104. KMM is independent of basic offline indexing/search.
+
 ## Native Obsidian status and platform sidebar
 
 Owner-directed UX increment (2026-12-17), aligned with CAP/AC-01/02/08
