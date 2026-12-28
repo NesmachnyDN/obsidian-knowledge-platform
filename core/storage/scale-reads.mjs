@@ -191,10 +191,11 @@ function verifyScaleEvidenceMetadata(db, signal, mixed) {
   }
 }
 
-export const MATCH_ROWS = `FROM lexical JOIN evidence ON evidence.rowid=lexical.rowid
+const MATCH_FILTER = `FROM lexical JOIN evidence ON evidence.rowid=lexical.rowid
     JOIN source ON source.id=evidence.source
-    WHERE lexical MATCH ? AND source.outcome IN ('complete','partial')
-    ORDER BY bm25(lexical),source.id,evidence.unit`;
+    WHERE lexical MATCH ? AND source.outcome IN ('complete','partial')`;
+const MATCH_ORDER = `ORDER BY bm25(lexical),source.id,evidence.unit`;
+export const MATCH_ROWS = `${MATCH_FILTER} ${MATCH_ORDER}`;
 
 // Invalid UTF-8 bytes are unambiguous delimiters in a BLOB containing
 // canonical UTF-8. Reconcile *all* bytes: FTS5 highlight can omit text
@@ -233,6 +234,9 @@ export function bindScaleReads(db, mixed = false) {
   const all = db.prepare(`SELECT ${fields} FROM evidence WHERE source=? ORDER BY rowid LIMIT ?`);
   const selected = db.prepare(`SELECT ${fields} FROM evidence WHERE source=? AND unit=?`);
   const matched = db.prepare(`SELECT source.id AS sourceId,evidence.rowid ${MATCH_ROWS}`);
+  const matchedSource = db.prepare(
+    `SELECT source.id AS sourceId,evidence.rowid ${MATCH_FILTER} AND source.id=? ${MATCH_ORDER}`,
+  );
   const hit = db.prepare(`SELECT ${fields} FROM evidence WHERE rowid=?`);
   // node:sqlite binds JS numbers as REAL. FTS5 needs an INTEGER rowid constraint.
   const highlight =
@@ -288,7 +292,8 @@ export function bindScaleReads(db, mixed = false) {
               : "span-resource-limit",
         }
       : {}),
-    matches: (term) => matched.iterate(term),
+    matches: (term, sourceId) =>
+      sourceId === undefined ? matched.iterate(term) : matchedSource.iterate(term, sourceId),
     hit: (rowid) => evidence(hit.get(rowid)),
   };
 }

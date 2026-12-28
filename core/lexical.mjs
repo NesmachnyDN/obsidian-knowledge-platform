@@ -142,9 +142,10 @@ function matchExpression(term) {
 
 // The operational reader evicts decisions as it ranks. A cache miss repeats
 // the same lookup within the read transaction, preserving ranking and filters.
-function* scaleCandidates(storage, admit, expression, predicate, owner) {
+function* scaleCandidates(storage, admit, expression, predicate, owner, selection) {
   const decisions = new Map();
-  for (const { sourceId, rowid } of storage.scaleRead.matches(expression)) {
+  for (const { sourceId, rowid } of storage.scaleRead.matches(expression, selection.sourceId)) {
+    if (!selection.includes(sourceId)) continue;
     if (!decisions.has(sourceId)) {
       if (owner && decisions.size === MAX_RESULTS) decisions.delete(decisions.keys().next().value);
       if (decisions.size >= MAX_SOURCES) throw Error("invalid-scale-index");
@@ -157,26 +158,62 @@ function* scaleCandidates(storage, admit, expression, predicate, owner) {
       decisions.set(sourceId, accepted ? { revision, profile, path_key, bytes } : null);
     }
     const source = decisions.get(sourceId);
-    if (source) yield { sourceId, rowid, ...source, ...storage.scaleRead.hit(rowid) };
+    if (source && selection.take(sourceId))
+      yield { sourceId, rowid, ...source, ...storage.scaleRead.hit(rowid) };
   }
 }
 
-function* ordinaryCandidates(storage, admit, expression, predicate) {
+function* ordinaryCandidates(storage, admit, expression, predicate, _owner, selection) {
   for (const { scope, detail, ...hit } of storage.search(expression)) {
-    if (!admit({ id: hit.sourceId, scope })) continue;
-    if (predicate === null || matches(JSON.parse(detail).properties, predicate)) yield hit;
+    if (!selection.includes(hit.sourceId) || !admit({ id: hit.sourceId, scope })) continue;
+    if (
+      (predicate === null || matches(JSON.parse(detail).properties, predicate)) &&
+      selection.take(hit.sourceId)
+    )
+      yield hit;
   }
+}
+
+// Explicit modes are local to the same admitted search. Keep the legacy flat
+// mode and exact locator projection unchanged; the group page is bounded by
+// unique sources before materializing duplicate excerpts.
+function candidateSelection(request, coordinates) {
+  const sources = request?.kind === "sources" && Object.keys(request).length === 1;
+  const within =
+    request?.kind === "source" &&
+    Object.keys(request).length === 3 &&
+    coordinates.id(request.sourceId) &&
+    Number.isSafeInteger(request.offset) &&
+    request.offset >= 0 &&
+    request.offset <= 100_000;
+  if (request !== null && !sources && !within) throw Error("invalid-search-selection");
+  const shown = new Set();
+  let skip = within ? request.offset : 0;
+  const sourceId = within ? request.sourceId : undefined;
+  return {
+    sourceId,
+    includes: (id) => (!sources || !shown.has(id)) && (!within || id === sourceId),
+    take(id) {
+      if (skip > 0) {
+        skip--;
+        return false;
+      }
+      if (sources) shown.add(id);
+      return true;
+    },
+  };
 }
 
 export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES, owner) {
-  function search(term, predicate = null, limit = MAX_RESULTS, withSpan = false) {
+  function search(term, predicate = null, limit = MAX_RESULTS, withSpan = false, request = null) {
     validation(term, predicate, limit);
     if (withSpan && (coordinates !== PRACTICAL_COORDINATES || limit > 5))
       throw Error("invalid-projection");
     const hits = [];
     const candidates = storage.scaleRead ? scaleCandidates : ordinaryCandidates;
     const expression = matchExpression(term);
-    for (const hit of candidates(storage, admit, expression, predicate, owner)) {
+    const selection = candidateSelection(request, coordinates);
+    for (const hit of candidates(storage, admit, expression, predicate, owner, selection)) {
       hits.push({
         sourceId: hit.sourceId,
         ...pathFields(hit.sourceId, hit.path_key, coordinates),

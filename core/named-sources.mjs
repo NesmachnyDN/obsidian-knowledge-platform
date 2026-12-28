@@ -219,7 +219,7 @@ export function bindNamedSources(db, scope, coordinates, envelope, owner) {
 // observation. The only returned evidence has passed the original resolver.
 export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, coordinates) {
   const version = db.prepare("PRAGMA data_version");
-  return (admitted, query, readSource, verifyOriginals, withSpan = false) => {
+  return (admitted, query, readSource, verifyOriginals, withSpan = false, selection = null) => {
     if (
       (markdown.owner
         ? admitted !== markdown.owner.admission
@@ -241,7 +241,13 @@ export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, co
         coordinates,
         markdown.owner,
       );
-      const candidates = reader.search(query.term, query.predicate, query.limit, withSpan);
+      const candidates = reader.search(
+        query.term,
+        query.predicate,
+        query.limit,
+        withSpan,
+        selection,
+      );
       if (version.get().data_version !== current) throw Error("evidence-unavailable");
       return candidates;
     };
