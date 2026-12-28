@@ -101,7 +101,12 @@ function registerCopiedDesktopSearch(ItemView, plugin, registerOwner) {
     try {
       const leaf = await findLeaf();
       if (!admittedLeaf(leaf)) return;
-      await workspace.revealLeaf(leaf);
+      try {
+        await workspace.revealLeaf(leaf);
+      } catch (error) {
+        if (!disposed) registration.checkAdmission();
+        throw error;
+      }
       if (!admittedLeaf(leaf)) return;
       const view = leaf.view;
       if (!admittedView(view)) return;

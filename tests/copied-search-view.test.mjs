@@ -86,7 +86,7 @@ test("command and search ribbon share one native leaf and focus existing control
 });
 
 for (const entry of ["command", "ribbon"]) {
-  for (const timing of ["before reveal", "during reveal"]) {
+  for (const timing of ["before reveal", "during reveal", "during rejected reveal"]) {
     test(`native ${entry} withdraws retained hits on silent access loss ${timing}`, async (t) => {
       const f = fixture(t);
       const { plugin, commands, CaptureModal } = f.host;
@@ -114,6 +114,7 @@ for (const entry of ["command", "ribbon"]) {
       const focus = t.mock.method(surface.input, "focus");
       const loseAccess = () => {
         f.host.root = "/pilot/Copy/Notes";
+        if (timing === "during rejected reveal") throw Error("Reveal failed");
       };
       if (timing === "before reveal") loseAccess();
       else h.beforeReveal = loseAccess;
