@@ -6,12 +6,21 @@ const {
   DOCX_PROFILE,
 } = require("../../core/extraction-profile.mjs");
 
+const {
+  searchForm,
+  updateFilterSummary,
+  createStatus,
+  createResults,
+  resultButton,
+  expansionButton,
+  styleModal,
+  SECONDARY,
+} = require("../internal/search-presentation.cjs");
+
 const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/u;
 const EXCERPT_POINTS = 240;
 const EXCERPT_LINES = 4;
 const LINE_BREAK = /(\r\n|[\r\n\u0085\u2028\u2029])/u;
-const RESULT_BUTTON_STYLE =
-  "display: block; box-sizing: border-box; max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere;";
 
 function propertyValue(type, raw) {
   if (type === "string") return raw;
@@ -31,32 +40,6 @@ function propertyPredicate(key, type, raw) {
   const value = propertyValue(atomType, raw);
   if (value === undefined) return undefined;
   return { key, type: list ? "list" : atomType, value };
-}
-
-function propertyInputs(form) {
-  const key = form.createEl("label", { text: "Property key" }).createEl("input", {
-    attr: { type: "text", maxlength: "64" },
-  });
-  const type = form.createEl("label", { text: "Property type" }).createEl("select");
-  for (const [value, text] of [
-    ["none", "No filter"],
-    ["string", "Text"],
-    ["number", "Number"],
-    ["boolean", "Boolean (true/false)"],
-    ["date", "Date (YYYY-MM-DD)"],
-    ["null", "Null (enter null)"],
-    ["list-string", "List contains text"],
-    ["list-number", "List contains number"],
-    ["list-boolean", "List contains boolean (true/false)"],
-    ["list-null", "List contains null (enter null)"],
-  ]) {
-    type.createEl("option", { text, attr: { value } });
-  }
-  type.value = "none";
-  const value = form.createEl("label", { text: "Property value" }).createEl("input", {
-    attr: { type: "text", maxlength: "256" },
-  });
-  return { key, type, value };
 }
 
 const { DOCX_SCALE_PROFILE } = require("../../core/docx-scale-evidence.mjs");
@@ -171,7 +154,8 @@ function setModalBusy(modal, waitForIdle, value) {
   if (modal.closed) return;
   modal.input.disabled = value;
   modal.submit.disabled = value;
-  for (const field of Object.values(modal.filter)) field.disabled = value;
+  for (const field of [modal.filter.key, modal.filter.type, modal.filter.value, modal.filter.reset])
+    field.disabled = value;
 }
 
 function closeModal(modal, plugin, dismissed) {
@@ -264,14 +248,11 @@ function renderResultRow(modal, row, hit, plugin, observed, response, hits, veri
   // only and never reads as delivered excerpt text. Expansion always restores
   // the exact delivered excerpt after the same metadata with an em dash.
   const clipped = clippedExcerpt(excerpt);
-  const prefix = location + " — " + (clipped.clipped ? trailing : disclosure);
+  const metadata = clipped.clipped ? trailing : disclosure;
   const range = modal.generation;
   const current = () =>
     Boolean(modal.shown) && !modal.closed && modal.hits === hits && modal.generation === range;
-  const button = row.createEl("button", {
-    text: prefix + clipped.text,
-    attr: { type: "button", style: RESULT_BUTTON_STYLE },
-  });
+  const { button, body } = resultButton(row, location, metadata, clipped.text);
   // Both controls are native `button` elements, so Enter/Space keyboard
   // activation is provided by the host; the handler only guards staleness.
   button.addEventListener("click", () => {
@@ -279,21 +260,18 @@ function renderResultRow(modal, row, hit, plugin, observed, response, hits, veri
   });
   if (!clipped.clipped) return;
   let open = false;
-  const toggle = row.createEl("button", {
-    text: "Show more",
-    attr: { type: "button", "aria-expanded": "false", style: RESULT_BUTTON_STYLE },
-  });
+  const toggle = expansionButton(row);
   toggle.addEventListener("click", () => {
     if (!canDisclose(modal, plugin, current, verify)) return;
     open = !open;
-    button.textContent = prefix + (open ? excerpt : clipped.text);
+    body.textContent = open ? excerpt : clipped.text;
     toggle.textContent = open ? "Show less" : "Show more";
     toggle.setAttribute("aria-expanded", String(open));
   });
 }
 
 function searchTitle(plugin) {
-  if (plugin.copied) return "OKP copied corpus search (read-only)";
+  if (plugin.copied) return "OKP Search";
   return plugin.verified ? "OKP synthetic verified-candidate search" : "OKP synthetic search";
 }
 
@@ -343,21 +321,21 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       if (plugin.waitForIdle) this.idle = Promise.resolve();
       this.generation = 0;
       this.setTitle(searchTitle(plugin));
+      styleModal(this);
       if (plugin.verified)
         this.contentEl.createEl("p", {
-          text: "Verified candidates only. Corpus freshness and completeness unverified.",
+          text:
+            (plugin.copied ? "Pilot copy · originals read-only. " : "") +
+            "Verified candidates only. Corpus freshness and completeness unverified.",
+          attr: { style: SECONDARY + " margin: 0 0 14px;" },
         });
-      const form = this.contentEl.createEl("form");
-      const label = form.createEl("label", {
-        text: searchLabel(plugin),
-      });
-      this.input = label.createEl("input", { attr: { type: "text", maxlength: "256" } });
-      this.filter = propertyInputs(form);
-      this.submit = form.createEl("button", { text: "Search", attr: { type: "submit" } });
-      this.status = this.contentEl.createEl("p", { attr: { role: "status" } });
-      if (observed) this.coverage = this.contentEl.createEl("p", { attr: { role: "status" } });
-      this.results = this.contentEl.createEl("ol");
+      const { form, input, submit, filter } = searchForm(this.contentEl, searchLabel(plugin));
+      Object.assign(this, { input, submit, filter });
+      this.status = createStatus(this.contentEl);
+      if (observed) this.coverage = createStatus(this.contentEl, true);
+      this.results = createResults(this.contentEl);
       const edited = () => {
+        updateFilterSummary(this.filter);
         this.generation++;
         this.clear();
         this.status.textContent = "";
@@ -365,6 +343,12 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       for (const field of [this.input, this.filter.key, this.filter.value])
         field.addEventListener("input", edited);
       this.filter.type.addEventListener("change", edited);
+      this.filter.reset.addEventListener("click", () => {
+        if (this.closed || this.busy) return;
+        this.filter.key.value = this.filter.value.value = "";
+        this.filter.type.value = "none";
+        edited();
+      });
       form.addEventListener("submit", (event) => {
         event.preventDefault();
         return this.search();
@@ -457,7 +441,11 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       this.pins = pins;
       this.shown = true;
       this.status.textContent = hits.length
-        ? "Select a result."
+        ? plugin.copied
+          ? "Showing " +
+            hits.length +
+            " verified candidates (up to 5). Select a result to open the original."
+          : "Select a result."
         : plugin.verified
           ? "No verified candidates. Corpus not exhaustively searched."
           : observed

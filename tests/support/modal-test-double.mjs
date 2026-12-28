@@ -2,7 +2,16 @@ class Element {
   children = [];
   handlers = {};
   value = "";
-  textContent = "";
+  #text = "";
+
+  get textContent() {
+    return this.#text + this.children.map((child) => child.textContent).join("");
+  }
+
+  set textContent(value) {
+    this.#text = String(value);
+    this.children = [];
+  }
   attr = {};
   disabled = false;
 
@@ -41,7 +50,7 @@ class Element {
   }
 
   empty() {
-    this.children = [];
+    this.textContent = "";
   }
 }
 

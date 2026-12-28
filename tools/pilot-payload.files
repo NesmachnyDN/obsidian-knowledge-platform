@@ -106,6 +106,7 @@ tools/internal/restricted-discovery.mjs
 tools/internal/restricted-lease.mjs
 tools/internal/restricted-owner.mjs
 tools/internal/restricted-reconcile.mjs
+tools/internal/search-presentation.cjs
 tools/markdown-inventory.mjs
 tools/markdown-maintenance-worker.mjs
 tools/markdown-pilot.mjs
