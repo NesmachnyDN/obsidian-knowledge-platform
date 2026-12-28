@@ -83,8 +83,7 @@ jobs:
           PROVISION
           timeout 240 docker build --platform linux/amd64 --no-cache --progress=plain -t "$tag" "$work/context"
           docker image inspect "$tag" --format 'Native image {{.Id}} bytes {{.Size}}'
-          donor=https://raw.githubusercontent.com/NesmachnyDN/obsidian-knowledge-search/85fdb98a391375dbeef1c2086bae039fae1fb923/benchmarks/extraction/fixtures/policy.docx
-          curl --fail --silent --show-error --proto '=https' --connect-timeout 15 --max-time 60 --max-filesize 65536 --output "$work/input/policy.docx" "$donor"
+          cp -- "$work/src/tests/fixtures/p1b-retired-donor/policy.docx" "$work/input/policy.docx"
           echo "aca912bc63baa793f79e5e8a787e8c9d8d934a2a0a76295d5be79d677b6f807c  $work/input/policy.docx" | sha256sum -c
           chmod 755 "$work" "$work/src" "$work/input"
           for fixture in policy.docx nested-v2.docx; do

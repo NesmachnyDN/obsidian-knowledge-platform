@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests.check_p1b_docx import authority as docx_authority
 from tests.check_p1b_pdf import authority, check_info, check_input, locate
 from tests.p1b_pdf_fixtures import fixtures
 from worker.pdf_native import pages, positive
@@ -25,6 +26,16 @@ class PdfControls(unittest.TestCase):
             self.assertEqual(hashlib.sha256(raw).hexdigest(), docs[name]["sha256"])
             self.assertEqual(len(raw), docs[name]["bytes"])
         self.assertNotEqual(docs["blank-v2.pdf"]["sha256"], docs["columns-v2.pdf"]["sha256"])
+
+    def test_retained_native_qualification_inputs(self) -> None:
+        root = Path(__file__).parent / "fixtures/p1b-retired-donor"
+        pdf_specs = authority()
+        for name in ("policy.pdf", "scan.pdf", "malformed.pdf"):
+            check_input(root / name, pdf_specs[name])
+        raw = (root / "policy.docx").read_bytes()
+        docx = docx_authority()["policy.docx"]
+        self.assertEqual(len(raw), docx["bytes"])
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), docx["sha256"])
 
     def test_exact_input_and_tamper(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
