@@ -430,7 +430,7 @@ export function saveCatalog(path, sources, coordinates, envelope, verifyPrior) {
       writeFileSync(fd, bytes);
       return verifyPrior ? sourceDigest(bytes) : undefined;
     },
-    verifyPrior,
+    verifyPrior ? () => verifyPrior() : undefined,
   );
 }
 
