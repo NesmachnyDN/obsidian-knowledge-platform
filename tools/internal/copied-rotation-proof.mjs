@@ -161,8 +161,18 @@ function writeRotation(fd, bytes, verify) {
     unchanged(fstatSync(file, { bigint: true }), lstatSync(target, { bigint: true }));
     verify();
   } finally {
-    closeSync(file);
-    if (!published) unlinkSync(temporary);
+    try {
+      if (!published) {
+        const owned = fstatSync(file, { bigint: true });
+        const named = lstatSync(temporary, { bigint: true });
+        if (owned.nlink === 1n && named.isFile() && identity(owned) === identity(named)) {
+          unlinkSync(temporary);
+          fsyncSync(fd);
+        }
+      }
+    } finally {
+      closeSync(file);
+    }
   }
 }
 

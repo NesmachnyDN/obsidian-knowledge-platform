@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readInventoryFile as readInventory } from "../tools/fixture-inventory.mjs";
 import { register } from "node:module";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
@@ -219,6 +223,7 @@ const launcherUrl = new URL(
   import.meta.url,
 );
 const hostUrl = new URL("../tools/internal/native-host.mjs?test", import.meta.url);
+const rotationUrl = new URL("../tools/internal/copied-rotation-proof.mjs?test", import.meta.url);
 const loader = `
 let routes;
 export function initialize(data) {
@@ -238,6 +243,12 @@ register(`data:text/javascript,${encodeURIComponent(loader)}`, {
     [hostUrl.href]: {
       "node:fs": import.meta.url,
       "./ordinary-grant.mjs": import.meta.url,
+    },
+    [rotationUrl.href]: {
+      "node:fs": import.meta.url,
+      "../fixture-inventory.mjs": import.meta.url,
+      "./named-pilot-paths.mjs": import.meta.url,
+      "./native-host.mjs": import.meta.url,
     },
   },
 });
@@ -284,11 +295,13 @@ export function readdirSync(path) {
   assert.equal(path, "/native-input");
   return [];
 }
-export function lstatSync(path) {
+export function lstatSync(path, options) {
+  if (rotationControl) return fs.lstatSync(rotationPath(path), options);
   assert.equal(path, "/copied-native-authority.json");
   return { isFile: () => true, size: 1 };
 }
 export function writeFileSync(path, value) {
+  if (rotationControl) return fs.writeFileSync(path, value);
   assert.equal(path, "/writer.kill");
   assert.equal(value, "1\n");
   fixture.kills++;
@@ -306,6 +319,77 @@ export function checkPortableWorker(ticket, root) {
 export function spawn(...args) {
   return fixture.spawn(...args);
 }
+
+let rotationControl;
+
+function rotationPath(path) {
+  return path.startsWith("/pilot/control") ? path.replace("/pilot/control", rotationControl) : path;
+}
+
+export const { closeSync, constants, fstatSync, fsyncSync, readSync, renameSync, unlinkSync } = fs;
+export { unchanged } from "../tools/fixture-inventory.mjs";
+export function openSync(path, ...args) {
+  return fs.openSync(rotationPath(path), ...args);
+}
+export function realpathSync(path) {
+  assert.equal(fs.realpathSync(rotationPath(path)), rotationPath(path));
+  return path;
+}
+export function readInventoryFile(path, ...args) {
+  return readInventory(rotationPath(path), ...args);
+}
+export function pilotPaths(root, profile) {
+  assert.equal(profile, COPIED_CORPUS_PROFILE);
+  return {
+    root,
+    sources: rotationControl,
+    db: join(root, "index.sqlite"),
+    grant: { stamp: token },
+  };
+}
+export function requireCopiedNativeEnrollment(path) {
+  assert.equal(path, sources);
+}
+
+test("worker rejects a substituted rotation file and preserves the replacement", async (t) => {
+  const { armCopiedRotation, recordCopiedRotation } = await import(rotationUrl.href);
+  const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "okp-rotation-")));
+  rotationControl = join(root, "control");
+  t.after(() => {
+    rotationControl = undefined;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  fs.mkdirSync(rotationControl, { mode: 0o700 });
+  const receipt = join(rotationControl, "token.json");
+  const bytes = JSON.stringify({ root, token });
+  fs.writeFileSync(receipt, bytes, { mode: 0o600 });
+  fs.writeFileSync(join(root, "index.sqlite"), "");
+  armCopiedRotation(root, token);
+  let replacement;
+  const prior = {
+    root,
+    token,
+    profile: COPIED_CORPUS_PROFILE,
+    checkCoordinates() {},
+  };
+  const staged = { stat: fs.statSync(receipt, { bigint: true }), digest: next };
+  assert.throws(
+    () =>
+      recordCopiedRotation(prior, staged, () => {
+        const name = fs
+          .readdirSync(rotationControl)
+          .find((item) => item.startsWith("rotation.json."));
+        assert.ok(name);
+        replacement = join(rotationControl, name);
+        fs.renameSync(replacement, join(root, "original-stage"));
+        fs.writeFileSync(replacement, "unique replacement", { flag: "wx", mode: 0o600 });
+      }),
+    /fixture-inventory-changed/u,
+  );
+  assert.equal(fs.readFileSync(replacement, "utf8"), "unique replacement");
+  assert.equal(fs.existsSync(join(rotationControl, "rotation.json")), false);
+  assert.equal(fs.readFileSync(receipt, "utf8"), bytes);
+});
 
 async function launcherFixture(t) {
   const { reconcileCopiedWindow: run } = await import(launcherUrl.href);
