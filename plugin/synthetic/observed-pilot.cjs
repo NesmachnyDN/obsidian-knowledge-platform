@@ -5,12 +5,14 @@ const {
   isVerifiedSearchMode,
 } = require("../../tools/internal/mixed-pilot-mode.mjs");
 const { MD_SCALE_PROFILE } = require("../../core/extraction-profile.mjs");
+const { COPIED_CORPUS_PROFILE } = require("../../core/source-coordinates.mjs");
 const { dirname, join } = require("node:path");
 const {
   checkedFixtureRoot,
   validMarkdownPilotRoot,
 } = require("../../tools/fixture-child-protocol.mjs");
 const observedModal = require("./observed-search-modal.cjs");
+const registration = require("./observed-registration.cjs");
 const { navigateOriginal } = require("./native-file-handoff.cjs");
 
 // Integration adapter requiring an admitted owned session factory.
@@ -112,39 +114,6 @@ function registerManagedPilot(Modal, plugin, root, start, operations, binary, st
   return { dispose, checkAdmission, search, refresh, uncertain: () => notify("uncertain") };
 }
 
-// Registration may fail after the host retains a callback. Revoke admission
-// before exposing the failure; the owner must await the existing retirement.
-function registerPilotCallbacks(plugin, { mixed, managed, callback, refresh }, notify, dispose) {
-  try {
-    plugin.addCommand({
-      id: mixed
-        ? "named-mixed-search-fixture"
-        : managed
-          ? "managed-markdown-search-fixture"
-          : "observed-search-fixture",
-      name: mixed
-        ? "Search named mixed OKP pilot"
-        : managed
-          ? "Search managed OKP Markdown pilot"
-          : "Search observed OKP synthetic pilot",
-      callback,
-    });
-    if (refresh)
-      plugin.addCommand({
-        id: "refresh-ordinary-markdown-index",
-        name: "Refresh OKP Markdown index",
-        callback: refresh,
-      });
-    for (const event of ["modify", "create", "delete", "rename"])
-      plugin.registerEvent(plugin.app.vault.on(event, (file) => notify(event, file?.path)));
-  } catch (cause) {
-    const retirement = Promise.resolve(dispose());
-    // The receipt still rejects for the owner, even if observed later.
-    void retirement.catch(() => {});
-    throw Object.assign(new Error("PILOT_UNAVAILABLE", { cause }), { retirement });
-  }
-}
-
 function validSessionMode(session, binary, maintenance) {
   if (maintenance?.profile === MD_SCALE_PROFILE)
     return session.profile === MD_SCALE_PROFILE && session.searchMode === RESTRICTED_PRACTICAL_MODE;
@@ -156,7 +125,21 @@ function validSessionMode(session, binary, maintenance) {
   );
 }
 
+function validateCopiedSession(session, binary, maintenance) {
+  if (
+    session.profile !== COPIED_CORPUS_PROFILE ||
+    session.searchMode !== COPIED_CORPUS_PROFILE ||
+    session.scope !== "restricted" ||
+    session.sourceRoot !== maintenance.sourceRoot ||
+    session.mixed !== undefined ||
+    !binary?.nativeHandoff
+  )
+    throw Error("REVOKED");
+}
+
 function validateOwnedSession(session, vaultRoot, binary, maintenance) {
+  if (maintenance?.profile === COPIED_CORPUS_PROFILE)
+    return validateCopiedSession(session, binary, maintenance);
   const mixed = Boolean(binary);
   const namedMixed = isNamedMixedSearchMode(session.searchMode);
   const selection = maintenance?.selection;
@@ -185,7 +168,23 @@ function guardedPilotSession(session, vaultRoot, context) {
       if (admitted() && !stopping && !session.failed?.()) unavailable();
     }, unavailable);
   }
-  const read = status ? observe : (method, input, current) => session[method](input, current);
+  const copied = maintenance?.profile === COPIED_CORPUS_PROFILE;
+  const read = copied
+    ? readCopied
+    : status
+      ? observe
+      : (method, input, current) => session[method](input, current);
+  async function readCopied(method, input, current) {
+    try {
+      return await session[method](input, current);
+    } catch (error) {
+      if (session.failed?.() || error?.cause === "AUTHORITY" || error?.message === "REVOKED") {
+        maintenance.close();
+        getActive()?.close();
+      }
+      throw Error(error?.message === "RESULT_LIMIT" ? "RESULT_LIMIT" : "REVOKED");
+    }
+  }
   async function observe(method, input, current) {
     try {
       return await session[method](input, current);
@@ -200,6 +199,7 @@ function guardedPilotSession(session, vaultRoot, context) {
   }
   return {
     ...session,
+    ...(copied ? { pinFile: maintenance.pinFile } : {}),
     original: async (hit, current) => {
       const target = await read("original", hit, current);
       if (!maintenance?.selection) return target;
@@ -219,7 +219,7 @@ function guardedPilotSession(session, vaultRoot, context) {
       const permitted = () => admitted() && current();
       const started = project ? performance.now() : 0;
       try {
-        if (maintenance && !(await maintenance.flush(false, permitted)))
+        if (!copied && maintenance && !(await maintenance.flush(false, permitted)))
           throw Error("RECONCILIATION_REQUIRED");
         ensureAdmitted();
         if (getActive()?.closed || !current()) throw Error("REVOKED");
@@ -257,8 +257,10 @@ async function retireManagedRegistration(pending, maintenance, isQuarantined) {
 }
 
 function checkSelection(maintenance, app, vaultRoot) {
-  if (app.vault.adapter.getBasePath() !== vaultRoot) return false;
   try {
+    if (app.vault.adapter.getBasePath() !== vaultRoot) return false;
+    if (maintenance?.profile === COPIED_CORPUS_PROFILE && app.vault.configDir !== ".obsidian")
+      return false;
     maintenance?.check?.();
     return true;
   } catch {
@@ -277,7 +279,7 @@ function eventPath(selection, event, path) {
 
 function invalidateOpening(opening, maintenance, disposed) {
   opening.invalidated = true;
-  if (!disposed) maintenance.hint("uncertain");
+  if (!disposed) maintenance.hint?.("uncertain");
 }
 
 function canPrepare(opening, admitted, owned, active, refreshOnly) {
@@ -288,27 +290,6 @@ function invalidateForRefresh(maintenance, active) {
   maintenance.hint("uncertain");
   active?.invalidate();
   active?.close();
-}
-
-function registerOwnedActions(
-  plugin,
-  { mixed, maintenance, prepare, open, notify, dispose, admitted },
-) {
-  const managed = Boolean(maintenance);
-  const callbacks = {
-    mixed,
-    managed,
-    callback: managed ? () => prepare() : open,
-    refresh: maintenance?.selection ? () => prepare(true) : undefined,
-  };
-  registerPilotCallbacks(plugin, callbacks, notify, dispose);
-  return {
-    notify,
-    dispose,
-    checkAdmission: () => admitted(false),
-    search: callbacks.callback,
-    refresh: callbacks.refresh,
-  };
 }
 
 async function openManaged(start, current, own, publish, retireStartup) {
@@ -332,9 +313,17 @@ async function openManaged(start, current, own, publish, retireStartup) {
   }
 }
 
+function invalidateCopied(maintenance, clearReceipt, opening, active) {
+  maintenance.close();
+  clearReceipt();
+  if (opening) opening.invalidated = true;
+  active?.close();
+}
+
 function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary, status) {
   const mixed = Boolean(binary);
   const { app } = plugin;
+  const copied = maintenance?.profile === COPIED_CORPUS_PROFILE;
   const clearReceipt = binary?.notice?.clear ?? (() => {});
   let active,
     owned,
@@ -347,6 +336,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
   function admitted(report = true) {
     if (registered && !disposed && !quarantined && checkSelection(maintenance, app, vaultRoot))
       return true;
+    if (copied && registered && !disposed) maintenance.close();
     // Observed access loss fences navigation even without the optional status UI.
     active?.invalidate();
     clearReceipt();
@@ -360,7 +350,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
   }
   function ensureAdmitted() {
     if (admitted()) return;
-    if (!disposed) maintenance?.hint("uncertain");
+    if (!disposed) maintenance?.hint?.("uncertain");
     active?.close();
     throw Error("REVOKED");
   }
@@ -392,7 +382,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
       clearReceipt();
       if (refreshOnly) invalidateForRefresh(maintenance, active);
       if (owned) await releaseClosedPilot(owned, active, release);
-      const ready = current() && (await maintenance.flush(true, current));
+      const ready = current() && (copied || (await maintenance.flush(true, current)));
       if (current() && ready && !refreshOnly)
         await openManaged(start, current, (session) => (owned = session), publish, retireStartup);
     } catch (error) {
@@ -433,11 +423,12 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
   }
   function notify(event, path) {
     if (!registered) return;
+    if (copied) return invalidateCopied(maintenance, clearReceipt, opening, active);
     const relative = eventPath(maintenance?.selection, event, path);
     if (relative === null) return;
     if (opening) return invalidateOpening(opening, maintenance, disposed);
     if (!admitted()) {
-      if (!disposed) maintenance?.hint("uncertain");
+      if (!disposed) maintenance?.hint?.("uncertain");
       active?.close();
       return;
     }
@@ -449,7 +440,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
     disposed = true;
     clearReceipt();
     if (closing) return closing;
-    maintenance?.hint("uncertain");
+    maintenance?.hint?.("uncertain");
     const pending = [opening?.done, owned?.exited, active?.idle];
     active?.close();
     if (maintenance || mixed) {
@@ -458,7 +449,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
     }
     return closing;
   }
-  const actions = registerOwnedActions(plugin, {
+  const actions = registration.registerOwnedActions(plugin, {
     mixed,
     maintenance,
     prepare,
@@ -476,6 +467,8 @@ module.exports = {
   registerManagedMarkdownPilot,
   registerManagedNamedMixedPilot,
   registerManagedNativeMixedPilot,
+  registerCopiedReadPilot: (...args) =>
+    registration.registerCopiedReadPilot(registerOwnedPilot, ...args),
   registerNamedMixedPilot,
   navigateOriginal,
 };

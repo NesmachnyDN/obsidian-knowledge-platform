@@ -277,6 +277,16 @@ function renderResultRow(modal, row, hit, plugin, observed, response, hits) {
   });
 }
 
+function searchTitle(plugin) {
+  if (plugin.copied) return "OKP copied corpus search (read-only)";
+  return plugin.verified ? "OKP synthetic verified-candidate search" : "OKP synthetic search";
+}
+
+function searchLabel(plugin) {
+  if (plugin.copied) return "Search Markdown, PDF and DOCX";
+  return plugin.mixed ? "Search mixed fixtures" : "Search Markdown fixtures";
+}
+
 function createSearchModal(Modal, plugin, dismissed, observed = false) {
   return new (class extends Modal {
     constructor() {
@@ -289,16 +299,14 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       this.busy = false;
       if (plugin.waitForIdle) this.idle = Promise.resolve();
       this.generation = 0;
-      this.setTitle(
-        plugin.verified ? "OKP synthetic verified-candidate search" : "OKP synthetic search",
-      );
+      this.setTitle(searchTitle(plugin));
       if (plugin.verified)
         this.contentEl.createEl("p", {
           text: "Verified candidates only. Corpus freshness and completeness unverified.",
         });
       const form = this.contentEl.createEl("form");
       const label = form.createEl("label", {
-        text: plugin.mixed ? "Search mixed fixtures" : "Search Markdown fixtures",
+        text: searchLabel(plugin),
       });
       this.input = label.createEl("input", { attr: { type: "text", maxlength: "256" } });
       this.filter = propertyInputs(form);

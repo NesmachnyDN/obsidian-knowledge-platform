@@ -3,6 +3,7 @@ const {
   isVerifiedSearchMode,
 } = require("../../tools/internal/mixed-pilot-mode.mjs");
 const { isDeepStrictEqual } = require("node:util");
+const { COPIED_CORPUS_PROFILE } = require("../../core/source-coordinates.mjs");
 const { CURRENT_OUTCOMES, CURRENT_FRESHNESS } = require("../../core/coverage-contract.mjs");
 const { createSearchModal } = require("../../tools/synthetic-plugin-fixture/search-modal.cjs");
 
@@ -169,10 +170,15 @@ function createOwnedSearchModal(
 // validated observed session and an original-verifying navigation callback.
 // No Obsidian host/runtime or watcher is admitted by this module.
 function createObservedSearchModal(Modal, app, session, navigate, dismissed, presentDocx) {
+  const copied =
+    session.profile === COPIED_CORPUS_PROFILE &&
+    session.searchMode === COPIED_CORPUS_PROFILE &&
+    session.scope === "restricted";
   const plugin = {
     app,
-    mixed: session.mixed === true,
-    namedMixed: isNamedMixedSearchMode(session.searchMode),
+    copied,
+    mixed: copied || session.mixed === true,
+    namedMixed: copied || isNamedMixedSearchMode(session.searchMode),
     verified: isVerifiedSearchMode(session.searchMode),
     waitForIdle: session.waitForIdle === true,
     presentDocx,
@@ -187,9 +193,11 @@ function createObservedSearchModal(Modal, app, session, navigate, dismissed, pre
         )
           throw Error("MISMATCH");
         return (
-          (session.scope === "restricted"
-            ? "Selected subtree only. Unsupported files and partial notes may be missing. "
-            : "") +
+          (copied
+            ? "Copied corpus. Unsupported, oversized or partially extracted content may be missing. "
+            : session.scope === "restricted"
+              ? "Selected subtree only. Unsupported files and partial notes may be missing. "
+              : "") +
           "Verified candidates only — corpus freshness and completeness unverified. Withheld: " +
           response.withheld +
           ". Empty results are not exhaustive."
