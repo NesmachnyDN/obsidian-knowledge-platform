@@ -12,7 +12,12 @@ const {
   createStatus,
   createResults,
   resultButton,
+  displayedExcerpt,
+  copiedResultDetails,
   expansionButton,
+  sourceMatchesButton,
+  copiedResultStatus,
+  renderGroupingControls,
   styleModal,
   SECONDARY,
 } = require("../internal/search-presentation.cjs");
@@ -59,44 +64,6 @@ function clippedExcerpt(text) {
   const prefix = points.slice(0, EXCERPT_POINTS - 1);
   if (prefix.at(-1) === "\r" && points[prefix.length] === "\n") prefix.pop();
   return { text: prefix.join("") + "…", clipped: true };
-}
-
-// The preview disclosure is presentation metadata, not part of the bounded
-// excerpt: keep it separate so a long label/locator prefix can never truncate
-// the disclosure that explains the excerpt window. The interval is the
-// delivered window [offset, offset + excerpt.length) in the full UTF-16 unit
-// of preview.length units; a complete window keeps the short kind label.
-// `disclosure` is the legacy metadata prefix ("meta: " / "FTS match — ") used
-// for an unclipped collapsed excerpt; `trailing` joins the exact delivered
-// excerpt after the same metadata ("meta — " / "FTS match — "), matching the
-// existing complete-window wording and the clipped/expanded forms.
-function previewDisclosure(hit) {
-  const p = hit.preview;
-  const label = {
-    "fts-match": "FTS match",
-    "span-too-wide": "First window (FTS span exceeds window)",
-    "span-resource-limit": "First window (FTS preview resource limit)",
-    "span-unavailable": "First window (FTS span unverified)",
-  }[p.kind];
-  // Only a window starting at zero can cover the entire UTF-16 unit.
-  if (p.offset === 0 && hit.excerpt.length === p.length)
-    return { disclosure: label + " — ", trailing: label + " — " };
-  const meta =
-    label +
-    " [" +
-    p.offset +
-    ", " +
-    (p.offset + hit.excerpt.length) +
-    ") of " +
-    p.length +
-    " UTF-16 units";
-  return { disclosure: meta + ": ", trailing: meta + " — " };
-}
-
-function displayedExcerpt(hit) {
-  return hit.preview
-    ? { ...previewDisclosure(hit), excerpt: hit.excerpt }
-    : { disclosure: "", trailing: "", excerpt: hit.excerpt };
 }
 
 // One legacy final line, same wording for complete and partial windows. The
@@ -165,7 +132,6 @@ function closeModal(modal, plugin, dismissed) {
   modal.hits = [];
   modal.pins = undefined;
   modal.contentEl.empty();
-  // Keep the command occupied until the owned worker and operation have retired.
   const stopped = plugin.stopFixture();
   void (plugin.waitForIdle ? stopped.then(() => modal.idle) : stopped).then(dismissed, () => {});
 }
@@ -239,8 +205,7 @@ function completeNavigation(modal, outcome, observed, hit, presentDocx, current)
   else throw Error("MISMATCH");
 }
 
-// Local generation checks alone cannot authorize disclosure of previously
-// delivered evidence. Reuse the copied owner's existing admission check.
+// Reuse the copied owner's admission check before disclosing retained evidence.
 function canDisclose(modal, plugin, current, verify) {
   if (!current()) return false;
   try {
@@ -256,32 +221,32 @@ function canDisclose(modal, plugin, current, verify) {
 function renderResultRow(modal, row, hit, plugin, observed, response, hits, verify) {
   const { disclosure, trailing, excerpt } = displayedExcerpt(hit);
   const location = resultLocation(hit, plugin, observed, response);
-  // A preview disclosure explains the delivered window and is never clipped.
-  // An unclipped excerpt keeps the legacy "<meta>: excerpt" wording; a clipped
-  // excerpt uses the separated form so the clipping ellipsis is presentation
-  // only and never reads as delivered excerpt text. Expansion always restores
-  // the exact delivered excerpt after the same metadata with an em dash.
   const clipped = clippedExcerpt(excerpt);
-  const metadata = clipped.clipped ? trailing : disclosure;
+  const metadata = plugin.copied
+    ? copiedResultDetails(hit, response)
+    : clipped.clipped
+      ? trailing
+      : disclosure;
   const range = modal.generation;
   const current = () =>
     Boolean(modal.shown) && !modal.closed && modal.hits === hits && modal.generation === range;
   const { button, body } = resultButton(row, location, metadata, clipped.text);
-  // Both controls are native `button` elements, so Enter/Space keyboard
-  // activation is provided by the host; the handler only guards staleness.
   button.addEventListener("click", () => {
     if (canDisclose(modal, plugin, current, verify)) return modal.select(hit);
   });
-  if (!clipped.clipped) return;
-  let open = false;
-  const toggle = expansionButton(row);
-  toggle.addEventListener("click", () => {
-    if (!canDisclose(modal, plugin, current, verify)) return;
-    open = !open;
-    body.textContent = open ? excerpt : clipped.text;
-    toggle.textContent = open ? "Show less" : "Show more";
-    toggle.setAttribute("aria-expanded", String(open));
-  });
+  if (clipped.clipped) {
+    let open = false;
+    const toggle = expansionButton(row);
+    toggle.addEventListener("click", () => {
+      if (!canDisclose(modal, plugin, current, verify)) return;
+      open = !open;
+      body.textContent = open ? excerpt : clipped.text;
+      toggle.textContent = open ? "Show less" : "Show more";
+      toggle.setAttribute("aria-expanded", String(open));
+    });
+  }
+  if (plugin.copied && plugin.query?.selection?.kind === "sources")
+    sourceMatchesButton(row, modal, hit, () => canDisclose(modal, plugin, current, verify));
 }
 
 function searchTitle(plugin) {
@@ -322,6 +287,40 @@ async function selectResult(modal, plugin, observed, hit) {
   }
 }
 
+function renderSearchResults(modal, plugin, observed, response) {
+  const hits = observed ? response.hits : response;
+  // Check every selected original before publishing any part of the reply.
+  // Keep the same pins for later disclosure from the rendered rows.
+  const pins =
+    plugin.pinDisclosure &&
+    hits.map((hit, index) =>
+      plugin.pinDisclosure(hit.sourcePath, response.originalStamps?.[index] ?? null),
+    );
+  if (modal.closed) return;
+  if (observed) modal.coverage.textContent = plugin.coverageText(response);
+  modal.hits = hits;
+  modal.pins = pins;
+  modal.shown = true;
+  modal.status.textContent = plugin.copied
+    ? copiedResultStatus(response, plugin.query.selection)
+    : hits.length
+      ? "Select a result."
+      : plugin.verified
+        ? "No verified candidates. Corpus not exhaustively searched."
+        : observed
+          ? "No current matches."
+          : "No results.";
+  for (const [index, hit] of hits.entries()) {
+    const row = modal.results.createEl("li");
+    renderResultRow(modal, row, hit, plugin, observed, response, hits, pins?.[index]);
+  }
+  if (plugin.copied)
+    renderGroupingControls(modal, plugin.query.selection, response, (current) =>
+      canDisclose(modal, plugin, current),
+    );
+  pins?.forEach((verify) => verify());
+}
+
 function createSearchModal(Modal, plugin, dismissed, observed = false) {
   return new (class extends Modal {
     constructor() {
@@ -348,6 +347,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       this.status = createStatus(this.contentEl);
       if (observed) this.coverage = createStatus(this.contentEl, true);
       this.results = createResults(this.contentEl);
+      if (plugin.copied) this.groupControls = this.contentEl.createEl("div");
       const edited = () => {
         updateFilterSummary(this.filter);
         this.generation++;
@@ -376,6 +376,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       this.hits = [];
       this.pins = undefined;
       this.results.empty();
+      this.groupControls?.empty();
       if (observed) this.coverage.textContent = "";
     }
 
@@ -399,7 +400,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       ];
     }
 
-    async search() {
+    async search(selection = { kind: "sources", offset: 0 }) {
       if (this.closed || this.busy) return;
       this.generation++;
       this.clear();
@@ -409,8 +410,13 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
         return;
       }
       const snapshot = this.fields();
-      const query = { term, predicate: propertyPredicate(...snapshot.slice(1)), limit: 5 };
-      if (!validSearch(query)) {
+      const query = {
+        term,
+        predicate: propertyPredicate(...snapshot.slice(1)),
+        limit: 5,
+        ...(plugin.copied && selection ? { selection } : {}),
+      };
+      if (!validSearch(query, Boolean(plugin.copied))) {
         this.status.textContent =
           "Enter a valid property key, type and value, or leave the filter empty.";
         return;
@@ -441,35 +447,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
     }
 
     render(response) {
-      const hits = observed ? response.hits : response;
-      // Check every selected original before publishing any part of the reply.
-      // Keep the same pins for later disclosure from the rendered rows.
-      const pins =
-        plugin.pinDisclosure &&
-        hits.map((hit, index) =>
-          plugin.pinDisclosure(hit.sourcePath, response.originalStamps?.[index] ?? null),
-        );
-      if (this.closed) return;
-      if (observed) this.coverage.textContent = plugin.coverageText(response);
-      this.hits = hits;
-      this.pins = pins;
-      this.shown = true;
-      this.status.textContent = hits.length
-        ? plugin.copied
-          ? "Showing " +
-            hits.length +
-            " verified candidates (up to 5). Select a result to open the original."
-          : "Select a result."
-        : plugin.verified
-          ? "No verified candidates. Corpus not exhaustively searched."
-          : observed
-            ? "No current matches."
-            : "No results.";
-      for (const [index, hit] of hits.entries()) {
-        const row = this.results.createEl("li");
-        renderResultRow(this, row, hit, plugin, observed, response, hits, pins?.[index]);
-      }
-      pins?.forEach((verify) => verify());
+      return renderSearchResults(this, plugin, observed, response);
     }
 
     select(hit) {

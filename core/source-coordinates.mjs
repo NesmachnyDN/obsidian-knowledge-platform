@@ -20,6 +20,27 @@ export function isNamedSourceId(id) {
   return typeof id === "string" && SOURCE_ID.test(id);
 }
 
+// A source selection is a bounded query projection, never a path or authority.
+export function validSearchSelection(selection, id = isNamedSourceId) {
+  if (
+    !selection ||
+    Object.getPrototypeOf(selection) !== Object.prototype ||
+    !["sources", "source"].includes(selection.kind)
+  )
+    return false;
+  const keys = Object.keys(selection);
+  const fields = selection.kind === "sources" ? ["kind", "offset"] : ["kind", "sourceId", "offset"];
+  if (selection.kind === "sources" && keys.length === 1 && keys[0] === "kind") return true;
+  return (
+    keys.length === fields.length &&
+    fields.every((key) => Object.hasOwn(selection, key)) &&
+    (selection.kind !== "source" || id(selection.sourceId)) &&
+    Number.isSafeInteger(selection.offset) &&
+    selection.offset >= 0 &&
+    selection.offset <= 100_000
+  );
+}
+
 // Markdown originals are opened by exact local file identity, not a native
 // binary link. Linux permits a colon followed by space in such a leaf; do not broaden
 // directory, drive-like, binary or non-Linux coordinates.

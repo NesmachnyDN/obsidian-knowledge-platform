@@ -34,6 +34,7 @@ export function bindTrustedReadWorker(
   suppliedView,
   resultFields,
   markdownOriginal,
+  allowSelection = false,
 ) {
   try {
     let view = suppliedView;
@@ -54,8 +55,10 @@ export function bindTrustedReadWorker(
           channel.send({ v: VERSION, id, ok: true, ...fields });
           return;
         }
-        const { term, predicate, limit } = message.input;
-        const result = view.search(term, predicate, limit);
+        const { term, predicate, limit, selection } = message.input;
+        const result = allowSelection
+          ? view.search(term, predicate, limit, selection)
+          : view.search(term, predicate, limit);
         const reply = { v: VERSION, id, ok: true, ...resultFields(result) };
         if (!sizeWithin(reply, MAX_RESPONSE_BYTES)) throw Error("BAD_REQUEST");
         markdownOriginal?.accept(result.hits);
@@ -71,7 +74,10 @@ export function bindTrustedReadWorker(
       if (closing) return;
       const id = Number.isSafeInteger(message?.id) && message.id > 0 ? message.id : 0;
       if (message?.op === "search") markdownOriginal?.clear();
-      if (!(validRequest(message) || markdownOriginal?.validRequest(message)) || id <= last) {
+      if (
+        !(validRequest(message, allowSelection) || markdownOriginal?.validRequest(message)) ||
+        id <= last
+      ) {
         channel.send(responseError(id, "BAD_REQUEST"));
         return;
       }

@@ -98,7 +98,9 @@ test(
 
 test("fixed copied reader frames verified mixed hits and subtree-relative originals", async (t) => {
   const { root, vault, notes, run, token: previous, pdf } = await corpus(t);
-  writeFileSync(join(notes, "note.md"), "COPYMARK\n");
+  writeFileSync(join(notes, "note.md"), "COPYMARK\n" + "GROUPMARK\n".repeat(100));
+  writeFileSync(join(notes, "other.md"), "GROUPMARK architecture evidence\n");
+  writeFileSync(join(notes, "third.md"), "GROUPMARK additional documentation\n");
   const { token } = await run();
   const mode = COPIED_CORPUS_PROFILE;
   const bind = (expected, profile) => bindRestrictedAuthorityAsync(root, expected, profile);
@@ -181,6 +183,53 @@ test("fixed copied reader frames verified mixed hits and subtree-relative origin
     hit.sourcePath = "../" + path;
     assert(!valid(streamedPracticalReply(mode)));
   }
+  const flat = await session.search(q("GROUPMARK"));
+  assert.equal(flat.hits.length, 5);
+  assert(flat.hits.every((hit) => hit.sourcePath === "note.md"));
+  const selection = { kind: "sources", offset: 0 };
+  const grouped = await session.search({ ...q("GROUPMARK"), selection });
+  assert.equal(grouped.hits.length, 3);
+  assert.equal(new Set(grouped.hits.map((hit) => hit.sourceId)).size, 3);
+  const primary = grouped.hits.find((hit) => hit.sourcePath === "note.md");
+  assert(primary);
+  assert.deepEqual(
+    grouped.matchCounts.find((entry) => entry.sourceId === primary.sourceId),
+    {
+      sourceId: primary.sourceId,
+      count: 100,
+      complete: true,
+    },
+  );
+  const reply = { v: VERSION, id: 1, ok: true, result: grouped };
+  const valid = () => streamedPracticalReply(mode)(reply, "search", 1, "restricted", 5);
+  assert(valid());
+  const originalCount = grouped.matchCounts[0];
+  for (const bad of [
+    { ...originalCount, count: 0 },
+    { ...originalCount, complete: "true" },
+    { ...originalCount, sourceId: "forged" },
+  ]) {
+    grouped.matchCounts[0] = bad;
+    assert(!valid());
+  }
+  grouped.matchCounts[0] = originalCount;
+  assert(valid());
+  const later = await session.search({
+    ...q("GROUPMARK"),
+    selection: { kind: "source", sourceId: primary.sourceId, offset: 5 },
+  });
+  assert.equal(later.hits.length, 5);
+  assert.equal(later.matchCounts, undefined);
+  assert(later.hits.every((hit) => hit.sourceId === primary.sourceId));
+  assert.equal(new Set([...flat.hits, ...later.hits].map((hit) => hit.id)).size, 10);
+  assert.equal((await session.original(later.hits[0])).path, "note.md");
+  await assert.rejects(
+    session.search({
+      ...q("GROUPMARK"),
+      selection: { kind: "source", path: "../note.md", offset: 0 },
+    }),
+    /BAD_REQUEST/u,
+  );
   writeFileSync(pdf, "changed");
   const stale = await session.search(q("PAGE-TWO-42"));
   assert.deepEqual(stale.hits, []);
@@ -188,6 +237,75 @@ test("fixed copied reader frames verified mixed hits and subtree-relative origin
   await session.close();
   await session.exited;
   await assert.rejects(session.search(q("COPYMARK")), /REVOKED/u);
+});
+
+test("owned copied sessions retire on malformed hits and selection mismatches", async (t) => {
+  const { root, notes, run } = await corpus(t);
+  writeFileSync(join(notes, "note.md"), "GROUPMARK\nGROUPMARK\n");
+  const { token } = await run();
+  const mode = COPIED_CORPUS_PROFILE;
+  const validateReply = streamedPracticalReply(mode);
+  const query = q("GROUPMARK");
+  const grouped = { ...query, selection: { kind: "sources", offset: 0 } };
+  const within = {
+    ...query,
+    selection: { kind: "source", sourceId: "00000000-0000-4000-8000-000000000001", offset: 0 },
+  };
+  const cases = [
+    ["null hit", grouped, grouped],
+    ["duplicate sources", grouped, query],
+    ["missing counts", grouped, query],
+    ["unexpected counts", query, grouped],
+    ["wrong source", within, query],
+  ];
+  for (const [label, request, workerQuery] of cases) {
+    const p = peer(t, root);
+    const c = bindOwnedFixtureChild(p.child, "restricted", {
+      expectedRuntime: actualRuntime(),
+      validateReply,
+      allowSelection: true,
+      resultOf: (message) => message.result,
+    });
+    bindMarkdownReadChannel(p.worker, root, mode, token, true, true);
+    await c.ready;
+    // Capture a genuine worker frame before delivering it to the owned session.
+    let reply;
+    p.worker.send = (message) => {
+      reply = message;
+    };
+    const pending = c.search(request);
+    await Promise.resolve();
+    if (workerQuery !== request) {
+      // Use a fresh worker request ID for the alternate projection, then bind
+      // its response to the pending request to isolate selection validation.
+      p.worker.emit("message", { v: VERSION, id: 2, op: "search", input: workerQuery });
+      reply.id = 1;
+    }
+    const valid = () => validateReply(reply, "search", 1, "restricted", 5);
+    assert(valid(), label);
+    const { result } = reply;
+    if (label === "null hit") {
+      assert.equal(result.matchCounts.length, 1);
+      result.hits[0] = null;
+      assert.equal(valid(), false);
+    } else if (label === "duplicate sources") {
+      assert.equal(result.hits.length, 2);
+      result.matchCounts = result.hits.map(({ sourceId }) => ({
+        sourceId,
+        count: 2,
+        complete: true,
+      }));
+      assert(valid());
+    } else if (label === "wrong source") {
+      assert.notEqual(result.hits[0].sourceId, within.selection.sourceId);
+    }
+    p.child.emit("message", reply);
+    await assert.rejects(pending, { message: "BAD_RESPONSE" }, label);
+    await c.exited;
+    assert.equal(c.failed(), true, label);
+    assert.deepEqual(p.signals, ["SIGTERM"], label);
+    await assert.rejects(c.search(query), { message: "CLOSED" }, label);
+  }
 });
 
 test("copied startup rejects legacy arguments and malformed or truncated private prefixes", async (t) => {

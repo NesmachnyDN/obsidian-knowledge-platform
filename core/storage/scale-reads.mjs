@@ -1,3 +1,4 @@
+import { countSourcePhrases } from "./phrase-count.mjs";
 import { DOCX_STORAGE_BYTES } from "../docx-scale-evidence.mjs";
 import { MAX_SOURCES } from "../source-primitives.mjs";
 import {
@@ -191,10 +192,11 @@ function verifyScaleEvidenceMetadata(db, signal, mixed) {
   }
 }
 
-export const MATCH_ROWS = `FROM lexical JOIN evidence ON evidence.rowid=lexical.rowid
+const MATCH_FILTER = `FROM lexical JOIN evidence ON evidence.rowid=lexical.rowid
     JOIN source ON source.id=evidence.source
-    WHERE lexical MATCH ? AND source.outcome IN ('complete','partial')
-    ORDER BY bm25(lexical),source.id,evidence.unit`;
+    WHERE lexical MATCH ? AND source.outcome IN ('complete','partial')`;
+const MATCH_ORDER = `ORDER BY bm25(lexical),source.id,evidence.unit`;
+export const MATCH_ROWS = `${MATCH_FILTER} ${MATCH_ORDER}`;
 
 // Invalid UTF-8 bytes are unambiguous delimiters in a BLOB containing
 // canonical UTF-8. Reconcile *all* bytes: FTS5 highlight can omit text
@@ -220,6 +222,23 @@ function markedSpan(marked, body) {
   return index === body.length && start === null ? best : null;
 }
 
+function titleContains(path, term) {
+  const name = path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]*$/u, "");
+  return Number(name.normalize("NFKC").toLowerCase().includes(term));
+}
+
+function bindTitleRanking(db) {
+  db.function("okp_title_match", { deterministic: true, directOnly: true }, titleContains);
+  return db.prepare(`WITH titles AS MATERIALIZED (
+    SELECT id,okp_title_match(path_key,?) AS title_rank FROM source
+    WHERE outcome IN ('complete','partial'))
+    SELECT source.id AS sourceId,evidence.rowid FROM lexical
+    JOIN evidence ON evidence.rowid=lexical.rowid
+    JOIN source ON source.id=evidence.source JOIN titles ON titles.id=source.id
+    WHERE lexical MATCH ? AND source.outcome IN ('complete','partial')
+    ORDER BY titles.title_rank DESC,bm25(lexical),source.id,evidence.unit`);
+}
+
 export function bindScaleReads(db, mixed = false) {
   const limits = mixed ? MIXED_SOURCE_LIMITS : SCALE_SOURCE_LIMITS;
   const bytesColumn = mixed ? "CASE WHEN typeof(bytes)='integer' THEN bytes END AS bytes" : "bytes";
@@ -233,6 +252,10 @@ export function bindScaleReads(db, mixed = false) {
   const all = db.prepare(`SELECT ${fields} FROM evidence WHERE source=? ORDER BY rowid LIMIT ?`);
   const selected = db.prepare(`SELECT ${fields} FROM evidence WHERE source=? AND unit=?`);
   const matched = db.prepare(`SELECT source.id AS sourceId,evidence.rowid ${MATCH_ROWS}`);
+  let titleRanked;
+  const matchedSource = db.prepare(
+    `SELECT source.id AS sourceId,evidence.rowid ${MATCH_FILTER} AND source.id=? ${MATCH_ORDER}`,
+  );
   const hit = db.prepare(`SELECT ${fields} FROM evidence WHERE rowid=?`);
   // node:sqlite binds JS numbers as REAL. FTS5 needs an INTEGER rowid constraint.
   const highlight =
@@ -288,7 +311,19 @@ export function bindScaleReads(db, mixed = false) {
               : "span-resource-limit",
         }
       : {}),
-    matches: (term) => matched.iterate(term),
+    ...(mixed
+      ? {
+          phraseCounts: (phrases, ids) => countSourcePhrases(db, phrases, ids),
+        }
+      : {}),
+    matches(term, sourceId, titleTerm) {
+      if (sourceId !== undefined) return matchedSource.iterate(term, sourceId);
+      if (mixed && titleTerm !== undefined) {
+        titleRanked ??= bindTitleRanking(db);
+        return titleRanked.iterate(titleTerm, term);
+      }
+      return matched.iterate(term);
+    },
     hit: (rowid) => evidence(hit.get(rowid)),
   };
 }

@@ -224,7 +224,8 @@ export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, co
       (markdown.owner
         ? admitted !== markdown.owner.admission
         : !(admitted instanceof Map) || admitted.size > MAX_SOURCES) ||
-      !exact(query, ["term", "predicate", "limit"])
+      (!exact(query, ["term", "predicate", "limit"]) &&
+        !exact(query, ["term", "predicate", "limit", "selection"]))
     )
       throw Error("invalid-candidate-request");
     const before = version.get().data_version;
@@ -241,17 +242,35 @@ export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, co
         coordinates,
         markdown.owner,
       );
-      const candidates = reader.search(query.term, query.predicate, query.limit, withSpan);
+      const candidates = reader.search(
+        query.term,
+        query.predicate,
+        query.limit,
+        withSpan,
+        query.selection ?? null,
+      );
+      const counts =
+        practical && withSpan && query.selection?.kind === "sources"
+          ? reader.phraseCounts(query.term, candidates)
+          : null;
       if (version.get().data_version !== current) throw Error("evidence-unavailable");
-      return candidates;
+      return { candidates, counts };
     };
-    const candidates = practical ? markdown.readSnapshot(rank) : transaction(db, rank, true);
+    const { candidates, counts } = practical
+      ? markdown.readSnapshot(rank)
+      : transaction(db, rank, true);
     const hits = practical
       ? verifyPracticalCandidates(candidates, readSource)
       : resolveCandidates(candidates, admitted, readSource, resolve);
     verifyOriginals?.();
     if (version.get().data_version !== before) throw Error("evidence-unavailable");
-    return { hits, withheld: candidates.length - hits.length };
+    return {
+      hits,
+      withheld: candidates.length - hits.length,
+      ...(counts
+        ? { matchCounts: hits.map(({ sourceId }) => ({ sourceId, ...counts.get(sourceId) })) }
+        : {}),
+    };
   };
 }
 

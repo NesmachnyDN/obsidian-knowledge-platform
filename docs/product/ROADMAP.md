@@ -220,6 +220,19 @@ service or KMM dependency for lexical search. Do not modify native status
 items or other plugins. Exact implementation and verification belong to the
 linked issues under SDD/CAD, including authorized synthetic-host UI evidence.
 
+## P1 practical search acceptance blocker
+
+[SEARCH-GROUP-01 (#210)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/210),
+owner-approved on 2026-12-28: rank distinct, admitted sources before the
+visible limit, disclose one verified representative, and enable bounded
+within-source fragment navigation with unchanged typed original locators.
+Integrate with the shared #205 search surface; do not make a parallel index,
+reader, or re-extraction route. Refine ranking by verified title/metadata
+signals with measured quality and resource evidence; do not claim exact
+corpus counts from bounded verified candidates. A core selection increment
+alone does not remove this operational acceptance blocker. Preserve #204
+lifecycle and the existing synthetic/strict audit contracts.
+
 ## Canonical evidence and search quality follow-ups
 
 Owner-directed 2026-12-21; see

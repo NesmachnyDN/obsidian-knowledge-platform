@@ -410,7 +410,7 @@ function openOwnerReader(root, coordinates, verified, expected, envelope, profil
       withSpan = false,
     ) {
       if (
-        !validSearch(query) ||
+        !validSearch(query, profile === COPIED_CORPUS_PROFILE) ||
         !["strict", "verified"].includes(mode) ||
         ((worker || profile === MD_SCALE_PROFILE) && mode !== "verified")
       )

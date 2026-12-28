@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setup } from "./support/search-modal-setup.mjs";
-import { styleModal } from "../tools/internal/search-presentation.cjs";
+import { styleModal, resultButton } from "../tools/internal/search-presentation.cjs";
 
 const hit = { sourceId: "folder/Guide", line: 12, excerpt: "<script>literal text</script>" };
 
@@ -51,4 +51,107 @@ test("only the actual modal receives viewport-bounded sizing; sidebar can reuse 
   assert.equal(modal.modalEl.style.width, "min(760px, calc(100vw - 32px))");
   assert.equal(modal.modalEl.style.overflowY, "auto");
   assert.doesNotThrow(() => styleModal({}));
+});
+
+test("copied search defaults to documents, drills down and returns to a new guarded query", async (t) => {
+  const { fixture } = await import("./support/copied-desktop-fixture.mjs");
+  const f = fixture(t);
+  const calls = [];
+  const originalSearch = f.session.search;
+  const sourceId = "00000000-0000-4000-8000-000000000001";
+  f.session.search = async (query) => {
+    calls.push(query);
+    const reply = await originalSearch();
+    reply.hits[0].sourceId = sourceId;
+    reply.withheld = query.selection?.offset === 0 ? 4 : 1;
+    if (query.selection?.kind === "sources")
+      reply.matchCounts = [{ sourceId, count: 12, complete: true }];
+    return reply;
+  };
+  await f.register().search();
+  const { modal } = f.host;
+  modal.input.value = "copied";
+  await modal.search();
+  assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0 });
+  assert.match(modal.status.textContent, /verified documents/u);
+  const result = modal.results.children[0].children[0];
+  assert.equal(result.children[0].children[0].textContent, "Note.md");
+  assert.equal(result.children[0].children[1].textContent, "12 matches");
+  assert.equal(result.attr.title, "Note.md:1");
+  assert.equal(result.attr["aria-description"], result.attr.title);
+  assert.equal(result.children[1].textContent, "Line 1");
+  assert.doesNotMatch(result.textContent, /FTS match/u);
+  const control = (text) => modal.groupControls.children.find((el) => el.textContent === text);
+  const checkPages = async (first) => {
+    assert.match(modal.coverage.textContent, /Withheld: 4/u);
+    assert.equal(control("Previous"), undefined);
+    const next = control("Next");
+    assert(next);
+    await next.handlers.click();
+    assert.deepEqual(calls.at(-1).selection, { ...first, offset: 5 });
+    assert.match(modal.coverage.textContent, /Withheld: 1/u);
+    assert.equal(control("Next"), undefined);
+    const previous = control("Previous");
+    assert(previous);
+    const pageCalls = calls.length;
+    await next.handlers.click();
+    assert.equal(calls.length, pageCalls);
+    await previous.handlers.click();
+    assert.deepEqual(calls.at(-1).selection, first);
+    await previous.handlers.click();
+    assert.equal(calls.length, pageCalls + 1);
+  };
+  await checkPages({ kind: "sources", offset: 0 });
+  const drill = modal.results.children[0].children.find(
+    (el) => el.textContent === "Find matches in document",
+  );
+  assert(drill);
+  await drill.handlers.click();
+  assert.deepEqual(calls.at(-1).selection, { kind: "source", sourceId, offset: 0 });
+  assert.match(modal.status.textContent, /verified fragments/u);
+  assert.doesNotMatch(modal.results.children[0].textContent, /12 matches/u);
+  await checkPages({ kind: "source", sourceId, offset: 0 });
+  const back = control("By documents");
+  assert(back);
+  await back.handlers.click();
+  assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0 });
+  const all = modal.groupControls.children.find((el) => el.textContent === "All fragments");
+  await all.handlers.click();
+  assert.equal(Object.hasOwn(calls.at(-1), "selection"), false);
+  const n = calls.length;
+  await drill.handlers.click();
+  assert.equal(calls.length, n);
+});
+
+test("compact results distinguish identical basenames by accessible full locators and disclose preview limits", () => {
+  const { modal } = setup(async () => []);
+  const rows = modal.results;
+  const first = {
+    sourcePath: "folder/one/Guide.pdf",
+    locator: { page: 5, line: 12 },
+    excerpt: "match",
+  };
+  const second = {
+    ...first,
+    sourcePath: "folder/two/Guide.pdf",
+    preview: { kind: "span-unavailable" },
+  };
+  const render = (hit) =>
+    resultButton(rows.createEl("li"), hit.sourcePath + ": page 5, line 12", hit, hit.excerpt)
+      .button;
+  const a = render(first);
+  const b = render(second);
+  assert.equal(a.children[0].textContent, "Guide.pdf");
+  assert.equal(b.children[0].textContent, "Guide.pdf");
+  assert.notEqual(a.attr.title, b.attr.title);
+  assert.equal(b.attr["aria-description"], b.attr.title);
+  assert.match(a.children[0].attr.style, /text-overflow: ellipsis/u);
+  assert.equal(a.children[1].textContent, "Page 5, line 12");
+  assert.match(b.children[1].textContent, /Match not located in preview/u);
+  const partial = render({ ...first, preview: { kind: "fts-match", offset: 2, length: 10 } });
+  assert.match(partial.children[1].textContent, /Partial excerpt/u);
+  assert.doesNotMatch(partial.textContent, /FTS/u);
+  const lower = render({ ...first, matchCount: { count: 15, complete: false } });
+  assert.equal(lower.children[0].children[1].textContent, "≥15 matches");
+  assert.match(lower.children[0].children[1].attr.title, /incomplete/u);
 });

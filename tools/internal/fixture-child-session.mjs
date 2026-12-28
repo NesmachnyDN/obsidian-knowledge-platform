@@ -9,6 +9,24 @@ import {
   validRequest,
 } from "../fixture-child-protocol.mjs";
 
+function selectedReply(message, selection) {
+  if (!message.ok) return true;
+  const counts = message.result?.matchCounts;
+  if (!selection) return counts === undefined;
+  const hits = message.result?.hits;
+  if (!Array.isArray(hits)) return false;
+  return selection.kind === "sources"
+    ? Array.isArray(counts) && new Set(hits.map((hit) => hit.sourceId)).size === hits.length
+    : counts === undefined && hits.every((hit) => hit.sourceId === selection.sourceId);
+}
+
+function validateSearchReply(message, request, validateReply, scope) {
+  return (
+    validateReply(message, request.op, request.id, scope, request.limit) &&
+    selectedReply(message, request.selection)
+  );
+}
+
 function originalPayload(message) {
   return message.raw ?? message.target;
 }
@@ -74,6 +92,7 @@ export function bindOwnedFixtureChild(
     validateReply = validReply,
     resultOf = (message) => message.hits,
     markdownOriginal,
+    allowSelection = false,
   } = {},
 ) {
   let phase = "starting";
@@ -136,7 +155,7 @@ export function bindOwnedFixtureChild(
       !request ||
       !(request.op === "original"
         ? markdownOriginal.validReply(message, request.id)
-        : validateReply(message, request.op, request.id, scope, request.limit))
+        : validateSearchReply(message, request, validateReply, scope))
     )
       return retire("BAD_RESPONSE");
     inflight = undefined;
@@ -158,7 +177,11 @@ export function bindOwnedFixtureChild(
     if (inflight) return Promise.reject(failure("BUSY"));
     const next = id + 1;
     const message = { v: VERSION, id: next, op, ...(op !== "close" ? { input } : {}) };
-    if (!(op === "original" ? markdownOriginal?.validRequest(message) : validRequest(message)))
+    if (
+      !(op === "original"
+        ? markdownOriginal?.validRequest(message)
+        : validRequest(message, allowSelection))
+    )
       return Promise.reject(failure("BAD_REQUEST"));
     id = next;
     const promise = Promise.withResolvers();
@@ -167,6 +190,7 @@ export function bindOwnedFixtureChild(
       id,
       op,
       limit: input?.limit,
+      selection: input?.selection,
       deadline: performance.now() + requestMs,
       timer: setTimeout(() => retire("TIMEOUT"), requestMs),
     };
