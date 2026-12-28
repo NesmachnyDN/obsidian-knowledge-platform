@@ -1,10 +1,11 @@
-// Synthetic-only trusted host coordinates. The outer launcher verifies the
-// frozen runtime, package, public authority and exclusive cgroup ownership.
+// Shared host controls. The outer owner verifies the frozen runtime, package,
+// enrollment and exclusive cgroup ownership.
 import { lstatSync, readFileSync, readdirSync, statfsSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 
 const CONTROL = ["/writer.procs", "/writer.kill", "/writer.events"];
-const READ_ONLY = ["/native-rootfs", "/native-input", "/native-authority.json", "/native-scope"];
+const PUBLIC = "/native-authority.json";
+export const COPIED_ENROLLMENT = "/copied-native-authority.json";
 
 function invalid() {
   throw Error("NATIVE_HOST_NOT_ADMITTED");
@@ -20,6 +21,10 @@ function mount(lines, point, readOnly) {
 }
 
 export function verifyNativeMounts(text) {
+  verifyMounts(text, PUBLIC);
+}
+
+function verifyMounts(text, authority, sources) {
   const lines = text
     .trim()
     .split("\n")
@@ -32,7 +37,15 @@ export function verifyNativeMounts(text) {
   for (let i = 0; i < CONTROL.length; i++) {
     if (cgroups[i][3] !== group + "/cgroup." + CONTROL[i].slice(8)) invalid();
   }
-  for (const point of READ_ONLY.slice(0, -1)) mount(lines, point, true);
+  for (const point of ["/native-rootfs", "/native-input", authority]) mount(lines, point, true);
+  if (sources) {
+    const point = sources.replace(
+      /[ \t\n\\]/gu,
+      (char) => "\\" + char.charCodeAt(0).toString(8).padStart(3, "0"),
+    );
+    mount(lines, point, true);
+    if (lines.some((line) => line[4]?.startsWith(point + "/"))) invalid();
+  }
 }
 
 function populated(text) {
@@ -42,7 +55,11 @@ function populated(text) {
 }
 
 export function admitNativeHost() {
-  verifyNativeMounts(readFileSync("/proc/self/mountinfo", "utf8"));
+  return admit(PUBLIC);
+}
+
+function admit(authorityPath, sources) {
+  verifyMounts(readFileSync("/proc/self/mountinfo", "utf8"), authorityPath, sources);
   for (const path of CONTROL) if (statfsSync(path).type !== 0x63677270) invalid();
   for (const [file, value] of [
     ["memory.max", "2147483648"],
@@ -57,7 +74,7 @@ export function admitNativeHost() {
   if (tmp.type !== 0x01021994 || tmp.blocks * tmp.bsize < 1 || tmp.blocks * tmp.bsize > 268435456)
     invalid();
   if (readdirSync("/native-input").length !== 0) invalid();
-  const authority = lstatSync("/native-authority.json");
+  const authority = lstatSync(authorityPath);
   if (!authority.isFile() || authority.size < 1 || authority.size > 1048576) invalid();
   if (!memberOf("/native-scope/cgroup.procs") && !memberOf("/writer.procs")) invalid();
   return {
@@ -73,4 +90,10 @@ function memberOf(path) {
 export function requireNativeEnrollment() {
   admitNativeHost();
   if (!memberOf("/writer.procs")) invalid();
+}
+
+export function requireCopiedNativeEnrollment(sources) {
+  if (typeof sources !== "string" || !sources.startsWith("/")) invalid();
+  const group = admit(COPIED_ENROLLMENT, sources);
+  if (!memberOf("/writer.procs") || group.empty()) invalid();
 }

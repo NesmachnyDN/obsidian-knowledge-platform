@@ -188,7 +188,7 @@ export function extractNative(kind, raw, allowed, launch = spawnSync, receipt = 
   return reply;
 }
 
-function verifyRuntime() {
+export function verifyRuntime() {
   if (digest(readFileSync(BWRAP)) !== BWRAP_SHA256) throw Error("NATIVE_RUNTIME_MISMATCH");
 }
 

@@ -15,10 +15,20 @@ import {
 export const RESTRICTED_HARD_DEADLINE_MS = 240_000;
 export const RESTRICTED_WORK_WINDOW_MS = RESTRICTED_HARD_DEADLINE_MS - 20_000;
 export class RestrictedWorkWindowExpired extends Error {}
-export function restrictedWorkBudget() {
+export function restrictedWorkBudget(signal) {
   const deadline = performance.now() + RESTRICTED_WORK_WINDOW_MS;
   return Object.freeze({
+    get aborted() {
+      return signal?.aborted ?? false;
+    },
+    addEventListener(...args) {
+      signal?.addEventListener(...args);
+    },
+    removeEventListener(...args) {
+      signal?.removeEventListener(...args);
+    },
     throwIfAborted() {
+      signal?.throwIfAborted();
       if (performance.now() >= deadline)
         throw new RestrictedWorkWindowExpired("maintenance-window-expired");
     },
