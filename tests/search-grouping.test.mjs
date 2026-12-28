@@ -159,3 +159,72 @@ test("practical grouped ranking promotes matching basenames but not matching fol
   assert.equal(search(group, q).hits[0].sourcePath, "vendors/ОКЕАН — руководство.md");
   assert.equal(search({ ...group, offset: 1 }, q).hits[0].sourcePath, "Океан/book.md");
 });
+
+test("frequent sparse-source pages, rare queries and navigation rechecks use bounded counts", async (t) => {
+  const crowd = Buffer.from("common common\n".repeat(10000));
+  const originals = new Map([
+    ["common-folder/crowd-a.md", crowd],
+    ["common-folder/crowd-b.md", crowd],
+    ...Array.from({ length: 60 }, (_, i) => [
+      `common-${String(i).padStart(2, "0")}.md`,
+      Buffer.from(i < 5 ? "common common rare\n" : "common\n"),
+    ]),
+  ]);
+  const { search, query } = await practicalFixture(t, originals);
+  const frequent = { ...query, term: "common" };
+  const rare = { ...query, term: "rare" };
+  const deep = { ...group, offset: 45 };
+  const first = search(group, frequent);
+  assert.equal(first.hits.length, 5);
+  assert(first.hits.every((hit) => /^common-\d\d\.md$/u.test(hit.sourcePath)));
+  assert(first.matchCounts.every(({ count, complete }) => count >= 1 && complete));
+  const deepResult = search(deep, frequent);
+  assert.equal(deepResult.hits.length, 5);
+  assert(deepResult.hits.every((hit) => /^common-\d\d\.md$/u.test(hit.sourcePath)));
+  assert(deepResult.hits.every((hit) => !first.hits.some((row) => row.sourceId === hit.sourceId)));
+  assert.deepEqual(
+    search(group, rare).matchCounts.map(({ count, complete }) => [count, complete]),
+    Array.from({ length: 5 }, () => [1, true]),
+  );
+  const selected = deepResult.hits[0];
+  const scenarios = [
+    ["flat-frequent", () => search(null, frequent)],
+    ["group-frequent", () => search(group, frequent)],
+    ["group-deep", () => search(deep, frequent)],
+    ["flat-rare", () => search(null, rare)],
+    ["group-rare", () => search(group, rare)],
+    [
+      "navigation-recheck",
+      () => {
+        // The exact decoded hit must still be a member of its query page.
+        const fresh = search(deep, frequent);
+        assert.deepEqual(
+          fresh.hits.find((hit) => hit.sourceId === selected.sourceId),
+          selected,
+        );
+      },
+    ],
+  ];
+  for (const [label, run] of scenarios) {
+    run();
+    run();
+    const trials = [];
+    for (let i = 0; i < 3; i++) {
+      const cpu = process.cpuUsage();
+      const resource = process.resourceUsage();
+      const start = performance.now();
+      run();
+      const elapsedMs = performance.now() - start;
+      const used = process.cpuUsage(cpu);
+      const after = process.resourceUsage();
+      trials.push({
+        elapsedMs: Math.round(elapsedMs * 100) / 100,
+        cpuMs: (used.user + used.system) / 1000,
+        maxRSSKiB: after.maxRSS,
+        fsRead: after.fsRead - resource.fsRead,
+        fsWrite: after.fsWrite - resource.fsWrite,
+      });
+    }
+    t.diagnostic(JSON.stringify({ label, sources: originals.size, trials }));
+  }
+});

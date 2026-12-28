@@ -286,7 +286,6 @@ export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES,
   }
   function phraseCounts(term, hits) {
     return storage.scaleRead.phraseCounts(
-      matchExpression(term),
       searchPhrases(term),
       hits.map((hit) => hit.sourceId),
     );

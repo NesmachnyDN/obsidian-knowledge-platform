@@ -229,8 +229,14 @@ function titleContains(path, term) {
 
 function bindTitleRanking(db) {
   db.function("okp_title_match", { deterministic: true, directOnly: true }, titleContains);
-  return db.prepare(`SELECT source.id AS sourceId,evidence.rowid ${MATCH_FILTER}
-    ORDER BY okp_title_match(source.path_key,?) DESC,bm25(lexical),source.id,evidence.unit`);
+  return db.prepare(`WITH titles AS MATERIALIZED (
+    SELECT id,okp_title_match(path_key,?) AS title_rank FROM source
+    WHERE outcome IN ('complete','partial'))
+    SELECT source.id AS sourceId,evidence.rowid FROM lexical
+    JOIN evidence ON evidence.rowid=lexical.rowid
+    JOIN source ON source.id=evidence.source JOIN titles ON titles.id=source.id
+    WHERE lexical MATCH ? AND source.outcome IN ('complete','partial')
+    ORDER BY titles.title_rank DESC,bm25(lexical),source.id,evidence.unit`);
 }
 
 export function bindScaleReads(db, mixed = false) {
@@ -307,15 +313,14 @@ export function bindScaleReads(db, mixed = false) {
       : {}),
     ...(mixed
       ? {
-          phraseCounts: (expression, phrases, ids) =>
-            countSourcePhrases(db, MATCH_FILTER, expression, phrases, ids),
+          phraseCounts: (phrases, ids) => countSourcePhrases(db, phrases, ids),
         }
       : {}),
     matches(term, sourceId, titleTerm) {
       if (sourceId !== undefined) return matchedSource.iterate(term, sourceId);
       if (mixed && titleTerm !== undefined) {
         titleRanked ??= bindTitleRanking(db);
-        return titleRanked.iterate(term, titleTerm);
+        return titleRanked.iterate(titleTerm, term);
       }
       return matched.iterate(term);
     },

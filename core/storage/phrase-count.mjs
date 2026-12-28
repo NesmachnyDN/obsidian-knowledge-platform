@@ -21,13 +21,16 @@ function tokenize(phrases) {
   }
 }
 
-function collectRows(db, filter, expression, ids, maxRows) {
-  const query = db.prepare(`SELECT evidence.rowid AS rowid ${filter} AND source.id=? LIMIT ?`);
+// Enumerate bounded row IDs through the existing UNIQUE(source,unit) index,
+// not through a corpus MATCH. Only positional postings can prove occurrences.
+// IDs are already matched by the ranked page in the same validated snapshot.
+function collectRows(db, ids, maxRows) {
   const sources = new Map();
   const positions = new Map();
   const source = db.prepare("SELECT outcome FROM source WHERE id=?");
+  const query = db.prepare("SELECT rowid FROM evidence WHERE source=? LIMIT ?");
   for (const id of ids) {
-    const rows = query.all(expression, id, maxRows + 1);
+    const rows = query.all(id, maxRows + 1);
     const entry = {
       rows: [],
       complete: rows.length <= maxRows && source.get(id)?.outcome === "complete",
@@ -43,6 +46,7 @@ function collectRows(db, filter, expression, ids, maxRows) {
 }
 
 function collectPositions(db, tokens, positions, maxPostings) {
+  if (positions.size === 0) return true;
   // Connection-local virtual view; no changes to the main schema/index.
   db.exec(
     "CREATE VIRTUAL TABLE IF NOT EXISTS temp.okp_positions USING fts5vocab(main,lexical,instance)",
@@ -73,21 +77,14 @@ function countRow(row, phrases) {
 
 function sourceCount(entry, tokenized, complete) {
   let count = 0;
-  let verified = complete && entry.complete;
-  for (const row of entry.rows) {
-    const matches = countRow(row, tokenized);
-    // Each selected row is already an FTS MATCH. If position evidence is
-    // incomplete or inconsistent, show only a defensible lower bound.
-    count += Math.max(1, matches);
-    if (matches === 0) verified = false;
-  }
-  return { count, complete: verified };
+  for (const row of entry.rows) count += countRow(row, tokenized);
+  // A selected source has a ranked MATCH even if its matching row or
+  // postings are outside the counting budget. That proves only one.
+  return { count: Math.max(1, count), complete: complete && entry.complete && count > 0 };
 }
 
 export function countSourcePhrases(
   db,
-  filter,
-  expression,
   phrases,
   ids,
   maxRows = MAX_ROWS,
@@ -96,7 +93,7 @@ export function countSourcePhrases(
   if (ids.length === 0) return new Map();
   const tokenized = tokenize(phrases);
   const tokens = new Set(tokenized.flat());
-  const { sources, positions } = collectRows(db, filter, expression, ids, maxRows);
+  const { sources, positions } = collectRows(db, ids, maxRows);
   const complete = collectPositions(db, tokens, positions, maxPostings);
   return new Map([...sources].map(([id, entry]) => [id, sourceCount(entry, tokenized, complete)]));
 }
