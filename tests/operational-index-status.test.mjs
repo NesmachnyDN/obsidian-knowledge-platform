@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setImmediate as turn } from "node:timers/promises";
+import statusApi from "../plugin/desktop/index-status.cjs";
+import controls from "../plugin/desktop/copied-index-controls.cjs";
+import { ItemView, statusHost, panelText } from "./support/pilot-host-harness.mjs";
+
+const { VIEW_TYPE } = statusApi;
+const { registerOperationalIndexStatus } = controls;
+
+function harness(t, locale = "en") {
+  const h = statusHost(VIEW_TYPE);
+  const subscribers = new Set();
+  let snapshot = { phase: "idle", aggregate: null };
+  let searches = 0;
+  let broken = false;
+  const owner = {
+    snapshot() {
+      if (broken) throw Error("synthetic private detail");
+      return snapshot;
+    },
+    subscribe(listener) {
+      subscribers.add(listener);
+      return () => subscribers.delete(listener);
+    },
+  };
+  const status = registerOperationalIndexStatus(
+    h.plugin,
+    ItemView,
+    owner,
+    () => searches++,
+    locale,
+  );
+  t.after(status.dispose);
+  return Object.assign(h, {
+    subscribers,
+    status,
+    searchCount: () => searches,
+    emit(next) {
+      snapshot = next;
+      for (const listener of subscribers) listener(next);
+    },
+    breakSnapshot() {
+      broken = true;
+    },
+  });
+}
+
+test("operational status is a compact localized projection of only canonical available coverage", (t) => {
+  const h = harness(t);
+  const { item } = h;
+  assert.equal(h.created, 0);
+  assert.equal(h.items.length, 1);
+  assert.equal(h.subscribers.size, 1);
+  assert.equal(item.attributes.get("role"), "button");
+  assert.equal(item.tabIndex, 0);
+  assert.equal(item.textContent, "OKP: Index ready to start");
+  for (const [phase, label] of [
+    ["indexing", "Reconciling"],
+    ["pausing", "Pausing"],
+    ["paused", "Paused"],
+    ["unavailable", "Index unavailable"],
+    ["unknown", "Index unavailable"],
+  ]) {
+    h.emit({ phase, aggregate: { status: "reconciled", planned: 23 } });
+    assert.equal(item.textContent, "OKP: " + label);
+    assert.doesNotMatch(item.title, /23|0 catalogued/u);
+  }
+  h.emit({ phase: "paused", dirty: true });
+  assert.equal(item.textContent, "OKP: Reconciliation required");
+  assert.match(item.title, /Resume to restore search/u);
+  h.emit({ phase: "reconciled", aggregate: { status: "reconciled" } });
+  assert.equal(item.textContent, "OKP: Coverage unavailable");
+  h.emit({
+    phase: "reconciled",
+    aggregate: {
+      status: "reconciled",
+      planned: 23,
+      excluded: 1,
+      outcomes: { complete: 19, partial: 1, failed: 2, pending: -1 },
+      completeWithinPlan: false,
+      privatePath: "DO-NOT-RENDER.md",
+    },
+  });
+  assert.equal(item.textContent, "OKP: Coverage incomplete");
+  assert.match(item.title, /23 catalogued.*1 excluded.*19 complete.*1 partial.*2 failed/u);
+  assert.match(item.title, /freshness and completeness: unverified/u);
+  assert.doesNotMatch(item.title, /DO-NOT-RENDER|-1 pending/u);
+  const renders = item.renders;
+  h.emit({
+    phase: "reconciled",
+    aggregate: {
+      status: "reconciled",
+      planned: 23,
+      excluded: 1,
+      outcomes: { complete: 19, partial: 1, failed: 2 },
+      completeWithinPlan: false,
+    },
+  });
+  assert.equal(item.renders, renders);
+  h.emit({
+    phase: "reconciled",
+    aggregate: { status: "reconciled", planned: 0, completeWithinPlan: true },
+  });
+  assert.equal(item.textContent, "OKP: Reconciled");
+  assert.match(item.title, /0 catalogued.*Complete within plan.*unverified/u);
+  h.breakSnapshot();
+  h.emit({ phase: "reconciled" });
+  assert.equal(item.textContent, "OKP: Index unavailable");
+  assert.doesNotMatch(item.title, /synthetic private detail|0 catalogued/u);
+});
+
+test("right leaf is explicit, deferred and singular; status and panel share event projection", async (t) => {
+  const h = harness(t, "ru");
+  h.deferViews = true;
+  const foreign = h.leaves[0];
+  const click = h.item.listeners.get("click");
+  const keydown = h.item.listeners.get("keydown");
+  click();
+  click();
+  await turn();
+  assert.equal(h.created, 1);
+  assert.equal(h.revealed, 1);
+  assert.equal(h.panel.getDisplayText(), "Индекс OKP");
+  assert.equal(h.item.textContent, "OKP: Ожидает запуска");
+  assert.equal(h.panel.contentEl.children[1].children[0].textContent, "Состояние индекса");
+  const button = h.panel.contentEl.children[0];
+  assert.equal(button.textContent, "Открыть поиск OKP");
+  await button.listeners.get("click")();
+  assert.equal(h.searchCount(), 1);
+  h.emit({
+    phase: "reconciled",
+    aggregate: { status: "reconciled", planned: 5, outcomes: { partial: 1 } },
+  });
+  assert.equal(h.item.textContent, "OKP: Покрытие неполное");
+  assert.match(panelText(h.panel), /5 в каталоге.*1 частичных/u);
+  assert.equal(h.panel.contentEl.children[0], button);
+  let prevented = false;
+  keydown({
+    key: " ",
+    preventDefault() {
+      prevented = true;
+    },
+  });
+  await turn();
+  assert.equal(prevented, true);
+  assert.equal(h.created, 1);
+  assert.equal(h.revealed, 2);
+  h.status.dispose();
+  assert.equal(h.subscribers.size, 0);
+  assert.equal(h.item.listeners.size, 0);
+  assert.equal(h.item.removed, true);
+  assert.equal(h.panel, undefined);
+  assert.ok(h.leaves.includes(foreign));
+  click();
+  await turn();
+  assert.equal(h.created, 1);
+});
+
+test("optional status registration failure unsubscribes, preserves unrelated view and never invokes search", () => {
+  const h = statusHost(VIEW_TYPE);
+  const foreign = h.leaves[0];
+  let calls = 0;
+  const owner = {
+    subscribe() {
+      throw Error("synthetic subscription failure");
+    },
+    snapshot() {
+      return { phase: "idle" };
+    },
+  };
+  assert.throws(
+    () => registerOperationalIndexStatus(h.plugin, ItemView, owner, () => calls++),
+    /subscription failure/u,
+  );
+  assert.equal(h.item.removed, true);
+  assert.equal(h.item.listeners.size, 0);
+  assert.equal(h.created, 0);
+  assert.equal(calls, 0);
+  assert.deepEqual(h.leaves, [foreign]);
+});

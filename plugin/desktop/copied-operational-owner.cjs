@@ -130,7 +130,7 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
   }
 
   function snapshot() {
-    return failed || disposed ? { phase: "unavailable", aggregate: null } : index.snapshot();
+    return disposed || !admitted() ? { phase: "unavailable", aggregate: null } : index.snapshot();
   }
 
   function subscribe(listener) {

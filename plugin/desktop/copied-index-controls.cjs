@@ -27,6 +27,79 @@ function coverage(aggregate, tr) {
     : tr("Coverage unavailable");
 }
 
+const COMPACT = {
+  idle: "Index ready to start",
+  indexing: "Reconciling",
+  pausing: "Pausing",
+  paused: "Paused",
+  reconciled: "Reconciled",
+  unavailable: "Index unavailable",
+};
+
+function operationalStatusPresentation(snapshot, locale) {
+  const tr = (label) => translate(locale, label);
+  const phase = Object.hasOwn(LABELS, snapshot?.phase) ? snapshot.phase : "unavailable";
+  const lines = [tr(LABELS[phase])];
+  let compact = tr(COMPACT[phase]);
+  if (phase === "paused" && snapshot.dirty) {
+    compact = tr("Reconciliation required");
+    lines.push(tr("Reconciliation required · Resume to restore search"));
+  }
+  if (phase === "reconciled") {
+    const aggregate = snapshot.aggregate;
+    const details = coverage(aggregate, tr) || tr("Coverage unavailable");
+    lines.push(details);
+    if (details === tr("Coverage unavailable")) compact = details;
+    else if (aggregate.completeWithinPlan !== true) compact = tr("Coverage incomplete");
+  } else {
+    lines.push(tr("Coverage unavailable"));
+  }
+  lines.push(tr("Corpus freshness and completeness: unverified"));
+  return {
+    compact,
+    sections: [{ heading: tr("Index status"), lines }],
+  };
+}
+
+// A read-only projection of the canonical copied owner. No worker, reader,
+// query, scan, or independent lifecycle is started by the status surface.
+function registerOperationalIndexStatus(plugin, ItemView, owner, search, locale) {
+  const { registerStatusSurface } = require("./index-status-surface.cjs");
+  const tr = (label) => translate(locale, label);
+  const project = (value) => operationalStatusPresentation(value, locale);
+  const current = () => {
+    try {
+      return project(owner.snapshot());
+    } catch {
+      return project({ phase: "unavailable" });
+    }
+  };
+  let unsubscribe;
+  const surface = registerStatusSurface(plugin, ItemView, search, undefined, {
+    title: tr("OKP index"),
+    searchLabel: tr("Open OKP Search"),
+    empty: (state) => project({ phase: state === "pending" ? "idle" : "unavailable" }),
+    normalize: (value) => value,
+    compact: (value) => value.compact,
+    sections: (value) => value.sections,
+    tooltip: (value) =>
+      value.sections.flatMap(({ lines }) => lines).join(". ") +
+      ". " +
+      tr("Open OKP index details") +
+      ".",
+    current,
+    onDispose: () => unsubscribe?.(),
+  });
+  try {
+    unsubscribe = owner.subscribe(() => surface.update(current()));
+    surface.update(current());
+    return surface;
+  } catch (error) {
+    surface.dispose();
+    throw error;
+  }
+}
+
 function mountIndexControls(parent, owner, current, locale = "en") {
   const tr = (label) => translate(locale, label);
   const group = parent.createEl("section", {
@@ -176,4 +249,9 @@ async function bindOperationalEvents(plugin, bind, visiblePath) {
   }
 }
 
-module.exports = { mountIndexControls, forwardVaultChanges, bindOperationalEvents };
+module.exports = {
+  mountIndexControls,
+  forwardVaultChanges,
+  bindOperationalEvents,
+  registerOperationalIndexStatus,
+};

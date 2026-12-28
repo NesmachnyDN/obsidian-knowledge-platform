@@ -135,6 +135,7 @@ function registerCopiedDesktopSearch(
   let stopChanges;
   const workspace = plugin.app.workspace;
   let registration,
+    status,
     ribbon,
     pending,
     opening,
@@ -224,6 +225,11 @@ function registerCopiedDesktopSearch(
     disposed = true;
     try {
       try {
+        try {
+          status?.dispose();
+        } catch {
+          console.error("OKP index status retirement failed");
+        }
         stopChanges?.();
         for (const view of views) view.indexControls.dispose();
         views.clear();
@@ -246,8 +252,21 @@ function registerCopiedDesktopSearch(
     if (controls && listen) stopChanges = controls.forwardVaultChanges(plugin, registration);
     plugin.registerView(VIEW_TYPE, (leaf) => new SearchView(leaf));
     plugin.addCommand({ id: "open-okp-search", name: tr("Open OKP Search"), callback: activate });
-    if (controls)
+    if (controls) {
       registerOperationalCommands(plugin, registration, activate, () => disposed, locale);
+      try {
+        status = controls.registerOperationalIndexStatus(
+          plugin,
+          ItemView,
+          registration,
+          activate,
+          locale,
+        );
+      } catch {
+        // Optional UI must not compromise the single owner or search registration.
+        console.error("OKP index status unavailable");
+      }
+    }
     ribbon = plugin.addRibbonIcon("search", tr("OKP Search"), activate);
   } catch (cause) {
     const retirement = registration ? Promise.resolve(dispose()) : cause.retirement;

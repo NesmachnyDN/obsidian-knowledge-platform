@@ -43,6 +43,7 @@ plugin/desktop/copied-operational-owner.cjs
 plugin/desktop/copied-operational-receipt.cjs
 plugin/desktop/copied-read.cjs
 plugin/desktop/copied-search-view.cjs
+plugin/desktop/index-status-surface.cjs
 plugin/desktop/index-status.cjs
 plugin/synthetic/native-file-handoff.cjs
 plugin/synthetic/observed-pilot.cjs
