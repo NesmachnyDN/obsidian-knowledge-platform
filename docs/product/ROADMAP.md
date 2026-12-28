@@ -283,6 +283,33 @@ The practical corpus follow-ups remain explicit open work, not P1 reopening:
 
 These are open backlog items, not implementation or operational permissions.
 
+## Archived architecture-assistant reference reconciliation
+
+Owner-approved discovery (2026-12-29, [#234](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/234)); coordinate with
+[KMM #41](https://github.com/NesmachnyDN/knowledge-metamodel/issues/41). The archived source is a private historical reference,
+not a dependency, complete successor backfill, or adoption decision. The
+existing P1 operational sequence, existing backlog and IAC prerequisites
+remain authoritative. Use the private source revision and disposition
+inventory when a linked eligible task is dispatched; no legacy application
+code, data, schema, runtime or test acceptance is inherited.
+
+| Eligible phase / existing owner | Reference patterns and bounded next evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| P2 — #125/#138/#144/#153        | Evidence-first source revision, structural sections, tables/diagrams and token-aware chunk planning; compare deterministic profiles and optional semantic fallback against frozen independent source locators, including unsupported/partial/denied/failed/no-evidence distinctions. Reuse canonical extraction/evidence and one index; no mandatory Docling, OCR or separate ingest stack.                                                                                                                  |
+| P2 — #138/#147, CAP-03/05       | Distinguish aliases/mentions, candidate claims, reviewed canonical knowledge and derived projections; preserve conflicting claims, source/revision, independent review and exact artifact binding. For meeting notes and project documents, distinguish recorded proposals/decisions/requirements from observed facts and approved publication. Verify negative, conflict, stale and authorized recovery cases against actual pinned KMM; no inferred fact publication or second canonical graph.            |
+| P3 — #138/#123/#129             | Compare compatible lexical/dense/hybrid, rerank and source/graph context on independent RU/EN evidence-grounded tasks, including ambiguous/contradictory revisions, negative cases, citation validity and abstention. Freeze source/oracle, model/profile/config and admissible metrics; compare only compatible runs, preserve cost/latency and avoid self-certified gold. Graph/search/RAG projections consume reviewed evidence and do not become semantic authority.                                     |
+| P3/P4 — #70/#129, CAP-04/07/08  | Assess independently configurable AI role selection and approved scope, bounded context/cost, fail-closed routing, no unapproved egress/fallback. Treat untrusted retrieved content as evidence, not instructions: validate typed action parameters and actual user authorization separately; use negative injection, stale/revoked scope and no-write tests before any permitted action. Do not introduce a mandatory agent framework or engineering scheduler in the plugin.                               |
+| P4 — #147/#129                  | Conditional architecture-review, conformance, observed versus designed drift, ADR traceability and selective knowledge deepening. Compare one bounded review of a document/architecture artifact against current evidence, report gaps/uncertainty without invented facts, preserve accepted scope and separately authorize changes. Blueprint generation, architecture briefs and multi-project decision workbench remain discovery references only, subordinate to core value and separate scope approval. |
+| P5/P6 — #6/#104/#134            | Defer enterprise identity, external modeling publication, GPU/remote providers and deployment interoperability until actual consumer requirements and privacy, portability, resource and recovery evidence justify them. No dependency on legacy PostgreSQL/ChromaDB, WebUI, CI runners, proxy or corporate configuration.                                                                                                                                                                                   |
+| Engineering — #7/#121/#126/#145 | Reference immutable evaluation receipts, resumability and architecture fitness lessons through current CAD/SDD and existing gates; no parallel orchestrator or migration of legacy dependency fixes.                                                                                                                                                                                                                                                                                                         |
+
+Disposition is by original requirement/theme, not one new issue per donor
+item. Candidate and open PR history is not acceptance. Reassess license,
+provenance, existing equivalents and actual source code at bounded intake;
+select Adopt/Adapt/Reference/Reject/Defer and measure only the proposed
+increment. This section does not introduce new phase gates, change scope or
+authorize production use.
+
 ## Coordinated delivery with KMM
 
 Follow [the pinned KMM integration contract](../contracts/kmm-integration.md). P1 aligns source identity, revisions, original locators and evidence interfaces without a KMM runtime dependency. Before P2 semantic implementation, consume the actual minimal KMM P1/P2 package, qualify local structure/graph validation and supported Markdown mapping, and prove a bounded read-only compatibility/migration preview (IAC-03/04/05). KMM P4 qualification semantics precede OKP P4 evolution. Full migration apply/recovery remains P5. Do not defer integration to release or maintain a parallel normative schema.
