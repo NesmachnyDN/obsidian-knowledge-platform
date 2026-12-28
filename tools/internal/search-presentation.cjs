@@ -1,5 +1,7 @@
 // Shared presentation for the modal and the future native ItemView.
 // Use the host theme; nothing here owns a search session or discloses new data.
+const { translate, matchCountLabel, resultStatus } = require("./search-locale.cjs");
+const { markText } = require("./search-highlight.cjs");
 const INPUT = "width: 100%; min-width: 0; box-sizing: border-box; height: 36px;";
 const LABEL = "display: grid; gap: 5px; min-width: 0; font-size: 0.85em; font-weight: 500;";
 const WRAP =
@@ -17,7 +19,30 @@ function field(parent, caption, tag, attributes = {}) {
   return label.createEl(tag, { attr: { style: INPUT, ...attributes } });
 }
 
-function propertyInputs(form) {
+const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/u;
+
+function propertyValue(type, raw) {
+  if (type === "string") return raw;
+  if (type === "number" && NUMBER.test(raw)) return Number(raw);
+  if (type === "boolean" && (raw === "true" || raw === "false")) return raw === "true";
+  if (type === "null" && raw === "null") return null;
+  if (type === "date" && /^\d{4}-\d{2}-\d{2}$/u.test(raw)) return raw;
+  return undefined;
+}
+
+function propertyPredicate(key, type, raw) {
+  if (type === "none") return key === "" && raw === "" ? null : undefined;
+  if (!raw || raw.length > 256 || /\p{Cc}/u.test(raw)) return undefined;
+  const list = type.startsWith("list-");
+  const atomType = list ? type.slice(5) : type;
+  if (list && !["string", "number", "boolean", "null"].includes(atomType)) return undefined;
+  const value = propertyValue(atomType, raw);
+  if (value === undefined) return undefined;
+  return { key, type: list ? "list" : atomType, value };
+}
+
+function propertyInputs(form, locale) {
+  const tr = (label) => translate(locale, label);
   const details = form.createEl("details", {
     attr: {
       style:
@@ -25,7 +50,7 @@ function propertyInputs(form) {
     },
   });
   const summary = details.createEl("summary", {
-    text: "Properties filter",
+    text: tr("Properties filter"),
     attr: { style: "cursor: pointer; font-weight: 500; color: var(--text-normal);" },
   });
   const fields = details.createEl("div", {
@@ -34,12 +59,12 @@ function propertyInputs(form) {
         "display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; margin-top: 12px;",
     },
   });
-  const key = field(fields, "Property key", "input", {
+  const key = field(fields, tr("Property key"), "input", {
     type: "text",
     maxlength: "64",
-    placeholder: "e.g. status",
+    placeholder: tr("e.g. status"),
   });
-  const type = field(fields, "Property type", "select");
+  const type = field(fields, tr("Property type"), "select");
   for (const [value, text] of [
     ["none", "No filter"],
     ["string", "Text"],
@@ -52,28 +77,30 @@ function propertyInputs(form) {
     ["list-boolean", "List contains boolean (true/false)"],
     ["list-null", "List contains null (enter null)"],
   ])
-    type.createEl("option", { text, attr: { value } });
+    type.createEl("option", { text: tr(text), attr: { value } });
   type.value = "none";
-  const value = field(fields, "Property value", "input", {
+  const value = field(fields, tr("Property value"), "input", {
     type: "text",
     maxlength: "256",
-    placeholder: "Value to match",
+    placeholder: tr("Value to match"),
   });
   const reset = details.createEl("button", {
-    text: "Clear filter",
+    text: tr("Clear filter"),
     attr: { type: "button", style: WRAP + " margin-top: 10px; padding: 5px 10px;" },
   });
   return { key, type, value, reset, summary };
 }
 
-function updateFilterSummary(filter) {
+function updateFilterSummary(filter, locale = "en") {
+  const tr = (label) => translate(locale, label);
   filter.summary.textContent =
     filter.key.value || filter.type.value !== "none" || filter.value.value
-      ? "Properties filter · configured"
-      : "Properties filter";
+      ? tr("Properties filter · configured")
+      : tr("Properties filter");
 }
 
-function searchForm(container, caption) {
+function searchForm(container, caption, locale = "en") {
+  const tr = (label) => translate(locale, label);
   const form = container.createEl("form", {
     attr: { style: "display: grid; gap: 12px; min-width: 0; margin: 0 0 12px;" },
   });
@@ -88,19 +115,19 @@ function searchForm(container, caption) {
     attr: {
       type: "text",
       maxlength: "256",
-      placeholder: "Enter a word or phrase",
+      placeholder: tr("Enter a word or phrase"),
       style: INPUT + " font-size: var(--font-ui-medium);",
     },
   });
   const submit = query.createEl("button", {
-    text: "Search",
+    text: tr("Search"),
     attr: {
       type: "submit",
       class: "mod-cta",
       style: "height: 36px; padding: 0 18px; flex: 0 0 auto;",
     },
   });
-  return { form, input, submit, filter: propertyInputs(form) };
+  return { form, input, submit, filter: propertyInputs(form, locale) };
 }
 
 function createStatus(container, subtle = false) {
@@ -113,10 +140,10 @@ function createStatus(container, subtle = false) {
   });
 }
 
-function createResults(container) {
+function createResults(container, locale = "en") {
   return container.createEl("ol", {
     attr: {
-      "aria-label": "Search results",
+      "aria-label": translate(locale, "Search results"),
       style:
         "display: grid; gap: 10px; list-style: none; padding: 0; margin: 12px 0 0; min-width: 0;",
     },
@@ -132,14 +159,17 @@ function createResults(container) {
 // for an unclipped collapsed excerpt; `trailing` joins the exact delivered
 // excerpt after the same metadata ("meta — " / "FTS match — "), matching the
 // existing complete-window wording and the clipped/expanded forms.
-function previewDisclosure(hit) {
+function previewDisclosure(hit, locale) {
   const p = hit.preview;
-  const label = {
-    "fts-match": "FTS match",
-    "span-too-wide": "First window (FTS span exceeds window)",
-    "span-resource-limit": "First window (FTS preview resource limit)",
-    "span-unavailable": "First window (FTS span unverified)",
-  }[p.kind];
+  const label = translate(
+    locale,
+    {
+      "fts-match": "FTS match",
+      "span-too-wide": "First window (FTS span exceeds window)",
+      "span-resource-limit": "First window (FTS preview resource limit)",
+      "span-unavailable": "First window (FTS span unverified)",
+    }[p.kind],
+  );
   // Only a window starting at zero can cover the entire UTF-16 unit.
   if (p.offset === 0 && hit.excerpt.length === p.length)
     return { disclosure: label + " — ", trailing: label + " — " };
@@ -151,28 +181,30 @@ function previewDisclosure(hit) {
     (p.offset + hit.excerpt.length) +
     ") of " +
     p.length +
-    " UTF-16 units";
+    " " +
+    translate(locale, "UTF-16 units");
   return { disclosure: meta + ": ", trailing: meta + " — " };
 }
 
-function displayedExcerpt(hit) {
+function displayedExcerpt(hit, locale = "en") {
   return hit.preview
-    ? { ...previewDisclosure(hit), excerpt: hit.excerpt }
+    ? { ...previewDisclosure(hit, locale), excerpt: hit.excerpt }
     : { disclosure: "", trailing: "", excerpt: hit.excerpt };
 }
 
-function compactResultMetadata(hit) {
+function compactResultMetadata(hit, locale) {
+  const tr = (label) => translate(locale, label);
   const locator = hit.locator;
   const place = locator?.page
-    ? "Page " + locator.page + ", line " + locator.line
+    ? tr("Page ") + locator.page + tr(", line ") + locator.line
     : hit.line
-      ? "Line " + hit.line
-      : "Text fragment";
+      ? tr("Line ") + hit.line
+      : tr("Text fragment");
   const preview = hit.preview;
   if (!preview) return place;
-  if (preview.kind !== "fts-match") return place + " · Match not located in preview";
+  if (preview.kind !== "fts-match") return place + " · " + tr("Match not located in preview");
   if (preview.offset !== 0 || hit.excerpt.length !== preview.length)
-    return place + " · Partial excerpt";
+    return place + " · " + tr("Partial excerpt");
   return place;
 }
 
@@ -181,25 +213,37 @@ function copiedResultDetails(hit, response) {
   return { ...hit, matchCount };
 }
 
-function countLabel({ count, complete }) {
-  const label = count === 1 ? " match" : " matches";
-  return (complete ? "" : "≥") + count + label;
+function markExcerpt(body, hit, text, term, clipped = false) {
+  const preview = hit?.preview;
+  if (preview?.kind !== "fts-match" || !term) {
+    body.textContent = text;
+    return;
+  }
+  const visible = clipped ? text.slice(0, -1) : text;
+  markText(body, visible, term, {
+    left: preview.offset === 0,
+    right: !clipped && preview.offset + hit.excerpt.length === preview.length,
+  });
+  if (clipped) body.createEl("span", { text: "…" });
 }
 
-function resultButton(row, location, disclosure, excerpt) {
-  row.setAttribute("style", ROW);
-  const copiedHit = typeof disclosure === "object" ? disclosure : null;
-  const compact = Boolean(copiedHit?.sourcePath);
-  const hint = compact ? { title: location, "aria-description": location } : {};
-  const button = row.createEl("button", { attr: { type: "button", style: RESULT, ...hint } });
+function markTitle(element, name, term) {
+  if (!term) return;
+  const stem = name.replace(/\.[^.]*$/u, "");
+  markText(element, stem, term);
+  if (stem.length < name.length) element.createEl("span", { text: name.slice(stem.length) });
+}
+
+function renderHeading(button, { compact, copiedHit, location, locale, term }) {
   const count = compact && copiedHit.matchCount;
   const heading = count
     ? button.createEl("span", {
         attr: { style: "display:flex; align-items:baseline; gap:8px; min-width:0;" },
       })
     : button;
-  heading.createEl("span", {
-    text: compact ? copiedHit.sourcePath.split("/").at(-1) : location + " — ",
+  const name = compact ? copiedHit.sourcePath.split("/").at(-1) : location + " — ";
+  const title = heading.createEl("span", {
+    text: name,
     attr: {
       style:
         "display: block; color: var(--text-accent); font-weight: 600; " +
@@ -208,18 +252,31 @@ function resultButton(row, location, disclosure, excerpt) {
           : "overflow-wrap: anywhere;"),
     },
   });
+  if (compact && copiedHit.preview?.kind === "fts-match") markTitle(title, name, term);
   if (count)
     heading.createEl("span", {
-      text: countLabel(count),
+      text: matchCountLabel(locale, count.count, count.complete),
       attr: {
         style: "flex:0 0 auto; " + SECONDARY,
         title: count.complete
-          ? "Occurrences in indexed document text"
-          : "At least this many indexed occurrences; count or extraction incomplete",
+          ? translate(locale, "Occurrences in indexed document text")
+          : translate(
+              locale,
+              "At least this many indexed occurrences; count or extraction incomplete",
+            ),
       },
     });
+}
+
+function resultButton(row, location, disclosure, excerpt, { locale = "en", term, clipped } = {}) {
+  row.setAttribute("style", ROW);
+  const copiedHit = typeof disclosure === "object" ? disclosure : null;
+  const compact = Boolean(copiedHit?.sourcePath);
+  const hint = compact ? { title: location, "aria-description": location } : {};
+  const button = row.createEl("button", { attr: { type: "button", style: RESULT, ...hint } });
+  renderHeading(button, { compact, copiedHit, location, locale, term });
   const metadata = compact
-    ? compactResultMetadata(copiedHit)
+    ? compactResultMetadata(copiedHit, locale)
     : typeof disclosure === "string"
       ? disclosure
       : "";
@@ -232,43 +289,48 @@ function resultButton(row, location, disclosure, excerpt) {
         "display: block; font-weight: normal; color: var(--text-normal); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px;",
     },
   });
+  if (compact) markExcerpt(body, copiedHit, excerpt, term, clipped);
   return { button, body };
 }
 
-function expansionButton(row) {
+function expansionButton(row, locale = "en") {
   return row.createEl("button", {
-    text: "Show more",
+    text: translate(locale, "Show more"),
     attr: {
       type: "button",
       "aria-expanded": "false",
       style:
         WRAP +
-        " display: block; margin: 0 12px 10px; padding: 5px 10px; font-size: var(--font-ui-small);",
+        " display: block; margin: 0 12px 10px; max-width: calc(100% - 24px); padding: 5px 10px; font-size: var(--font-ui-small);",
     },
   });
 }
 
-function modeButton(container, text, action) {
+function modeButton(container, text, action, spacing = "") {
   const button = container.createEl("button", {
     text,
-    attr: { type: "button", style: WRAP + " padding: 5px 10px; font-size: var(--font-ui-small);" },
+    attr: {
+      type: "button",
+      style: WRAP + " padding: 5px 10px; font-size: var(--font-ui-small);" + spacing,
+    },
   });
   button.addEventListener("click", action);
   return button;
 }
 
 function sourceMatchesButton(row, modal, hit, permitted) {
-  modeButton(row, "Find matches in document", () => {
-    if (permitted()) return modal.search({ kind: "source", sourceId: hit.sourceId, offset: 0 });
-  });
+  modeButton(
+    row,
+    translate(modal.locale, "Find matches in document"),
+    () => {
+      if (permitted()) return modal.search({ kind: "source", sourceId: hit.sourceId, offset: 0 });
+    },
+    " display: block; margin: 0 12px 10px; max-width: calc(100% - 24px);",
+  );
 }
 
-function copiedResultStatus(response, selection) {
-  const label = selection?.kind === "sources" ? "verified documents" : "verified fragments";
-  const count = response.hits.length;
-  return count
-    ? "Showing " + count + " " + label + " (up to 5). Select a result to open the original."
-    : "No " + label + " on this page. Corpus not exhaustively searched.";
+function copiedResultStatus(response, selection, locale = "en") {
+  return resultStatus(locale, response.hits.length, selection?.kind === "sources");
 }
 
 // Each page is a new guarded query: do not leave previous page hit handles
@@ -284,14 +346,26 @@ function renderGroupingControls(modal, selection, response, permit) {
     if (permit(current)) return modal.search(next);
   };
   if (selection?.kind !== "sources")
-    modeButton(container, "By documents", search({ kind: "sources", offset: 0 }));
-  if (selection) modeButton(container, "All fragments", search(null));
+    modeButton(
+      container,
+      translate(modal.locale, "By documents"),
+      search({ kind: "sources", offset: 0 }),
+    );
+  if (selection) modeButton(container, translate(modal.locale, "All fragments"), search(null));
   if (!selection) return;
   const offset = selection.offset ?? 0;
   if (offset > 0)
-    modeButton(container, "Previous", search({ ...selection, offset: Math.max(0, offset - 5) }));
+    modeButton(
+      container,
+      translate(modal.locale, "Previous"),
+      search({ ...selection, offset: Math.max(0, offset - 5) }),
+    );
   if (response.hits.length + (response.withheld ?? 0) === 5 && offset < 100_000)
-    modeButton(container, "Next", search({ ...selection, offset: offset + 5 }));
+    modeButton(
+      container,
+      translate(modal.locale, "Next"),
+      search({ ...selection, offset: offset + 5 }),
+    );
 }
 
 function styleModal(modal) {
@@ -305,10 +379,12 @@ function styleModal(modal) {
 
 module.exports = {
   searchForm,
+  propertyPredicate,
   updateFilterSummary,
   createStatus,
   createResults,
   resultButton,
+  markExcerpt,
   displayedExcerpt,
   copiedResultDetails,
   expansionButton,

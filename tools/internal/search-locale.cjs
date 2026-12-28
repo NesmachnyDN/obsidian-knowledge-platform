@@ -1,0 +1,179 @@
+// Only fixed UI labels are translated. Never pass source names, paths, or evidence here.
+const RU = Object.freeze({
+  "OKP Search": "Поиск OKP",
+  "Open OKP Search": "Открыть поиск OKP",
+  "Open OKP Search to start a verified search.":
+    "Откройте поиск OKP для поиска по проверенным данным.",
+  "Search session closed. Open OKP Search to retry.":
+    "Сеанс поиска завершён. Откройте поиск OKP ещё раз.",
+  "Connecting to the verified search index…": "Подключение к проверенному индексу…",
+  "Search unavailable or another search window is active.":
+    "Поиск недоступен или уже открыто другое окно поиска.",
+  "Search unavailable.": "Поиск недоступен.",
+  "Search OKP copied corpus (read-only)": "Поиск OKP по копии хранилища (только чтение)",
+  "Start OKP index reconciliation": "Начать сверку индекса OKP",
+  "Pause OKP indexing after the current window":
+    "Приостановить индексирование OKP после текущего этапа",
+  "Resume OKP index reconciliation": "Возобновить сверку индекса OKP",
+  "Ready to start or resume": "Готов к запуску или возобновлению",
+  "Reconciling · search temporarily paused": "Сверка · поиск временно приостановлен",
+  "Pausing after the current window": "Пауза после текущего этапа",
+  Paused: "На паузе",
+  Reconciled: "Сверка завершена",
+  "Index unavailable · check admission or maintenance failure":
+    "Индекс недоступен · проверьте доступ или состояние обработки",
+  "Index controls": "Управление индексом",
+  "Index reconciliation in progress": "Выполняется сверка индекса",
+  "Index status": "Состояние индекса",
+  "Reconciliation required · Resume to restore search":
+    "Требуется сверка · возобновите её для поиска",
+  "Start / resume reconciliation": "Начать / возобновить сверку",
+  "Start reconciliation": "Начать сверку",
+  "Pause after window": "Пауза после этапа",
+  Resume: "Возобновить",
+  "Last reconciliation": "Последняя сверка",
+  "Complete within plan": "Полностью в рамках плана",
+  "Coverage incomplete": "Покрытие неполное",
+  "Coverage unavailable": "Покрытие недоступно",
+  catalogued: "в каталоге",
+  excluded: "исключено",
+  complete: "полных",
+  empty: "пустых",
+  partial: "частичных",
+  pending: "ожидают",
+  failed: "с ошибками",
+  unsupported: "не поддерживаются",
+  oversized: "слишком больших",
+  "unsupported files": "неподдерживаемых файлов",
+  "Properties filter": "Фильтр по свойствам",
+  "Properties filter · configured": "Фильтр по свойствам · настроен",
+  "Property key": "Ключ свойства",
+  "e.g. status": "например, status",
+  "Property type": "Тип свойства",
+  "No filter": "Без фильтра",
+  Text: "Текст",
+  Number: "Число",
+  "Boolean (true/false)": "Логическое (true/false)",
+  "Date (YYYY-MM-DD)": "Дата (ГГГГ-ММ-ДД)",
+  "Null (enter null)": "Пустое значение (введите null)",
+  "List contains text": "Список содержит текст",
+  "List contains number": "Список содержит число",
+  "List contains boolean (true/false)": "Список содержит логическое (true/false)",
+  "List contains null (enter null)": "Список содержит пустое значение (введите null)",
+  "Property value": "Значение свойства",
+  "Value to match": "Искомое значение",
+  "Clear filter": "Сбросить фильтр",
+  "Enter a word or phrase": "Введите слово или фразу",
+  Search: "Поиск",
+  "Search results": "Результаты поиска",
+  "FTS match": "Совпадение",
+  "First window (FTS span exceeds window)": "Начальный фрагмент (совпадение длиннее окна)",
+  "First window (FTS preview resource limit)": "Начальный фрагмент (ограничение ресурсов)",
+  "First window (FTS span unverified)": "Начальный фрагмент (совпадение не подтверждено)",
+  "UTF-16 units": "единиц UTF-16",
+  "Page ": "Страница ",
+  "page ": "страница ",
+  " chars [": " символы [",
+  " cell [": " ячейка [",
+  ", line ": ", строка ",
+  "Line ": "Строка ",
+  "Text fragment": "Фрагмент текста",
+  "Match not located in preview": "Совпадение не найдено в предпросмотре",
+  "Partial excerpt": "Неполный фрагмент",
+  "Occurrences in indexed document text": "Совпадения в индексированном тексте документа",
+  "At least this many indexed occurrences; count or extraction incomplete":
+    "Не менее указанного числа совпадений; подсчёт или извлечение неполны",
+  "Show more": "Показать ещё",
+  "Show less": "Свернуть",
+  "Find matches in document": "Найти совпадения в документе",
+  "By documents": "По документам",
+  "All fragments": "Все фрагменты",
+  Previous: "Назад",
+  Next: "Далее",
+  "Search Markdown, PDF and DOCX": "Поиск Markdown, PDF и DOCX",
+  "Pilot copy · originals read-only. ": "Пилотная копия · оригиналы только для чтения. ",
+  "Verified candidates only. Corpus freshness and completeness unverified.":
+    "Только проверенные результаты. Актуальность и полнота всего корпуса не подтверждены.",
+  "Sources or access changed. Search again.": "Источники или доступ изменились. Повторите поиск.",
+  "Enter a valid search term (1–256 characters).": "Введите допустимый запрос (1–256 символов).",
+  "Enter a valid property key, type and value, or leave the filter empty.":
+    "Укажите допустимые ключ, тип и значение свойства или оставьте фильтр пустым.",
+  "Searching…": "Поиск…",
+  "Result exceeds bounded delivery. Refine the query.":
+    "Результат превышает допустимый объём. Уточните запрос.",
+  "Opening…": "Открытие…",
+  "Result unavailable. Search again.": "Результат недоступен. Повторите поиск.",
+  "Select a result.": "Выберите результат.",
+  "No verified candidates. Corpus not exhaustively searched.":
+    "Нет проверенных результатов. Корпус проверен не полностью.",
+  "No current matches.": "Нет актуальных совпадений.",
+  "No results.": "Нет результатов.",
+  "DOCX opening request failed. Check that a compatible viewer is available. Search again.":
+    "Не удалось открыть DOCX. Проверьте наличие совместимого просмотрщика и повторите поиск.",
+  "DOCX opening request accepted.": "Запрос открытия DOCX принят.",
+  "DOCX opening requested.": "Запрошено открытие DOCX.",
+  " Compatible viewer required; display unverified.\n":
+    " Требуется совместимый просмотрщик; отображение не подтверждено.\n",
+  "PDF opening request failed. Search again.": "Не удалось открыть PDF. Повторите поиск.",
+  "PDF opening request accepted. Display unverified.":
+    "Запрос открытия PDF принят. Отображение не подтверждено.",
+  "PDF opening requested. Display unverified.":
+    "Запрошено открытие PDF. Отображение не подтверждено.",
+  "Original opened. Markdown selection verified.": "Оригинал открыт. Выделение Markdown проверено.",
+  "Opening request completed.": "Запрос открытия выполнен.",
+  "Copied corpus. Unsupported, oversized or partially extracted content may be missing. ":
+    "Копия корпуса. Неподдерживаемые, слишком большие или частично извлечённые материалы могут отсутствовать. ",
+  "Verified candidates only — corpus freshness and completeness unverified. Withheld: ":
+    "Только проверенные результаты — актуальность и полнота корпуса не подтверждены. Не показано: ",
+  ". Empty results are not exhaustive.":
+    ". Отсутствие результатов не означает отсутствие совпадений.",
+});
+
+function searchLocale(value) {
+  return typeof value === "string" && /^ru(?:[-_]|$)/iu.test(value) ? "ru" : "en";
+}
+
+function translate(locale, label) {
+  return searchLocale(locale) === "ru" && Object.hasOwn(RU, label) ? RU[label] : label;
+}
+
+function plural(locale, count, forms) {
+  if (searchLocale(locale) !== "ru") return count === 1 ? forms[0] : forms[1];
+  const ending = count % 10,
+    tens = count % 100;
+  return ending === 1 && tens !== 11
+    ? forms[0]
+    : ending >= 2 && ending <= 4 && (tens < 12 || tens > 14)
+      ? forms[1]
+      : forms[2];
+}
+
+function matchCountLabel(locale, count, complete) {
+  const text =
+    searchLocale(locale) === "ru"
+      ? plural(locale, count, ["совпадение", "совпадения", "совпадений"])
+      : plural(locale, count, ["match", "matches"]);
+  return (complete ? "" : "≥") + count + " " + text;
+}
+
+function resultStatus(locale, count, documents) {
+  if (searchLocale(locale) !== "ru") {
+    const label = documents ? "verified document" : "verified fragment";
+    const counted = count === 1 ? label : label + "s";
+    return count
+      ? "Showing " + count + " " + counted + " (up to 5). Select a result to open the original."
+      : "No " + label + "s on this page. Corpus not exhaustively searched.";
+  }
+  const nouns = documents
+    ? ["проверенный документ", "проверенных документа", "проверенных документов"]
+    : ["проверенный фрагмент", "проверенных фрагмента", "проверенных фрагментов"];
+  return count
+    ? "Показано " +
+        count +
+        " " +
+        plural(locale, count, nouns) +
+        " (до 5). Выберите результат для открытия оригинала."
+    : "На этой странице нет " + nouns[2] + ". Корпус проверен не полностью.";
+}
+
+module.exports = { searchLocale, translate, matchCountLabel, resultStatus };

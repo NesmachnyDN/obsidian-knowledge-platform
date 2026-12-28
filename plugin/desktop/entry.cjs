@@ -190,7 +190,7 @@ function loadPayload(directory, ItemView, env = process.env, Notice, ordinary = 
 // development opt-in is not operational admission or a sandbox. Only tests
 // supply a different policy or loader.
 function createDesktopPlugin(
-  { Plugin, Modal, FileSystemAdapter, ItemView, Notice, apiVersion },
+  { Plugin, Modal, FileSystemAdapter, ItemView, Notice, apiVersion, getLanguage },
   admitHost = () => developmentHostAllowed(apiVersion) || ordinaryHostAllowed(apiVersion),
   load = loadPayload,
 ) {
@@ -201,6 +201,14 @@ function createDesktopPlugin(
     #dispose;
     #retirement;
     #waitingForLayout = false;
+
+    get okpLocale() {
+      try {
+        return typeof getLanguage === "function" ? getLanguage() : "en";
+      } catch {
+        return "en";
+      }
+    }
 
     async onload() {
       if (this.#retired || this.#owner) throw Error("REVOKED");

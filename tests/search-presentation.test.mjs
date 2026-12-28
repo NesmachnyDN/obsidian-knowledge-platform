@@ -73,7 +73,7 @@ test("copied search defaults to documents, drills down and returns to a new guar
   modal.input.value = "copied";
   await modal.search();
   assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0 });
-  assert.match(modal.status.textContent, /verified documents/u);
+  assert.match(modal.status.textContent, /1 verified document \(up to 5\)/u);
   const result = modal.results.children[0].children[0];
   assert.equal(result.children[0].children[0].textContent, "Note.md");
   assert.equal(result.children[0].children[1].textContent, "12 matches");
@@ -108,7 +108,7 @@ test("copied search defaults to documents, drills down and returns to a new guar
   assert(drill);
   await drill.handlers.click();
   assert.deepEqual(calls.at(-1).selection, { kind: "source", sourceId, offset: 0 });
-  assert.match(modal.status.textContent, /verified fragments/u);
+  assert.match(modal.status.textContent, /1 verified fragment \(up to 5\)/u);
   assert.doesNotMatch(modal.results.children[0].textContent, /12 matches/u);
   await checkPages({ kind: "source", sourceId, offset: 0 });
   const back = control("By documents");
