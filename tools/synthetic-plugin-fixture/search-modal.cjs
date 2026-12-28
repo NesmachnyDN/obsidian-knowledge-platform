@@ -201,19 +201,28 @@ function finishNavigation(surface, status) {
   else surface.close();
 }
 
+function completePdfHandoff(modal, outcome) {
+  if (outcome.status === "failed") {
+    modal.clear();
+    modal.status.textContent = "PDF opening request failed. Search again.";
+  } else if (outcome.status === "requested" || outcome.status === "accepted") {
+    // The native tab is host-owned. A settled request is not display proof.
+    finishNavigation(
+      modal,
+      outcome.status === "accepted"
+        ? "PDF opening request accepted. Display unverified."
+        : "PDF opening requested. Display unverified.",
+    );
+  } else throw Error("MISMATCH");
+}
+
 function completeNavigation(modal, outcome, observed, hit, presentDocx, current) {
   if (!observed) {
     modal.close();
     return;
   }
   if (outcome?.kind === "native-pdf-handoff") {
-    if (outcome.status === "failed") {
-      modal.clear();
-      modal.status.textContent = "PDF opening request failed. Search again.";
-    } else if (outcome.status === "requested" || outcome.status === "accepted") {
-      // The native tab is host-owned. A settled request is not display proof.
-      finishNavigation(modal, "PDF opening requested. Display unverified.");
-    } else throw Error("MISMATCH");
+    completePdfHandoff(modal, outcome);
   } else if (outcome?.kind === "native-docx-handoff") {
     completeDocxHandoff(modal, outcome, hit, presentDocx, current);
   } else if (

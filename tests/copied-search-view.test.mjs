@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import viewApi from "../plugin/desktop/copied-search-view.cjs";
+import observedModal from "../plugin/synthetic/observed-search-modal.cjs";
+import { BATCHED_PDF_PROFILE } from "../core/extraction-profile.mjs";
 import { ItemView, statusHost } from "./support/pilot-host-harness.mjs";
 import { fixture } from "./support/copied-desktop-fixture.mjs";
 
@@ -137,6 +139,54 @@ for (const entry of ["command", "ribbon"]) {
       assert.equal(h.panel.surface, undefined);
     });
   }
+}
+
+for (const [status, message] of [
+  ["requested", "PDF opening requested. Display unverified."],
+  ["accepted", "PDF opening request accepted. Display unverified."],
+]) {
+  test(`copied PDF ${status} keeps sidebar results and closes the legacy modal`, async (t) => {
+    for (const persistent of [true, false]) {
+      const f = fixture(t, "Exact copied text", "Note.pdf");
+      const { host, session, operations } = f;
+      const search = session.search;
+      const hit = {
+        sourcePath: "Note.pdf",
+        profile: BATCHED_PDF_PROFILE,
+        locator: { page: 2, line: 1 },
+        excerpt: "Exact copied text",
+      };
+      session.search = async () => ({ ...(await search()), hits: [hit] });
+      session.pinFile = operations.pinFile;
+      class Surface extends host.CaptureModal {
+        persistent = persistent;
+      }
+      const modal = observedModal.createObservedSearchModal(
+        Surface,
+        host.plugin.app,
+        session,
+        async () => ({ kind: "native-pdf-handoff", status }),
+        () => {},
+        undefined,
+        () => true,
+      );
+      modal.open();
+      t.after(() => modal.close());
+      modal.input.value = "copied";
+      await modal.search();
+      assert.deepEqual(modal.hits, [hit]);
+      await modal.select(hit);
+      assert.equal(modal.closed, !persistent);
+      assert.equal(f.revoked(), persistent ? 0 : 1);
+      if (persistent) {
+        assert.equal(modal.status.textContent, message);
+        assert.deepEqual(modal.hits, [hit]);
+        assert.equal(modal.results.children.length, 1);
+      } else {
+        assert.deepEqual(modal.hits, []);
+      }
+    }
+  });
 }
 
 test("unload during native leaf creation fences delayed activation and detaches owned leaf", async (t) => {
