@@ -179,6 +179,7 @@ function closeModal(modal, plugin, dismissed) {
   modal.closed = true;
   modal.navigation?.abort();
   modal.hits = [];
+  modal.pins = undefined;
   modal.contentEl.empty();
   // Keep the command occupied until the owned worker and operation have retired.
   const stopped = plugin.stopFixture();
@@ -301,6 +302,34 @@ function searchLabel(plugin) {
   return plugin.mixed ? "Search mixed fixtures" : "Search Markdown fixtures";
 }
 
+async function selectResult(modal, plugin, observed, hit) {
+  if (modal.closed || modal.busy || !modal.hits.includes(hit)) return;
+  const generation = modal.generation;
+  const current = () =>
+    !modal.closed && modal.generation === generation && modal.hits.includes(hit);
+  // Retain the rendered row's original pin across the asynchronous host
+  // request, including synchronous Notice publication and modal fallback.
+  const verify = modal.pins?.[modal.hits.indexOf(hit)];
+  const permitted = () => canDisclose(modal, plugin, current, verify);
+  if (!permitted()) return;
+  modal.setBusy(true);
+  if (plugin.namedMixed) modal.navigation = new AbortController();
+  modal.status.textContent = "Opening…";
+  try {
+    const outcome = await plugin.open(hit, current, modal.navigation?.signal);
+    if (permitted())
+      completeNavigation(modal, outcome, observed, hit, plugin.presentDocx, permitted);
+  } catch {
+    if (current()) {
+      modal.clear();
+      modal.status.textContent = "Result unavailable. Search again.";
+    }
+  } finally {
+    modal.navigation = undefined;
+    modal.setBusy(false);
+  }
+}
+
 function createSearchModal(Modal, plugin, dismissed, observed = false) {
   return new (class extends Modal {
     constructor() {
@@ -347,6 +376,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       this.navigation?.abort();
       this.shown = false;
       this.hits = [];
+      this.pins = undefined;
       this.results.empty();
       if (observed) this.coverage.textContent = "";
     }
@@ -420,6 +450,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       if (this.closed) return;
       if (observed) this.coverage.textContent = plugin.coverageText(response);
       this.hits = hits;
+      this.pins = pins;
       this.shown = true;
       this.status.textContent = hits.length
         ? "Select a result."
@@ -434,27 +465,8 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       }
     }
 
-    async select(hit) {
-      if (this.closed || this.busy || !this.hits.includes(hit)) return;
-      const generation = this.generation;
-      const current = () =>
-        !this.closed && this.generation === generation && this.hits.includes(hit);
-      this.setBusy(true);
-      if (plugin.namedMixed) this.navigation = new AbortController();
-      this.status.textContent = "Opening…";
-      try {
-        const outcome = await plugin.open(hit, current, this.navigation?.signal);
-        if (canDisclose(this, plugin, current))
-          completeNavigation(this, outcome, observed, hit, plugin.presentDocx, current);
-      } catch {
-        if (current()) {
-          this.clear();
-          this.status.textContent = "Result unavailable. Search again.";
-        }
-      } finally {
-        this.navigation = undefined;
-        this.setBusy(false);
-      }
+    select(hit) {
+      return selectResult(this, plugin, observed, hit);
     }
 
     onClose() {

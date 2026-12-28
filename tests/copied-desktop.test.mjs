@@ -11,11 +11,10 @@ import { join } from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
 import { COPIED_CORPUS_PROFILE } from "../core/source-coordinates.mjs";
 import { MD_SCALE_PROFILE } from "../core/extraction-profile.mjs";
-import { sourceDigest } from "../core/source-primitives.mjs";
+import { DOCX_SCALE_PROFILE } from "../core/docx-scale-evidence.mjs";
 import copied from "../plugin/desktop/copied-read.cjs";
 import entry from "../plugin/desktop/entry.cjs";
-import observed from "../plugin/synthetic/observed-pilot.cjs";
-import { hostHarness } from "./support/pilot-host-harness.mjs";
+import { fixture } from "./support/copied-desktop-fixture.mjs";
 
 const visible = "/pilot/Architecture-Knowledge-Pilot";
 const source = "/pilot/Copy/Notes";
@@ -353,7 +352,7 @@ async function openPinnedNote(t) {
   return { f, registration, checkMapping };
 }
 
-for (const stage of ["render", "expand"]) {
+for (const stage of ["render", "expand", "handoff"]) {
   test(`copied ${stage} retires the reader when a visible child mount changes`, async (t) => {
     const tail = "hidden suffix";
     const text = "copied ".repeat(50) + tail;
@@ -361,8 +360,10 @@ for (const stage of ["render", "expand"]) {
     const { directory, host, operations } = f;
     const presentation = join(directory, ".presentation");
     mkdirSync(presentation);
-    const original = join(directory, "Note.md");
-    const child = join(presentation, "Note.md");
+    const name = stage === "handoff" ? "Note.docx" : "Note.md";
+    const original = join(directory, name);
+    if (stage === "handoff") renameSync(join(directory, "Note.md"), original);
+    const child = join(presentation, name);
     writeFileSync(child, text);
     const roots = [directory, presentation];
     const stamps = () => roots.map((path) => lstatSync(path, { bigint: true }));
@@ -391,16 +392,49 @@ for (const stage of ["render", "expand"]) {
       operations.check,
       operations.close,
     );
+    const dispatched = Promise.withResolvers();
+    const pending = Promise.withResolvers();
+    if (stage === "handoff") {
+      const locator = {
+        kind: "docx-structure",
+        part: "word/document.xml",
+        path: [0, 1],
+        startChar: 0,
+        endChar: text.length,
+        cellRange: null,
+      };
+      const target = { path: name, profile: DOCX_SCALE_PROFILE, locator };
+      const search = f.session.search;
+      f.session.search = async () => ({
+        ...(await search()),
+        hits: [{ sourcePath: name, profile: target.profile, locator, excerpt: text }],
+      });
+      f.session.original = async () => target;
+      const file = { path: name, extension: "docx" };
+      const { app } = host.plugin;
+      app.vault.getFileByPath = () => file;
+      app.metadataCache = { getFirstLinkpathDest: () => file };
+      app.workspace.openLinkText = (link) => {
+        assert.equal(link, name);
+        dispatched.resolve();
+        return pending.promise;
+      };
+    }
     const registration = f.register();
     await registration.search();
     const { modal } = host;
     modal.input.value = "copied";
-    let button, toggle;
+    let button, toggle, navigation;
     if (stage === "expand") {
       await modal.search();
       [button, toggle] = modal.results.children[0].children;
       assert.equal(toggle.textContent, "Show more");
       assert.ok(!button.textContent.includes(tail));
+    }
+    if (stage === "handoff") {
+      await modal.search();
+      navigation = modal.results.children[0].children[0].handlers.click();
+      await dispatched.promise;
     }
     // Directory enumeration can update access times. Compare the full stamps
     // across the simulated mount change after all setup reads have finished.
@@ -411,6 +445,11 @@ for (const stage of ["render", "expand"]) {
     if (stage === "render") {
       await modal.search();
       assert.deepEqual(modal.results.children, []);
+    } else if (stage === "handoff") {
+      pending.resolve();
+      await navigation;
+      assert.ok(host.notices.every((notice) => !notice.text.includes(tail)));
+      assert.ok(!modal.status.textContent.includes(tail));
     } else {
       toggle.activate();
       assert.ok(!button.textContent.includes(tail));
@@ -500,104 +539,6 @@ test("flat presentation mapping and repeated navigation checks report synthetic 
   writeFileSync(join(directory, "extra.md"), "new");
   assert.throws(check);
 });
-
-function fixture(t, text = "Exact copied note") {
-  const directory = mkdtempSync("/tmp/okp-copied-desktop-");
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  writeFileSync(join(directory, "Note.md"), text);
-  const host = hostHarness({ sources: directory });
-  host.root = visible;
-  host.plugin.app.vault.configDir = ".obsidian";
-  let retired = false,
-    starts = 0,
-    revoked = 0;
-  const exit = Promise.withResolvers();
-  let terminal;
-  const hit = {
-    profile: MD_SCALE_PROFILE,
-    sourcePath: "Note.md",
-    line: 1,
-    excerpt: text,
-    preview: { kind: "fts-match", offset: 0, length: text.length, digest: sourceDigest(text) },
-  };
-  const session = {
-    scope: "restricted",
-    profile: COPIED_CORPUS_PROFILE,
-    searchMode: COPIED_CORPUS_PROFILE,
-    sourceRoot: source,
-    ready: Promise.resolve(),
-    exited: exit.promise,
-    onTerminal(callback) {
-      terminal = callback;
-    },
-    revoke() {
-      revoked++;
-      exit.resolve();
-    },
-    async search() {
-      return {
-        hits: [hit],
-        basis: "verified-index-candidates",
-        withheld: 1,
-        corpusFreshness: "unverified",
-        completeWithinPlan: false,
-      };
-    },
-    async original() {
-      return {
-        path: hit.sourcePath,
-        profile: hit.profile,
-        editorDigest: sourceDigest(text),
-        from: { line: 0, ch: 0 },
-        to: { line: 0, ch: text.length },
-      };
-    },
-  };
-  const operations = {
-    scope: "restricted",
-    profile: COPIED_CORPUS_PROFILE,
-    vault: visible,
-    sourceRoot: source,
-    check() {
-      if (retired) throw Error("REVOKED");
-    },
-    pinFile(path) {
-      assert.equal(path, hit.sourcePath);
-      return operations.check;
-    },
-    close() {
-      retired = true;
-    },
-  };
-  function register(
-    start = async () => {
-      starts++;
-      return session;
-    },
-  ) {
-    const registration = observed.registerCopiedReadPilot(
-      host.CaptureModal,
-      host.plugin,
-      visible,
-      start,
-      operations,
-      host.Notice,
-    );
-    t.after(registration.dispose);
-    return registration;
-  }
-  return {
-    directory,
-    host,
-    session,
-    operations,
-    register,
-    starts: () => starts,
-    revoked: () => revoked,
-    fail: () => terminal(true),
-    exit: () => exit.resolve(),
-  };
-}
 
 test("one read-only command searches verified candidates and selects the visible Markdown range", async (t) => {
   const f = fixture(t);
