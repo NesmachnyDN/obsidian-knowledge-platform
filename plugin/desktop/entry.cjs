@@ -87,6 +87,56 @@ const nativeBinders = new Map([
   ["perf-storage-01", "bindPortableNativeMeasurementPilot"],
 ]);
 
+function loadOperationalPayload(payload, ItemView, env, Notice, ordinary) {
+  if (!ordinary || env.OKP_COPIED_OPERATIONAL !== "1" || env.OKP_COPIED_READ_ONLY !== "1")
+    throw Error("HOST_NOT_ADMITTED");
+  const { createCopiedOperationalOwner, visiblePath } = require(
+    join(payload, "plugin/desktop/copied-operational-owner.cjs"),
+  );
+  const { registerCopiedDesktopSearch } = require(
+    join(payload, "plugin/desktop/copied-search-view.cjs"),
+  );
+  const { bindOperationalEvents } = require(
+    join(payload, "plugin/desktop/copied-index-controls.cjs"),
+  );
+  return {
+    bindOperational: (Modal, plugin) =>
+      bindOperationalEvents(
+        plugin,
+        () => createCopiedOperationalOwner(Modal, plugin, Notice),
+        visiblePath,
+      ),
+    registerOperational: (plugin, owner) =>
+      registerCopiedDesktopSearch(ItemView, plugin, () => owner, true, false),
+  };
+}
+
+function checkCopiedMode(vault, ordinary, env = process.env) {
+  const operational = env.OKP_COPIED_OPERATIONAL;
+  if (
+    operational !== undefined &&
+    (operational !== "1" || !ordinary || env.OKP_COPIED_READ_ONLY !== "1")
+  )
+    throw Error("HOST_NOT_ADMITTED");
+  if (env.OKP_COPIED_READ_ONLY !== undefined) {
+    if (!ordinary || env.OKP_COPIED_READ_ONLY !== "1") throw Error("HOST_NOT_ADMITTED");
+    if (vault.configDir !== ".obsidian") throw Error("INVALID_CONFIG_DIR");
+    if (vault.adapter.getBasePath() !== "/pilot/Architecture-Knowledge-Pilot")
+      throw Error("REVOKED");
+  }
+  return { operational, copied: env.OKP_COPIED_READ_ONLY };
+}
+
+async function bindSelectedPayload(payload, operational, root, Modal, plugin, apiVersion) {
+  if (operational === "1") {
+    if (root !== "/pilot/Architecture-Knowledge-Pilot" || !ordinaryHostAllowed(apiVersion))
+      throw Error("HOST_NOT_ADMITTED");
+    return { pilot: await payload.bindOperational(Modal, plugin) };
+  } else {
+    return { register: payload.register, pilot: await payload.bind(root) };
+  }
+}
+
 function loadPayload(directory, ItemView, env = process.env, Notice, ordinary = false) {
   const flag = env.OKP_SYNTHETIC_NATIVE_MIXED;
   if (ordinary && flag !== undefined) throw Error("INVALID_SYNTHETIC_MODE");
@@ -96,6 +146,8 @@ function loadPayload(directory, ItemView, env = process.env, Notice, ordinary = 
   // Never fall back to Markdown if the explicitly selected bind fails.
   const mixed = flag !== undefined;
   const payload = ownedDirectory(join(directory, "payload"));
+  if (env.OKP_COPIED_OPERATIONAL !== undefined)
+    return loadOperationalPayload(payload, ItemView, env, Notice, ordinary);
   if (env.OKP_COPIED_READ_ONLY !== undefined) {
     if (!ordinary || env.OKP_COPIED_READ_ONLY !== "1") throw Error("HOST_NOT_ADMITTED");
     const { bindCopiedRead } = require(join(payload, "plugin/desktop/copied-read.cjs"));
@@ -155,19 +207,18 @@ function createDesktopPlugin(
       if (admitHost() !== true) throw Error("HOST_NOT_ADMITTED");
       if (this.#retired) throw Error("REVOKED");
       const ordinary = ordinaryHostAllowed(apiVersion);
-      if (process.env.OKP_COPIED_READ_ONLY !== undefined) {
-        if (!ordinary || process.env.OKP_COPIED_READ_ONLY !== "1") throw Error("HOST_NOT_ADMITTED");
-        if (this.app.vault.configDir !== ".obsidian") throw Error("INVALID_CONFIG_DIR");
-        if (this.app.vault.adapter.getBasePath() !== "/pilot/Architecture-Knowledge-Pilot")
-          throw Error("REVOKED");
-      }
+      const mode = checkCopiedMode(this.app.vault, ordinary);
       const location = locate(this, FileSystemAdapter, ordinary);
       if (this.#retired || this.#owner) throw Error("REVOKED");
       // Install the settlement receipt before invoking any loader or bind.
       // Activation failure and verified owner retirement are distinct outcomes.
       this.#owner = Promise.withResolvers();
       void this.#owner.promise.catch(() => {});
-      const context = { ...location, ordinary };
+      const context = {
+        ...location,
+        ordinary,
+        ...mode,
+      };
       if (ordinary && this.app.workspace?.layoutReady === false) {
         this.#awaitLayout(context);
         return;
@@ -213,30 +264,46 @@ function createDesktopPlugin(
       await this.#activate(context);
     }
 
-    async #activate({ root, directory, ordinary }) {
-      let pilot, register;
+    async #activate({ root, directory, ordinary, operational, copied }) {
+      let pilot, register, payload;
       try {
-        const payload = load(directory, ItemView, undefined, Notice, ordinary);
+        if (
+          process.env.OKP_COPIED_OPERATIONAL !== operational ||
+          process.env.OKP_COPIED_READ_ONLY !== copied
+        )
+          throw Error("HOST_NOT_ADMITTED");
+        payload = load(directory, ItemView, undefined, Notice, ordinary);
         if (this.#retired) {
           this.#owner.resolve();
           return;
         }
-        register = payload.register;
-        pilot = await payload.bind(root);
+        ({ pilot, register } = await bindSelectedPayload(
+          payload,
+          operational,
+          root,
+          Modal,
+          this,
+          apiVersion,
+        ));
       } catch (error) {
-        // A failed portable bind has released its reserved owner slot.
-        this.#owner.resolve();
+        if (operational === "1" && error.message === "INDEX_RETIREMENT_UNVERIFIED")
+          this.#owner.reject(Error("INDEX_RETIREMENT_UNVERIFIED"));
+        else this.#owner.resolve();
         if (ordinary) throw Error("LOCAL_PILOT_UNAVAILABLE");
         throw error;
       }
+      const close = operational === "1" ? () => pilot.dispose() : () => pilot.operations.close();
       if (this.#retired) {
-        await this.#retireOwner(() => pilot.operations.close());
+        await this.#retireOwner(close);
         return;
       }
       try {
-        this.#dispose = register(Modal, this, root, pilot.start, pilot.operations).dispose;
+        this.#dispose =
+          operational === "1"
+            ? payload.registerOperational(this, pilot).dispose
+            : register(Modal, this, root, pilot.start, pilot.operations).dispose;
       } catch (error) {
-        await this.#retireOwner(() => error.retirement ?? pilot.operations.close());
+        await this.#retireOwner(() => error.retirement ?? close());
         if (ordinary) throw Error("LOCAL_PILOT_UNAVAILABLE");
         throw error;
       }

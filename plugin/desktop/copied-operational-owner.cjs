@@ -1,0 +1,241 @@
+const { bindCopiedRead, copiedSnapshot } = require("./copied-read.cjs");
+const { createCopiedOperationalReceipt } = require("./copied-operational-receipt.cjs");
+const { createCopiedIndexCoordinator } = require("./copied-index-coordinator.cjs");
+const { registerCopiedReadPilot } = require("../synthetic/observed-pilot.cjs");
+const { unchanged } = require("../../tools/fixture-inventory.mjs");
+
+const VISIBLE = "/pilot/Architecture-Knowledge-Pilot";
+const EVENTS = new Set(["modify", "create", "delete", "rename"]);
+let reserved = false;
+
+function visiblePath(path) {
+  return (
+    typeof path === "string" &&
+    !path.includes("\\") &&
+    !path.includes("\0") &&
+    path.split("/").every((part) => part && !part.startsWith("."))
+  );
+}
+
+function requireAccess(condition) {
+  if (!condition) throw Error("REVOKED");
+}
+
+async function bindReader({ expected, receipt, available, own, Modal, plugin, Notice }) {
+  requireAccess(available());
+  requireAccess((await receipt.pinReceipt()) === expected);
+  const accepted = copiedSnapshot();
+  requireAccess(accepted.proof.token === expected && available());
+  const bound = await bindCopiedRead(VISIBLE);
+  // Own even a partial bind before the next await or registration attempt.
+  own({ dispose: () => bound.operations.close() });
+  requireAccess(available());
+  requireAccess((await receipt.pinReceipt()) === expected);
+  requireAccess(available());
+  const current = copiedSnapshot();
+  unchanged(accepted.proof.observed, current.proof.observed);
+  requireAccess(
+    current.proof.root === accepted.proof.root &&
+      current.proof.token === expected &&
+      current.grant.stamp === accepted.grant.stamp,
+  );
+  bound.operations.check();
+  try {
+    own(
+      registerCopiedReadPilot(Modal, plugin, VISIBLE, bound.start, bound.operations, Notice, {
+        callbacks: false,
+      }),
+    );
+  } catch (error) {
+    if (error.retirement) own({ dispose: () => error.retirement });
+    throw error;
+  }
+  requireAccess(available());
+}
+
+function notifySubscribers(listeners, snapshot) {
+  for (const listener of Array.from(listeners)) {
+    if (!listeners.has(listener)) continue;
+    try {
+      listener(snapshot());
+    } catch {
+      // A subscriber has no authority over the lifecycle.
+    }
+  }
+}
+
+function admittedVault(plugin) {
+  try {
+    const { vault } = plugin.app;
+    return vault.configDir === ".obsidian" && vault.adapter.getBasePath() === VISIBLE;
+  } catch {
+    return false;
+  }
+}
+
+// The caller owns host admission and forwards vault events once. No host
+// callback belongs to an individual reader generation.
+async function createCopiedOperationalOwner(Modal, plugin, Notice) {
+  requireAccess(!reserved);
+  reserved = true;
+  const listeners = new Set();
+  let reader, retiring, disposal, index, receipt;
+  let disposed = false;
+  let failed = false;
+
+  const admitted = () => !failed && admittedVault(plugin);
+
+  function retireReader() {
+    if (retiring) return retiring;
+    if (!reader) return Promise.resolve();
+    const owned = reader;
+    reader = undefined;
+    const settled = Promise.withResolvers();
+    retiring = settled.promise;
+    void retiring.catch(() => {});
+    try {
+      Promise.resolve(owned.dispose()).then(
+        () => {
+          retiring = undefined;
+          settled.resolve();
+        },
+        () => settled.reject(Error("INDEX_RETIREMENT_UNVERIFIED")),
+      );
+    } catch {
+      settled.reject(Error("INDEX_RETIREMENT_UNVERIFIED"));
+    }
+    return settled.promise;
+  }
+
+  async function restoreReader(expected) {
+    requireAccess(!reader && !retiring);
+    await bindReader({
+      expected,
+      receipt,
+      available: () => !disposed && admitted(),
+      own: (value) => {
+        reader = value;
+      },
+      Modal,
+      plugin,
+      Notice,
+    });
+    requireAccess(!disposed && admitted() && reader.checkAdmission());
+  }
+
+  function report(status) {
+    // start() publishes indexing synchronously, before its first async step.
+    if (status.phase === "indexing" || status.phase === "unavailable") retireReader();
+    notifySubscribers(listeners, snapshot);
+  }
+
+  function snapshot() {
+    return failed || disposed ? { phase: "unavailable", aggregate: null } : index.snapshot();
+  }
+
+  function subscribe(listener) {
+    if (typeof listener !== "function" || disposed) throw Error("REVOKED");
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
+
+  function checkAdmission() {
+    if (disposed || failed || !index.canSearch() || !reader) {
+      if (!disposed && !failed && !admitted()) {
+        failed = true;
+        report(snapshot());
+      }
+      return false;
+    }
+    if (reader.checkAdmission()) return true;
+    failed = true;
+    report(snapshot());
+    return false;
+  }
+
+  async function searchIn(Surface) {
+    if (!checkAdmission()) return;
+    const owned = reader;
+    try {
+      await owned.searchIn(Surface);
+    } finally {
+      if (reader === owned) checkAdmission();
+    }
+  }
+
+  function start() {
+    if (disposed || failed) return Promise.reject(Error("INDEX_UNAVAILABLE"));
+    return index.start();
+  }
+
+  function notify(event, path, oldPath) {
+    if (disposed || failed || !EVENTS.has(event)) return;
+    if (!visiblePath(path) && !(event === "rename" && visiblePath(oldPath))) return;
+    if (!admitted()) {
+      failed = true;
+      report(snapshot());
+      return;
+    }
+    // A changed directory can invalidate the previous mapping. Retire that
+    // generation before checking the new mapping through the strict receipt.
+    const operation = index.changed();
+    void operation.catch(() => {});
+    return operation;
+  }
+
+  function dispose() {
+    if (disposal) return disposal;
+    disposed = true;
+    const settled = Promise.withResolvers();
+    disposal = settled.promise;
+    void disposal.catch(() => {});
+    const drain = index.dispose();
+    listeners.clear();
+    drain.then(
+      () => {
+        reserved = false;
+        settled.resolve();
+      },
+      () => settled.reject(Error("INDEX_RETIREMENT_UNVERIFIED")),
+    );
+    return disposal;
+  }
+
+  try {
+    receipt = createCopiedOperationalReceipt();
+    await restoreReader(await receipt.pinReceipt());
+    index = createCopiedIndexCoordinator({
+      admitted,
+      readReceipt: receipt.readReceipt,
+      publishReceipt: receipt.publishReceipt,
+      retireReader,
+      restoreReader,
+      report,
+    });
+    return Object.freeze({
+      checkAdmission,
+      searchIn,
+      dispose,
+      snapshot,
+      subscribe,
+      start,
+      pause: index.pause,
+      resume: () => {
+        if (disposed || failed) return Promise.reject(Error("INDEX_UNAVAILABLE"));
+        return index.resume();
+      },
+      notify,
+    });
+  } catch {
+    disposed = true;
+    try {
+      await retireReader();
+      reserved = false;
+    } catch {
+      throw Error("INDEX_RETIREMENT_UNVERIFIED");
+    }
+    throw Error("PILOT_UNAVAILABLE");
+  }
+}
+
+module.exports = { createCopiedOperationalOwner, visiblePath };

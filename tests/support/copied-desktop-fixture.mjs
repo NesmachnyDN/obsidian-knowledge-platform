@@ -86,6 +86,7 @@ export function fixture(t, text = "Exact copied note", name = "Note.md") {
       starts++;
       return session;
     },
+    options,
   ) {
     const registration = observed.registerCopiedReadPilot(
       host.CaptureModal,
@@ -94,6 +95,7 @@ export function fixture(t, text = "Exact copied note", name = "Note.md") {
       start,
       operations,
       host.Notice,
+      options,
     );
     t.after(registration.dispose);
     return registration;
