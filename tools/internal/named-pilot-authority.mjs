@@ -148,10 +148,16 @@ export function publishedRecoveryToken(root, published, prior) {
   }
 }
 
-export async function bindRestrictedAuthorityAsync(root, expected) {
-  const { identities } = coordinates(root, MD_SCALE_PROFILE);
-  const initial = await observeRestrictedCatalogEntriesAsync(join(root, "identity.json"), () => {});
-  const authority = bindStreamed(root, expected, identities, initial, MD_SCALE_PROFILE);
+export async function bindRestrictedAuthorityAsync(root, expected, profile = MD_SCALE_PROFILE) {
+  if (![MD_SCALE_PROFILE, COPIED_CORPUS_PROFILE].includes(profile))
+    throw Error("INVALID_GRANT_PROFILE");
+  const { identities } = coordinates(root, profile);
+  const initial = await observeRestrictedCatalogEntriesAsync(
+    join(root, "identity.json"),
+    () => {},
+    catalogProfile(PRACTICAL_COORDINATES, profile),
+  );
+  const authority = bindStreamed(root, expected, identities, initial, profile);
   await authority.verifyAsync();
   return authority;
 }

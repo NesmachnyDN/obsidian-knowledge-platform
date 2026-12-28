@@ -8,8 +8,18 @@ import { bindOwnedFixtureChild } from "../tools/internal/fixture-child-session.m
 import {
   restrictedPracticalObservedReply,
   markdownObservedReply,
+  streamedPracticalReply,
 } from "../tools/internal/current-fixture-reply.mjs";
 import { bindMarkdownReadChannel } from "../tools/internal/markdown-read-channel.mjs";
+import { fileURLToPath } from "node:url";
+import { COPIED_CORPUS_PROFILE } from "../core/source-coordinates.mjs";
+import { corpus } from "./support/copied-corpus.mjs";
+import { bindRestrictedAuthorityAsync } from "../tools/internal/named-pilot-authority.mjs";
+import { bindNamedMixedObservedChild } from "../tools/internal/markdown-observed-session.mjs";
+import { spawnOwnedWorker } from "../tools/internal/owned-reader-launch.mjs";
+import { startPortableCopiedCorpusReader } from "../tools/internal/named-pilot-reader.mjs";
+import { spawnPortableNamedMixedReader } from "../tools/internal/portable-worker.mjs";
+import { RESTRICTED_PRACTICAL_MODE, mixedReaderMode } from "../tools/internal/mixed-pilot-mode.mjs";
 import { loadCatalog, saveCatalog } from "../tools/internal/markdown-catalog.mjs";
 import {
   bindMarkdownPilotAuthority,
@@ -20,6 +30,87 @@ import {
 } from "../tools/markdown-pilot.mjs";
 
 const initial = "Архитектура/Решение 17.md";
+
+test("fixed copied reader frames verified mixed hits and subtree-relative originals", async (t) => {
+  const { root, notes, run, token: previous, pdf } = await corpus(t);
+  writeFileSync(join(notes, "note.md"), "COPYMARK\n");
+  const { token } = await run();
+  const mode = COPIED_CORPUS_PROFILE;
+  const bind = (expected, profile) => bindRestrictedAuthorityAsync(root, expected, profile);
+  await assert.rejects(bind(previous, mode), /REVOKED/u);
+  await assert.rejects(bind(token));
+  await assert.rejects(startPortableCopiedCorpusReader(root, {}, token), /INCOMPATIBLE/u);
+  assert.throws(() => spawnPortableNamedMixedReader({}, root, token, mode), /invalid-search-mode/u);
+  assert.throws(() => mixedReaderMode(mode, "verified"), /INVALID_SYNTHETIC_MODE/u);
+
+  const binding = await bind(token, mode);
+  t.after(binding.close);
+  const observe = (child, semantics, candidate) =>
+    bindNamedMixedObservedChild(child, binding, undefined, true, semantics, candidate);
+  assert.throws(() => observe({}, "strict", mode), /REVOKED/u);
+  assert.throws(() => observe({}, "verified", RESTRICTED_PRACTICAL_MODE), /REVOKED/u);
+
+  // Exercise the fixed script and real framing with the test runtime.
+  const script = fileURLToPath(new URL("../tools/markdown-read-worker.mjs", import.meta.url));
+  const child = spawnOwnedWorker(process.execPath, script, root, [mode, token, mode], {
+    TMPDIR: root,
+    SQLITE_TMPDIR: root,
+  });
+  const session = observe(child, "verified", mode);
+  t.after(() => session.close());
+  await session.ready;
+  assert.equal(session.profile, mode);
+  assert.equal(session.searchMode, mode);
+  await assert.rejects(session.search({ ...q("COPYMARK"), path: "../note.md" }), /BAD_REQUEST/u);
+  for (const [term, path] of [
+    ["COPYMARK", "note.md"],
+    ["INNER-142", "small.docx"],
+    ["PAGE-TWO-42", "columns.pdf"],
+  ]) {
+    const result = await session.search({ ...q(term), limit: 1 });
+    assert.equal(result.basis, "verified-index-candidates");
+    assert.equal(result.corpusFreshness, "unverified");
+    assert.equal(result.completeWithinPlan, false);
+    assert.equal(result.hits.length, 1);
+    const [hit] = result.hits;
+    assert.equal(hit.sourcePath, path);
+    assert.equal(hit.preview.kind, "fts-match");
+    const target = await session.original(hit);
+    assert.equal(target.path, path);
+    assert.equal(target.profile, hit.profile);
+    if (hit.locator) assert.deepEqual(target.locator, hit.locator);
+    else assert.deepEqual(target.to, { line: 0, ch: 8 });
+    await assert.rejects(session.original({ ...hit, sourcePath: "../" + path }), /MISMATCH/u);
+    const reply = { v: VERSION, id: 1, ok: true, result };
+    const valid = (validate) => validate(reply, "search", 1, "restricted", 1);
+    assert(valid(streamedPracticalReply(mode)));
+    if (hit.locator) assert(!valid(streamedPracticalReply()));
+    hit.sourcePath = "../" + path;
+    assert(!valid(streamedPracticalReply(mode)));
+  }
+  writeFileSync(pdf, "changed");
+  const stale = await session.search(q("PAGE-TWO-42"));
+  assert.deepEqual(stale.hits, []);
+  assert.equal(stale.withheld, 1);
+  await session.close();
+  await session.exited;
+  await assert.rejects(session.search(q("COPYMARK")), /REVOKED/u);
+});
+
+test("copied channel denies nonfixed, stale and cross-profile admission", async (t) => {
+  const { root, run, token: previous } = await corpus(t);
+  const { token } = await run();
+  for (const [mode, expected, fixed] of [
+    [COPIED_CORPUS_PROFILE, token, false],
+    [COPIED_CORPUS_PROFILE, previous, true],
+    [RESTRICTED_PRACTICAL_MODE, token, true],
+    ["practical-mixed-verified", token, true],
+  ]) {
+    const p = peer(t, root);
+    bindMarkdownReadChannel(p.worker, root, mode, expected, true, fixed);
+    assert.deepEqual(p.replies, [{ v: VERSION, id: 0, ok: false, error: "BAD_REQUEST" }]);
+  }
+});
 const q = (term) => ({ term, predicate: null, limit: 5 });
 function fixture(t) {
   const f = prepareMarkdownPilot();

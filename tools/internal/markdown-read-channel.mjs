@@ -7,9 +7,11 @@ import {
   bindCandidateMixedPilotAuthority,
 } from "../markdown-pilot.mjs";
 import {
+  copiedCorpusReader,
   openPracticalNamedReader,
   openRestrictedPracticalMarkdownReader,
 } from "./candidate-named-mixed.mjs";
+import { COPIED_CORPUS_PROFILE } from "../../core/source-coordinates.mjs";
 import { searchEnvelope, RESTRICTED_PRACTICAL_MODE } from "./mixed-pilot-mode.mjs";
 import { presentPractical } from "./practical-presentation.mjs";
 import { validToken } from "./markdown-maintenance-protocol.mjs";
@@ -32,9 +34,13 @@ import {
 function bindPracticalReadChannel(channel, root, mode, expected, ownedOriginal, fixedWorker) {
   if (!ownedOriginal || !validToken(expected)) throw Error("BAD_REQUEST");
   const restricted = mode === RESTRICTED_PRACTICAL_MODE;
-  const reader = restricted
-    ? openRestrictedPracticalMarkdownReader(root, expected, fixedWorker)
-    : openPracticalNamedReader(root, expected, searchEnvelope(mode));
+  const copied = mode === COPIED_CORPUS_PROFILE;
+  if (copied && fixedWorker !== true) throw Error("BAD_REQUEST");
+  const reader = copied
+    ? copiedCorpusReader(root, expected).reader
+    : restricted
+      ? openRestrictedPracticalMarkdownReader(root, expected, fixedWorker)
+      : openPracticalNamedReader(root, expected, searchEnvelope(mode));
   const semantics = isVerifiedSearchMode(mode) ? "verified" : "strict";
   return bindTrustedReadWorker(
     channel,

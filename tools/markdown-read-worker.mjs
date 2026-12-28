@@ -9,13 +9,14 @@ import {
 import { fixturePipe } from "./internal/fixture-stdio-channel.mjs";
 import {
   RESTRICTED_PRACTICAL_MODE,
+  restrictedReadProfile,
   isPracticalSearchMode,
   isNamedMixedSearchMode,
 } from "./internal/mixed-pilot-mode.mjs";
 
 import { MAX_ORIGINAL_REPLY_BYTES } from "./internal/markdown-original-protocol.mjs";
 
-// Fixed reader. Ordinary grants permit verified Markdown only.
+// Fixed reader. Restricted practical routes require an exact verified grant.
 const [, , root, mode, token] = process.argv;
 const error = startupError();
 const bind = error
@@ -33,7 +34,7 @@ else bind(channel, root, mode, token, true, true);
 
 function startupError() {
   if (!supportedRuntime()) return "INCOMPATIBLE";
-  if (mode === RESTRICTED_PRACTICAL_MODE) return restrictedStartupError();
+  if (restrictedReadProfile(mode)) return restrictedStartupError();
   if (
     !(
       (process.argv.length === 5 && validMarkdownPilotRoot(root)) ||
@@ -50,7 +51,8 @@ function startupError() {
 
 function restrictedStartupError() {
   return process.argv.length === 6 &&
-    process.argv[5] === "ordinary-practical-markdown" &&
+    process.argv[5] ===
+      (mode === RESTRICTED_PRACTICAL_MODE ? "ordinary-practical-markdown" : mode) &&
     ordinaryRoot(root) &&
     /^[a-f0-9]{64}$/u.test(token)
     ? undefined

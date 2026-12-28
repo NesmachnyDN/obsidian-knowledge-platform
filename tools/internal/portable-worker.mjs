@@ -4,7 +4,8 @@ import { ordinaryRoot, cacheRoot } from "./ordinary-grant.mjs";
 import { fileURLToPath } from "node:url";
 import { validMarkdownPilotRoot } from "../fixture-child-protocol.mjs";
 import { checkedMarkdownSearchMode, isNamedMixedSearchMode } from "./current-fixture-reply.mjs";
-import { RESTRICTED_PRACTICAL_MODE } from "./mixed-pilot-mode.mjs";
+import { RESTRICTED_PRACTICAL_MODE, restrictedReadProfile } from "./mixed-pilot-mode.mjs";
+import { COPIED_CORPUS_PROFILE } from "../../core/source-coordinates.mjs";
 import { validToken } from "./markdown-maintenance-protocol.mjs";
 import { admitExecutable } from "./portable-executable.mjs";
 import { spawnOwnedWorker } from "./owned-reader-launch.mjs";
@@ -48,18 +49,23 @@ export function spawnPortableRestrictedPracticalReader(ticket, root, token) {
   return spawnFixedReader(ticket, root, RESTRICTED_PRACTICAL_MODE, token);
 }
 
+export function spawnPortableCopiedCorpusReader(ticket, root, token) {
+  if (!ordinaryRoot(root)) throw Error("BAD_REQUEST");
+  return spawnFixedReader(ticket, root, COPIED_CORPUS_PROFILE, token);
+}
+
 function spawnFixedReader(ticket, root, mode, token) {
   const executable = checkPortableWorker(ticket, root);
   if (!validToken(token)) throw Error("BAD_REQUEST");
-  const restricted = mode === RESTRICTED_PRACTICAL_MODE;
+  const restricted = restrictedReadProfile(mode);
   if (ordinaryRoot(root) && mode !== "verified" && !restricted) throw Error("BAD_REQUEST");
+  const marker =
+    mode === RESTRICTED_PRACTICAL_MODE ? "ordinary-practical-markdown" : (restricted ?? "ordinary");
   return spawnOwnedWorker(
     executable,
     READER,
     root,
-    ordinaryRoot(root)
-      ? [mode, token, restricted ? "ordinary-practical-markdown" : "ordinary"]
-      : [mode, token],
+    ordinaryRoot(root) ? [mode, token, marker] : [mode, token],
     restricted ? { TMPDIR: root, SQLITE_TMPDIR: root } : undefined,
   );
 }
