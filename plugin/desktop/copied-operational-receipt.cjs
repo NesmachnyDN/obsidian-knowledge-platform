@@ -3,7 +3,11 @@ const { randomUUID } = require("node:crypto");
 const { unchanged } = require("../../tools/fixture-inventory.mjs");
 const { COPIED_CORPUS_PROFILE } = require("../../core/source-coordinates.mjs");
 const { validToken } = require("../../tools/internal/markdown-maintenance-protocol.mjs");
-const { bindRestrictedAuthorityAsync } = require("../../tools/internal/named-pilot-authority.mjs");
+const {
+  bindRestrictedAuthorityAsync,
+  bindCopiedRotationAsync,
+  readCopiedRotation,
+} = require("../../tools/internal/named-pilot-authority.mjs");
 const { admitCopiedMaintenanceHost } = require("../../tools/internal/native-host.mjs");
 const { copiedSnapshot, checkCopiedMapping } = require("./copied-read.cjs");
 
@@ -105,6 +109,65 @@ async function replaceReceipt(fd, previous, next, verify) {
   }
 }
 
+async function syncEntry(path, expected, directory = false) {
+  const flags = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW;
+  const file = fs.openSync(path, directory ? flags | fs.constants.O_DIRECTORY : flags);
+  try {
+    const actual = descriptor(file);
+    privateEntry(actual, directory);
+    if (directory) requireAccess(sameIdentity(actual, expected));
+    else unchanged(expected, actual);
+    await sync(file);
+  } finally {
+    fs.closeSync(file);
+  }
+}
+
+async function completeReceipt({
+  fd,
+  previous,
+  rotation,
+  authority,
+  checkMapping,
+  publishing,
+  next,
+}) {
+  const token = authority.token;
+  requireAccess(validToken(token) && (!publishing || token === next));
+  function verify(receipt) {
+    rotation?.check();
+    checkReceipt(fd, receipt);
+    checkMapping();
+    authority.checkCoordinates();
+    checkRetired(receipt.root);
+    checkReceipt(fd, receipt);
+  }
+  verify(previous);
+  if (rotation) {
+    // The worker may have died between rename and catalogue directory sync.
+    await syncEntry(previous.root, stat(previous.root), true);
+    verify(previous);
+  }
+  let receipt = previous;
+  if (token !== previous.token) {
+    const file = await replaceReceipt(fd, previous, token, () => verify(previous));
+    receipt = { ...previous, file, token };
+  } else if (publishing || rotation) {
+    await syncEntry(`/proc/self/fd/${fd}/token.json`, previous.file);
+    await sync(fd);
+  }
+  verify(receipt);
+  if (rotation) {
+    rotation.retire();
+    await sync(fd);
+    checkReceipt(fd, receipt);
+    checkMapping();
+    authority.checkCoordinates();
+    checkRetired(receipt.root);
+  }
+  return receipt;
+}
+
 // One fixed owner per coordinator. A failed operation revokes this instance,
 // including failures after rename where durability may be indeterminate.
 function createCopiedOperationalReceipt() {
@@ -141,52 +204,37 @@ function createCopiedOperationalReceipt() {
         // The lightweight pin is paired only with bindCopiedRead, which owns
         // the complete async mapping/catalogue proof. Before a writer, and
         // during receipt publication, always execute the full validation.
+        const rotation = readCopiedRotation(fd, previous);
         if (!full) {
+          requireAccess(!rotation);
           current = previous;
           return proof.token;
         }
         const checkMapping = await checkCopiedMapping();
         checkReceipt(fd, previous);
         checkRetired(previous.root);
-        // A successful window may have rotated the catalogue. The old token
-        // is the receipt CAS operand. Only the proposed token can authorize
-        // the current catalogue, and it must match the original grant.
-        const token = publishing ? next : previous.token;
-        const authority = await bindRestrictedAuthorityAsync(
-          previous.root,
-          token,
-          COPIED_CORPUS_PROFILE,
-        );
+        // Only a fresh owner may repair a stale receipt. A live publisher must
+        // also match the worker reply and the original receipt CAS operand.
+        requireAccess(!rotation || publishing || !current);
+        requireAccess(rotation || !publishing || next === expected);
+        const authority = rotation
+          ? await bindCopiedRotationAsync(previous.root, previous.token, rotation)
+          : await bindRestrictedAuthorityAsync(
+              previous.root,
+              previous.token,
+              COPIED_CORPUS_PROFILE,
+            );
         try {
-          function verify(receipt) {
-            checkReceipt(fd, receipt);
-            checkMapping();
-            authority.checkCoordinates();
-            checkRetired(receipt.root);
-            checkReceipt(fd, receipt);
-          }
-          verify(previous);
-          if (publishing && next !== expected) {
-            const file = await replaceReceipt(fd, previous, next, () => verify(previous));
-            current = { ...previous, file, token };
-          } else {
-            if (publishing) {
-              const receipt = fs.openSync(
-                `/proc/self/fd/${fd}/token.json`,
-                fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW,
-              );
-              try {
-                unchanged(previous.file, descriptor(receipt));
-                await sync(receipt);
-              } finally {
-                fs.closeSync(receipt);
-              }
-              await sync(fd);
-            }
-            current = previous;
-          }
-          verify(current);
-          return token;
+          current = await completeReceipt({
+            fd,
+            previous,
+            rotation,
+            authority,
+            checkMapping,
+            publishing,
+            next,
+          });
+          return current.token;
         } finally {
           authority.close();
         }

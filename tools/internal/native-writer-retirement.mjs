@@ -24,7 +24,10 @@ export function withNativeRetirement(child, group, { timeoutMs = 5000 } = {}) {
   child.on("error", (error) => proxy.emit("error", error));
   // After actual exit the entry cannot enroll a late writer. Killing before
   // exit alone is insufficient: the child may not yet be in the subgroup.
-  child.once("exit", retireDescendants);
+  child.once("exit", () => {
+    retireDescendants();
+    proxy.emit("exit");
+  });
   child.once("close", (code, signal) => {
     void (async () => {
       retireDescendants();

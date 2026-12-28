@@ -28,6 +28,7 @@ import {
   digestInventoryFile,
   digestInventoryFileAsync,
   readInventoryFile,
+  unchanged,
   visitInventoryFile,
 } from "../fixture-inventory.mjs";
 
@@ -208,7 +209,6 @@ export async function observeCatalogAsync(path, coordinates, envelope) {
   return { sources: validateMarkdownCatalog(parsed, coordinates, envelope), ...observed };
 }
 
-// Revalidate exact bytes and descriptor identity; no second decode needed.
 export function catalogFingerprint(path) {
   return catalogRead(path, digestInventoryFile);
 }
@@ -394,7 +394,6 @@ export function loadRestrictedCatalogRows(path, db, root, pages, checkpoint, coo
   }
 }
 
-// Atomic catalogue publication precedes derived reconciliation.
 function publishCatalog(path, write, verifyPrior) {
   const temporary = path + "." + randomUUID();
   const fd = openSync(temporary, "wx", 0o600);
@@ -402,7 +401,9 @@ function publishCatalog(path, write, verifyPrior) {
   try {
     const digest = write(fd);
     fsyncSync(fd);
-    verifyPrior?.();
+    const staged = fstatSync(fd, { bigint: true });
+    verifyPrior?.({ stat: staged, digest });
+    unchanged(staged, lstatSync(temporary, { bigint: true }));
     renameSync(temporary, path);
     published = true;
     const dir = openSync(dirname(path), constants.O_RDONLY | constants.O_DIRECTORY);
@@ -433,7 +434,6 @@ export function saveCatalog(path, sources, coordinates, envelope, verifyPrior) {
   );
 }
 
-// The owner must also bind discovery and revalidate the prior catalogue.
 export function saveRestrictedCatalog(path, proof, verifyPrior) {
   const bound = restrictedRows.get(proof);
   if (!bound || typeof verifyPrior !== "function") throw Error("invalid-catalog-proof");
@@ -469,9 +469,9 @@ export function saveRestrictedCatalog(path, proof, verifyPrior) {
       write(CATALOG_SUFFIX);
       return hash.digest("hex");
     },
-    () => {
+    (staged) => {
       bound.ready();
-      verifyPrior();
+      verifyPrior(staged);
     },
   );
 }

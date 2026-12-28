@@ -326,6 +326,16 @@ async function launcherFixture(t) {
   ]);
   const launch = t.mock.fn(() => {
     const child = fakeChild(t);
+    if (!fixture.deferEnrollment) {
+      files.set("/writer.procs", String(child.pid));
+      files.set("/writer.events", "populated 1");
+    }
+    child.once("exit", () => {
+      if (!fixture.retirementUnconfirmed) {
+        files.set("/writer.procs", "");
+        files.set("/writer.events", "populated 0");
+      }
+    });
     children.push(child);
     return child;
   });
@@ -356,6 +366,54 @@ test("fixed-scope parent admission rejects wrong membership and occupied writers
     assert.equal(launch.mock.callCount(), 0);
   }
 });
+
+test("the exact enrolled child alone receives the request", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { run, children, files, release } = await launcherFixture(t);
+  fixture.deferEnrollment = true;
+  release();
+  const operation = run(token);
+  await Promise.resolve();
+  const child = children[0];
+  assert.equal(child.stdin.read(), null);
+  files.set("/writer.procs", String(child.pid));
+  t.mock.timers.tick(5);
+  assert.equal(child.stdin.read(), null);
+  files.set("/writer.events", "populated 1");
+  t.mock.timers.tick(5);
+  assert.deepEqual(child.stdin.read(), encodeFrame(request, MAX_REQUEST_BYTES));
+  child.stdout.write(encodeFrame(paused, MAX_RESPONSE_BYTES));
+  child.emit("exit", 0, null);
+  child.emit("close", 0, null);
+  assert.deepEqual(await operation, paused);
+});
+
+for (const reason of ["foreign member", "timeout", "cancellation"]) {
+  test(`pre-enrollment ${reason} sends no bytes and waits for exact close`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { run, children, files, release } = await launcherFixture(t);
+    fixture.deferEnrollment = true;
+    const controller = new AbortController();
+    let now = 0;
+    t.mock.method(performance, "now", () => now);
+    release();
+    const operation = run(token, controller.signal);
+    await Promise.resolve();
+    const child = children[0];
+    if (reason === "foreign member") {
+      files.set("/writer.procs", "456");
+      files.set("/writer.events", "populated 1");
+    } else if (reason === "timeout") now = 5000;
+    else controller.abort();
+    t.mock.timers.tick(5);
+    assert.equal(child.stdin.read(), null);
+    assert.equal(child.kill.mock.callCount(), 1);
+    await assert.rejects(run(token), /NATIVE_WRITER_BUSY/u);
+    child.emit("exit", null, "SIGKILL");
+    child.emit("close", null, "SIGKILL");
+    await assert.rejects(operation, /CHILD_EXIT|TIMEOUT|CLOSED/u);
+  });
+}
 
 test("the launcher reserves admission through confirmed close and then admits the next window", async (t) => {
   const { run, children, launch, release } = await launcherFixture(t);
@@ -394,11 +452,13 @@ test("unconfirmed retirement keeps the launcher reserved even if the group later
   const { run, children, files, launch, release } = await launcherFixture(t);
   release();
   const settled = t.mock.fn();
-  run(token).then(settled, settled);
+  const operation = run(token);
+  operation.then(settled, settled);
   await Promise.resolve();
   assert.equal(launch.mock.callCount(), 1);
   const child = children[0];
   child.stdout.write(encodeFrame(paused, MAX_RESPONSE_BYTES));
+  fixture.retirementUnconfirmed = true;
   files.set("/writer.events", "populated 1");
   child.emit("exit", 0, null);
   // Expire the retirement check before its first delay, without firing the child timer.
@@ -408,11 +468,11 @@ test("unconfirmed retirement keeps the launcher reserved even if the group later
   await Promise.resolve();
   assert.ok(fixture.kills > 0);
   assert.equal(child.kill.mock.callCount(), 1);
-  assert.equal(settled.mock.callCount(), 0);
+  await assert.rejects(operation, /NATIVE_RETIREMENT_UNCONFIRMED/u);
   files.set("/writer.events", "populated 0");
   await assert.rejects(run(next), /^Error: NATIVE_WRITER_BUSY$/u);
   assert.equal(launch.mock.callCount(), 1);
-  assert.equal(settled.mock.callCount(), 0);
+  assert.equal(settled.mock.callCount(), 1);
 });
 
 test("one bounded frame returns the rotated token only after exact child and group close", async (t) => {

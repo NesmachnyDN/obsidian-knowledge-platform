@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { readInventoryFile } from "../tools/fixture-inventory.mjs";
+import { readCopiedRotation } from "../tools/internal/named-pilot-authority.mjs";
 import { COPIED_CORPUS_PROFILE } from "../core/source-coordinates.mjs";
 import { createHash } from "node:crypto";
 import observed from "../plugin/synthetic/observed-pilot.cjs";
@@ -45,12 +46,41 @@ function load(name, replacements) {
   return module.exports;
 }
 
+function stageRotation({ base, directory, catalog, record, state }, renamed) {
+  const temporary = join(base, "staged");
+  const bytes = Buffer.from(
+    '{"version":1,"sources":[{"id":"00000000-0000-4000-8000-000000000001","pathKey":"new.md"}]}\n',
+  );
+  fs.writeFileSync(temporary, bytes, { mode: 0o600 });
+  const stat = fs.statSync(temporary, { bigint: true });
+  const dir = fs.statSync(directory, { bigint: true });
+  const body = {
+    version: 1,
+    root,
+    grant: state.grant.stamp,
+    control: `${dir.dev}:${dir.ino}`,
+    original: a,
+    coordinates: ["1:2", "1:3", "1:4", state.grant.stamp],
+    staged: [stat.dev, stat.ino, stat.size, stat.mtimeNs].map(String),
+    digest: createHash("sha256").update(bytes).digest("hex"),
+  };
+  const checksum = createHash("sha256").update(JSON.stringify(body)).digest("hex");
+  fs.writeFileSync(record, JSON.stringify({ ...body, checksum }), { mode: 0o600 });
+  if (renamed) {
+    fs.renameSync(temporary, catalog);
+    state.token = b;
+  }
+}
+
 function fixture(t) {
   const base = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "okp-receipt-")));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   const directory = join(base, "control");
   const path = join(directory, "token.json");
   const other = join(base, "other");
+  const catalog = join(base, "identity.json");
+  const record = join(directory, "rotation.json");
+  fs.writeFileSync(catalog, '{"version":1,"sources":[]}\n', { mode: 0o600 });
   fs.mkdirSync(directory, { mode: 0o700 });
   fs.writeFileSync(path, canonical(a), { mode: 0o600 });
   fs.writeFileSync(other, "untouched", { mode: 0o600 });
@@ -65,6 +95,7 @@ function fixture(t) {
   const mapping = join(base, "mapping");
   fs.mkdirSync(mapping);
   const translate = (name) => {
+    if (name === root) return base;
     if (name === visible || name === state.grant.sources) return mapping;
     return name === control ? directory : name === receipt ? path : name;
   };
@@ -91,7 +122,18 @@ function fixture(t) {
       fs.renameSync(from, to);
     },
   };
+  const stage = (renamed = true) =>
+    stageRotation({ base, directory, catalog, record, state }, renamed);
   const authority = {
+    readCopiedRotation,
+    async bindCopiedRotationAsync(value, previous, rotation) {
+      if (rotation.coordinates[2] !== "1:4" || state.coordinateChanged) throw Error("private");
+      const stat = fs.statSync(catalog, { bigint: true });
+      const digest = createHash("sha256").update(fs.readFileSync(catalog)).digest("hex");
+      const expected = rotation.matches({ stat, digest }) ? b : rotation.original;
+      if (previous !== rotation.original && previous !== expected) throw Error("private");
+      return authority.bindRestrictedAuthorityAsync(value, expected, COPIED_CORPUS_PROFILE);
+    },
     checkCopiedGrant(value) {
       assert.equal(value, root);
       if (state.invalidGrant) throw Error("private");
@@ -101,6 +143,7 @@ function fixture(t) {
       assert.equal(profile, COPIED_CORPUS_PROFILE);
       if (expected !== state.token) throw Error("private");
       return {
+        token: expected,
         checkCoordinates() {
           if (expected !== state.token) throw Error("private");
         },
@@ -163,6 +206,10 @@ function fixture(t) {
   });
   return {
     ...createCopiedOperationalReceipt(),
+    reopen: createCopiedOperationalReceipt,
+    stage,
+    record,
+    catalog,
     bind: () => read.bindCopiedRead(visible),
     state,
     directory,
@@ -226,14 +273,14 @@ test("read, rotate after retirement, verify canonical bytes and replay unchanged
   const h = fixture(t);
   assert.equal(await h.readReceipt(), a);
   const original = fs.statSync(h.path).ino;
-  h.state.token = b;
+  h.stage();
   await h.publishReceipt(a, b);
   assert.equal(h.bytes(), canonical(b));
   const published = fs.statSync(h.path);
   assert.notEqual(published.ino, original);
   assert.equal(published.mode & 0o7777, 0o600);
   assert.equal(published.nlink, 1);
-  assert.deepEqual(h.state.syncs, ["file", "directory"]);
+  assert.deepEqual(h.state.syncs, ["directory", "file", "directory", "directory"]);
   await h.publishReceipt(b, b);
   assert.equal(fs.statSync(h.path).ino, published.ino);
   assert.equal(await h.readReceipt(), b);
@@ -337,11 +384,53 @@ for (const [label, expected, next, change] of [
   test(`publication rejects ${label}`, async (t) => {
     const h = fixture(t);
     await h.readReceipt();
-    h.state.token = b;
+    h.stage();
     change?.(h);
     await assert.rejects(h.publishReceipt(expected, next), revoked);
     assert.equal(h.bytes(), canonical(a));
     await assert.rejects(h.readReceipt(), revoked);
+  });
+}
+
+for (const boundary of ["before rename", "after rename", "after receipt"]) {
+  test(`fresh owner recovers the same cache ${boundary}`, async (t) => {
+    const h = fixture(t);
+    await h.readReceipt();
+    h.stage(boundary !== "before rename");
+    if (boundary === "after receipt") fs.writeFileSync(h.path, canonical(b));
+    const expected = boundary === "before rename" ? a : b;
+    const inode = fs.statSync(h.path).ino;
+    const owner = h.reopen();
+    assert.equal(await owner.readReceipt(), expected);
+    assert.equal(h.bytes(), canonical(expected));
+    assert.equal(fs.existsSync(h.record), false);
+    assert.equal(fs.statSync(h.path).ino === inode, boundary !== "after rename");
+    assert.equal(await h.reopen().readReceipt(), expected);
+  });
+}
+
+for (const [label, change] of [
+  ["missing proof", (h) => fs.unlinkSync(h.record)],
+  ["malformed proof", (h) => fs.appendFileSync(h.record, "\n")],
+  ["changed grant", (h) => (h.state.grant.stamp = "other")],
+  ["changed physical coordinates", (h) => (h.state.coordinateChanged = true)],
+  ["active writer", (h) => (h.state.empty = false)],
+  [
+    "substituted catalogue",
+    (h) => {
+      fs.renameSync(h.catalog, h.other);
+      fs.copyFileSync(h.other, h.catalog);
+    },
+  ],
+  ["changed bytes", (h) => fs.writeFileSync(h.catalog, "different")],
+]) {
+  test(`fresh owner refuses ${label} after rotation`, async (t) => {
+    const h = fixture(t);
+    h.stage();
+    change(h);
+    await assert.rejects(h.reopen().readReceipt(), revoked);
+    assert.equal(h.bytes(), canonical(a));
+    assert.deepEqual(h.state.syncs, []);
   });
 }
 
@@ -359,16 +448,23 @@ for (const failure of ["file sync", "rename", "writer return", "directory sync"]
   test(`${failure} failure leaves a whole receipt and revokes the owner`, async (t) => {
     const h = fixture(t);
     await h.readReceipt();
-    h.state.token = b;
+    h.stage();
     h.state.failRename = failure === "rename";
     h.state.onSync = (kind) => {
+      if (h.state.syncs.length === 1) return;
       if (failure === `${kind} sync`) throw Error("private");
       if (failure === "writer return") h.state.empty = false;
     };
     await assert.rejects(h.publishReceipt(a, b), revoked);
     assert.equal(h.bytes(), canonical(failure === "directory sync" ? b : a));
-    assert.deepEqual(fs.readdirSync(h.directory), ["token.json"]);
+    assert.deepEqual(fs.readdirSync(h.directory).sort(), ["rotation.json", "token.json"]);
     await assert.rejects(h.readReceipt(), revoked);
+    h.state.onSync = undefined;
+    h.state.failRename = false;
+    h.state.empty = true;
+    assert.equal(await h.reopen().readReceipt(), b);
+    assert.equal(h.bytes(), canonical(b));
+    assert.equal(fs.existsSync(h.record), false);
   });
 }
 
@@ -376,7 +472,7 @@ for (const redirect of ["receipt", "temporary", "directory"]) {
   test(`redirected ${redirect} is never overwritten or removed`, async (t) => {
     const h = fixture(t);
     await h.readReceipt();
-    h.state.token = b;
+    h.stage();
     let redirected;
     h.state.onSync = (kind) => {
       if (kind !== "file") return;

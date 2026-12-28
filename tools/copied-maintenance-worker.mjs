@@ -7,6 +7,7 @@ import {
 } from "./internal/native-host.mjs";
 import { validCopiedMaintenanceRequest } from "./internal/markdown-maintenance-protocol.mjs";
 import { copiedMaintenanceReply } from "./internal/copied-maintenance-reply.mjs";
+import { armCopiedRotation } from "./internal/named-pilot-authority.mjs";
 import { createCopiedNativeAdapters, maintainCopiedCorpus } from "./internal/copied-corpus.mjs";
 
 function start() {
@@ -28,7 +29,9 @@ function start() {
 
 async function reconcile(root, request) {
   if (!validCopiedMaintenanceRequest(request)) return { error: "BAD_REQUEST" };
+  requireCopiedNativeEnrollment("/pilot/Copy/Notes");
   const adapters = createCopiedNativeAdapters(root);
+  armCopiedRotation(root, request.token);
   const receipt = await maintainCopiedCorpus(root, request, adapters);
   return copiedMaintenanceReply(receipt, request);
 }

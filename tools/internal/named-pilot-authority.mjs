@@ -15,6 +15,11 @@ import { readInventoryFile, unchanged } from "../fixture-inventory.mjs";
 import { pilotLocation, pilotPaths } from "./named-pilot-paths.mjs";
 import { ordinaryRoot } from "./ordinary-grant.mjs";
 import { RestrictedWorkWindowExpired } from "./markdown-maintenance-protocol.mjs";
+export {
+  armCopiedRotation,
+  readCopiedRotation,
+  recordCopiedRotation,
+} from "./copied-rotation-proof.mjs";
 import { MD_PROFILE, MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 import {
   observeCatalog,
@@ -160,6 +165,38 @@ export function publishedRecoveryToken(root, published, prior) {
     return authority.token;
   } finally {
     authority.close();
+  }
+}
+
+export async function bindCopiedRotationAsync(root, receipt, rotation) {
+  const profile = COPIED_CORPUS_PROFILE;
+  const { identities } = coordinates(root, profile);
+  const initial = await observeRestrictedCatalogEntriesAsync(
+    join(root, "identity.json"),
+    () => {},
+    PRACTICAL_COORDINATES,
+  );
+  // Rename changes ctime. Only the exact staged descriptor and complete digest
+  // permit deriving a new token with the observed post-rename ctime.
+  if (!identities.every((identity, i) => identity === rotation.coordinates[i]))
+    throw Error("REVOKED");
+  const staged = rotation.matches(initial);
+  const authority = bindStreamed(
+    root,
+    staged ? undefined : rotation.original,
+    identities,
+    initial,
+    profile,
+  );
+  try {
+    if (receipt !== rotation.original && !(staged && receipt === authority.token))
+      throw Error("REVOKED");
+    await authority.verifyAsync();
+    rotation.check();
+    return authority;
+  } catch (error) {
+    authority.close();
+    throw error;
   }
 }
 

@@ -63,6 +63,7 @@ tools/internal/copied-corpus.mjs
 tools/internal/copied-discovery.mjs
 tools/internal/copied-maintenance-launcher.mjs
 tools/internal/copied-maintenance-reply.mjs
+tools/internal/copied-rotation-proof.mjs
 tools/internal/copied-native-adapters.mjs
 tools/internal/copied-native-host.mjs
 tools/internal/current-fixture-binding.mjs
