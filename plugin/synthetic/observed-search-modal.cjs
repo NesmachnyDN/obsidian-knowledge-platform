@@ -163,13 +163,29 @@ function createOwnedSearchModal(
   const navigate = (hit, current, recheck, signal) =>
     navigateOriginal(hit, permitted(current), recheck, binary && { ...binary, signal, quarantine });
   const present = (text, current) => binary.notice.show(text, permitted(current));
-  return createObservedSearchModal(Modal, app, session, navigate, dismissed, present);
+  return createObservedSearchModal(
+    Modal,
+    app,
+    session,
+    navigate,
+    dismissed,
+    present,
+    () => admitted() && !session.failed?.(),
+  );
 }
 
 // Headless-ready adapter only: the trusted caller supplies the existing
 // validated observed session and an original-verifying navigation callback.
 // No Obsidian host/runtime or watcher is admitted by this module.
-function createObservedSearchModal(Modal, app, session, navigate, dismissed, presentDocx) {
+function createObservedSearchModal(
+  Modal,
+  app,
+  session,
+  navigate,
+  dismissed,
+  presentDocx,
+  authorizeDisclosure,
+) {
   const copied =
     session.profile === COPIED_CORPUS_PROFILE &&
     session.searchMode === COPIED_CORPUS_PROFILE &&
@@ -182,6 +198,7 @@ function createObservedSearchModal(Modal, app, session, navigate, dismissed, pre
     verified: isVerifiedSearchMode(session.searchMode),
     waitForIdle: session.waitForIdle === true,
     presentDocx,
+    authorizeDisclosure: copied ? authorizeDisclosure : undefined,
     coverageText(response) {
       if (this.verified) {
         if (

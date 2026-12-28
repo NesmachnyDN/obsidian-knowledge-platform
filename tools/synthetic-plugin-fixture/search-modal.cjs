@@ -240,6 +240,17 @@ function completeNavigation(modal, outcome, observed, hit, presentDocx, current)
   else throw Error("MISMATCH");
 }
 
+// Local generation checks alone cannot authorize disclosure of previously
+// delivered evidence. Reuse the copied owner's existing admission check.
+function canDisclose(modal, plugin, current) {
+  if (!current()) return false;
+  if (plugin.authorizeDisclosure && !plugin.authorizeDisclosure()) {
+    if (!modal.closed) modal.close();
+    return false;
+  }
+  return current();
+}
+
 function renderResultRow(modal, row, hit, plugin, observed, response, hits) {
   const { disclosure, trailing, excerpt } = displayedExcerpt(hit);
   const location = resultLocation(hit, plugin, observed, response);
@@ -260,7 +271,7 @@ function renderResultRow(modal, row, hit, plugin, observed, response, hits) {
   // Both controls are native `button` elements, so Enter/Space keyboard
   // activation is provided by the host; the handler only guards staleness.
   button.addEventListener("click", () => {
-    if (current()) return modal.select(hit);
+    if (canDisclose(modal, plugin, current)) return modal.select(hit);
   });
   if (!clipped.clipped) return;
   let open = false;
@@ -269,7 +280,7 @@ function renderResultRow(modal, row, hit, plugin, observed, response, hits) {
     attr: { type: "button", "aria-expanded": "false", style: RESULT_BUTTON_STYLE },
   });
   toggle.addEventListener("click", () => {
-    if (!current()) return;
+    if (!canDisclose(modal, plugin, current)) return;
     open = !open;
     button.textContent = prefix + (open ? excerpt : clipped.text);
     toggle.textContent = open ? "Show less" : "Show more";
@@ -383,7 +394,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       plugin.query = query;
       try {
         const response = await plugin.search(current);
-        if (!current()) return;
+        if (!canDisclose(this, plugin, current)) return;
         this.render(response);
       } catch (error) {
         if (current()) {
@@ -425,7 +436,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       this.status.textContent = "Opening…";
       try {
         const outcome = await plugin.open(hit, current, this.navigation?.signal);
-        if (current())
+        if (canDisclose(this, plugin, current))
           completeNavigation(this, outcome, observed, hit, plugin.presentDocx, current);
       } catch {
         if (current()) {

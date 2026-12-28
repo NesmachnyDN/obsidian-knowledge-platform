@@ -352,10 +352,9 @@ test("flat presentation mapping and repeated navigation checks report synthetic 
   assert.throws(check);
 });
 
-function fixture(t) {
+function fixture(t, text = "Exact copied note") {
   const directory = mkdtempSync("/tmp/okp-copied-desktop-");
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const text = "Exact copied note";
   writeFileSync(join(directory, "Note.md"), text);
   const host = hostHarness({ sources: directory });
   host.root = visible;
@@ -538,6 +537,39 @@ test("command recheck retires an idle copied reader after host access loss witho
   assert.equal(registration.checkAdmission(), false);
   assert.equal(f.revoked(), 1);
 });
+
+for (const loss of ["root", "receipt"]) {
+  test("clipped excerpt cannot disclose after silent " + loss + " loss", async (t) => {
+    const tail = " private synthetic suffix";
+    const text = "copied ".repeat(50) + tail;
+    const f = fixture(t, text);
+    const registration = f.register();
+    await registration.search();
+    const { modal } = f.host;
+    modal.input.value = "copied";
+    await modal.search();
+    const [button, toggle] = modal.results.children[0].children;
+    assert.equal(toggle.textContent, "Show more");
+    assert.ok(!button.textContent.includes(tail));
+    toggle.activate();
+    assert.ok(button.textContent.endsWith(tail));
+    assert.equal(toggle.attr["aria-expanded"], "true");
+    toggle.activate();
+    assert.ok(!button.textContent.includes(tail));
+    if (loss === "root") f.host.root = source;
+    else f.operations.close();
+    toggle.activate();
+    assert.ok(!button.textContent.includes(tail));
+    assert.equal(toggle.attr["aria-expanded"], "false");
+    assert.equal(modal.closed, true);
+    assert.deepEqual(modal.hits, []);
+    assert.deepEqual(modal.contentEl.children, []);
+    assert.equal(f.revoked(), 1);
+    await f.session.exited;
+    await registration.search();
+    assert.equal(f.starts(), 1);
+  });
+}
 
 test("ordinary dismissal and a late terminal callback preserve a successor", async (t) => {
   const f = fixture(t);
