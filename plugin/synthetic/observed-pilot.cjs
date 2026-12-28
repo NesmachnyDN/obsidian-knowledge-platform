@@ -462,13 +462,16 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
   return actions;
 }
 
+function registerCopiedReadPilot(...args) {
+  return registration.registerCopiedReadPilot(registerOwnedPilot, ...args);
+}
+
 module.exports = {
   registerObservedPilot,
   registerManagedMarkdownPilot,
   registerManagedNamedMixedPilot,
   registerManagedNativeMixedPilot,
-  registerCopiedReadPilot: (...args) =>
-    registration.registerCopiedReadPilot(registerOwnedPilot, ...args),
+  registerCopiedReadPilot,
   registerNamedMixedPilot,
   navigateOriginal,
 };

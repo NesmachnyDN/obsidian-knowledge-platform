@@ -18,7 +18,10 @@ import { bindRestrictedAuthorityAsync } from "../tools/internal/named-pilot-auth
 import { bindNamedMixedObservedChild } from "../tools/internal/markdown-observed-session.mjs";
 import { spawnOwnedWorker } from "../tools/internal/owned-reader-launch.mjs";
 import { startPortableCopiedCorpusReader } from "../tools/internal/named-pilot-reader.mjs";
-import { spawnPortableNamedMixedReader } from "../tools/internal/portable-worker.mjs";
+import {
+  spawnPortableNamedMixedReader,
+  spawnPortableRestrictedPracticalReader,
+} from "../tools/internal/portable-worker.mjs";
 import { RESTRICTED_PRACTICAL_MODE, mixedReaderMode } from "../tools/internal/mixed-pilot-mode.mjs";
 import { loadCatalog, saveCatalog } from "../tools/internal/markdown-catalog.mjs";
 import {
@@ -41,6 +44,15 @@ test("fixed copied reader frames verified mixed hits and subtree-relative origin
   await assert.rejects(bind(token));
   await assert.rejects(startPortableCopiedCorpusReader(root, {}, token), /INCOMPATIBLE/u);
   assert.throws(() => spawnPortableNamedMixedReader({}, root, token, mode), /invalid-search-mode/u);
+  assert.throws(
+    () => spawnPortableRestrictedPracticalReader({}, root, token, mode),
+    /INCOMPATIBLE/u,
+  );
+  for (const invalid of ["verified", "strict", "practical-mixed-verified"])
+    assert.throws(
+      () => spawnPortableRestrictedPracticalReader({}, root, token, invalid),
+      /BAD_REQUEST/u,
+    );
   assert.throws(() => mixedReaderMode(mode, "verified"), /INVALID_SYNTHETIC_MODE/u);
 
   const binding = await bind(token, mode);

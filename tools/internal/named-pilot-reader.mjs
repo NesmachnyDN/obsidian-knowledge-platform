@@ -32,7 +32,6 @@ import {
   spawnPortableReader,
   spawnPortableNamedMixedReader,
   spawnPortableRestrictedPracticalReader,
-  spawnPortableCopiedCorpusReader,
 } from "./portable-worker.mjs";
 
 const MARKDOWN_WORKER = fileURLToPath(new URL("../markdown-read-worker.mjs", import.meta.url));
@@ -134,9 +133,7 @@ async function startPortableNamedReader(root, ticket, expected, mode, current) {
     root,
     mode,
     (root, mode, token) => {
-      if (mode === COPIED_CORPUS_PROFILE)
-        return spawnPortableCopiedCorpusReader(ticket, root, token);
-      if (restricted) return spawnPortableRestrictedPracticalReader(ticket, root, token);
+      if (restricted) return spawnPortableRestrictedPracticalReader(ticket, root, token, mode);
       if (mixed) return spawnPortableNamedMixedReader(ticket, root, token, mode);
       return spawnPortableReader(ticket, root, mode, token);
     },

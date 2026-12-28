@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import { validMarkdownPilotRoot } from "../fixture-child-protocol.mjs";
 import { checkedMarkdownSearchMode, isNamedMixedSearchMode } from "./current-fixture-reply.mjs";
 import { RESTRICTED_PRACTICAL_MODE, restrictedReadProfile } from "./mixed-pilot-mode.mjs";
-import { COPIED_CORPUS_PROFILE } from "../../core/source-coordinates.mjs";
 import { validToken } from "./markdown-maintenance-protocol.mjs";
 import { admitExecutable } from "./portable-executable.mjs";
 import { spawnOwnedWorker } from "./owned-reader-launch.mjs";
@@ -44,14 +43,14 @@ export function spawnPortableNamedMixedReader(ticket, root, token, mode = "named
   return spawnFixedReader(ticket, root, mode, token);
 }
 
-export function spawnPortableRestrictedPracticalReader(ticket, root, token) {
-  if (!ordinaryRoot(root)) throw Error("BAD_REQUEST");
-  return spawnFixedReader(ticket, root, RESTRICTED_PRACTICAL_MODE, token);
-}
-
-export function spawnPortableCopiedCorpusReader(ticket, root, token) {
-  if (!ordinaryRoot(root)) throw Error("BAD_REQUEST");
-  return spawnFixedReader(ticket, root, COPIED_CORPUS_PROFILE, token);
+export function spawnPortableRestrictedPracticalReader(
+  ticket,
+  root,
+  token,
+  mode = RESTRICTED_PRACTICAL_MODE,
+) {
+  if (!ordinaryRoot(root) || !restrictedReadProfile(mode)) throw Error("BAD_REQUEST");
+  return spawnFixedReader(ticket, root, mode, token);
 }
 
 function spawnFixedReader(ticket, root, mode, token) {
