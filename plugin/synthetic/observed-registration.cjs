@@ -114,6 +114,7 @@ function registerOwnedActions(
     dispose,
     checkAdmission: () => admitted(false),
     search: callbacks.callback,
+    searchIn: callbacks.copied ? (Surface) => prepare(false, Surface) : undefined,
     refresh: callbacks.refresh,
   };
 }

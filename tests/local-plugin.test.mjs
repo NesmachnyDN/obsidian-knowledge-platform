@@ -30,12 +30,12 @@ function temporary(t, prefix = "/tmp/okp-local-test-") {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
-function pluginFixture(t, policy, load, configDir = ".custom-obsidian") {
+function pluginFixture(t, policy, load, configDir = ".custom-obsidian", hostApi = api) {
   const root = temporary(t, "/tmp/okp-markdown-pilot-");
   const source = join(root, "sources");
   const dir = `${configDir}/plugins/${PLUGIN_ID}`;
   mkdirSync(join(source, dir), { recursive: true, mode: 0o700 });
-  const C = createDesktopPlugin(api, policy, load);
+  const C = createDesktopPlugin(hostApi, policy, load);
   const plugin = new C();
   plugin.app = { vault: { adapter: new FileSystemAdapter(source), configDir } };
   plugin.manifest = { id: PLUGIN_ID, dir };
@@ -564,3 +564,77 @@ test("builder rejects dirty checkout or unqualified runtime archive", async (t) 
     /CLEAN_LINUX_CHECKOUT_REQUIRED|RUNTIME_ARCHIVE_MISMATCH/u,
   );
 });
+
+for (const unloadEarly of [false, true]) {
+  test(
+    "ordinary startup waits for layout without blocking onload; early unload=" + unloadEarly,
+    async (t) => {
+      const previous = process.type;
+      process.type = "renderer";
+      t.after(() => {
+        if (previous === undefined) delete process.type;
+        else process.type = previous;
+      });
+      let binds = 0,
+        registrations = 0,
+        closes = 0,
+        ready;
+      const registered = Promise.withResolvers();
+      const { plugin } = pluginFixture(
+        t,
+        () => true,
+        () => ({
+          async bind() {
+            binds++;
+            return {
+              start() {},
+              operations: {
+                close() {
+                  closes++;
+                },
+              },
+            };
+          },
+          register() {
+            registrations++;
+            registered.resolve();
+            return {
+              dispose() {
+                closes++;
+              },
+            };
+          },
+        }),
+        ".obsidian",
+        { ...api, apiVersion: "1.16.2" },
+      );
+      plugin.app.workspace = {
+        layoutReady: false,
+        onLayoutReady(callback) {
+          ready = callback;
+        },
+      };
+      await plugin.onload();
+      assert.equal(binds, 0);
+      assert.equal(registrations, 0);
+      if (unloadEarly) {
+        plugin.onunload();
+        await plugin.retirement;
+        ready();
+        ready();
+        assert.equal(binds, 0);
+        assert.equal(closes, 0);
+      } else {
+        plugin.app.workspace.layoutReady = true;
+        ready();
+        ready();
+        await registered.promise;
+        assert.equal(binds, 1);
+        assert.equal(registrations, 1);
+        plugin.onunload();
+        await plugin.retirement;
+        assert.equal(closes, 1);
+      }
+    },
+  );
+}

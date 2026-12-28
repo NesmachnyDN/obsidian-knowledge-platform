@@ -102,10 +102,15 @@ function loadPayload(directory, ItemView, env = process.env, Notice, ordinary = 
     const { registerCopiedReadPilot } = require(
       join(payload, "plugin/synthetic/observed-pilot.cjs"),
     );
+    const { registerCopiedDesktopSearch } = require(
+      join(payload, "plugin/desktop/copied-search-view.cjs"),
+    );
     return {
       bind: bindCopiedRead,
       register: (Modal, plugin, root, start, operations) =>
-        registerCopiedReadPilot(Modal, plugin, root, start, operations, Notice),
+        registerCopiedDesktopSearch(ItemView, plugin, () =>
+          registerCopiedReadPilot(Modal, plugin, root, start, operations, Notice),
+        ),
     };
   }
   const bind = mixed
@@ -143,6 +148,7 @@ function createDesktopPlugin(
     #closing = false;
     #dispose;
     #retirement;
+    #waitingForLayout = false;
 
     async onload() {
       if (this.#retired || this.#owner) throw Error("REVOKED");
@@ -161,7 +167,50 @@ function createDesktopPlugin(
       // Activation failure and verified owner retirement are distinct outcomes.
       this.#owner = Promise.withResolvers();
       void this.#owner.promise.catch(() => {});
-      await this.#activate({ ...location, ordinary });
+      const context = { ...location, ordinary };
+      if (ordinary && this.app.workspace?.layoutReady === false) {
+        this.#awaitLayout(context);
+        return;
+      }
+      await this.#activate(context);
+    }
+
+    #awaitLayout(context) {
+      // Startup file discovery can emit vault events. Bind and register the
+      // owner only after Obsidian has restored its layout. Do not await
+      // layout readiness in onload: the host may need onload to return first.
+      this.#waitingForLayout = true;
+      try {
+        this.app.workspace.onLayoutReady(() => {
+          if (!this.#waitingForLayout) return;
+          this.#waitingForLayout = false;
+          void this.#activateAfterLayout(context).catch(() =>
+            console.error("OKP startup unavailable"),
+          );
+        });
+      } catch {
+        if (this.#waitingForLayout) {
+          this.#waitingForLayout = false;
+          this.#owner.resolve();
+        }
+        throw Error("LOCAL_PILOT_UNAVAILABLE");
+      }
+    }
+
+    async #activateAfterLayout(context) {
+      try {
+        const actual = locate(this, FileSystemAdapter, true);
+        if (actual.root !== context.root || actual.directory !== context.directory)
+          throw Error("REVOKED");
+      } catch {
+        this.#owner.resolve();
+        throw Error("LOCAL_PILOT_UNAVAILABLE");
+      }
+      if (this.#retired) {
+        this.#owner.resolve();
+        return;
+      }
+      await this.#activate(context);
     }
 
     async #activate({ root, directory, ordinary }) {
@@ -212,6 +261,12 @@ function createDesktopPlugin(
       // retain the same receipt through pending or reentrant activation.
       this.#retired = true;
       this.#retirement = this.#owner?.promise ?? Promise.resolve();
+      if (this.#waitingForLayout) {
+        // The layout callback is one-shot and may arrive after unload. Fence
+        // it synchronously, settling the receipt because no bind began.
+        this.#waitingForLayout = false;
+        this.#owner.resolve();
+      }
       if (this.#dispose) this.#retireOwner(this.#dispose);
       void this.#retirement.catch(() => console.error("OKP retirement failed"));
     }

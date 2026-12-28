@@ -166,8 +166,9 @@ test(
     lag.enable();
     try {
       await plugin.onload();
-      assert.equal(host.commands.length, 1);
+      assert.equal(host.commands.length, 2);
       assert.equal(host.commands[0].id, "copied-read-only-search");
+      assert.equal(host.commands[1].id, "open-okp-search");
       const startupMs = performance.now() - started;
       const { root } = JSON.parse(readFileSync("/pilot/control/token.json", "utf8"));
       const catalogueBytes = lstatSync(join(root, "identity.json")).size;
@@ -722,5 +723,39 @@ test("change while opening a note prevents selection and clears the modal", asyn
   await turn();
   assert.deepEqual(host.selected, []);
   assert.deepEqual(host.modal.hits, []);
+  assert.equal(f.revoked(), 1);
+});
+
+test("persistent surface reuses copied selection and keeps one reader after navigation", async (t) => {
+  const f = fixture(t);
+  const { host } = f;
+  const registration = f.register();
+  class Panel extends host.CaptureModal {
+    static persistent = true;
+    persistent = true;
+  }
+  await Promise.all([
+    registration.searchIn(Panel),
+    registration.searchIn(Panel),
+    registration.search(),
+  ]);
+  assert.equal(f.starts(), 1);
+  const panel = host.modal;
+  const getLeaf = host.plugin.app.workspace.getLeaf;
+  host.plugin.app.workspace.getLeaf = (newLeaf) => {
+    assert.equal(newLeaf, true);
+    return getLeaf(newLeaf);
+  };
+  panel.input.value = "copied";
+  await panel.search();
+  await panel.select(panel.hits[0]);
+  assert.equal(panel.closed, false);
+  assert.equal(panel.hits.length, 1);
+  assert.match(panel.status.textContent, /Markdown selection verified/u);
+  assert.equal(f.revoked(), 0);
+  await registration.searchIn(Panel);
+  assert.equal(f.starts(), 1);
+  registration.notify("modify", "Note.md");
+  assert.equal(panel.closed, true);
   assert.equal(f.revoked(), 1);
 });

@@ -499,7 +499,13 @@ export async function checkPracticalRetirement(host) {
 
 export function createOrdinaryHost(t, vault) {
   const h = hostHarness({ sources: vault });
-  const status = statusHost("okp-index-status");
+  const copied = process.env.OKP_COPIED_READ_ONLY === "1";
+  const status = statusHost(copied ? "okp-search" : "okp-index-status");
+  if (copied) {
+    h.plugin.addRibbonIcon = () => ({ remove() {} });
+    h.plugin.app.workspace.getLeftLeaf = status.plugin.app.workspace.getRightLeaf;
+    h.plugin.app.workspace.revealLeaf = status.plugin.app.workspace.revealLeaf;
+  }
   h.plugin.addStatusBarItem = status.plugin.addStatusBarItem;
   h.plugin.registerView = status.plugin.registerView;
   h.plugin.app.workspace.getLeavesOfType = status.plugin.app.workspace.getLeavesOfType;
