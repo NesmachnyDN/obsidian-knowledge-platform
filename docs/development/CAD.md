@@ -104,6 +104,22 @@ actual blockers. Record evidence, owner, required exit/trigger and next
 eligible independent task. Avoid status polling as work, repeated unchanged
 external failures, and stops merely for signatures. Windmill may execute approved tasks asynchronously.
 
+## Four landscapes and proportionate promotion
+
+[Joint owner decision (2026-12-28)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-8141760549) applies to OKP and KMM. Maintain four logical, reusable landscapes, not four mandatory separate machines or new installations:
+
+| Landscape | Purpose and reusable assets                                                                                                                                                 |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DEV       | Source checkouts, focused development, automated tests and standard disposable CI; no additional persistent product installation required.                                  |
+| TEST      | Existing synthetic Obsidian corpus (14 files at adoption) and test profile; reproducible functional, negative, regression, recovery and change/delete tests where relevant. |
+| PREPROD   | Existing full copied production-data corpus with its canonical index and isolated Obsidian; representative performance, UX, operational and manual acceptance.              |
+| PROD      | Working knowledge Vault; production deployment/use only after separate explicit owner admission and applicable release, recovery and protection checks.                     |
+
+- **Choose evidence by risk and value, not mandatory sequential promotion.** Record the selected landscape(s), rationale, applicable acceptance and remaining evidence in the existing task/PR. DOCS_ONLY needs no runtime deployment; a bounded UI change may go from DEV to authorized PREPROD after applicable checks when TEST provides no additional value. Changes to indexing, storage, security or integration contracts use existing TEST for relevant regressions and PREPROD for representative host/operational acceptance where required. Do not replay accepted evidence merely to pass through every landscape.
+- **Reuse before provisioning.** One persistent application/profile and one canonical active index/data store per applicable landscape. Reuse existing TEST and PREPROD data, grants, extraction, index and evidence; update/reconcile rather than recopy or rebuild without reason. No additional persistent Obsidian instances, Vault copies, duplicate databases/indexes or development infrastructure solely for promotion. Reproducible ephemeral CI/scratch and necessary recovery backups are not additional operational landscapes; keep them bounded and retired under SDD. Document the concrete need, alternatives, ownership and closure, and obtain explicit owner approval before creating another persistent environment or duplicate data store. Never delete or overwrite unknown or unique data to enforce this rule.
+- **KMM is independent, not a second knowledge platform.** KMM DEV/TEST use public/synthetic model, package, conformance and consumer-contract fixtures. For representative validation, consume the exact KMM candidate/package pin in the existing OKP TEST/PREPROD integration as applicable; preserve separate normative ownership, repository, version, acceptance and consumer pins. Do not create a separate private KMM Vault or duplicate knowledge/index store by default. No real data in public CI or review; production use only through separately authorized release/consumer admission.
+- **No gate or safety relaxation.** Gitflow, applicable local quick checks, required hosted CI, independent exact-base/HEAD full-diff review, protected delivery, post-merge CI, Product Alignment, Workspace Closure and relevant host/security/product acceptance remain mandatory. A skipped irrelevant environment is not a waived applicable check. PREPROD authorization does not authorize PROD, real data export, new integrations or changed normative requirements.
+
 ## Non-negotiable boundaries
 
 - Preserve separate repositories, specifications, roadmaps and acceptance;
