@@ -33,3 +33,5 @@
   explicit owner approval. Preserve applicable checks and PROD boundaries.
 - Directory-level AGENTS.md files add only local invariants. Follow the nearest
   applicable instructions in addition to this file.
+
+- Apply [proportionate engineering and evidence reuse](docs/development/CAD.md#proportionate-engineering-and-evidence-reuse): deterministic preflight, exact-evidence reuse and two bounded author repair rounds; no Quality Gate waiver.
