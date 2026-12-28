@@ -199,6 +199,7 @@ function createObservedSearchModal(
     waitForIdle: session.waitForIdle === true,
     presentDocx,
     authorizeDisclosure: copied ? authorizeDisclosure : undefined,
+    pinDisclosure: copied ? session.pinFile : undefined,
     coverageText(response) {
       if (this.verified) {
         if (

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { lstatSync, mkdirSync, mkdtempSync, renameSync, writeFileSync, rmSync } from "node:fs";
 import { ChildProcess } from "node:child_process";
-import { readFileSync } from "node:fs";
+import fs, { readFileSync } from "node:fs";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { createOrdinaryHost, preparePortablePayload } from "./support/pilot-host-harness.mjs";
 import { checkCopiedGrant } from "../tools/internal/named-pilot-authority.mjs";
@@ -341,6 +341,78 @@ async function openPinnedNote(t) {
   await modal.search();
   assert.equal(modal.hits.length, 1);
   return { f, registration, checkMapping };
+}
+
+for (const stage of ["render", "expand"]) {
+  test(`copied ${stage} retires the reader when a visible child mount changes`, async (t) => {
+    const tail = "hidden suffix";
+    const text = "copied ".repeat(50) + tail;
+    const f = fixture(t, text);
+    const { directory, host, operations } = f;
+    const presentation = join(directory, ".presentation");
+    mkdirSync(presentation);
+    const original = join(directory, "Note.md");
+    const child = join(presentation, "Note.md");
+    writeFileSync(child, text);
+    const roots = [directory, presentation];
+    const stamps = () => roots.map((path) => lstatSync(path, { bigint: true }));
+    const before = stamps();
+    assert.notEqual(before[0].ino, before[1].ino);
+    assert.notEqual(lstatSync(original).ino, lstatSync(child).ino);
+
+    // Model a bind mount at the stat boundary. Only the visible child's
+    // resolution changes. Both real directories and their entries stay put.
+    let mounted = true;
+    const resolve = (path) => (mounted && path === child ? original : path);
+    const asyncStat = fs.promises.lstat;
+    t.mock.method(fs.promises, "lstat", (path, options) => asyncStat(resolve(path), options));
+    t.mock.method(fs, "lstatSync", (path, options) => lstatSync(resolve(path), options));
+    const checkMapping = await copied.mapping(directory, presentation);
+    const check = operations.check;
+    operations.check = () => {
+      check();
+      checkMapping();
+    };
+    const { dev, ino } = before[0];
+    const grant = { sources: directory, sourceId: `${dev}:${ino}`, profile: COPIED_CORPUS_PROFILE };
+    operations.pinFile = copied.bindFilePin(
+      grant,
+      presentation,
+      operations.check,
+      operations.close,
+    );
+    const registration = f.register();
+    await registration.search();
+    const { modal } = host;
+    modal.input.value = "copied";
+    let button, toggle;
+    if (stage === "expand") {
+      await modal.search();
+      [button, toggle] = modal.results.children[0].children;
+      assert.equal(toggle.textContent, "Show more");
+      assert.ok(!button.textContent.includes(tail));
+    }
+    mounted = false;
+    assert.deepEqual(stamps(), before);
+    checkMapping();
+    if (stage === "render") {
+      await modal.search();
+      assert.deepEqual(modal.results.children, []);
+    } else {
+      toggle.activate();
+      assert.ok(!button.textContent.includes(tail));
+      assert.equal(toggle.attr["aria-expanded"], "false");
+    }
+    assert.equal(modal.closed, true);
+    assert.deepEqual(modal.hits, []);
+    assert.deepEqual(modal.contentEl.children, []);
+    assert.equal(f.revoked(), 1);
+    await f.session.exited;
+    mounted = true;
+    assert.equal(registration.checkAdmission(), false);
+    await registration.search();
+    assert.equal(f.starts(), 1);
+  });
 }
 
 test("physical replacement during navigation permanently revokes the copied command", async (t) => {

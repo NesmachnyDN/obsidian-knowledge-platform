@@ -242,16 +242,19 @@ function completeNavigation(modal, outcome, observed, hit, presentDocx, current)
 
 // Local generation checks alone cannot authorize disclosure of previously
 // delivered evidence. Reuse the copied owner's existing admission check.
-function canDisclose(modal, plugin, current) {
+function canDisclose(modal, plugin, current, verify) {
   if (!current()) return false;
-  if (plugin.authorizeDisclosure && !plugin.authorizeDisclosure()) {
+  try {
+    if (plugin.authorizeDisclosure && !plugin.authorizeDisclosure()) throw Error("REVOKED");
+    verify?.();
+    return current();
+  } catch {
     if (!modal.closed) modal.close();
     return false;
   }
-  return current();
 }
 
-function renderResultRow(modal, row, hit, plugin, observed, response, hits) {
+function renderResultRow(modal, row, hit, plugin, observed, response, hits, verify) {
   const { disclosure, trailing, excerpt } = displayedExcerpt(hit);
   const location = resultLocation(hit, plugin, observed, response);
   // A preview disclosure explains the delivered window and is never clipped.
@@ -271,7 +274,7 @@ function renderResultRow(modal, row, hit, plugin, observed, response, hits) {
   // Both controls are native `button` elements, so Enter/Space keyboard
   // activation is provided by the host; the handler only guards staleness.
   button.addEventListener("click", () => {
-    if (canDisclose(modal, plugin, current)) return modal.select(hit);
+    if (canDisclose(modal, plugin, current, verify)) return modal.select(hit);
   });
   if (!clipped.clipped) return;
   let open = false;
@@ -280,7 +283,7 @@ function renderResultRow(modal, row, hit, plugin, observed, response, hits) {
     attr: { type: "button", "aria-expanded": "false", style: RESULT_BUTTON_STYLE },
   });
   toggle.addEventListener("click", () => {
-    if (!canDisclose(modal, plugin, current)) return;
+    if (!canDisclose(modal, plugin, current, verify)) return;
     open = !open;
     button.textContent = prefix + (open ? excerpt : clipped.text);
     toggle.textContent = open ? "Show less" : "Show more";
@@ -411,6 +414,10 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
 
     render(response) {
       const hits = observed ? response.hits : response;
+      // Check every selected original before publishing any part of the reply.
+      // Keep the same pins for later disclosure from the rendered rows.
+      const pins = plugin.pinDisclosure && hits.map((hit) => plugin.pinDisclosure(hit.sourcePath));
+      if (this.closed) return;
       if (observed) this.coverage.textContent = plugin.coverageText(response);
       this.hits = hits;
       this.shown = true;
@@ -421,8 +428,9 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
           : observed
             ? "No current matches."
             : "No results.";
-      for (const hit of hits) {
-        renderResultRow(this, this.results.createEl("li"), hit, plugin, observed, response, hits);
+      for (const [index, hit] of hits.entries()) {
+        const row = this.results.createEl("li");
+        renderResultRow(this, row, hit, plugin, observed, response, hits, pins?.[index]);
       }
     }
 

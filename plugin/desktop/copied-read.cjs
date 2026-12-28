@@ -1,5 +1,6 @@
-const { lstatSync, realpathSync } = require("node:fs");
-const { opendir, lstat } = require("node:fs/promises");
+const fs = require("node:fs");
+const { realpathSync } = fs;
+const { opendir } = require("node:fs/promises");
 const { networkInterfaces } = require("node:os");
 const { join } = require("node:path");
 const { checkCopiedGrant } = require("../../tools/internal/named-pilot-authority.mjs");
@@ -20,7 +21,7 @@ const { startPortableCopiedCorpusReader } = require("../../tools/internal/named-
 const VISIBLE = "/pilot/Architecture-Knowledge-Pilot";
 const SOURCE = "/pilot/Copy/Notes";
 const RECEIPT = "/pilot/control/token.json";
-const stat = (path) => lstatSync(path, { bigint: true });
+const stat = (path) => fs.lstatSync(path, { bigint: true });
 
 function requireAccess(condition) {
   if (!condition) throw Error("REVOKED");
@@ -91,8 +92,8 @@ async function mapping(source, visible) {
       if (name.startsWith(".")) continue;
       requireAccess(!name.includes("\ufffd"));
       if (compare) {
-        const a = await lstat(join(source, name), { bigint: true });
-        const b = await lstat(join(visible, name), { bigint: true }).catch(() => {
+        const a = await fs.promises.lstat(join(source, name), { bigint: true });
+        const b = await fs.promises.lstat(join(visible, name), { bigint: true }).catch(() => {
           throw Error("REVOKED");
         });
         sameEntry(a, b);
