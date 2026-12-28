@@ -244,12 +244,9 @@ function canDisclose(modal, plugin, current, verify) {
 function renderResultRow(modal, row, hit, plugin, observed, response, hits, verify) {
   const { disclosure, trailing, excerpt } = displayedExcerpt(hit);
   const location = resultLocation(hit, plugin, observed, response);
-  // An unclipped excerpt keeps the legacy "<meta>: excerpt" wording; a clipped
-  // excerpt uses the separated form so the clipping ellipsis is presentation
-  // only and never reads as delivered excerpt text. Expansion always restores
-  // the exact delivered excerpt after the same metadata with an em dash.
+  // Preserve legacy metadata and keep clipping ellipses separate from delivered evidence.
   const clipped = clippedExcerpt(excerpt);
-  const metadata = clipped.clipped ? trailing : disclosure;
+  const metadata = plugin.copied ? hit : clipped.clipped ? trailing : disclosure;
   const range = modal.generation;
   const current = () =>
     Boolean(modal.shown) && !modal.closed && modal.hits === hits && modal.generation === range;

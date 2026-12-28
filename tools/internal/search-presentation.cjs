@@ -123,18 +123,44 @@ function createResults(container) {
   });
 }
 
+function compactResultMetadata(hit) {
+  const locator = hit.locator;
+  const place = locator?.page
+    ? "Page " + locator.page + ", line " + locator.line
+    : hit.line
+      ? "Line " + hit.line
+      : "Text fragment";
+  const preview = hit.preview;
+  if (!preview) return place;
+  if (preview.kind !== "fts-match") return place + " · Match not located in preview";
+  if (preview.offset !== 0 || hit.excerpt.length !== preview.length)
+    return place + " · Partial excerpt";
+  return place;
+}
+
 function resultButton(row, location, disclosure, excerpt) {
   row.setAttribute("style", ROW);
-  const button = row.createEl("button", { attr: { type: "button", style: RESULT } });
+  const copiedHit = typeof disclosure === "object" ? disclosure : null;
+  const compact = Boolean(copiedHit?.sourcePath);
+  const hint = compact ? { title: location, "aria-description": location } : {};
+  const button = row.createEl("button", { attr: { type: "button", style: RESULT, ...hint } });
   button.createEl("span", {
-    text: location + " — ",
+    text: compact ? copiedHit.sourcePath.split("/").at(-1) : location + " — ",
     attr: {
       style:
-        "display: block; color: var(--text-accent); font-weight: 600; overflow-wrap: anywhere;",
+        "display: block; color: var(--text-accent); font-weight: 600; " +
+        (compact
+          ? "white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"
+          : "overflow-wrap: anywhere;"),
     },
   });
-  if (disclosure)
-    button.createEl("span", { text: disclosure, attr: { style: "display: block; " + SECONDARY } });
+  const metadata = compact
+    ? compactResultMetadata(copiedHit)
+    : typeof disclosure === "string"
+      ? disclosure
+      : "";
+  if (metadata)
+    button.createEl("span", { text: metadata, attr: { style: "display: block; " + SECONDARY } });
   const body = button.createEl("span", {
     text: excerpt,
     attr: {
