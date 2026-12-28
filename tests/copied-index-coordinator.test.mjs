@@ -58,6 +58,16 @@ function harness({ reply, publishFails = false } = {}) {
   return { index, calls, first, gate, token: () => token, reader: () => reader };
 }
 
+test("a clean pause before launch restores the admitted reader without a window", async () => {
+  const h = harness();
+  const operation = h.index.start();
+  assert.equal(h.index.pause(), operation);
+  assert.deepEqual(await operation, { phase: "paused", aggregate: null });
+  assert.deepEqual(h.calls, ["retire", "restore"]);
+  assert.equal(h.index.canSearch(), true);
+  await h.index.dispose();
+});
+
 test("single writer, safe pause, durable token then reader restoration and resume", async () => {
   const h = harness();
   const { index } = h;

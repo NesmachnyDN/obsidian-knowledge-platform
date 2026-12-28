@@ -45,6 +45,8 @@ function fixture() {
       return this.readReceipt();
     },
     async readReceipt() {
+      state.reading?.resolve();
+      await state.admission?.promise;
       if (state.invalid) throw Error("private");
       return state.token;
     },
@@ -192,6 +194,49 @@ test("retire the exact reader before writing, pause at the boundary, rebind and 
   assert.equal(h.state.commands, 0);
   assert.equal(h.state.events, 0);
   unsubscribe();
+  await owner.dispose();
+});
+
+test("Pause before launch preserves a visible change through an immediately paused Resume", async () => {
+  const h = fixture();
+  const owner = await h.create();
+  const hits = [];
+  const search = () => owner.searchIn((id) => hits.push(id));
+  async function checkDirtyPause(operation) {
+    assert.equal((await operation).phase, "paused");
+    assert.equal(owner.snapshot().dirty, true);
+    assert.equal(owner.snapshot().aggregate, null);
+    assert.equal(owner.checkAdmission(), false);
+    await search();
+    assert.deepEqual(hits, []);
+    assert.deepEqual(h.calls, ["bind:1", "revoke:1", "close:1"]);
+  }
+
+  h.state.retirement = Promise.withResolvers();
+  const changed = owner.notify("modify", "a.md");
+  assert.deepEqual(h.calls, ["bind:1", "revoke:1"]);
+  assert.equal(owner.pause(), changed);
+  h.state.retirement.resolve();
+  await checkDirtyPause(changed);
+
+  const resumed = owner.resume();
+  assert.equal(owner.pause(), resumed);
+  await checkDirtyPause(resumed);
+
+  h.state.reading = Promise.withResolvers();
+  h.state.admission = Promise.withResolvers();
+  const admitting = owner.resume();
+  await h.state.reading.promise;
+  assert.equal(owner.pause(), admitting);
+  h.state.admission.resolve();
+  await checkDirtyPause(admitting);
+
+  assert.equal((await owner.resume()).phase, "reconciled");
+  assert.equal(owner.snapshot().dirty, undefined);
+  assert.equal(owner.checkAdmission(), true);
+  await search();
+  assert.deepEqual(hits, [2]);
+  assert.deepEqual(h.calls.slice(3), ["window", "publish", "bind:2"]);
   await owner.dispose();
 });
 

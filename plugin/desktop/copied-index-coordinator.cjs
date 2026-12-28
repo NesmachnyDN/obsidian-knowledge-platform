@@ -32,8 +32,7 @@ async function reconcile(token, runWindow, requireAdmission, publishReceipt, mar
 }
 
 async function reconcilePlan(token, revision, shouldContinue, runWindow) {
-  let result,
-    observed = revision();
+  let result, observed;
   let followUp = false;
   while (shouldContinue()) {
     observed = revision();
@@ -144,10 +143,12 @@ function createCopiedIndexCoordinator({
           reconcile(value, runWindow, requireAdmission, publishReceipt, reader.markUncertain),
       );
       if (disposed) return snapshot();
-      // A change crossing the last window or rebind invalidates the paused reader.
-      if (observed === revision) await restore(currentToken);
+      // A zero-window pause can restore only a reader that was already clean.
+      // A completed window must cover the latest change before rebind.
+      const coveredRevision = result ? observed : dirty ? undefined : revision;
+      if (coveredRevision === revision) await restore(currentToken);
       if (disposed) return snapshot();
-      dirty = observed !== revision;
+      dirty = coveredRevision !== revision;
       if (dirty) await reader.retire();
       if (disposed) return snapshot();
       const current = result?.status === "reconciled" && !dirty;
@@ -179,9 +180,10 @@ function createCopiedIndexCoordinator({
   }
   function changed() {
     revision++;
-    if (phase !== "paused") return start();
-    if (dirty) return pending ?? Promise.resolve(snapshot());
+    const alreadyDirty = dirty;
     dirty = true;
+    if (phase !== "paused") return start();
+    if (alreadyDirty) return pending ?? Promise.resolve(snapshot());
     // Fence disclosures synchronously and keep the writer stopped until Resume.
     const drain = reader.retire();
     emit();
