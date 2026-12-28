@@ -22,7 +22,6 @@ core/practical-profiles.mjs
 core/practical-publication.mjs
 core/source-coordinates.mjs
 core/source-primitives.mjs
-core/synthetic-replay.mjs
 core/storage/fixture-repair.mjs
 core/storage/lexical-storage.mjs
 core/storage/pdf-publication.mjs
@@ -33,6 +32,7 @@ core/storage/schema/0005-index.sql
 core/storage/schema/0006-index.sql
 core/storage/schema/0007-index.sql
 core/storage/shared-fixture-binding.mjs
+core/synthetic-replay.mjs
 package-lock.json
 package.json
 plugin/desktop/copied-read.cjs
@@ -41,6 +41,8 @@ plugin/synthetic/native-file-handoff.cjs
 plugin/synthetic/observed-pilot.cjs
 plugin/synthetic/observed-registration.cjs
 plugin/synthetic/observed-search-modal.cjs
+tools/copied-maintenance-worker-entry.sh
+tools/copied-maintenance-worker.mjs
 tools/enable-ordinary.mjs
 tools/fixture-child-protocol.mjs
 tools/fixture-current-client.mjs
@@ -51,6 +53,12 @@ tools/internal/batched-pdf-index.mjs
 tools/internal/batched-pdf-source.mjs
 tools/internal/batched-pdf-supervisor.mjs
 tools/internal/candidate-named-mixed.mjs
+tools/internal/copied-corpus.mjs
+tools/internal/copied-discovery.mjs
+tools/internal/copied-maintenance-launcher.mjs
+tools/internal/copied-maintenance-reply.mjs
+tools/internal/copied-native-adapters.mjs
+tools/internal/copied-native-host.mjs
 tools/internal/current-fixture-binding.mjs
 tools/internal/current-fixture-reply.mjs
 tools/internal/current-original.mjs

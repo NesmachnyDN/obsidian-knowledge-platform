@@ -1,7 +1,11 @@
-import { MARKDOWN_COORDINATES, MAX_MARKDOWN_BATCH } from "../../core/source-coordinates.mjs";
+import {
+  COPIED_CORPUS_PROFILE,
+  MARKDOWN_COORDINATES,
+  MAX_MARKDOWN_BATCH,
+} from "../../core/source-coordinates.mjs";
 import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 import { MAX_SOURCES } from "../../core/source-primitives.mjs";
-import { CURRENT_OUTCOMES } from "../../core/coverage-contract.mjs";
+import { CURRENT_OUTCOMES, completeWithinPlan } from "../../core/coverage-contract.mjs";
 import {
   exact,
   sizeWithin,
@@ -67,9 +71,15 @@ export function validMaintenanceRequest(request, coordinates = MARKDOWN_COORDINA
       (request.op === "selected" && validPaths(request.paths, coordinates)))
   );
 }
+export function validCopiedMaintenanceRequest(request) {
+  return request?.op === "reconcile" && validMaintenanceRequest(request);
+}
+
 // Full ordinary-owner reconciliation has already computed these scoped counts.
 function countLimit(profile) {
-  return profile === MD_SCALE_PROFILE ? Number.MAX_SAFE_INTEGER : MAX_SOURCES;
+  return profile === MD_SCALE_PROFILE || profile === COPIED_CORPUS_PROFILE
+    ? Number.MAX_SAFE_INTEGER
+    : MAX_SOURCES;
 }
 
 export function validMaintenanceOutcomes(counts, expected, profile) {
@@ -105,11 +115,57 @@ function validFullResult(result, ordinary, profile) {
   );
 }
 
+function validCopiedChanges(changes, planned) {
+  if (!exact(changes, ["processed", "unchanged", "removed", "moved"])) return false;
+  return (
+    Object.values(changes).every((count) => Number.isSafeInteger(count) && count >= 0) &&
+    changes.moved === 0 &&
+    changes.processed + changes.unchanged <= planned
+  );
+}
+
+function validCopiedResult(result) {
+  if (exact(result, ["status"])) return result.status === "paused";
+  if (
+    !exact(result, [
+      "status",
+      "planned",
+      "excluded",
+      "oversized",
+      "unsupported",
+      "outcomes",
+      "changes",
+      "completeWithinPlan",
+    ]) ||
+    result.status !== "reconciled"
+  )
+    return false;
+  const { planned, excluded, oversized, unsupported, outcomes, changes } = result;
+  const profile = COPIED_CORPUS_PROFILE;
+  if (
+    !validMaintenanceOutcomes(outcomes, planned, profile) ||
+    !validMaintenanceOversized(excluded, planned, profile) ||
+    !validMaintenanceOversized(unsupported, oversized, profile) ||
+    unsupported + oversized > excluded ||
+    !validCopiedChanges(changes, planned)
+  )
+    return false;
+  // The restricted owner verifies all planned identities as current before disclosure.
+  const complete =
+    oversized === 0 &&
+    unsupported === 0 &&
+    completeWithinPlan(planned, 0, outcomes, { current: planned });
+  return result.completeWithinPlan === complete;
+}
+
 export function validMaintenanceReply(reply, request, ordinary = false, profile) {
   if (!sizeWithin(reply, MAX_RESPONSE_BYTES)) return false;
+  const copied = profile === COPIED_CORPUS_PROFILE;
+  if (copied && (ordinary !== true || !validCopiedMaintenanceRequest(request))) return false;
   if (exact(reply, ["error"]))
     return ["INCOMPATIBLE", "BAD_REQUEST", "MAINTENANCE_FAILED"].includes(reply.error);
   if (!exact(reply, ["token", "result"]) || !validToken(reply.token)) return false;
+  if (copied) return validCopiedResult(reply.result);
   if (request.op === "reconcile") return validFullResult(reply.result, ordinary, profile);
   return validSelectedResult(reply, request, ordinary && profile === MD_SCALE_PROFILE);
 }
