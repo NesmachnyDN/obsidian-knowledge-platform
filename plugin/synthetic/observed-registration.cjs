@@ -51,7 +51,11 @@ function registerCopiedReadPilot(
   )
     throw Error("REVOKED");
   operations.check();
-  const binary = { nativeHandoff: true, notice: observedModal.createDocxNotice(Notice) };
+  const binary = {
+    nativeHandoff: true,
+    notice: observedModal.createDocxNotice(Notice),
+    locale: plugin.okpLocale,
+  };
   return registerOwnedPilot(Modal, plugin, root, start, operations, binary, undefined, options);
 }
 
@@ -73,7 +77,10 @@ function registerPilotCallbacks(
             ? "managed-markdown-search-fixture"
             : "observed-search-fixture",
       name: copied
-        ? "Search OKP copied corpus (read-only)"
+        ? require("../../tools/internal/search-locale.cjs").translate(
+            plugin.okpLocale,
+            "Search OKP copied corpus (read-only)",
+          )
         : mixed
           ? "Search named mixed OKP pilot"
           : managed

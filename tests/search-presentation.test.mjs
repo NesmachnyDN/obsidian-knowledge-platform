@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setup } from "./support/search-modal-setup.mjs";
-import { styleModal, resultButton } from "../tools/internal/search-presentation.cjs";
+import {
+  expansionButton,
+  styleModal,
+  resultButton,
+} from "../tools/internal/search-presentation.cjs";
 
 const hit = { sourceId: "folder/Guide", line: 12, excerpt: "<script>literal text</script>" };
 
@@ -45,6 +49,15 @@ test("search presentation groups controls, keeps keyboard form submit and resets
   assert.equal(calls.at(-1)[1].predicate, null);
 });
 
+test("only copied results reserve horizontal inset space in the expansion width", () => {
+  const { modal } = setup(async () => []);
+  const row = modal.results.createEl("li");
+  const legacy = expansionButton(row);
+  const copied = expansionButton(row, "en", true);
+  assert.deepEqual(legacy.attr.style.match(/max-width: [^;]+/gu), ["max-width: 100%"]);
+  assert.match(copied.attr.style, /margin: 0 12px 10px; max-width: calc\(100% - 24px\);/u);
+});
+
 test("only the actual modal receives viewport-bounded sizing; sidebar can reuse presentation", () => {
   const modal = { modalEl: { style: {} } };
   styleModal(modal);
@@ -73,7 +86,7 @@ test("copied search defaults to documents, drills down and returns to a new guar
   modal.input.value = "copied";
   await modal.search();
   assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0 });
-  assert.match(modal.status.textContent, /verified documents/u);
+  assert.match(modal.status.textContent, /1 verified document \(up to 5\)/u);
   const result = modal.results.children[0].children[0];
   assert.equal(result.children[0].children[0].textContent, "Note.md");
   assert.equal(result.children[0].children[1].textContent, "12 matches");
@@ -108,7 +121,7 @@ test("copied search defaults to documents, drills down and returns to a new guar
   assert(drill);
   await drill.handlers.click();
   assert.deepEqual(calls.at(-1).selection, { kind: "source", sourceId, offset: 0 });
-  assert.match(modal.status.textContent, /verified fragments/u);
+  assert.match(modal.status.textContent, /1 verified fragment \(up to 5\)/u);
   assert.doesNotMatch(modal.results.children[0].textContent, /12 matches/u);
   await checkPages({ kind: "source", sourceId, offset: 0 });
   const back = control("By documents");

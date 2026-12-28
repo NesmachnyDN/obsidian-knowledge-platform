@@ -5,6 +5,7 @@ const {
 const { isDeepStrictEqual } = require("node:util");
 const { COPIED_CORPUS_PROFILE } = require("../../core/source-coordinates.mjs");
 const { CURRENT_OUTCOMES, CURRENT_FRESHNESS } = require("../../core/coverage-contract.mjs");
+const { searchLocale, translate } = require("../../tools/internal/search-locale.cjs");
 const { createSearchModal } = require("../../tools/synthetic-plugin-fixture/search-modal.cjs");
 
 function counts(keys, values) {
@@ -176,6 +177,7 @@ function createOwnedSearchModal(
     dismissed,
     present,
     () => admitted() && !session.failed?.(),
+    binary?.locale ?? Modal.locale,
   );
 }
 
@@ -190,13 +192,17 @@ function createObservedSearchModal(
   dismissed,
   presentDocx,
   authorizeDisclosure,
+  hostLocale = Modal.locale,
 ) {
   const copied =
     session.profile === COPIED_CORPUS_PROFILE &&
     session.searchMode === COPIED_CORPUS_PROFILE &&
     session.scope === "restricted";
+  const locale = copied ? searchLocale(hostLocale) : "en";
+  const tr = (label) => translate(locale, label);
   const plugin = {
     app,
+    locale,
     copied,
     mixed: copied || session.mixed === true,
     namedMixed: copied || isNamedMixedSearchMode(session.searchMode),
@@ -217,13 +223,17 @@ function createObservedSearchModal(
           throw Error("MISMATCH");
         return (
           (copied
-            ? "Copied corpus. Unsupported, oversized or partially extracted content may be missing. "
+            ? tr(
+                "Copied corpus. Unsupported, oversized or partially extracted content may be missing. ",
+              )
             : session.scope === "restricted"
               ? "Selected subtree only. Unsupported files and partial notes may be missing. "
               : "") +
-          "Verified candidates only — corpus freshness and completeness unverified. Withheld: " +
+          tr(
+            "Verified candidates only — corpus freshness and completeness unverified. Withheld: ",
+          ) +
           response.withheld +
-          ". Empty results are not exhaustive."
+          tr(". Empty results are not exhaustive.")
         );
       }
       return coverageText(response.summary);

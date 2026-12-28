@@ -113,6 +113,8 @@ tools/internal/restricted-discovery.mjs
 tools/internal/restricted-lease.mjs
 tools/internal/restricted-owner.mjs
 tools/internal/restricted-reconcile.mjs
+tools/internal/search-highlight.cjs
+tools/internal/search-locale.cjs
 tools/internal/search-presentation.cjs
 tools/markdown-inventory.mjs
 tools/markdown-maintenance-worker.mjs

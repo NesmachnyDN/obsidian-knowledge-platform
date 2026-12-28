@@ -1,17 +1,19 @@
 // A native leaf is only a surface. The existing copied registration still
 // owns the sole reader, disclosure checks, navigation and retirement.
+const { searchLocale, translate } = require("../../tools/internal/search-locale.cjs");
 const VIEW_TYPE = "okp-search";
 
 function makeSearchView(
   ItemView,
-  { controls, isDisposed, getRegistration, current, views, activate },
+  { controls, isDisposed, getRegistration, current, views, activate, locale },
 ) {
+  const tr = (label) => translate(locale, label);
   return class SearchView extends ItemView {
     getViewType() {
       return VIEW_TYPE;
     }
     getDisplayText() {
-      return "OKP Search";
+      return tr("OKP Search");
     }
     getIcon() {
       return "search";
@@ -21,8 +23,11 @@ function makeSearchView(
       this.searchEl = this.contentEl;
       if (controls) {
         this.contentEl.empty();
-        this.indexControls = controls.mountIndexControls(this.contentEl, getRegistration(), () =>
-          current(this),
+        this.indexControls = controls.mountIndexControls(
+          this.contentEl,
+          getRegistration(),
+          () => current(this),
+          locale,
         );
         views.add(this);
         this.searchEl = this.contentEl.createEl("div", { attr: { style: "min-width:0;" } });
@@ -45,9 +50,9 @@ function makeSearchView(
     idle(message = "Open OKP Search to start a verified search.") {
       if (isDisposed() || this.closing) return;
       this.searchEl.empty();
-      this.searchEl.createEl("p", { text: message, attr: { role: "status" } });
+      this.searchEl.createEl("p", { text: tr(message), attr: { role: "status" } });
       this.searchEl
-        .createEl("button", { text: "Open OKP Search", attr: { type: "button" } })
+        .createEl("button", { text: tr("Open OKP Search"), attr: { type: "button" } })
         .addEventListener("click", activate);
     }
   };
@@ -59,10 +64,11 @@ function canReveal(controls, disposed, leaf, owns, admittedLeaf) {
   return controls ? !disposed && leaf && owns(leaf) : admitted;
 }
 
-function registerOperationalCommands(plugin, owner, activate, isDisposed) {
+function registerOperationalCommands(plugin, owner, activate, isDisposed, locale) {
+  const tr = (label) => translate(locale, label);
   plugin.addCommand({
     id: "copied-read-only-search",
-    name: "Search OKP copied corpus (read-only)",
+    name: tr("Search OKP copied corpus (read-only)"),
     callback: activate,
   });
   for (const [action, name, phases] of [
@@ -72,7 +78,7 @@ function registerOperationalCommands(plugin, owner, activate, isDisposed) {
   ]) {
     plugin.addCommand({
       id: `${action}-okp-index`,
-      name,
+      name: tr(name),
       checkCallback(checking) {
         if (isDisposed() || !phases.includes(owner.snapshot().phase)) return false;
         if (!checking)
@@ -85,6 +91,36 @@ function registerOperationalCommands(plugin, owner, activate, isDisposed) {
   }
 }
 
+function surfaceFor(view, current, locale) {
+  return class PanelSurface {
+    static persistent = true;
+    static locale = locale;
+    persistent = true;
+    contentEl = view.searchEl;
+    setTitle() {}
+    open() {
+      if (!current(view) || view.surface) throw Error("REVOKED");
+      view.surface = this;
+      this.contentEl.empty();
+      try {
+        this.onOpen();
+      } catch (error) {
+        this.close();
+        throw error;
+      }
+    }
+    close() {
+      if (view.surface !== this) return;
+      view.surface = undefined;
+      try {
+        this.onClose();
+      } finally {
+        view.idle("Search session closed. Open OKP Search to retry.");
+      }
+    }
+  };
+}
+
 function registerCopiedDesktopSearch(
   ItemView,
   plugin,
@@ -93,6 +129,8 @@ function registerCopiedDesktopSearch(
   listen = true,
 ) {
   const controls = operational ? require("./copied-index-controls.cjs") : null;
+  const locale = searchLocale(plugin.okpLocale);
+  const tr = (label) => translate(locale, label);
   const views = new Set();
   let stopChanges;
   const workspace = plugin.app.workspace;
@@ -110,40 +148,12 @@ function registerCopiedDesktopSearch(
     current: (view) => current(view),
     views,
     activate,
+    locale,
   });
 
   const owns = (leaf) => leaf.getViewState().type === VIEW_TYPE && leaf.view instanceof SearchView;
   const current = (view) =>
     !disposed && !view.closing && owns(view.leaf) && view.leaf.view === view;
-
-  function surfaceFor(view) {
-    return class PanelSurface {
-      static persistent = true;
-      persistent = true;
-      contentEl = view.searchEl;
-      setTitle() {}
-      open() {
-        if (!current(view) || view.surface) throw Error("REVOKED");
-        view.surface = this;
-        this.contentEl.empty();
-        try {
-          this.onOpen();
-        } catch (error) {
-          this.close();
-          throw error;
-        }
-      }
-      close() {
-        if (view.surface !== this) return;
-        view.surface = undefined;
-        try {
-          this.onClose();
-        } finally {
-          view.idle("Search session closed. Open OKP Search to retry.");
-        }
-      }
-    };
-  }
 
   async function findLeaf() {
     const candidates = workspace.getLeavesOfType(VIEW_TYPE);
@@ -188,7 +198,7 @@ function registerCopiedDesktopSearch(
       if (!admittedView(view)) return;
       if (!view.surface) {
         view.idle("Connecting to the verified search index…");
-        await registration.searchIn(surfaceFor(view));
+        await registration.searchIn(surfaceFor(view, current, locale));
       }
       if (!admittedView(view)) return;
       if (view.surface) view.surface.input.focus();
@@ -235,9 +245,10 @@ function registerCopiedDesktopSearch(
     registration = registerOwner();
     if (controls && listen) stopChanges = controls.forwardVaultChanges(plugin, registration);
     plugin.registerView(VIEW_TYPE, (leaf) => new SearchView(leaf));
-    plugin.addCommand({ id: "open-okp-search", name: "Open OKP Search", callback: activate });
-    if (controls) registerOperationalCommands(plugin, registration, activate, () => disposed);
-    ribbon = plugin.addRibbonIcon("search", "OKP Search", activate);
+    plugin.addCommand({ id: "open-okp-search", name: tr("Open OKP Search"), callback: activate });
+    if (controls)
+      registerOperationalCommands(plugin, registration, activate, () => disposed, locale);
+    ribbon = plugin.addRibbonIcon("search", tr("OKP Search"), activate);
   } catch (cause) {
     const retirement = registration ? Promise.resolve(dispose()) : cause.retirement;
     void retirement?.catch(() => {});

@@ -1,3 +1,4 @@
+const { translate } = require("../../tools/internal/search-locale.cjs");
 const { SECONDARY } = require("../../tools/internal/search-presentation.cjs");
 
 const LABELS = {
@@ -9,11 +10,11 @@ const LABELS = {
   unavailable: "Index unavailable · check admission or maintenance failure",
 };
 
-function coverage(aggregate) {
+function coverage(aggregate, tr) {
   if (aggregate?.status !== "reconciled") return "";
   const counts = [];
   const add = (value, label) => {
-    if (Number.isSafeInteger(value) && value >= 0) counts.push(`${value} ${label}`);
+    if (Number.isSafeInteger(value) && value >= 0) counts.push(`${value} ${tr(label)}`);
   };
   add(aggregate.planned, "catalogued");
   add(aggregate.excluded, "excluded");
@@ -22,21 +23,25 @@ function coverage(aggregate) {
   add(aggregate.oversized, "oversized");
   add(aggregate.unsupported, "unsupported files");
   return counts.length
-    ? `Last reconciliation · ${counts.join(" · ")} · ${aggregate.completeWithinPlan === true ? "Complete within plan" : "Coverage incomplete"}`
-    : "Coverage unavailable";
+    ? `${tr("Last reconciliation")} · ${counts.join(" · ")} · ${tr(aggregate.completeWithinPlan === true ? "Complete within plan" : "Coverage incomplete")}`
+    : tr("Coverage unavailable");
 }
 
-function mountIndexControls(parent, owner, current) {
+function mountIndexControls(parent, owner, current, locale = "en") {
+  const tr = (label) => translate(locale, label);
   const group = parent.createEl("section", {
     attr: {
-      "aria-label": "Index controls",
+      "aria-label": tr("Index controls"),
       style:
         "display:grid; gap:6px; margin-bottom:12px; padding:9px 10px; border:1px solid var(--background-modifier-border); border-radius:8px; background:var(--background-secondary); color:var(--text-normal); font-size:var(--font-ui-small);",
     },
   });
   const status = group.createEl("div", { attr: { role: "status", "aria-atomic": "true" } });
   const progress = group.createEl("progress", {
-    attr: { "aria-label": "Index reconciliation in progress", style: "width:100%; height:5px;" },
+    attr: {
+      "aria-label": tr("Index reconciliation in progress"),
+      style: "width:100%; height:5px;",
+    },
   });
   const actions = group.createEl("div", {
     attr: { style: "display:flex; flex-wrap:wrap; gap:6px;" },
@@ -50,16 +55,17 @@ function mountIndexControls(parent, owner, current) {
     if (disposed) return;
     const snapshot = failed ? null : owner.snapshot();
     const phase = Object.hasOwn(LABELS, snapshot?.phase) ? snapshot.phase : "unavailable";
-    status.textContent = `Index status · ${LABELS[phase]}`;
+    status.textContent = `${tr("Index status")} · ${tr(LABELS[phase])}`;
     if (phase === "paused" && snapshot.dirty)
-      status.textContent += " · Reconciliation required · Resume to restore search";
+      status.textContent += " · " + tr("Reconciliation required · Resume to restore search");
     if (phase === "reconciled") {
-      const text = coverage(snapshot.aggregate);
+      const text = coverage(snapshot.aggregate, tr);
       if (text) status.createEl("div", { text, attr: { style: SECONDARY } });
     }
     progress.hidden = phase !== "indexing" && phase !== "pausing";
-    buttons.get("start").textContent =
-      phase === "idle" ? "Start / resume reconciliation" : "Start reconciliation";
+    buttons.get("start").textContent = tr(
+      phase === "idle" ? "Start / resume reconciliation" : "Start reconciliation",
+    );
     buttons.get("start").disabled = phase !== "idle" && phase !== "reconciled";
     buttons.get("pause").disabled = phase !== "indexing";
     buttons.get("resume").disabled = phase !== "paused";
@@ -71,7 +77,7 @@ function mountIndexControls(parent, owner, current) {
     ["resume", "Resume"],
   ]) {
     const button = actions.createEl("button", {
-      text,
+      text: tr(text),
       attr: {
         type: "button",
         style: "height:auto; padding:5px 8px; white-space:normal; font-size:var(--font-ui-small);",

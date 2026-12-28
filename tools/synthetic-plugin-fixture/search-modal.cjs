@@ -1,3 +1,4 @@
+const { translate } = require("../internal/search-locale.cjs");
 const { validSearch } = require("../fixture-child-protocol.mjs");
 const {
   MD_SCALE_PROFILE,
@@ -8,10 +9,12 @@ const {
 
 const {
   searchForm,
+  propertyPredicate,
   updateFilterSummary,
   createStatus,
   createResults,
   resultButton,
+  markExcerpt,
   displayedExcerpt,
   copiedResultDetails,
   expansionButton,
@@ -22,30 +25,9 @@ const {
   SECONDARY,
 } = require("../internal/search-presentation.cjs");
 
-const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/u;
 const EXCERPT_POINTS = 240;
 const EXCERPT_LINES = 4;
 const LINE_BREAK = /(\r\n|[\r\n\u0085\u2028\u2029])/u;
-
-function propertyValue(type, raw) {
-  if (type === "string") return raw;
-  if (type === "number" && NUMBER.test(raw)) return Number(raw);
-  if (type === "boolean" && (raw === "true" || raw === "false")) return raw === "true";
-  if (type === "null" && raw === "null") return null;
-  if (type === "date" && /^\d{4}-\d{2}-\d{2}$/u.test(raw)) return raw;
-  return undefined;
-}
-
-function propertyPredicate(key, type, raw) {
-  if (type === "none") return key === "" && raw === "" ? null : undefined;
-  if (!raw || raw.length > 256 || /\p{Cc}/u.test(raw)) return undefined;
-  const list = type.startsWith("list-");
-  const atomType = list ? type.slice(5) : type;
-  if (list && !["string", "number", "boolean", "null"].includes(atomType)) return undefined;
-  const value = propertyValue(atomType, raw);
-  if (value === undefined) return undefined;
-  return { key, type: list ? "list" : atomType, value };
-}
 
 const { DOCX_SCALE_PROFILE } = require("../../core/docx-scale-evidence.mjs");
 // Clip only the excerpt body to 240 code points and four lines. The clipping
@@ -68,16 +50,21 @@ function clippedExcerpt(text) {
 
 // One legacy final line, same wording for complete and partial windows. The
 // DOCX handoff receipt appends the full delivered excerpt after this prefix.
-function legacyExcerpt(hit) {
-  const { disclosure, excerpt } = displayedExcerpt(hit);
+function legacyExcerpt(hit, locale) {
+  const { disclosure, excerpt } = displayedExcerpt(hit, locale);
   return disclosure + excerpt;
 }
 
-function mixedLocation(hit, named) {
+function mixedLocation(hit, named, locale = "en") {
   const path = hit.sourcePath ?? hit.sourceId;
   if ([PDF_PROFILE, BATCHED_PDF_PROFILE].includes(hit.profile))
     return (
-      path + (named ? ": page " : ".pdf: page ") + hit.locator.page + ", line " + hit.locator.line
+      path +
+      (named ? ": " : ".pdf: ") +
+      translate(locale, "page ") +
+      hit.locator.page +
+      translate(locale, ", line ") +
+      hit.locator.line
     );
   if ([DOCX_PROFILE, DOCX_SCALE_PROFILE].includes(hit.profile)) {
     const { part, path: elements, cellRange } = hit.locator;
@@ -89,16 +76,16 @@ function mixedLocation(hit, named) {
       elements.join(".") +
       "]" +
       (hit.profile === DOCX_SCALE_PROFILE
-        ? " chars [" + hit.locator.startChar + "," + hit.locator.endChar + ")"
+        ? translate(locale, " chars [") + hit.locator.startChar + "," + hit.locator.endChar + ")"
         : "") +
-      (cellRange ? " cell [" + cellRange.join(",") + ")" : "")
+      (cellRange ? translate(locale, " cell [") + cellRange.join(",") + ")" : "")
     );
   }
   return path + (named ? ":" : ".md:") + hit.line;
 }
 
 function resultLocation(hit, plugin, observed, response) {
-  if (plugin.mixed) return mixedLocation(hit, plugin.namedMixed);
+  if (plugin.mixed) return mixedLocation(hit, plugin.namedMixed, plugin.locale);
   const path =
     observed && (plugin.verified || response.summary.basis === "trusted-markdown-plan")
       ? hit.sourcePath
@@ -140,19 +127,23 @@ function completeDocxHandoff(modal, outcome, hit, present, current) {
   if (![DOCX_PROFILE, DOCX_SCALE_PROFILE].includes(hit.profile)) throw Error("MISMATCH");
   if (outcome.status === "failed") {
     modal.clear();
-    modal.status.textContent =
-      "DOCX opening request failed. Check that a compatible viewer is available. Search again.";
+    modal.status.textContent = translate(
+      modal.locale,
+      "DOCX opening request failed. Check that a compatible viewer is available. Search again.",
+    );
     return;
   }
   if (outcome.status !== "requested" && outcome.status !== "accepted") throw Error("MISMATCH");
   const status =
-    outcome.status === "accepted" ? "DOCX opening request accepted." : "DOCX opening requested.";
+    outcome.status === "accepted"
+      ? translate(modal.locale, "DOCX opening request accepted.")
+      : translate(modal.locale, "DOCX opening requested.");
   const text =
     status +
-    " Compatible viewer required; display unverified.\n" +
-    mixedLocation(hit, true) +
+    translate(modal.locale, " Compatible viewer required; display unverified.\n") +
+    mixedLocation(hit, true, modal.locale) +
     "\n" +
-    legacyExcerpt(hit);
+    legacyExcerpt(hit, modal.locale);
   const presented = present(text, current);
   if (!current()) return;
   if (presented) finishNavigation(modal, status);
@@ -170,14 +161,14 @@ function finishNavigation(surface, status) {
 function completePdfHandoff(modal, outcome) {
   if (outcome.status === "failed") {
     modal.clear();
-    modal.status.textContent = "PDF opening request failed. Search again.";
+    modal.status.textContent = translate(modal.locale, "PDF opening request failed. Search again.");
   } else if (outcome.status === "requested" || outcome.status === "accepted") {
     // The native tab is host-owned. A settled request is not display proof.
     finishNavigation(
       modal,
       outcome.status === "accepted"
-        ? "PDF opening request accepted. Display unverified."
-        : "PDF opening requested. Display unverified.",
+        ? translate(modal.locale, "PDF opening request accepted. Display unverified.")
+        : translate(modal.locale, "PDF opening requested. Display unverified."),
     );
   } else throw Error("MISMATCH");
 }
@@ -200,8 +191,12 @@ function completeNavigation(modal, outcome, observed, hit, presentDocx, current)
     // Closing normally restores the selection saved when the modal opened.
     // Preserve only the successfully verified Markdown selection.
     modal.shouldRestoreSelection = false;
-    finishNavigation(modal, "Original opened. Markdown selection verified.");
-  } else if (outcome === undefined) finishNavigation(modal, "Opening request completed.");
+    finishNavigation(
+      modal,
+      translate(modal.locale, "Original opened. Markdown selection verified."),
+    );
+  } else if (outcome === undefined)
+    finishNavigation(modal, translate(modal.locale, "Opening request completed."));
   else throw Error("MISMATCH");
 }
 
@@ -219,7 +214,7 @@ function canDisclose(modal, plugin, current, verify) {
 }
 
 function renderResultRow(modal, row, hit, plugin, observed, response, hits, verify) {
-  const { disclosure, trailing, excerpt } = displayedExcerpt(hit);
+  const { disclosure, trailing, excerpt } = displayedExcerpt(hit, modal.locale);
   const location = resultLocation(hit, plugin, observed, response);
   const clipped = clippedExcerpt(excerpt);
   const metadata = plugin.copied
@@ -230,18 +225,24 @@ function renderResultRow(modal, row, hit, plugin, observed, response, hits, veri
   const range = modal.generation;
   const current = () =>
     Boolean(modal.shown) && !modal.closed && modal.hits === hits && modal.generation === range;
-  const { button, body } = resultButton(row, location, metadata, clipped.text);
+  const term = plugin.copied ? plugin.query?.term : undefined;
+  const { button, body } = resultButton(row, location, metadata, clipped.text, {
+    locale: modal.locale,
+    term,
+    clipped: clipped.clipped,
+  });
   button.addEventListener("click", () => {
     if (canDisclose(modal, plugin, current, verify)) return modal.select(hit);
   });
   if (clipped.clipped) {
     let open = false;
-    const toggle = expansionButton(row);
+    const toggle = expansionButton(row, modal.locale, plugin.copied);
     toggle.addEventListener("click", () => {
       if (!canDisclose(modal, plugin, current, verify)) return;
       open = !open;
-      body.textContent = open ? excerpt : clipped.text;
-      toggle.textContent = open ? "Show less" : "Show more";
+      const text = open ? excerpt : clipped.text;
+      markExcerpt(body, hit, text, term, !open);
+      toggle.textContent = translate(modal.locale, open ? "Show less" : "Show more");
       toggle.setAttribute("aria-expanded", String(open));
     });
   }
@@ -250,12 +251,12 @@ function renderResultRow(modal, row, hit, plugin, observed, response, hits, veri
 }
 
 function searchTitle(plugin) {
-  if (plugin.copied) return "OKP Search";
+  if (plugin.copied) return translate(plugin.locale, "OKP Search");
   return plugin.verified ? "OKP synthetic verified-candidate search" : "OKP synthetic search";
 }
 
 function searchLabel(plugin) {
-  if (plugin.copied) return "Search Markdown, PDF and DOCX";
+  if (plugin.copied) return translate(plugin.locale, "Search Markdown, PDF and DOCX");
   return plugin.mixed ? "Search mixed fixtures" : "Search Markdown fixtures";
 }
 
@@ -271,7 +272,7 @@ async function selectResult(modal, plugin, observed, hit) {
   if (!permitted()) return;
   modal.setBusy(true);
   if (plugin.namedMixed) modal.navigation = new AbortController();
-  modal.status.textContent = "Opening…";
+  modal.status.textContent = translate(modal.locale, "Opening…");
   try {
     const outcome = await plugin.open(hit, current, modal.navigation?.signal);
     if (permitted())
@@ -279,7 +280,7 @@ async function selectResult(modal, plugin, observed, hit) {
   } catch {
     if (current()) {
       modal.clear();
-      modal.status.textContent = "Result unavailable. Search again.";
+      modal.status.textContent = translate(modal.locale, "Result unavailable. Search again.");
     }
   } finally {
     modal.navigation = undefined;
@@ -302,14 +303,14 @@ function renderSearchResults(modal, plugin, observed, response) {
   modal.pins = pins;
   modal.shown = true;
   modal.status.textContent = plugin.copied
-    ? copiedResultStatus(response, plugin.query.selection)
+    ? copiedResultStatus(response, plugin.query.selection, modal.locale)
     : hits.length
-      ? "Select a result."
+      ? translate(modal.locale, "Select a result.")
       : plugin.verified
-        ? "No verified candidates. Corpus not exhaustively searched."
+        ? translate(modal.locale, "No verified candidates. Corpus not exhaustively searched.")
         : observed
-          ? "No current matches."
-          : "No results.";
+          ? translate(modal.locale, "No current matches.")
+          : translate(modal.locale, "No results.");
   for (const [index, hit] of hits.entries()) {
     const row = modal.results.createEl("li");
     renderResultRow(modal, row, hit, plugin, observed, response, hits, pins?.[index]);
@@ -322,9 +323,11 @@ function renderSearchResults(modal, plugin, observed, response) {
 }
 
 function createSearchModal(Modal, plugin, dismissed, observed = false) {
+  const tr = (label) => translate(plugin.locale, label);
   return new (class extends Modal {
     constructor() {
       super(plugin.app);
+      this.locale = plugin.locale;
     }
 
     onOpen() {
@@ -338,18 +341,25 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       if (plugin.verified)
         this.contentEl.createEl("p", {
           text:
-            (plugin.copied ? "Pilot copy · originals read-only. " : "") +
-            "Verified candidates only. Corpus freshness and completeness unverified.",
+            (plugin.copied ? tr("Pilot copy · originals read-only. ") : "") +
+            tr("Verified candidates only. Corpus freshness and completeness unverified."),
           attr: { style: SECONDARY + " margin: 0 0 14px;" },
         });
-      const { form, input, submit, filter } = searchForm(this.contentEl, searchLabel(plugin));
+      const { form, input, submit, filter } = searchForm(
+        this.contentEl,
+        searchLabel(plugin),
+        this.locale,
+      );
       Object.assign(this, { input, submit, filter });
       this.status = createStatus(this.contentEl);
       if (observed) this.coverage = createStatus(this.contentEl, true);
-      this.results = createResults(this.contentEl);
-      if (plugin.copied) this.groupControls = this.contentEl.createEl("div");
+      this.results = createResults(this.contentEl, this.locale);
+      if (plugin.copied)
+        this.groupControls = this.contentEl.createEl("div", {
+          attr: { style: "display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; min-width:0;" },
+        });
       const edited = () => {
-        updateFilterSummary(this.filter);
+        updateFilterSummary(this.filter, this.locale);
         this.generation++;
         this.clear();
         this.status.textContent = "";
@@ -384,7 +394,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       if (this.closed) return;
       this.generation++;
       this.clear();
-      this.status.textContent = "Sources or access changed. Search again.";
+      this.status.textContent = tr("Sources or access changed. Search again.");
     }
 
     setBusy(value) {
@@ -406,7 +416,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       this.clear();
       const term = this.input.value;
       if (!validSearch({ term, predicate: null, limit: 5 }) || /\p{Cc}/u.test(term)) {
-        this.status.textContent = "Enter a valid search term (1–256 characters).";
+        this.status.textContent = tr("Enter a valid search term (1–256 characters).");
         return;
       }
       const snapshot = this.fields();
@@ -417,8 +427,9 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
         ...(plugin.copied && selection ? { selection } : {}),
       };
       if (!validSearch(query, Boolean(plugin.copied))) {
-        this.status.textContent =
-          "Enter a valid property key, type and value, or leave the filter empty.";
+        this.status.textContent = tr(
+          "Enter a valid property key, type and value, or leave the filter empty.",
+        );
         return;
       }
       const generation = this.generation;
@@ -427,7 +438,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
         this.generation === generation &&
         this.fields().every((value, i) => value === snapshot[i]);
       this.setBusy(true);
-      this.status.textContent = "Searching…";
+      this.status.textContent = tr("Searching…");
       plugin.query = query;
       try {
         const response = await plugin.search(current);
@@ -438,8 +449,8 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
           this.clear();
           this.status.textContent =
             plugin.mixed && error?.message === "RESULT_LIMIT"
-              ? "Result exceeds bounded delivery. Refine the query."
-              : "Search unavailable.";
+              ? tr("Result exceeds bounded delivery. Refine the query.")
+              : tr("Search unavailable.");
         }
       } finally {
         this.setBusy(false);
