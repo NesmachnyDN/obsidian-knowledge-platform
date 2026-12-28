@@ -192,7 +192,7 @@ function guardedPilotSession(session, vaultRoot, context) {
   }
   return {
     ...session,
-    ...(copied ? { pinFile: maintenance.pinFile } : {}),
+    ...(copied ? { pinFile: registration.guardCopiedPin(maintenance, context.readerFailed) } : {}),
     original: async (hit, current) => {
       const target = await read("original", hit, current);
       if (!maintenance?.selection) return target;

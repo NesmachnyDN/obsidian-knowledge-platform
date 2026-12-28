@@ -13,6 +13,21 @@ function validateCopiedSession(session, binary, maintenance) {
     throw Error("REVOKED");
 }
 
+function guardCopiedPin(operations, readerFailed) {
+  function checked(pin) {
+    try {
+      return pin();
+    } catch {
+      readerFailed();
+      throw Error("REVOKED");
+    }
+  }
+  return (path) => {
+    const verify = checked(() => operations.pinFile(path));
+    return () => checked(verify);
+  };
+}
+
 function registerCopiedReadPilot(
   registerOwnedPilot,
   Modal,
@@ -103,4 +118,9 @@ function registerOwnedActions(
   };
 }
 
-module.exports = { registerCopiedReadPilot, registerOwnedActions, validateCopiedSession };
+module.exports = {
+  guardCopiedPin,
+  registerCopiedReadPilot,
+  registerOwnedActions,
+  validateCopiedSession,
+};

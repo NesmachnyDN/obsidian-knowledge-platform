@@ -260,7 +260,7 @@ function physicalPins(directory, check, retire) {
   return copied.bindFilePin(grant, directory, check, retire);
 }
 
-test("physical replacement during navigation permanently revokes the copied command", async (t) => {
+async function openPinnedNote(t) {
   const f = fixture(t);
   const { host, operations, directory } = f;
   const checkMapping = await copied.mapping(directory, directory);
@@ -272,8 +272,16 @@ test("physical replacement during navigation permanently revokes the copied comm
   operations.pinFile = physicalPins(directory, operations.check, operations.close);
   const registration = f.register();
   await host.commands[0].callback();
-  host.modal.input.value = "copied";
-  await host.modal.search();
+  const { modal } = host;
+  modal.input.value = "copied";
+  await modal.search();
+  assert.equal(modal.hits.length, 1);
+  return { f, registration, checkMapping };
+}
+
+test("physical replacement during navigation permanently revokes the copied command", async (t) => {
+  const { f, registration } = await openPinnedNote(t);
+  const { host, directory } = f;
   const file = join(directory, "Note.md");
   host.afterOpen = () => {
     renameSync(file, join(directory, ".old"));
@@ -281,11 +289,38 @@ test("physical replacement during navigation permanently revokes the copied comm
   };
   await host.modal.select(host.modal.hits[0]);
   assert.deepEqual(host.selected, []);
+  assert.equal(host.modal.closed, true);
+  assert.deepEqual(host.modal.hits, []);
+  assert.equal(f.revoked(), 1);
+  await f.session.exited;
   assert.equal(registration.checkAdmission(), false);
   await registration.dispose();
   assert.equal(f.revoked(), 1);
   await host.commands[0].callback();
   assert.equal(f.starts(), 1);
+});
+
+test("a pin-only mismatch retires the copied reader while root mapping remains valid", async (t) => {
+  const { f, registration, checkMapping } = await openPinnedNote(t);
+  const { host, operations, directory } = f;
+  const { modal } = host;
+  host.afterOpen = () => {
+    // Changing the file size in place leaves the directory entries untouched.
+    writeFileSync(join(directory, "Note.md"), "Changed copied note with extra text");
+    operations.check();
+  };
+  await modal.select(modal.hits[0]);
+  assert.equal(host.opened.length, 1);
+  assert.deepEqual(host.selected, []);
+  assert.equal(modal.closed, true);
+  assert.deepEqual(modal.hits, []);
+  assert.equal(f.revoked(), 1);
+  await f.session.exited;
+  checkMapping();
+  assert.equal(registration.checkAdmission(), false);
+  await registration.search();
+  assert.equal(f.starts(), 1);
+  assert.equal(f.revoked(), 1);
 });
 
 test("flat presentation mapping and repeated navigation checks report synthetic costs", async (t) => {
