@@ -87,8 +87,12 @@ function admit(authorityPath, sources) {
   };
 }
 
+function membersOf(path) {
+  return readFileSync(path, "utf8").trim().split("\n");
+}
+
 function memberOf(path) {
-  return readFileSync(path, "utf8").trim().split("\n").includes(String(process.pid));
+  return membersOf(path).includes(String(process.pid));
 }
 
 export function requireNativeEnrollment() {
@@ -112,7 +116,17 @@ export function admitCopiedMaintenanceHost(root) {
   const group = admit(COPIED_ENROLLMENT, COPIED_MAINTENANCE_SOURCES);
   if (!memberOf("/native-scope/cgroup.procs") || memberOf("/writer.procs") || !group.empty())
     invalid();
-  return group;
+  return {
+    ...group,
+    enrolled(pid) {
+      if (!Number.isSafeInteger(pid) || pid <= 0) invalid();
+      const members = readFileSync("/writer.procs", "utf8").trim();
+      if (!members) return false;
+      if (members !== String(pid) || membersOf("/native-scope/cgroup.procs").includes(String(pid)))
+        invalid();
+      return !group.empty();
+    },
+  };
 }
 
 export function requireCopiedNativeEnrollment(sources) {

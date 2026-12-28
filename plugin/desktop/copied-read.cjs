@@ -180,9 +180,11 @@ async function bindCopiedRead(visible) {
           initial.proof.token,
           current,
         );
-      } catch {
+      } catch (error) {
         close();
-        throw Error("REVOKED");
+        const revoked = Error("REVOKED");
+        if (error?.retirement) revoked.retirement = error.retirement;
+        throw revoked;
       }
     },
     operations: {
@@ -228,4 +230,13 @@ function bindFilePin(grant, visible, check, retire) {
   };
 }
 
-module.exports = { bindCopiedRead, checkHost, mapping, bindFilePin };
+// Share the fixed admission checks with the trusted operational owner.
+// Neither export accepts caller-selected coordinates or a replacement token.
+module.exports = {
+  bindCopiedRead,
+  checkHost,
+  mapping,
+  bindFilePin,
+  copiedSnapshot: snapshot,
+  checkCopiedMapping: () => mapping(SOURCE, VISIBLE),
+};

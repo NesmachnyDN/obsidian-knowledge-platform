@@ -69,6 +69,57 @@ test("owner serialization is observed exactly, including escaped and UTF-8 recor
   );
 });
 
+test("legacy catalogue publication preserves the zero-argument verification contract", (t) => {
+  const path = context(t);
+  const items = [entry(1)];
+  saveCatalog(path, items, SCALE_MARKDOWN_COORDINATES);
+  const before = readFileSync(path);
+  const result = saveCatalog(path, [entry(2)], SCALE_MARKDOWN_COORDINATES, undefined, (...args) => {
+    assert.equal(args.length, 0);
+    assert.deepEqual(readFileSync(path), before);
+  });
+  const actual = observeRestrictedCatalogEntries(path, () => {});
+  assert.equal(actual.digest, result.digest);
+  unchanged(result.stat, actual.stat);
+});
+
+test("catalogue publication preserves substituted scratch and canonical bytes", (t) => {
+  const { path, root, db } = proofContext(t);
+  saveCatalog(path, [entry(9)], SCALE_MARKDOWN_COORDINATES);
+  const bytes = readFileSync(path);
+  const proof = prepareRestrictedCatalogRows(db, root, 100, () => {});
+  try {
+    proof.add(entry(1));
+    proof.seal(1);
+    for (const publish of [
+      (verify) => saveCatalog(path, [entry(2)], SCALE_MARKDOWN_COORDINATES, undefined, verify),
+      (verify) => saveRestrictedCatalog(path, proof, verify),
+    ]) {
+      let temporary, moved;
+      assert.throws(
+        () =>
+          publish(() => {
+            temporary = join(
+              dirname(path),
+              readdirSync(dirname(path)).find((n) => n.startsWith("identity.json.")),
+            );
+            moved = temporary + "-moved";
+            fs.renameSync(temporary, moved);
+            writeFileSync(temporary, "unowned replacement", { flag: "wx" });
+          }),
+        /fixture-inventory-changed/u,
+      );
+      assert.deepEqual(readFileSync(path), bytes);
+      assert.equal(readFileSync(temporary, "utf8"), "unowned replacement");
+      assert(lstatSync(moved).isFile());
+      rmSync(temporary);
+      rmSync(moved);
+    }
+  } finally {
+    proof.close();
+  }
+});
+
 test("bounded catalogue record observation crosses the fixture 16 MiB and source count ceilings", async (t) => {
   const path = context(t);
   const fd = openSync(path, "wx", 0o600);
@@ -228,12 +279,16 @@ test("sealed TEMP uniqueness proof publishes bounded canonical rows beyond old c
     assert.throws(() => proof.add(record(0)), /invalid-catalog-proof/u);
     saveCatalog(path, [], SCALE_MARKDOWN_COORDINATES);
     const prior = readFileSync(path);
-    let verified = false;
-    const result = saveRestrictedCatalog(path, proof, () => {
+    let staged;
+    const result = saveRestrictedCatalog(path, proof, (candidate) => {
       assert.deepEqual(readFileSync(path), prior);
-      verified = true;
+      staged = candidate;
     });
-    assert(verified);
+    assert.equal(staged.digest, result.digest);
+    assert.equal(staged.stat.dev, result.stat.dev);
+    assert.equal(staged.stat.ino, result.stat.ino);
+    assert.equal(staged.stat.size, result.stat.size);
+    assert.equal(staged.stat.mtimeNs, result.stat.mtimeNs);
     assert(result.stat.size > 16n * 1024n ** 2n);
     let observed = 0;
     const actual = observeRestrictedCatalogEntries(path, (row) => {

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { runInNewContext } from "node:vm";
 import viewApi from "../plugin/desktop/copied-search-view.cjs";
 import observedModal from "../plugin/synthetic/observed-search-modal.cjs";
 import { BATCHED_PDF_PROFILE } from "../core/extraction-profile.mjs";
@@ -7,6 +10,215 @@ import { ItemView, statusHost } from "./support/pilot-host-harness.mjs";
 import { fixture } from "./support/copied-desktop-fixture.mjs";
 
 const { registerCopiedDesktopSearch, VIEW_TYPE } = viewApi;
+
+test("operational sidebar retains controls across verified search retirement and rebind", async (t) => {
+  const f = fixture(t);
+  const { plugin, commands, CaptureModal } = f.host;
+  const h = statusHost(VIEW_TYPE);
+  const workspace = h.plugin.app.workspace;
+  Object.assign(plugin.app.workspace, workspace, { getLeftLeaf: workspace.getRightLeaf });
+  plugin.registerView = h.plugin.registerView;
+  plugin.addRibbonIcon = () => ({ remove() {} });
+  const events = new Map();
+  plugin.app.vault.on = (event, callback) => {
+    events.set(event, callback);
+    return event;
+  };
+  plugin.app.vault.offref = (event) => events.delete(event);
+  plugin.registerEvent = () => {};
+  class SearchItemView extends ItemView {
+    contentEl = new CaptureModal().contentEl;
+  }
+  const subscribers = new Set();
+  let phase = "idle";
+  let reader = f.register(undefined, { callbacks: false });
+  const owner = {
+    snapshot: () => ({ phase, aggregate: null }),
+    subscribe(callback) {
+      subscribers.add(callback);
+      return () => subscribers.delete(callback);
+    },
+    checkAdmission: () => phase !== "indexing" && reader.checkAdmission(),
+    searchIn: (Surface) => reader.searchIn(Surface),
+    async start() {
+      phase = "indexing";
+      const retired = reader.dispose();
+      for (const callback of subscribers) callback();
+      await retired;
+      const next = fixture(t, "New verified note");
+      reader = next.register(undefined, { callbacks: false });
+      phase = "reconciled";
+      for (const callback of subscribers) callback();
+    },
+    notify(event, path) {
+      if (event === "modify" && path === "Note.md") return this.start();
+    },
+    dispose: () => reader.dispose(),
+  };
+  const desktop = registerCopiedDesktopSearch(SearchItemView, plugin, () => owner, true);
+  t.after(desktop.dispose);
+  const command = (id) => commands.find((item) => item.id === id);
+  const ids = commands.map(({ id }) => id);
+  assert.deepEqual(ids, [
+    "open-okp-search",
+    "copied-read-only-search",
+    "start-okp-index",
+    "pause-okp-index",
+    "resume-okp-index",
+  ]);
+  const open = command("open-okp-search").callback;
+  const legacy = command("copied-read-only-search").callback;
+  const startCommand = command("start-okp-index").checkCallback;
+  const pauseCommand = command("pause-okp-index").checkCallback;
+  const resumeCommand = command("resume-okp-index").checkCallback;
+  assert.equal(startCommand(true), true);
+  assert.equal(pauseCommand(false), false);
+  assert.equal(resumeCommand(true), true);
+  await legacy();
+  const [group, search] = h.panel.contentEl.children;
+  const surface = h.panel.surface;
+  assert.equal(surface.contentEl, search);
+  surface.input.value = "copied";
+  await surface.search();
+  assert.match(search.textContent, /Exact copied note/u);
+  const start = group.children[2].children[0];
+  await start.activate();
+  assert.equal(surface.closed, true);
+  assert.doesNotMatch(search.textContent, /Exact copied note/u);
+  assert.equal(h.panel.contentEl.children[0], group);
+  assert.match(group.textContent, /Reconciled/u);
+  await open();
+  assert.notEqual(h.panel.surface, surface);
+  assert.equal(h.panel.surface.contentEl, search);
+  assert.equal(group.children[2].children[0], start);
+  await legacy();
+  assert.equal(commands.length, ids.length);
+  assert.equal(events.size, 4);
+  const paused = Promise.withResolvers();
+  const resumed = Promise.withResolvers();
+  owner.pause = async () => {
+    phase = "paused";
+    paused.resolve();
+  };
+  owner.resume = async () => {
+    phase = "reconciled";
+    resumed.resolve();
+  };
+  const starting = t.mock.method(owner, "start");
+  assert.equal(startCommand(false), true);
+  assert.equal(starting.mock.callCount(), 1);
+  assert.equal(startCommand(false), false);
+  assert.equal(pauseCommand(false), true);
+  await paused.promise;
+  assert.equal(resumeCommand(false), true);
+  await resumed.promise;
+  await starting.mock.calls[0].result;
+  await events.get("modify")({ path: "Note.md" });
+  assert.equal(h.panel.surface, undefined);
+  assert.equal(h.panel.contentEl.children[0], group);
+  await desktop.dispose();
+  assert.equal(events.size, 0);
+  assert.equal(subscribers.size, 0);
+  assert.equal(start.handlers.click, undefined);
+  assert.equal(startCommand(false), false);
+  assert.equal(pauseCommand(false), false);
+  assert.equal(resumeCommand(false), false);
+  await legacy();
+  await open();
+  assert.equal(h.panel, undefined);
+  assert.equal(starting.mock.callCount(), 2);
+});
+
+test("operational entry waits for layout and registers one command set through unload", async () => {
+  const require = createRequire(import.meta.url);
+  const module = { exports: {} };
+  const root = "/pilot/Architecture-Knowledge-Pilot";
+  const env = { OKP_COPIED_READ_ONLY: "1", OKP_COPIED_OPERATIONAL: "1" };
+  const calls = [];
+  const commands = [];
+  const owner = {
+    snapshot: () => ({ phase: "idle" }),
+    start: async () => calls.push("start"),
+    dispose: async () => calls.push("dispose"),
+  };
+  const ready = Promise.withResolvers();
+  const payload = {
+    "copied-operational-owner.cjs": {
+      visiblePath: () => true,
+      createCopiedOperationalOwner: async () => owner,
+    },
+    "copied-search-view.cjs": viewApi,
+    "copied-index-controls.cjs": require("../plugin/desktop/copied-index-controls.cjs"),
+  };
+  runInNewContext(readFileSync(require.resolve("../plugin/desktop/entry.cjs"), "utf8"), {
+    module,
+    console,
+    process: { env, type: "renderer", platform: "linux", arch: "x64", getuid: () => 1 },
+    require(id) {
+      if (id === "node:fs")
+        return {
+          lstatSync: () => ({ isDirectory: () => true, uid: 1, mode: 0o700 }),
+          realpathSync: (path) => path,
+        };
+      if (id.startsWith(`${root}/.obsidian/plugins/okp-basic-search/payload/plugin/desktop/`))
+        return payload[id.split("/").at(-1)];
+      return require(id);
+    },
+  });
+  class FileSystemAdapter {
+    getBasePath() {
+      return root;
+    }
+  }
+  const Plugin = module.exports.createDesktopPlugin({
+    Plugin: class {},
+    FileSystemAdapter,
+    ItemView,
+    apiVersion: "1.16.2",
+  });
+  const plugin = new Plugin();
+  const events = new Map();
+  let layout;
+  plugin.manifest = { id: "okp-basic-search", dir: ".obsidian/plugins/okp-basic-search" };
+  plugin.app = {
+    vault: {
+      adapter: new FileSystemAdapter(),
+      configDir: ".obsidian",
+      on(event, callback) {
+        events.set(event, callback);
+        return event;
+      },
+      offref: (event) => events.delete(event),
+    },
+    workspace: {
+      layoutReady: false,
+      onLayoutReady: (callback) => (layout = callback),
+      getLeavesOfType: () => [],
+    },
+  };
+  plugin.registerEvent = () => {};
+  plugin.registerView = () => {};
+  plugin.addCommand = (command) => commands.push(command);
+  plugin.addRibbonIcon = () => {
+    ready.resolve();
+    return { remove() {} };
+  };
+  await plugin.onload();
+  assert.equal(commands.length, 0);
+  layout();
+  layout();
+  await ready.promise;
+  assert.equal(events.size, 4);
+  assert.equal(commands.length, 5);
+  assert.equal(new Set(commands.map(({ id }) => id)).size, 5);
+  const start = commands.find(({ id }) => id === "start-okp-index").checkCallback;
+  assert.equal(start(false), true);
+  plugin.onunload();
+  await plugin.retirement;
+  assert.equal(start(false), false);
+  assert.equal(events.size, 0);
+  assert.deepEqual(calls, ["start", "dispose"]);
+});
 
 function harness(t) {
   const h = statusHost(VIEW_TYPE);
@@ -87,7 +299,26 @@ test("command and search ribbon share one native leaf and focus existing control
   assert.equal(counts().starts, 2);
 });
 
-for (const entry of ["command", "ribbon"]) {
+function registerAccessLossView(ItemView, f, operational) {
+  const { plugin } = f.host;
+  if (!operational) return registerCopiedDesktopSearch(ItemView, plugin, () => f.register());
+  const reader = f.register(undefined, { callbacks: false });
+  let phase = "idle";
+  const owner = {
+    ...reader,
+    snapshot: () => ({ phase, aggregate: null }),
+    subscribe: () => () => {},
+    checkAdmission() {
+      if (reader.checkAdmission()) return true;
+      phase = "unavailable";
+      return false;
+    },
+  };
+  return registerCopiedDesktopSearch(ItemView, plugin, () => owner, true, false);
+}
+
+for (const entry of ["command", "ribbon", "operational command", "operational ribbon", "legacy"]) {
+  const operational = entry !== "command" && entry !== "ribbon";
   for (const timing of ["before reveal", "during reveal", "during rejected reveal"]) {
     test(`native ${entry} withdraws retained hits on silent access loss ${timing}`, async (t) => {
       const f = fixture(t);
@@ -104,7 +335,7 @@ for (const entry of ["command", "ribbon"]) {
       class SearchItemView extends ItemView {
         contentEl = new CaptureModal().contentEl;
       }
-      const desktop = registerCopiedDesktopSearch(SearchItemView, plugin, () => f.register());
+      const desktop = registerAccessLossView(SearchItemView, f, operational);
       t.after(desktop.dispose);
       const command = commands.find(({ id }) => id === "open-okp-search").callback;
       await command();
@@ -118,11 +349,39 @@ for (const entry of ["command", "ribbon"]) {
         f.host.root = "/pilot/Copy/Notes";
         if (timing === "during rejected reveal") throw Error("Reveal failed");
       };
-      if (timing === "before reveal") loseAccess();
-      else h.beforeReveal = loseAccess;
+      const activate = entry.endsWith("ribbon")
+        ? ribbon
+        : entry === "legacy"
+          ? commands.find(({ id }) => id === "copied-read-only-search").callback
+          : command;
+      const beforeReveal = timing === "before reveal";
+      const release = Promise.withResolvers();
+      let observed;
+      if (beforeReveal) {
+        loseAccess();
+        h.beforeReveal = async () => {
+          observed = {
+            closed: surface.closed,
+            hits: [...surface.hits],
+            text: h.panel.contentEl.textContent,
+          };
+          await release.promise;
+        };
+      } else h.beforeReveal = loseAccess;
 
-      await (entry === "command" ? command : ribbon)();
-      assert.equal(h.revealed, timing === "before reveal" ? 1 : 2);
+      const activation = activate();
+      if (beforeReveal) {
+        await new Promise((resolve) => setImmediate(resolve));
+        release.resolve();
+      }
+      await activation;
+      assert.equal(h.revealed, beforeReveal && !operational ? 1 : 2);
+      if (beforeReveal && operational) {
+        assert.equal(observed.closed, true);
+        assert.deepEqual(observed.hits, []);
+        assert.doesNotMatch(observed.text, /Exact copied note/u);
+        assert.match(observed.text, /Index unavailable/u);
+      } else if (beforeReveal) assert.equal(observed, undefined);
       assert.equal(focus.mock.callCount(), 0);
       assert.equal(surface.closed, true);
       assert.deepEqual(surface.hits, []);

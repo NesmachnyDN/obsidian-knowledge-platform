@@ -240,15 +240,6 @@ async function releaseClosedPilot(session, modal, release) {
   release(session);
 }
 
-async function retireManagedRegistration(pending, maintenance, isQuarantined) {
-  // Drain startup, reader and modal before checking quarantine. An unproved
-  // startup or binary lease retirement must retain the writer reservation.
-  const outcomes = await Promise.allSettled(pending);
-  if (isQuarantined() || outcomes.some((outcome) => outcome.status === "rejected"))
-    throw Error("UNRETIRED");
-  await maintenance?.close();
-}
-
 function checkSelection(maintenance, app, vaultRoot) {
   try {
     if (app.vault.adapter.getBasePath() !== vaultRoot) return false;
@@ -290,7 +281,7 @@ async function openManaged(start, current, own, publish, retireStartup) {
   try {
     session = await start(current);
   } catch (error) {
-    if (!current() && error?.message === "REVOKED") return;
+    if (!current() && error?.message === "REVOKED" && !error.retirement) return;
     throw error;
   }
   own(session);
@@ -304,13 +295,6 @@ async function openManaged(start, current, own, publish, retireStartup) {
     await retireStartup(session);
     throw error;
   }
-}
-
-function invalidateCopied(maintenance, clearReceipt, opening, active) {
-  maintenance.close();
-  clearReceipt();
-  if (opening) opening.invalidated = true;
-  active?.close();
 }
 
 function requireAdmission(admitted, maintenance, isDisposed, getActive) {
@@ -336,9 +320,10 @@ function createOwnedSurface(Modal, app, session, vaultRoot, guards, release, qua
   );
 }
 
-function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary, status) {
+function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary, status, options) {
   const { app } = plugin;
   const copied = maintenance?.profile === COPIED_CORPUS_PROFILE;
+  const externalOwner = copied && options?.callbacks === false;
   const clearReceipt = binary?.notice?.clear ?? (() => {});
   let active,
     owned,
@@ -352,7 +337,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
     if (registered && !disposed && !quarantined && checkSelection(maintenance, app, vaultRoot))
       return true;
     if (copied && registered && !disposed) {
-      invalidateCopied(maintenance, clearReceipt, opening, active);
+      registration.invalidateCopied(maintenance, clearReceipt, opening, active);
       return false;
     }
     // Observed access loss fences navigation even without the optional status UI.
@@ -382,14 +367,10 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
     session.revoke();
     return session.exited.then(() => release(session));
   }
-  async function retireStartup(session) {
-    try {
-      await retire(session);
-    } catch (error) {
-      quarantined = true;
-      throw error;
-    }
+  function markQuarantined() {
+    quarantined = true;
   }
+  const retireStartup = (session) => registration.retireStartup(session, retire, markQuarantined);
   async function prepare(refreshOnly = false, Surface = Modal) {
     if (!canPrepare(opening, admitted, owned, active, refreshOnly)) return;
     const settled = Promise.withResolvers();
@@ -405,8 +386,9 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
       if (current() && ready && !refreshOnly)
         await openManaged(start, current, (session) => (owned = session), show, retireStartup);
     } catch (error) {
-      status?.state(error?.message === "REVOKED" ? "unavailable" : "failed");
-      throw Error("PILOT_UNAVAILABLE");
+      await registration.failPreparation(error, copied, status, markQuarantined, () => {
+        if (!disposed) registration.invalidateCopied(maintenance, clearReceipt, opening, active);
+      });
     } finally {
       opening = undefined;
       settled.resolve();
@@ -428,7 +410,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
     const getActive = () => active;
     const readerFailed = () => {
       if (disposed || owned !== session || active?.closed) return;
-      invalidateCopied(maintenance, clearReceipt, opening, active);
+      registration.invalidateCopied(maintenance, clearReceipt, opening, active);
     };
     const guards = {
       maintenance,
@@ -445,7 +427,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
   }
   function notify(event, path) {
     if (!registered) return;
-    if (copied) return invalidateCopied(maintenance, clearReceipt, opening, active);
+    if (copied) return registration.invalidateCopied(maintenance, clearReceipt, opening, active);
     const relative = eventPath(maintenance?.selection, event, path);
     if (relative === null) return;
     if (opening) return invalidateOpening(opening, maintenance, disposed);
@@ -464,11 +446,8 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
     if (closing) return closing;
     maintenance?.hint?.("uncertain");
     const pending = [opening?.done, owned?.exited, active?.idle];
-    active?.close();
-    if (maintenance || binary) {
-      closing = retireManagedRegistration(pending, maintenance, () => quarantined);
-      if (binary?.notice) closing = binary.notice.retirement(closing);
-    }
+    if (!registration.closeReader(externalOwner, opening, active, owned)) quarantined = true;
+    closing = registration.finishRetirement(pending, maintenance, binary, () => quarantined);
     return closing;
   }
   const actions = registration.registerOwnedActions(plugin, {
@@ -479,6 +458,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
     notify,
     dispose,
     admitted,
+    options,
   });
   registered = true;
   return actions;

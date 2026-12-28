@@ -36,6 +36,7 @@ function registerCopiedReadPilot(
   start,
   operations,
   Notice,
+  options,
 ) {
   if (
     root !== "/pilot/Architecture-Knowledge-Pilot" ||
@@ -51,7 +52,7 @@ function registerCopiedReadPilot(
     throw Error("REVOKED");
   operations.check();
   const binary = { nativeHandoff: true, notice: observedModal.createDocxNotice(Notice) };
-  return registerOwnedPilot(Modal, plugin, root, start, operations, binary);
+  return registerOwnedPilot(Modal, plugin, root, start, operations, binary, undefined, options);
 }
 
 // Registration may fail after the host retains a callback. Revoke admission
@@ -98,7 +99,7 @@ function registerPilotCallbacks(
 
 function registerOwnedActions(
   plugin,
-  { mixed, maintenance, prepare, open, notify, dispose, admitted },
+  { mixed, maintenance, prepare, open, notify, dispose, admitted, options },
 ) {
   const managed = Boolean(maintenance);
   const callbacks = {
@@ -108,7 +109,8 @@ function registerOwnedActions(
     callback: managed ? () => prepare() : open,
     refresh: maintenance?.selection ? () => prepare(true) : undefined,
   };
-  registerPilotCallbacks(plugin, callbacks, notify, dispose);
+  if (!callbacks.copied || options?.callbacks !== false)
+    registerPilotCallbacks(plugin, callbacks, notify, dispose);
   return {
     notify,
     dispose,
@@ -119,7 +121,82 @@ function registerOwnedActions(
   };
 }
 
+// Retire retained disclosures before the caller returns a physical retirement receipt.
+function fenceCopiedReader(opening, active, owned) {
+  if (opening) opening.invalidated = true;
+  try {
+    active?.invalidate();
+    active?.close();
+    if (owned && !active) owned.revoke();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function confirmStartupRetirement(error) {
+  try {
+    if (error.retirement) await error.retirement;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function invalidateCopied(maintenance, clearReceipt, opening, active) {
+  maintenance.close();
+  clearReceipt();
+  if (opening) opening.invalidated = true;
+  active?.close();
+}
+
+async function retireManagedRegistration(pending, maintenance, isQuarantined) {
+  // Drain startup, reader and modal before checking quarantine. An unproved
+  // startup or binary lease retirement must retain the writer reservation.
+  const outcomes = await Promise.allSettled(pending);
+  if (isQuarantined() || outcomes.some((outcome) => outcome.status === "rejected"))
+    throw Error("UNRETIRED");
+  await maintenance?.close();
+}
+
+function closeReader(externalOwner, opening, active, owned) {
+  if (externalOwner) return fenceCopiedReader(opening, active, owned);
+  active?.close();
+  return true;
+}
+
+function finishRetirement(pending, maintenance, binary, isQuarantined) {
+  if (!maintenance && !binary) return undefined;
+  const closing = retireManagedRegistration(pending, maintenance, isQuarantined);
+  return binary?.notice ? binary.notice.retirement(closing) : closing;
+}
+
+async function failPreparation(error, copied, status, quarantine, invalidate) {
+  if (copied) {
+    if (!(await confirmStartupRetirement(error))) quarantine();
+    invalidate();
+  }
+  status?.state(error?.message === "REVOKED" ? "unavailable" : "failed");
+  throw Error("PILOT_UNAVAILABLE");
+}
+
+async function retireStartup(session, retire, quarantine) {
+  try {
+    await retire(session);
+  } catch (error) {
+    quarantine();
+    throw error;
+  }
+}
+
 module.exports = {
+  retireStartup,
+  closeReader,
+  finishRetirement,
+  failPreparation,
+  fenceCopiedReader,
+  confirmStartupRetirement,
+  invalidateCopied,
   guardCopiedPin,
   registerCopiedReadPilot,
   registerOwnedActions,

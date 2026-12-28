@@ -9,6 +9,7 @@ import {
   opendirSync,
   readlinkSync,
   realpathSync,
+  unlinkSync,
 } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -76,6 +77,34 @@ export function inventoryStamp(stat) {
 
 export function unchanged(expected, actual) {
   if (!sameStat(expected, actual)) throw Error("fixture-inventory-changed");
+}
+
+// Only retire the still-owned single-link staging inode. Keep its descriptor
+// live until cleanup completes; a replaced/absent name is not ours to unlink.
+export function closeTemporaryPublication(file, temporary, published, syncParent = () => {}) {
+  try {
+    if (published) return;
+    const owned = fstatSync(file, { bigint: true });
+    let named;
+    try {
+      named = lstatSync(temporary, { bigint: true });
+    } catch (error) {
+      if (error.code === "ENOENT") return;
+      throw error;
+    }
+    if (
+      owned.isFile() &&
+      owned.nlink === 1n &&
+      named.isFile() &&
+      owned.dev === named.dev &&
+      owned.ino === named.ino
+    ) {
+      unlinkSync(temporary);
+      syncParent();
+    }
+  } finally {
+    closeSync(file);
+  }
 }
 
 function entries(root, admitted) {

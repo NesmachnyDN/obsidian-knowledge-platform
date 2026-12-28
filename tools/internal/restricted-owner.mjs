@@ -10,7 +10,11 @@ import {
 import { persistentRestrictedOwner } from "../../core/fixture-lifecycle.mjs";
 import { readNamedView } from "../../core/named-sources.mjs";
 import { pilotIndexStamp, pilotPaths } from "./named-pilot-paths.mjs";
-import { bindRestrictedAuthority, publishedRecoveryToken } from "./named-pilot-authority.mjs";
+import {
+  bindRestrictedAuthority,
+  publishedRecoveryToken,
+  recordCopiedRotation,
+} from "./named-pilot-authority.mjs";
 import { ordinaryInventory, visitRestrictedPracticalInventory } from "./ordinary-grant.mjs";
 import {
   loadRestrictedCatalogRows,
@@ -44,6 +48,7 @@ import {
   encodeStat,
   openDiscoveryCheckpoint,
   initialValidation,
+  bindVersionFence,
   validationSnapshot,
   verifyOpenedCatalogue,
 } from "./restricted-discovery.mjs";
@@ -198,13 +203,6 @@ function closeOwnerResources(view, memo, active, prior, lease) {
     }
   }
 }
-function bindVersionFence(db) {
-  const version = db.prepare("PRAGMA data_version");
-  const initial = version.get().data_version;
-  return () => {
-    if (version.get().data_version !== initial) throw Error("evidence-unavailable");
-  };
-}
 function pauseDiscovery(memo, token, mixedWriter, prior, active, resumed) {
   if (!mixedWriter && prior.count && active === prior && !resumed) memo.advance(token, "");
   else memo.flush();
@@ -220,13 +218,14 @@ function ownerOperations(options, session) {
     return publishedRecoveryToken(root, session.published, prior);
   }
   function publish(observed, discovery) {
-    function verifyPrior() {
+    function verifyPrior(staged) {
       if (mixedWriter) memo.verifyCatalogue(prior, "publish-pressure", checkpoint);
       else prior.verify();
       if (discovery?.verifyPrior) {
         if (!discovery.completionRetry) discovery.verifyPrior();
       } else observed.verify();
       checkpoint();
+      if (mixedWriter && staged) recordCopiedRotation(prior, staged, checkpoint);
     }
     if (discovery?.changed) {
       const published = saveRestrictedCatalog(paths.catalog, discovery.desired, verifyPrior);
