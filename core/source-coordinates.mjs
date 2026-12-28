@@ -20,13 +20,28 @@ export function isNamedSourceId(id) {
   return typeof id === "string" && SOURCE_ID.test(id);
 }
 
+// Markdown originals are opened by exact local file identity, not a native
+// binary link. Linux permits an embedded colon in such a leaf; do not broaden
+// directory, drive-like, binary or non-Linux coordinates.
+function supportedPunctuation(path) {
+  if (!path.includes(":")) return true;
+  const leaf = path.slice(path.lastIndexOf("/") + 1);
+  return (
+    process.platform === "linux" &&
+    leaf.endsWith(".md") &&
+    !path.slice(0, path.lastIndexOf("/") + 1).includes(":") &&
+    !/^[A-Za-z]:/u.test(leaf)
+  );
+}
+
 function isNamedPath(path, profile) {
   if (
     typeof path !== "string" ||
     path.length > 1024 ||
     !path.isWellFormed() ||
     !profile ||
-    /[\\:\p{Cc}]/u.test(path)
+    /[\\\p{Cc}]/u.test(path) ||
+    !supportedPunctuation(path)
   )
     return false;
   const bytes = Buffer.byteLength(path);
