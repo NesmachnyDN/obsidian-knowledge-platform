@@ -472,3 +472,11 @@ export function verifyOpenedCatalogue(prior, memo, scan) {
   if (scan) memo.verifyCatalogue(prior, "post-admission-pressure", scan);
   else prior.verify();
 }
+
+export function bindVersionFence(db) {
+  const version = db.prepare("PRAGMA data_version");
+  const initial = version.get().data_version;
+  return () => {
+    if (version.get().data_version !== initial) throw Error("evidence-unavailable");
+  };
+}

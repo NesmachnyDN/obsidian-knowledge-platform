@@ -2,16 +2,11 @@
 // owns the sole reader, disclosure checks, navigation and retirement.
 const VIEW_TYPE = "okp-search";
 
-function registerCopiedDesktopSearch(ItemView, plugin, registerOwner) {
-  const workspace = plugin.app.workspace;
-  let registration,
-    ribbon,
-    pending,
-    opening,
-    retirement,
-    disposed = false;
-
-  class SearchView extends ItemView {
+function makeSearchView(
+  ItemView,
+  { controls, isDisposed, getRegistration, current, views, activate },
+) {
+  return class SearchView extends ItemView {
     getViewType() {
       return VIEW_TYPE;
     }
@@ -22,25 +17,100 @@ function registerCopiedDesktopSearch(ItemView, plugin, registerOwner) {
       return "search";
     }
     async onOpen() {
+      if (isDisposed() || this.closing) return;
+      this.searchEl = this.contentEl;
+      if (controls) {
+        this.contentEl.empty();
+        this.indexControls = controls.mountIndexControls(this.contentEl, getRegistration(), () =>
+          current(this),
+        );
+        views.add(this);
+        this.searchEl = this.contentEl.createEl("div", { attr: { style: "min-width:0;" } });
+      }
       this.idle();
     }
     async onClose() {
       this.closing = true;
+      views.delete(this);
       try {
-        this.surface?.close();
+        this.indexControls?.dispose();
       } finally {
-        this.contentEl.empty();
+        try {
+          this.surface?.close();
+        } finally {
+          this.contentEl.empty();
+        }
       }
     }
     idle(message = "Open OKP Search to start a verified search.") {
-      this.contentEl.empty();
-      if (disposed || this.closing) return;
-      this.contentEl.createEl("p", { text: message, attr: { role: "status" } });
-      this.contentEl
+      if (isDisposed() || this.closing) return;
+      this.searchEl.empty();
+      this.searchEl.createEl("p", { text: message, attr: { role: "status" } });
+      this.searchEl
         .createEl("button", { text: "Open OKP Search", attr: { type: "button" } })
         .addEventListener("click", activate);
     }
+  };
+}
+
+function canReveal(controls, disposed, leaf, owns, admittedLeaf) {
+  // Withdraw stale evidence before revealing even an operational control-only view.
+  const admitted = admittedLeaf(leaf);
+  return controls ? !disposed && leaf && owns(leaf) : admitted;
+}
+
+function registerOperationalCommands(plugin, owner, activate, isDisposed) {
+  plugin.addCommand({
+    id: "copied-read-only-search",
+    name: "Search OKP copied corpus (read-only)",
+    callback: activate,
+  });
+  for (const [action, name, phases] of [
+    ["start", "Start OKP index reconciliation", ["idle", "reconciled"]],
+    ["pause", "Pause OKP indexing after the current window", ["indexing"]],
+    ["resume", "Resume OKP index reconciliation", ["idle", "paused"]],
+  ]) {
+    plugin.addCommand({
+      id: `${action}-okp-index`,
+      name,
+      checkCallback(checking) {
+        if (isDisposed() || !phases.includes(owner.snapshot().phase)) return false;
+        if (!checking)
+          void owner[action]().catch(() => {
+            // The owner publishes the unavailable state without private error details.
+          });
+        return true;
+      },
+    });
   }
+}
+
+function registerCopiedDesktopSearch(
+  ItemView,
+  plugin,
+  registerOwner,
+  operational = false,
+  listen = true,
+) {
+  const controls = operational ? require("./copied-index-controls.cjs") : null;
+  const views = new Set();
+  let stopChanges;
+  const workspace = plugin.app.workspace;
+  let registration,
+    ribbon,
+    pending,
+    opening,
+    retirement,
+    disposed = false;
+
+  const SearchView = makeSearchView(ItemView, {
+    controls,
+    isDisposed: () => disposed,
+    getRegistration: () => registration,
+    current: (view) => current(view),
+    views,
+    activate,
+  });
 
   const owns = (leaf) => leaf.getViewState().type === VIEW_TYPE && leaf.view instanceof SearchView;
   const current = (view) =>
@@ -50,7 +120,7 @@ function registerCopiedDesktopSearch(ItemView, plugin, registerOwner) {
     return class PanelSurface {
       static persistent = true;
       persistent = true;
-      contentEl = view.contentEl;
+      contentEl = view.searchEl;
       setTitle() {}
       open() {
         if (!current(view) || view.surface) throw Error("REVOKED");
@@ -90,17 +160,23 @@ function registerCopiedDesktopSearch(ItemView, plugin, registerOwner) {
 
   function admittedLeaf(leaf) {
     // Admission also withdraws retained evidence synchronously on loss.
-    return !disposed && registration.checkAdmission() && leaf && owns(leaf);
+    if (disposed) return false;
+    const admitted = registration.checkAdmission();
+    if (controls && !admitted) {
+      for (const view of views) view.indexControls.render();
+    }
+    return admitted && leaf && owns(leaf);
   }
   function admittedView(view) {
-    return current(view) && registration.checkAdmission();
+    return current(view) && admittedLeaf(view.leaf);
   }
   async function show() {
     if (disposed || opening) return;
     opening = true;
     try {
       const leaf = await findLeaf();
-      if (!admittedLeaf(leaf)) return;
+      // Operational controls must remain reachable during maintenance and failure.
+      if (!canReveal(controls, disposed, leaf, owns, admittedLeaf)) return;
       try {
         await workspace.revealLeaf(leaf);
       } catch (error) {
@@ -137,7 +213,13 @@ function registerCopiedDesktopSearch(ItemView, plugin, registerOwner) {
     if (disposed) return retirement;
     disposed = true;
     try {
-      retirement = registration?.dispose();
+      try {
+        stopChanges?.();
+        for (const view of views) view.indexControls.dispose();
+        views.clear();
+      } finally {
+        retirement = registration?.dispose();
+      }
       return retirement;
     } finally {
       try {
@@ -151,8 +233,10 @@ function registerCopiedDesktopSearch(ItemView, plugin, registerOwner) {
 
   try {
     registration = registerOwner();
+    if (controls && listen) stopChanges = controls.forwardVaultChanges(plugin, registration);
     plugin.registerView(VIEW_TYPE, (leaf) => new SearchView(leaf));
     plugin.addCommand({ id: "open-okp-search", name: "Open OKP Search", callback: activate });
+    if (controls) registerOperationalCommands(plugin, registration, activate, () => disposed);
     ribbon = plugin.addRibbonIcon("search", "OKP Search", activate);
   } catch (cause) {
     const retirement = registration ? Promise.resolve(dispose()) : cause.retirement;

@@ -25,8 +25,8 @@ core/source-primitives.mjs
 core/storage/fixture-repair.mjs
 core/storage/lexical-storage.mjs
 core/storage/pdf-publication.mjs
-core/storage/practical-proof.mjs
 core/storage/phrase-count.mjs
+core/storage/practical-proof.mjs
 core/storage/scale-reads.mjs
 core/storage/schema/0005-fixture-binding.sql
 core/storage/schema/0005-index.sql
@@ -36,6 +36,10 @@ core/storage/shared-fixture-binding.mjs
 core/synthetic-replay.mjs
 package-lock.json
 package.json
+plugin/desktop/copied-index-controls.cjs
+plugin/desktop/copied-index-coordinator.cjs
+plugin/desktop/copied-operational-owner.cjs
+plugin/desktop/copied-operational-receipt.cjs
 plugin/desktop/copied-read.cjs
 plugin/desktop/copied-search-view.cjs
 plugin/desktop/index-status.cjs
@@ -59,6 +63,7 @@ tools/internal/copied-corpus.mjs
 tools/internal/copied-discovery.mjs
 tools/internal/copied-maintenance-launcher.mjs
 tools/internal/copied-maintenance-reply.mjs
+tools/internal/copied-rotation-proof.mjs
 tools/internal/copied-native-adapters.mjs
 tools/internal/copied-native-host.mjs
 tools/internal/current-fixture-binding.mjs

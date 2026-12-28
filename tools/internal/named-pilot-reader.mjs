@@ -25,7 +25,7 @@ import {
   bindNamedPilotAuthorityAsync,
   bindRestrictedAuthorityAsync,
 } from "./named-pilot-authority.mjs";
-import { spawnOwnedReader } from "./owned-reader-launch.mjs";
+import { retireUnboundReader, spawnOwnedReader } from "./owned-reader-launch.mjs";
 import { validToken } from "./markdown-maintenance-protocol.mjs";
 import {
   checkPortableWorker,
@@ -182,9 +182,14 @@ function launchNamedReader(root, mode, launch, binding, asyncAuthority = false) 
         : bindMarkdownObservedChild(child, binding, undefined, mode, true, asyncAuthority);
     void session.exited.then(binding.close);
     return session;
-  } catch {
-    child?.kill("SIGKILL");
+  } catch (error) {
+    const failure = Error("CHILD_EXIT");
+    if (child || error?.retirement) {
+      failure.retirement = Promise.all([child && retireUnboundReader(child), error?.retirement]);
+      // A caller can await the original rejection without an unhandled rejection.
+      void failure.retirement.catch(() => {});
+    }
     binding.close();
-    throw Error("CHILD_EXIT");
+    throw failure;
   }
 }

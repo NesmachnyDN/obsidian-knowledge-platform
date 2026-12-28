@@ -7,7 +7,7 @@ import { validMaintenanceReply } from "./markdown-maintenance-protocol.mjs";
 export function ownMaintenanceChild(
   child,
   request,
-  { timeoutMs = 60_000, cancelled = false, ordinary = false, profile } = {},
+  { timeoutMs = 60_000, cancelled = false, ordinary = false, profile, enrolled } = {},
 ) {
   const done = Promise.withResolvers();
   let failure,
@@ -15,9 +15,16 @@ export function ownMaintenanceChild(
     received = 0,
     closed = false;
   const deadline = performance.now() + timeoutMs;
+  const enrollmentDeadline = Math.min(deadline, performance.now() + 5000);
+  let polling, retirement;
   function stop(code) {
     if (failure) return;
     failure = code;
+    clearTimeout(polling);
+    if (enrolled && !closed) {
+      // Reject without acknowledging close or releasing the launcher reservation.
+      retirement = setTimeout(() => done.reject(Error("NATIVE_RETIREMENT_UNCONFIRMED")), 5000);
+    }
     // A failed spawn can expose a handle with no positive PID before its
     // asynchronous error/close. Never signal that handle (PID 0 is a group).
     if (!closed && Number.isSafeInteger(child.pid) && child.pid > 0) child.kill("SIGKILL");
@@ -39,12 +46,22 @@ export function ownMaintenanceChild(
     else if (received > MAX_RESPONSE_BYTES + 4) stop("BAD_RESPONSE");
     else reader.push(chunk);
   });
+  if (enrolled) child.once("exit", () => clearTimeout(polling));
   child.stdout?.on("error", () => stop("CHILD_EXIT"));
   child.stdin?.on("error", () => stop("CHILD_EXIT"));
-  child.on("error", () => stop("CHILD_EXIT"));
+  child.on("error", (error) => {
+    stop("CHILD_EXIT");
+    if (enrolled && error.message === "NATIVE_RETIREMENT_UNCONFIRMED") {
+      clearTimeout(timer);
+      clearTimeout(retirement);
+      done.reject(error);
+    }
+  });
   child.once("close", (code, signal) => {
     closed = true;
     clearTimeout(timer);
+    clearTimeout(polling);
+    clearTimeout(retirement);
     reader.end();
     if (!reply || code !== 0 || signal) failure ??= "CHILD_EXIT";
     // Close can arrive before an overdue timer callback.
@@ -52,14 +69,28 @@ export function ownMaintenanceChild(
     if (failure) done.reject(Error(failure));
     else done.resolve(reply);
   });
-  if (cancelled) stop("CLOSED");
-  else if (!child.stdin || !child.stdout) stop("CHILD_EXIT");
-  else {
+  function dispatch() {
+    if (closed || failure) return;
+    if (enrolled) {
+      if (performance.now() >= enrollmentDeadline) return stop("TIMEOUT");
+      try {
+        if (!enrolled()) {
+          polling = setTimeout(dispatch, 5);
+          return;
+        }
+      } catch {
+        return stop("CHILD_EXIT");
+      }
+      if (performance.now() >= enrollmentDeadline) return stop("TIMEOUT");
+    }
     try {
       child.stdin.end(encodeFrame(request, MAX_REQUEST_BYTES));
     } catch {
       stop("BAD_REQUEST");
     }
   }
+  if (cancelled) stop("CLOSED");
+  else if (!child.stdin || !child.stdout) stop("CHILD_EXIT");
+  else dispatch();
   return { done: done.promise, cancel: () => stop("CLOSED") };
 }

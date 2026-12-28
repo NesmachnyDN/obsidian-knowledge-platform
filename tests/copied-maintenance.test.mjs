@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readInventoryFile as readInventory } from "../tools/fixture-inventory.mjs";
 import { register } from "node:module";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
@@ -219,6 +223,7 @@ const launcherUrl = new URL(
   import.meta.url,
 );
 const hostUrl = new URL("../tools/internal/native-host.mjs?test", import.meta.url);
+const rotationUrl = new URL("../tools/internal/copied-rotation-proof.mjs?test", import.meta.url);
 const loader = `
 let routes;
 export function initialize(data) {
@@ -238,6 +243,12 @@ register(`data:text/javascript,${encodeURIComponent(loader)}`, {
     [hostUrl.href]: {
       "node:fs": import.meta.url,
       "./ordinary-grant.mjs": import.meta.url,
+    },
+    [rotationUrl.href]: {
+      "node:fs": import.meta.url,
+      "../fixture-inventory.mjs": import.meta.url,
+      "./named-pilot-paths.mjs": import.meta.url,
+      "./native-host.mjs": import.meta.url,
     },
   },
 });
@@ -284,11 +295,13 @@ export function readdirSync(path) {
   assert.equal(path, "/native-input");
   return [];
 }
-export function lstatSync(path) {
+export function lstatSync(path, options) {
+  if (rotationControl) return fs.lstatSync(rotationPath(path), options);
   assert.equal(path, "/copied-native-authority.json");
   return { isFile: () => true, size: 1 };
 }
 export function writeFileSync(path, value) {
+  if (rotationControl) return fs.writeFileSync(path, value);
   assert.equal(path, "/writer.kill");
   assert.equal(value, "1\n");
   fixture.kills++;
@@ -306,6 +319,77 @@ export function checkPortableWorker(ticket, root) {
 export function spawn(...args) {
   return fixture.spawn(...args);
 }
+
+let rotationControl;
+
+function rotationPath(path) {
+  return path.startsWith("/pilot/control") ? path.replace("/pilot/control", rotationControl) : path;
+}
+
+export const { closeSync, constants, fstatSync, fsyncSync, readSync, renameSync, unlinkSync } = fs;
+export { closeTemporaryPublication, unchanged } from "../tools/fixture-inventory.mjs";
+export function openSync(path, ...args) {
+  return fs.openSync(rotationPath(path), ...args);
+}
+export function realpathSync(path) {
+  assert.equal(fs.realpathSync(rotationPath(path)), rotationPath(path));
+  return path;
+}
+export function readInventoryFile(path, ...args) {
+  return readInventory(rotationPath(path), ...args);
+}
+export function pilotPaths(root, profile) {
+  assert.equal(profile, COPIED_CORPUS_PROFILE);
+  return {
+    root,
+    sources: rotationControl,
+    db: join(root, "index.sqlite"),
+    grant: { stamp: token },
+  };
+}
+export function requireCopiedNativeEnrollment(path) {
+  assert.equal(path, sources);
+}
+
+test("worker rejects a substituted rotation file and preserves the replacement", async (t) => {
+  const { armCopiedRotation, recordCopiedRotation } = await import(rotationUrl.href);
+  const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "okp-rotation-")));
+  rotationControl = join(root, "control");
+  t.after(() => {
+    rotationControl = undefined;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  fs.mkdirSync(rotationControl, { mode: 0o700 });
+  const receipt = join(rotationControl, "token.json");
+  const bytes = JSON.stringify({ root, token });
+  fs.writeFileSync(receipt, bytes, { mode: 0o600 });
+  fs.writeFileSync(join(root, "index.sqlite"), "");
+  armCopiedRotation(root, token);
+  let replacement;
+  const prior = {
+    root,
+    token,
+    profile: COPIED_CORPUS_PROFILE,
+    checkCoordinates() {},
+  };
+  const staged = { stat: fs.statSync(receipt, { bigint: true }), digest: next };
+  assert.throws(
+    () =>
+      recordCopiedRotation(prior, staged, () => {
+        const name = fs
+          .readdirSync(rotationControl)
+          .find((item) => item.startsWith("rotation.json."));
+        assert.ok(name);
+        replacement = join(rotationControl, name);
+        fs.renameSync(replacement, join(root, "original-stage"));
+        fs.writeFileSync(replacement, "unique replacement", { flag: "wx", mode: 0o600 });
+      }),
+    /fixture-inventory-changed/u,
+  );
+  assert.equal(fs.readFileSync(replacement, "utf8"), "unique replacement");
+  assert.equal(fs.existsSync(join(rotationControl, "rotation.json")), false);
+  assert.equal(fs.readFileSync(receipt, "utf8"), bytes);
+});
 
 async function launcherFixture(t) {
   const { reconcileCopiedWindow: run } = await import(launcherUrl.href);
@@ -326,6 +410,16 @@ async function launcherFixture(t) {
   ]);
   const launch = t.mock.fn(() => {
     const child = fakeChild(t);
+    if (!fixture.deferEnrollment) {
+      files.set("/writer.procs", String(child.pid));
+      files.set("/writer.events", "populated 1");
+    }
+    child.once("exit", () => {
+      if (!fixture.retirementUnconfirmed) {
+        files.set("/writer.procs", "");
+        files.set("/writer.events", "populated 0");
+      }
+    });
     children.push(child);
     return child;
   });
@@ -356,6 +450,54 @@ test("fixed-scope parent admission rejects wrong membership and occupied writers
     assert.equal(launch.mock.callCount(), 0);
   }
 });
+
+test("the exact enrolled child alone receives the request", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { run, children, files, release } = await launcherFixture(t);
+  fixture.deferEnrollment = true;
+  release();
+  const operation = run(token);
+  await Promise.resolve();
+  const child = children[0];
+  assert.equal(child.stdin.read(), null);
+  files.set("/writer.procs", String(child.pid));
+  t.mock.timers.tick(5);
+  assert.equal(child.stdin.read(), null);
+  files.set("/writer.events", "populated 1");
+  t.mock.timers.tick(5);
+  assert.deepEqual(child.stdin.read(), encodeFrame(request, MAX_REQUEST_BYTES));
+  child.stdout.write(encodeFrame(paused, MAX_RESPONSE_BYTES));
+  child.emit("exit", 0, null);
+  child.emit("close", 0, null);
+  assert.deepEqual(await operation, paused);
+});
+
+for (const reason of ["foreign member", "timeout", "cancellation"]) {
+  test(`pre-enrollment ${reason} sends no bytes and waits for exact close`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { run, children, files, release } = await launcherFixture(t);
+    fixture.deferEnrollment = true;
+    const controller = new AbortController();
+    let now = 0;
+    t.mock.method(performance, "now", () => now);
+    release();
+    const operation = run(token, controller.signal);
+    await Promise.resolve();
+    const child = children[0];
+    if (reason === "foreign member") {
+      files.set("/writer.procs", "456");
+      files.set("/writer.events", "populated 1");
+    } else if (reason === "timeout") now = 5000;
+    else controller.abort();
+    t.mock.timers.tick(5);
+    assert.equal(child.stdin.read(), null);
+    assert.equal(child.kill.mock.callCount(), 1);
+    await assert.rejects(run(token), /NATIVE_WRITER_BUSY/u);
+    child.emit("exit", null, "SIGKILL");
+    child.emit("close", null, "SIGKILL");
+    await assert.rejects(operation, /CHILD_EXIT|TIMEOUT|CLOSED/u);
+  });
+}
 
 test("the launcher reserves admission through confirmed close and then admits the next window", async (t) => {
   const { run, children, launch, release } = await launcherFixture(t);
@@ -394,11 +536,13 @@ test("unconfirmed retirement keeps the launcher reserved even if the group later
   const { run, children, files, launch, release } = await launcherFixture(t);
   release();
   const settled = t.mock.fn();
-  run(token).then(settled, settled);
+  const operation = run(token);
+  operation.then(settled, settled);
   await Promise.resolve();
   assert.equal(launch.mock.callCount(), 1);
   const child = children[0];
   child.stdout.write(encodeFrame(paused, MAX_RESPONSE_BYTES));
+  fixture.retirementUnconfirmed = true;
   files.set("/writer.events", "populated 1");
   child.emit("exit", 0, null);
   // Expire the retirement check before its first delay, without firing the child timer.
@@ -408,11 +552,11 @@ test("unconfirmed retirement keeps the launcher reserved even if the group later
   await Promise.resolve();
   assert.ok(fixture.kills > 0);
   assert.equal(child.kill.mock.callCount(), 1);
-  assert.equal(settled.mock.callCount(), 0);
+  await assert.rejects(operation, /NATIVE_RETIREMENT_UNCONFIRMED/u);
   files.set("/writer.events", "populated 0");
   await assert.rejects(run(next), /^Error: NATIVE_WRITER_BUSY$/u);
   assert.equal(launch.mock.callCount(), 1);
-  assert.equal(settled.mock.callCount(), 0);
+  assert.equal(settled.mock.callCount(), 1);
 });
 
 test("one bounded frame returns the rotated token only after exact child and group close", async (t) => {

@@ -48,6 +48,7 @@ function launch(root, ticket) {
     throw Error("MAINTENANCE_FAILED");
   }
   const proxy = withNativeRetirement(child, group);
+  proxy.enrolled = () => group.enrolled(child.pid);
   proxy.once("close", () => {
     active = false;
   });
@@ -89,6 +90,7 @@ async function awaitWindow(proxy, request, signal) {
   const owned = ownMaintenanceChild(proxy, request, {
     timeoutMs: RESTRICTED_HARD_DEADLINE_MS,
     cancelled: signal?.aborted,
+    enrolled: proxy.enrolled,
     ordinary: true,
     profile: COPIED_CORPUS_PROFILE,
   });

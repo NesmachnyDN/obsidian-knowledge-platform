@@ -13,3 +13,29 @@ export function spawnOwnedWorker(executable, worker, root, args, env = { LANG: "
     shell: false,
   });
 }
+
+// A launch/bind failure is not proof that the owned child has stopped.
+// No writer may be admitted until the exact process has positively exited.
+export function retireUnboundReader(child, timeout = 2000) {
+  return new Promise((resolve, reject) => {
+    if (child.exitCode != null || child.signalCode != null) {
+      resolve();
+      return;
+    }
+    const finish = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      child.removeListener("close", finish);
+      reject(Error("READER_RETIREMENT_UNVERIFIED"));
+    }, timeout);
+    child.once("close", finish);
+    child.on("error", () => {});
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // A failed signal is not proof of exit; wait for confirmation.
+    }
+  });
+}
