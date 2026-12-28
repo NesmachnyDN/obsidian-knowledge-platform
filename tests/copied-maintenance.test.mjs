@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { register } from "node:module";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { COPIED_CORPUS_PROFILE, PRACTICAL_COORDINATES } from "../core/source-coordinates.mjs";
@@ -20,6 +21,7 @@ import {
   validCopiedMaintenanceRequest,
   validMaintenanceReply,
 } from "../tools/internal/markdown-maintenance-protocol.mjs";
+import { cacheRoot } from "../tools/internal/ordinary-grant.mjs";
 import { context, markdownCopy } from "./support/copied-corpus.mjs";
 
 const token = "a".repeat(64);
@@ -177,13 +179,17 @@ test("a real disposable copied grant outside the fixed scope is rejected before 
   );
 });
 
-function transport(t, { populated = false, timeoutMs = RESTRICTED_HARD_DEADLINE_MS } = {}) {
-  const child = Object.assign(new EventEmitter(), {
+function fakeChild(t) {
+  return Object.assign(new EventEmitter(), {
     pid: 123,
     stdin: new PassThrough(),
     stdout: new PassThrough(),
     kill: t.mock.fn(() => true),
   });
+}
+
+function transport(t, { populated = false, timeoutMs = RESTRICTED_HARD_DEADLINE_MS } = {}) {
+  const child = fakeChild(t);
   const group = {
     empty: () => !populated,
     kill: t.mock.fn(() => {}),
@@ -205,6 +211,209 @@ function transport(t, { populated = false, timeoutMs = RESTRICTED_HARD_DEADLINE_
   }
   return { child, group, proxy, closed, owned, settled, send, retire };
 }
+
+// Only the two test imports use doubles. The normal launcher and host above
+// retain their production dependencies, including the real grant denial case.
+const launcherUrl = new URL(
+  "../tools/internal/copied-maintenance-launcher.mjs?test",
+  import.meta.url,
+);
+const hostUrl = new URL("../tools/internal/native-host.mjs?test", import.meta.url);
+const loader = `
+let routes;
+export function initialize(data) {
+  routes = data;
+}
+export function resolve(specifier, context, nextResolve) {
+  const url = routes[context.parentURL]?.[specifier];
+  return url ? { url, shortCircuit: true } : nextResolve(specifier, context);
+}`;
+register(`data:text/javascript,${encodeURIComponent(loader)}`, {
+  data: {
+    [launcherUrl.href]: {
+      "node:child_process": import.meta.url,
+      "./portable-worker.mjs": import.meta.url,
+      "./native-host.mjs": hostUrl.href,
+    },
+    [hostUrl.href]: {
+      "node:fs": import.meta.url,
+      "./ordinary-grant.mjs": import.meta.url,
+    },
+  },
+});
+
+const vault = "/pilot/Copy";
+const sources = "/pilot/Copy/Notes";
+const node = new URL("../runtime/node", import.meta.url).pathname;
+const mounts = [
+  ["/scope", "/native-scope", "ro", "cgroup2"],
+  ["/scope/okp-native-writer/cgroup.procs", "/writer.procs", "rw", "cgroup2"],
+  ["/scope/okp-native-writer/cgroup.kill", "/writer.kill", "rw", "cgroup2"],
+  ["/scope/okp-native-writer/cgroup.events", "/writer.events", "ro", "cgroup2"],
+  ...["/native-rootfs", "/native-input", "/copied-native-authority.json", sources].map((path) => [
+    "/",
+    path,
+    "ro",
+    "tmpfs",
+  ]),
+]
+  .map(
+    ([root, path, mode, type], i) =>
+      `${i + 1} 0 0:1 ${root} ${path} ${mode} - ${type} none ${mode}`,
+  )
+  .join("\n");
+
+let fixture;
+export { cacheRoot };
+export function readGrant(root, profile) {
+  assert.equal(root, cacheRoot(vault));
+  assert.equal(profile, COPIED_CORPUS_PROFILE);
+  return { vault, subtree: "Notes", sources, profile };
+}
+export function readFileSync(path) {
+  const value = fixture.files.get(path);
+  assert.notEqual(value, undefined, path);
+  return value;
+}
+export function statfsSync(path) {
+  if (path === "/tmp") return { type: 0x01021994, blocks: 1, bsize: 4096 };
+  assert.ok(["/writer.procs", "/writer.kill", "/writer.events"].includes(path));
+  return { type: 0x63677270 };
+}
+export function readdirSync(path) {
+  assert.equal(path, "/native-input");
+  return [];
+}
+export function lstatSync(path) {
+  assert.equal(path, "/copied-native-authority.json");
+  return { isFile: () => true, size: 1 };
+}
+export function writeFileSync(path, value) {
+  assert.equal(path, "/writer.kill");
+  assert.equal(value, "1\n");
+  fixture.kills++;
+}
+export function admitPortableWorker(root, selectedVault) {
+  assert.equal(root, cacheRoot(vault));
+  assert.equal(selectedVault, vault);
+  return fixture.admission.promise;
+}
+export function checkPortableWorker(ticket, root) {
+  assert.equal(ticket, fixture.ticket);
+  assert.equal(root, cacheRoot(vault));
+  return node;
+}
+export function spawn(...args) {
+  return fixture.spawn(...args);
+}
+
+async function launcherFixture(t) {
+  const { reconcileCopiedWindow: run } = await import(launcherUrl.href);
+  const { admitCopiedMaintenanceHost: admit } = await import(hostUrl.href);
+  const children = [];
+  const ticket = {};
+  const admission = Promise.withResolvers();
+  const files = new Map([
+    ["/proc/self/mountinfo", mounts],
+    ["/native-scope/memory.max", "2147483648"],
+    ["/native-scope/memory.swap.max", "0"],
+    ["/native-scope/memory.swap.current", "0"],
+    ["/native-scope/cpu.max", "200000 100000"],
+    ["/native-scope/pids.max", "128"],
+    ["/native-scope/cgroup.procs", String(process.pid)],
+    ["/writer.procs", ""],
+    ["/writer.events", "populated 0"],
+  ]);
+  const launch = t.mock.fn(() => {
+    const child = fakeChild(t);
+    children.push(child);
+    return child;
+  });
+  fixture = { files, ticket, admission, spawn: launch, kills: 0 };
+  t.after(() => {
+    fixture = undefined;
+  });
+  return { run, admit, children, files, launch, release: () => admission.resolve(ticket) };
+}
+
+test("fixed-scope parent admission rejects wrong membership and occupied writers before spawn", async (t) => {
+  const { run, admit, files, launch, release } = await launcherFixture(t);
+  const root = cacheRoot(vault);
+  const pid = String(process.pid);
+  release();
+  assert.equal(admit(root).empty(), true);
+  for (const [parent, writer, populated] of [
+    ["", "", 0],
+    ["", pid, 1],
+    [pid, pid, 0],
+    [pid, "", 1],
+  ]) {
+    files.set("/native-scope/cgroup.procs", parent);
+    files.set("/writer.procs", writer);
+    files.set("/writer.events", `populated ${populated}`);
+    assert.throws(() => admit(root), /^Error: NATIVE_HOST_NOT_ADMITTED$/u);
+    await assert.rejects(run(token), /^Error: MAINTENANCE_FAILED$/u);
+    assert.equal(launch.mock.callCount(), 0);
+  }
+});
+
+test("the launcher reserves admission through confirmed close and then admits the next window", async (t) => {
+  const { run, children, launch, release } = await launcherFixture(t);
+  const first = run(token);
+  await assert.rejects(run(token), /^Error: NATIVE_WRITER_BUSY$/u);
+  assert.equal(launch.mock.callCount(), 0);
+  release();
+  await Promise.resolve();
+  assert.equal(launch.mock.callCount(), 1);
+  const child = children[0];
+  assert.deepEqual(child.stdin.read(), encodeFrame(request, MAX_REQUEST_BYTES));
+  child.stdout.write(encodeFrame(paused, MAX_RESPONSE_BYTES));
+  await assert.rejects(run(token), /^Error: NATIVE_WRITER_BUSY$/u);
+  child.emit("exit", 0, null);
+  await assert.rejects(run(token), /^Error: NATIVE_WRITER_BUSY$/u);
+  assert.equal(launch.mock.callCount(), 1);
+  child.emit("close", 0, null);
+  assert.deepEqual(await first, paused);
+
+  const second = run(next);
+  await Promise.resolve();
+  assert.equal(launch.mock.callCount(), 2);
+  const retry = children[1];
+  assert.deepEqual(
+    retry.stdin.read(),
+    encodeFrame({ op: "reconcile", token: next }, MAX_REQUEST_BYTES),
+  );
+  retry.stdout.write(encodeFrame(reconciled, MAX_RESPONSE_BYTES));
+  retry.emit("exit", 0, null);
+  retry.emit("close", 0, null);
+  assert.deepEqual(await second, reconciled);
+});
+
+test("unconfirmed retirement keeps the launcher reserved even if the group later looks empty", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { run, children, files, launch, release } = await launcherFixture(t);
+  release();
+  const settled = t.mock.fn();
+  run(token).then(settled, settled);
+  await Promise.resolve();
+  assert.equal(launch.mock.callCount(), 1);
+  const child = children[0];
+  child.stdout.write(encodeFrame(paused, MAX_RESPONSE_BYTES));
+  files.set("/writer.events", "populated 1");
+  child.emit("exit", 0, null);
+  // Expire the retirement check before its first delay, without firing the child timer.
+  let now = 0;
+  t.mock.method(performance, "now", () => (now += 10_000));
+  child.emit("close", 0, null);
+  await Promise.resolve();
+  assert.ok(fixture.kills > 0);
+  assert.equal(child.kill.mock.callCount(), 1);
+  assert.equal(settled.mock.callCount(), 0);
+  files.set("/writer.events", "populated 0");
+  await assert.rejects(run(next), /^Error: NATIVE_WRITER_BUSY$/u);
+  assert.equal(launch.mock.callCount(), 1);
+  assert.equal(settled.mock.callCount(), 0);
+});
 
 test("one bounded frame returns the rotated token only after exact child and group close", async (t) => {
   assert.equal(RESTRICTED_WORK_WINDOW_MS, 220_000);
