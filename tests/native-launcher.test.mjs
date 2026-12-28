@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
 import {
   admitNativeHost,
+  requireCopiedNativeEnrollment,
   requireNativeEnrollment,
   verifyNativeMounts,
 } from "../tools/internal/native-host.mjs";
@@ -406,6 +407,40 @@ test("actual host admission checks limits, mounts, scratch, membership and event
     assert.throws(createNativeAdapters, /NATIVE_RUNTIME_MISMATCH/u);
     assert.throws(createPracticalNativeAdapters, /NATIVE_RUNTIME_MISMATCH/u);
     assert.throws(createDocxScaleExtractor, /NATIVE_RUNTIME_MISMATCH/u);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
+
+test("copied enrollment requires its own mount and an exact read-only subtree", (t) => {
+  const host = mockHost(t);
+  const sources = "/synthetic/Copy Notes";
+  const point = "/synthetic/Copy\\040Notes";
+  const check = () => requireCopiedNativeEnrollment(sources);
+  const read = fs.readFileSync;
+  const copied = mounts.replaceAll("native-authority.json", "copied-native-authority.json");
+  const valid = copied + "\n" + mount("/copy", point, "ro", "ext4");
+  let table = mounts;
+  fs.readFileSync = (path, ...args) =>
+    path === "/proc/self/mountinfo" ? table : read(path, ...args);
+  fs.lstatSync = () => host.authority;
+  syncBuiltinESMExports();
+  try {
+    for (table of [
+      mounts + "\n" + mount("/copy", point, "ro", "ext4"),
+      copied,
+      valid.replace(point + " ro", point + " rw"),
+      valid.replace("/copied-native-authority.json ro", "/copied-native-authority.json rw"),
+      valid + "\n" + mount("/other", point + "/nested", "ro", "ext4"),
+    ])
+      assert.throws(check, /NATIVE_HOST_NOT_ADMITTED/u);
+    table = valid;
+    host.events = "populated 1";
+    check();
+    assert.throws(requireNativeEnrollment, /NATIVE_HOST_NOT_ADMITTED/u);
+    host.members = "";
+    assert.throws(check, /NATIVE_HOST_NOT_ADMITTED/u);
   } finally {
     t.mock.restoreAll();
     syncBuiltinESMExports();

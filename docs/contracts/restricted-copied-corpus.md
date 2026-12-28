@@ -22,9 +22,7 @@ must supply both trusted, separately admitted native adapters. Their signatures
 are `batchedPdfExtractor(path, revision, sink, signal)` and
 `docxExtractor(path, revision, signal)`. The owner supplies the exact physical
 original and observed SHA-256. The native boundary must independently verify
-the original bytes, length, revision, approved runtime and isolation. The
-existing public fixture enrollment is synthetic-only. This slice adds no
-copied-data launcher, IPC setting or production activation.
+the original bytes, length, revision, approved runtime and isolation.
 
 The [v8 registry](practical-mixed-b2a.md) selects Markdown at 1 MiB,
 PDF at 64 MiB and DOCX at 32 MiB with the existing extraction and evidence
@@ -155,6 +153,56 @@ process high-water RSS and cache file sizes at individual window boundaries
 and for the complete operation. They omit
 transient peak disk use and do not establish native worker resource costs.
 
+## Local native adapters
+
+For the [#188 owner decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/188#issuecomment-8133537273),
+the trusted local writer can pass `createCopiedNativeAdapters(root)` from
+`tools/internal/copied-corpus.mjs` to `maintainCopiedCorpus`. The existing
+adapter injection seam remains available to synthetic tests. The copied
+owner rejects the public native factories' extractors. The local writer
+must use the enrolled pair for private inputs.
+
+The trusted host must independently admit the fixed runtime, worker,
+mount namespace and exclusive writer group. It supplies a separate
+read-only mount at `/copied-native-authority.json` containing a single
+file owned by the writer with mode 0600, one link and at most 8192 bytes.
+Its exact UTF-8 bytes are the compact JSON serialization in this field order.
+
+```js
+JSON.stringify({
+  profile: "restricted-copied-mixed-v8",
+  root,
+  grant: grant.stamp,
+  sources: grant.sources,
+  sourceId: grant.sourceId,
+});
+```
+
+The owner verifies these values against the physical copied grant. The
+selected source directory must itself be an exact read-only mount with
+no nested mounts. The writer must belong to the populated native writer
+group and pass the existing cgroup, scratch, input and runtime checks.
+The outer owner retains the hard maintenance deadline, group kill and
+confirmed retirement obligations. The local adapter runs inside that
+writer. Host provisioning and operational qualification remain separate.
+
+Each call checks the registered suffix and relative path, reopens the
+ancestor chain without following links and binds one file stamp and
+length to the observed revision. The existing PDF and DOCX descriptor
+readers verify the actual bytes and SHA-256 before launch. The adapter
+rechecks enrollment, grant, source and cancellation at attempt and
+completion. One extraction may run at a time. The authorization expires
+with the call and catalogue rotation needs no digest-list update.
+The fixed worker receives bytes through stdin. The original source tree
+stays outside its mounts.
+
+`adapters.receipts()` returns process-local aggregate attempt and complete
+counts for that pair. Completion certifies validated transport, including
+partial or failed producer outcomes. The canonical writer still requires
+the exact PDF sink receipt or validated DOCX result and its publication
+fences. Late failure discards staged PDF evidence. Keep all source details
+and errors private. Shared logs may contain only aggregate evidence.
+
 ## Search and handoff
 
 `openCopiedCorpusReader(root, token)` owns a guarded verified-candidate
@@ -189,6 +237,12 @@ evidence, selected refresh, scope and links. The fresh-copy test forces
 successive expiries during enumeration, observation and verification,
 checks directory opens and catalogue membership, and measures the same
 elapsed time, CPU, peak RSS and cache bytes as the opt-in scale case.
-These checks leave native host enrollment, actual Poppler output, installed
+The #188 adapter candidate reuses the repository's Apache-2.0 native
+admission, fixed launcher, descriptor readers and supervisors. The
+synthetic `tests/copied-native-adapters.test.mjs` uses host and peer doubles
+with real disposable files and the canonical writer. It covers distinct
+enrollment, 1001 separate authorizations, denial, cancellation, receipt
+discard, publication and unchanged replay. These checks leave native host
+qualification, actual Poppler output, installed
 handoff, representative resource measurements and #104 operational admission
 open.

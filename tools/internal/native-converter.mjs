@@ -188,8 +188,24 @@ export function extractNative(kind, raw, allowed, launch = spawnSync, receipt = 
   return reply;
 }
 
-function verifyRuntime() {
+export function verifyRuntime() {
   if (digest(readFileSync(BWRAP)) !== BWRAP_SHA256) throw Error("NATIVE_RUNTIME_MISMATCH");
+}
+
+// Preserve the synthetic factory signatures while keeping their public
+// stderr receipt route out of restricted copied maintenance.
+const publicExtractors = new WeakSet();
+function publicExtractor(extract) {
+  publicExtractors.add(extract);
+  return extract;
+}
+
+export function rejectPublicExtractors(adapters) {
+  if (
+    publicExtractors.has(adapters.batchedPdfExtractor) ||
+    publicExtractors.has(adapters.docxExtractor)
+  )
+    throw Error("COPIED_NATIVE_NOT_ADMITTED");
 }
 
 export function createNativeAdapters() {
@@ -197,7 +213,9 @@ export function createNativeAdapters() {
   const allowed = nativeAuthority(readFileSync("/native-authority.json", "utf8"));
   return {
     pdfExtractor: (raw) => extractNative("pdf", raw, allowed, spawnSync, nativeReceipt),
-    docxExtractor: (raw) => extractNative("docx", raw, allowed, spawnSync, nativeReceipt),
+    docxExtractor: publicExtractor((raw) =>
+      extractNative("docx", raw, allowed, spawnSync, nativeReceipt),
+    ),
   };
 }
 
@@ -259,8 +277,9 @@ export function createBatchedPdfExtractor() {
   requireNativeEnrollment();
   verifyRuntime();
   const allowed = batchedPdfAuthority(readFileSync("/native-authority.json", "utf8"));
-  return (path, revision, sink, signal) =>
-    extractBatchedPdf(path, revision, allowed, sink, signal, spawn, nativeReceipt);
+  return publicExtractor((path, revision, sink, signal) =>
+    extractBatchedPdf(path, revision, allowed, sink, signal, spawn, nativeReceipt),
+  );
 }
 
 // The same immutable native authority admits separate bounded binary profiles.
@@ -272,9 +291,12 @@ export function createCandidateNativeAdapters() {
     docx: MAX_INPUT,
   });
   return {
-    docxExtractor: (raw) => extractNative("docx", raw, allowed, spawnSync, nativeReceipt),
-    batchedPdfExtractor: (path, revision, sink, signal) =>
+    docxExtractor: publicExtractor((raw) =>
+      extractNative("docx", raw, allowed, spawnSync, nativeReceipt),
+    ),
+    batchedPdfExtractor: publicExtractor((path, revision, sink, signal) =>
       extractBatchedPdf(path, revision, allowed.pdf, sink, signal, spawn, nativeReceipt, true),
+    ),
   };
 }
 
@@ -324,8 +346,9 @@ export function createDocxScaleExtractor() {
   requireNativeEnrollment();
   verifyRuntime();
   const allowed = docxScaleAuthority(readFileSync("/native-authority.json", "utf8"));
-  return (path, revision, signal) =>
-    extractDocxScale(path, revision, allowed, signal, spawn, nativeReceipt);
+  return publicExtractor((path, revision, signal) =>
+    extractDocxScale(path, revision, allowed, signal, spawn, nativeReceipt),
+  );
 }
 
 export function practicalNativeAuthority(text) {
@@ -340,9 +363,11 @@ export function createPracticalNativeAdapters() {
   verifyRuntime();
   const allowed = practicalNativeAuthority(readFileSync("/native-authority.json", "utf8"));
   return {
-    batchedPdfExtractor: (path, revision, sink, signal) =>
+    batchedPdfExtractor: publicExtractor((path, revision, sink, signal) =>
       extractBatchedPdf(path, revision, allowed.pdf, sink, signal, spawn, nativeReceipt, true),
-    docxExtractor: (path, revision, signal) =>
+    ),
+    docxExtractor: publicExtractor((path, revision, signal) =>
       extractDocxScale(path, revision, allowed.docx, signal, spawn, nativeReceipt),
+    ),
   };
 }

@@ -6,13 +6,16 @@ import { evidenceReference } from "../../core/original-reference.mjs";
 import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 import { copiedCorpusReader, writeCopiedCorpus } from "./candidate-named-mixed.mjs";
 import { discoverCopied } from "./copied-discovery.mjs";
+import { checkCopiedNativeOwner } from "./copied-native-adapters.mjs";
 import {
   restrictedWorkBudget,
   validMaintenanceRequest,
   validToken,
 } from "./markdown-maintenance-protocol.mjs";
 
-// Trusted local owner only. No launcher, IPC selector or synthetic enrollment.
+export { createCopiedNativeAdapters } from "./copied-native-adapters.mjs";
+
+// Trusted local owner only. No IPC selector or synthetic enrollment.
 export async function prepareCopiedCorpus(vault, subtree) {
   const root = await enableOrdinary(vault, subtree, COPIED_CORPUS_PROFILE);
   const authority = bindRestrictedAuthority(root, undefined, undefined, COPIED_CORPUS_PROFILE);
@@ -26,6 +29,7 @@ export async function prepareCopiedCorpus(vault, subtree) {
 export function maintainCopiedCorpus(root, request, adapters, signal) {
   if (!validMaintenanceRequest(request, PRACTICAL_COORDINATES)) throw Error("BAD_REQUEST");
   if (!adapters) throw Error("unavailable-extraction-profile");
+  checkCopiedNativeOwner(root, adapters);
   const paths = request.paths?.slice();
   const budget = restrictedWorkBudget();
   const work = {
