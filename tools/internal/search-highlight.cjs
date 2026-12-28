@@ -2,7 +2,11 @@
 // Do not guess normalized/stemmed/diacritic or punctuation-split matches.
 const QUERY = /^[\p{L}\p{M}\p{N}_.-]+(?: +[\p{L}\p{M}\p{N}_.-]+)*$/u;
 const TOKEN = /[\p{L}\p{M}\p{N}_.-]/u;
-const STYLE = "background:var(--text-highlight-bg); color:var(--text-normal); padding:0;";
+// The installed host can omit --text-highlight-bg outside the Markdown view.
+// Preserve a theme's highlight token when present, otherwise tint its yellow
+// on the current surface so the native text foreground stays readable.
+const STYLE =
+  "background:var(--text-highlight-bg, rgba(var(--color-yellow-rgb, 224, 172, 0), 0.32)); color:var(--text-normal); padding:0;";
 
 function rightBoundary(text, end, right, plainWord) {
   if (end === text.length) return right;

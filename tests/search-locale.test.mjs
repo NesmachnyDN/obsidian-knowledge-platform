@@ -63,6 +63,13 @@ test("display-only highlighting is exact, token-aware and never inserts HTML", (
   highlight.markText(body, text, "слово");
   assert.equal(body.textContent, text);
   assert.deepEqual(marks(body), ["Слово", "слово", "слово"]);
+  for (const mark of body.children.filter((child) => child.tag === "mark")) {
+    assert.match(
+      mark.attr.style,
+      /background:var\(--text-highlight-bg, rgba\(var\(--color-yellow-rgb, 224, 172, 0\), 0\.32\)\);/u,
+    );
+    assert.match(mark.attr.style, /color:var\(--text-normal\);/u);
+  }
   highlight.markText(body, text, "word");
   assert.deepEqual(marks(body), ["word"]);
   highlight.markText(body, "word. word.word word..", "word");
