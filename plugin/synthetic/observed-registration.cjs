@@ -1,6 +1,18 @@
 const { COPIED_CORPUS_PROFILE } = require("../../core/source-coordinates.mjs");
 const observedModal = require("./observed-search-modal.cjs");
 
+function validateCopiedSession(session, binary, maintenance) {
+  if (
+    session.profile !== COPIED_CORPUS_PROFILE ||
+    session.searchMode !== COPIED_CORPUS_PROFILE ||
+    session.scope !== "restricted" ||
+    session.sourceRoot !== maintenance.sourceRoot ||
+    session.mixed !== undefined ||
+    !binary?.nativeHandoff
+  )
+    throw Error("REVOKED");
+}
+
 function registerCopiedReadPilot(
   registerOwnedPilot,
   Modal,
@@ -91,4 +103,4 @@ function registerOwnedActions(
   };
 }
 
-module.exports = { registerCopiedReadPilot, registerOwnedActions };
+module.exports = { registerCopiedReadPilot, registerOwnedActions, validateCopiedSession };

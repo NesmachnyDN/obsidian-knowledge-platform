@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { lstatSync, mkdirSync, mkdtempSync, renameSync, writeFileSync, rmSync } from "node:fs";
-import { preparePortablePayload } from "./support/pilot-host-harness.mjs";
+import { ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { monitorEventLoopDelay } from "node:perf_hooks";
+import { createOrdinaryHost, preparePortablePayload } from "./support/pilot-host-harness.mjs";
 import { checkCopiedGrant } from "../tools/internal/named-pilot-authority.mjs";
 import { join } from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
@@ -57,6 +60,130 @@ test("copied loader selects the fixed binder and rejects a different presentatio
   await assert.rejects(payload.bind(directory), /REVOKED/u);
   assert.throws(() => entry.loadPayload(plugin, undefined, env, undefined, false));
 });
+
+// Run only in a disposable offline namespace provisioned with the reconciled
+// synthetic mixed fixture, private receipt and distinct presentation mounts.
+// The presentation must already contain the candidate portable payload.
+function observeReaders(t) {
+  const readers = [];
+  const spawn = ChildProcess.prototype.spawn;
+  t.mock.method(ChildProcess.prototype, "spawn", function (options) {
+    const result = spawn.call(this, options);
+    if (options.args.includes(COPIED_CORPUS_PROFILE)) readers.push(this);
+    return result;
+  });
+  return readers;
+}
+
+function readerUsage(child) {
+  const status = readFileSync(`/proc/${child.pid}/status`, "utf8");
+  const fields = readFileSync(`/proc/${child.pid}/stat`, "utf8").split(") ").at(-1).split(" ");
+  return {
+    cpuTicks: Number(fields[11]) + Number(fields[12]),
+    peakRssKiB: Number(status.match(/^VmHWM:\s+(\d+)/mu)[1]),
+  };
+}
+
+async function navigateFixture(host, term, path) {
+  await host.commands[0].callback();
+  const { modal } = host;
+  modal.input.value = term;
+  await modal.search();
+  assert.equal(modal.hits.length, 1);
+  const [hit] = modal.hits;
+  assert.equal(hit.sourcePath, path);
+  assert.match(modal.coverage.textContent, /Copied corpus.*unverified/u);
+  await modal.select(hit);
+  assert.equal(modal.closed, true);
+  return hit;
+}
+
+test(
+  "isolated copied desktop opens mixed originals and retires an idle failed reader",
+  {
+    skip: process.env.OKP_COPIED_DESKTOP_SMOKE !== "1",
+    timeout: 120000,
+  },
+  async (t) => {
+    const a = lstatSync(source, { bigint: true });
+    const b = lstatSync(visible, { bigint: true });
+    assert.ok(a.dev !== b.dev || a.ino !== b.ino);
+    const desktop = createOrdinaryHost(t, visible);
+    const { h: host } = desktop;
+    const plugin = desktop.instance();
+    const links = [];
+    const files = new Map([
+      ["columns.pdf", { path: "columns.pdf", extension: "pdf" }],
+      ["small.docx", { path: "small.docx", extension: "docx" }],
+    ]);
+    plugin.app.vault.getFileByPath = (path) => files.get(path);
+    plugin.app.metadataCache = {
+      getFirstLinkpathDest(path, from) {
+        assert.equal(from, "");
+        return files.get(path);
+      },
+    };
+    plugin.app.workspace.openLinkText = async (link, from, newLeaf) => {
+      assert.equal(from, "");
+      assert.equal(newLeaf, true);
+      links.push(link);
+    };
+    const readers = observeReaders(t);
+    const lag = monitorEventLoopDelay({ resolution: 10 });
+    const cpu = process.cpuUsage();
+    const started = performance.now();
+    lag.enable();
+    try {
+      await plugin.onload();
+      assert.equal(host.commands.length, 1);
+      assert.equal(host.commands[0].id, "copied-read-only-search");
+      const startupMs = performance.now() - started;
+      await navigateFixture(host, "COPYMARK", "note.md");
+      assert.deepEqual(host.selected, [{ from: { line: 0, ch: 0 }, to: { line: 0, ch: 8 } }]);
+      await navigateFixture(host, "PAGE-TWO-42", "columns.pdf");
+      const doc = await navigateFixture(host, "INNER-142", "small.docx");
+      assert.deepEqual(links, ["columns.pdf#page=2", "small.docx"]);
+      assert.ok(host.notices.at(-1).text.includes(doc.excerpt));
+      assert.ok(host.notices.at(-1).text.includes(doc.locator.part));
+      await host.commands[0].callback();
+      const { modal } = host;
+      modal.input.value = "COPYMARK";
+      await modal.search();
+      assert.equal(modal.hits.length, 1);
+      assert.equal(readers.length, 4);
+      const reader = readers.at(-1);
+      const usage = readerUsage(reader);
+      const beforeExit = performance.now();
+      assert.equal(reader.kill("SIGKILL"), true);
+      await desktop.getReaderExit();
+      await turn();
+      assert.equal(modal.closed, true);
+      assert.deepEqual(modal.hits, []);
+      await host.commands[0].callback();
+      assert.equal(readers.length, 4);
+      plugin.onunload();
+      await plugin.retirement;
+      assert.ok(readers.every((child) => child.exitCode !== null || child.signalCode !== null));
+      const { user, system } = process.cpuUsage(cpu);
+      t.diagnostic(
+        JSON.stringify({
+          startupMs,
+          elapsedMs: performance.now() - started,
+          failureRetirementMs: performance.now() - beforeExit,
+          hostCpuMicros: user + system,
+          hostPeakRssKiB: process.resourceUsage().maxRSS,
+          idleReader: usage,
+          eventLoopP95Ms: lag.percentile(95) / 1e6,
+          eventLoopMaxMs: lag.max / 1e6,
+        }),
+      );
+    } finally {
+      lag.disable();
+      plugin.onunload();
+      await plugin.retirement;
+    }
+  },
+);
 
 test("copied grant rejects other selections before resolving their paths", (t) => {
   const root = mkdtempSync("/tmp/okp-copied-grant-");
@@ -159,6 +286,7 @@ function fixture(t) {
     starts = 0,
     revoked = 0;
   const exit = Promise.withResolvers();
+  let terminal;
   const hit = {
     profile: MD_SCALE_PROFILE,
     sourcePath: "Note.md",
@@ -173,6 +301,9 @@ function fixture(t) {
     sourceRoot: source,
     ready: Promise.resolve(),
     exited: exit.promise,
+    onTerminal(callback) {
+      terminal = callback;
+    },
     revoke() {
       revoked++;
       exit.resolve();
@@ -237,6 +368,8 @@ function fixture(t) {
     register,
     starts: () => starts,
     revoked: () => revoked,
+    fail: () => terminal(true),
+    exit: () => exit.resolve(),
   };
 }
 
@@ -276,6 +409,50 @@ for (const change of [
     assert.equal(f.revoked(), 1);
   });
 }
+
+for (const signal of ["fail", "exit"]) {
+  test(`idle copied reader ${signal} withdraws results and retires the command`, async (t) => {
+    const f = fixture(t);
+    const registration = f.register();
+    await registration.search();
+    const { modal } = f.host;
+    modal.input.value = "copied";
+    await modal.search();
+    const [hit] = modal.hits;
+    assert.ok(hit);
+    f[signal]();
+    await turn();
+    assert.equal(modal.closed, true);
+    assert.deepEqual(modal.hits, []);
+    assert.equal(f.revoked(), 1);
+    assert.equal(registration.checkAdmission(), false);
+    await modal.select(hit);
+    assert.deepEqual(f.host.opened, []);
+    await registration.search();
+    assert.equal(f.starts(), 1);
+    await registration.dispose();
+  });
+}
+
+test("ordinary dismissal and a late terminal callback preserve a successor", async (t) => {
+  const f = fixture(t);
+  const next = fixture(t);
+  let starts = 0;
+  const registration = f.register(async () => (++starts === 1 ? f.session : next.session));
+  await registration.search();
+  const first = f.host.modal;
+  first.close();
+  await registration.search();
+  assert.notEqual(f.host.modal, first);
+  f.fail();
+  await turn();
+  assert.equal(registration.checkAdmission(), true);
+  assert.equal(f.host.modal.closed, false);
+  assert.equal(f.revoked(), 1);
+  assert.equal(next.revoked(), 0);
+  await registration.dispose();
+  assert.equal(next.revoked(), 1);
+});
 
 test("observed rename during startup retires a late reader and prevents reopening", async (t) => {
   const f = fixture(t);

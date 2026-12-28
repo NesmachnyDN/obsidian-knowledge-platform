@@ -125,21 +125,9 @@ function validSessionMode(session, binary, maintenance) {
   );
 }
 
-function validateCopiedSession(session, binary, maintenance) {
-  if (
-    session.profile !== COPIED_CORPUS_PROFILE ||
-    session.searchMode !== COPIED_CORPUS_PROFILE ||
-    session.scope !== "restricted" ||
-    session.sourceRoot !== maintenance.sourceRoot ||
-    session.mixed !== undefined ||
-    !binary?.nativeHandoff
-  )
-    throw Error("REVOKED");
-}
-
 function validateOwnedSession(session, vaultRoot, binary, maintenance) {
   if (maintenance?.profile === COPIED_CORPUS_PROFILE)
-    return validateCopiedSession(session, binary, maintenance);
+    return registration.validateCopiedSession(session, binary, maintenance);
   const mixed = Boolean(binary);
   const namedMixed = isNamedMixedSearchMode(session.searchMode);
   const selection = maintenance?.selection;
@@ -169,6 +157,12 @@ function guardedPilotSession(session, vaultRoot, context) {
     }, unavailable);
   }
   const copied = maintenance?.profile === COPIED_CORPUS_PROFILE;
+  if (copied) {
+    session.onTerminal?.((failed) => {
+      if (failed) context.readerFailed();
+    });
+    void session.exited.then(context.readerFailed, context.readerFailed);
+  }
   const read = copied
     ? readCopied
     : status
@@ -179,8 +173,7 @@ function guardedPilotSession(session, vaultRoot, context) {
       return await session[method](input, current);
     } catch (error) {
       if (session.failed?.() || error?.cause === "AUTHORITY" || error?.message === "REVOKED") {
-        maintenance.close();
-        getActive()?.close();
+        context.readerFailed();
       }
       throw Error(error?.message === "RESULT_LIMIT" ? "RESULT_LIMIT" : "REVOKED");
     }
@@ -320,6 +313,29 @@ function invalidateCopied(maintenance, clearReceipt, opening, active) {
   active?.close();
 }
 
+function requireAdmission(admitted, maintenance, isDisposed, getActive) {
+  return () => {
+    if (admitted()) return;
+    if (!isDisposed()) maintenance?.hint?.("uncertain");
+    getActive()?.close();
+    throw Error("REVOKED");
+  };
+}
+
+function createOwnedSurface(Modal, app, session, vaultRoot, guards, release, quarantine) {
+  const guarded = guardedPilotSession(session, vaultRoot, guards);
+  return observedModal.createOwnedSearchModal(
+    Modal,
+    app,
+    guarded,
+    navigateOriginal.bind(null, app, guarded),
+    () => release(session),
+    guards.admitted,
+    guards.binary,
+    quarantine,
+  );
+}
+
 function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary, status) {
   const mixed = Boolean(binary);
   const { app } = plugin;
@@ -348,12 +364,12 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
     quarantined = true;
     active?.close();
   }
-  function ensureAdmitted() {
-    if (admitted()) return;
-    if (!disposed) maintenance?.hint?.("uncertain");
-    active?.close();
-    throw Error("REVOKED");
-  }
+  const ensureAdmitted = requireAdmission(
+    admitted,
+    maintenance,
+    () => disposed,
+    () => active,
+  );
   function release(session) {
     if (owned === session) {
       owned = undefined;
@@ -407,19 +423,22 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
   }
   function publish(session) {
     const getActive = () => active;
-    const guards = { maintenance, binary, admitted, ensureAdmitted, getActive, status };
-    const guarded = guardedPilotSession(session, vaultRoot, guards);
-    active = observedModal.createOwnedSearchModal(
-      Modal,
-      app,
-      guarded,
-      navigateOriginal.bind(null, app, guarded),
-      () => release(session),
-      admitted,
+    const readerFailed = () => {
+      if (disposed || owned !== session || active?.closed) return;
+      invalidateCopied(maintenance, clearReceipt, opening, active);
+    };
+    const guards = {
+      maintenance,
       binary,
-      quarantine,
-    );
+      admitted,
+      ensureAdmitted,
+      getActive,
+      status,
+      readerFailed,
+    };
+    active = createOwnedSurface(Modal, app, session, vaultRoot, guards, release, quarantine);
     active.open();
+    if (copied && session.failed?.()) readerFailed();
   }
   function notify(event, path) {
     if (!registered) return;

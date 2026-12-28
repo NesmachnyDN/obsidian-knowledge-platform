@@ -67,6 +67,17 @@ test("fixed copied reader frames verified mixed hits and subtree-relative origin
   const { payload, node } = preparePortablePayload(vault);
   const portable = await import(pathToFileURL(join(payload, "tools/internal/portable-worker.mjs")));
   const ticket = await portable.admitPortableWorker(root, vault);
+  const named = await import(pathToFileURL(join(payload, "tools/internal/named-pilot-reader.mjs")));
+  await assert.rejects(named.startPortableCopiedCorpusReader(root, ticket, previous), /REVOKED/u);
+  const owned = await named.startPortableCopiedCorpusReader(root, ticket, token);
+  try {
+    await owned.ready;
+    assert.equal(owned.sourceRoot, notes);
+    assert.equal((await owned.search(q("COPYMARK"))).hits[0].sourcePath, "note.md");
+  } finally {
+    await owned.close();
+    await owned.exited;
+  }
   const child = portable.spawnPortableRestrictedPracticalReader(ticket, root, token, mode);
   const script = join(payload, "tools/markdown-read-worker.mjs");
   assert.deepEqual(child.spawnargs, [node, script, root, mode, "stdin"]);
