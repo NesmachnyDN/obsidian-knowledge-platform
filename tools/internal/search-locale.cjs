@@ -99,6 +99,13 @@ const RU = Object.freeze({
   "Enter a valid search term (1–256 characters).": "Введите допустимый запрос (1–256 символов).",
   "Enter a valid property key, type and value, or leave the filter empty.":
     "Укажите допустимые ключ, тип и значение свойства или оставьте фильтр пустым.",
+  "Enter a valid property key and value, or leave both empty.":
+    "Укажите допустимые ключ и значение свойства или оставьте оба поля пустыми.",
+  "No indexed value found for this property.": "Для этого свойства нет значений в индексе.",
+  "This property has conflicting types. Choose another key.":
+    "У этого свойства разные типы. Выберите другой ключ.",
+  "Enter a value that matches the property type.":
+    "Введите значение, соответствующее типу свойства.",
   "Searching…": "Поиск…",
   "Result exceeds bounded delivery. Refine the query.":
     "Результат превышает допустимый объём. Уточните запрос.",
@@ -177,4 +184,21 @@ function resultStatus(locale, count, documents) {
     : "На этой странице нет " + nouns[2] + ". Корпус проверен не полностью.";
 }
 
-module.exports = { searchLocale, translate, matchCountLabel, resultStatus };
+const propertyMessages = new Map([
+  ["UNKNOWN_PROPERTY", "No indexed value found for this property."],
+  ["AMBIGUOUS_PROPERTY", "This property has conflicting types. Choose another key."],
+  ["INVALID_PROPERTY_VALUE", "Enter a value that matches the property type."],
+]);
+
+function searchFailure(locale, code, automatic, mixed) {
+  const message = automatic && propertyMessages.get(code);
+  return translate(
+    locale,
+    message ||
+      (mixed && code === "RESULT_LIMIT"
+        ? "Result exceeds bounded delivery. Refine the query."
+        : "Search unavailable."),
+  );
+}
+
+module.exports = { searchLocale, translate, matchCountLabel, resultStatus, searchFailure };

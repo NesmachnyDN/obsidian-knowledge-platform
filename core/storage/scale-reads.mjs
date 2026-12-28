@@ -246,6 +246,22 @@ export function bindScaleReads(db, mixed = false) {
   const path = db.prepare(
     `SELECT ${boundedText("id", SCALE_IDENTITY_LIMITS.id)} FROM source WHERE path_key=?`,
   );
+  // Select canonical property metadata once; the reader still checks admission
+  // and validates the bounded source detail before considering its type.
+  const metadata =
+    mixed &&
+    db.prepare(`SELECT ${textColumns(limits)},${bytesColumn}
+    FROM source WHERE outcome IN ('complete','partial') AND EXISTS (
+      SELECT 1 FROM json_each(source.detail,'$.properties') AS property
+      WHERE json_extract(property.value,'$.key')=?) LIMIT ?`);
+  function* propertySources(key, owner) {
+    let count = 0;
+    for (const row of metadata.iterate(key, owner ? -1 : MAX_SOURCES + 1)) {
+      owner?.signal?.throwIfAborted();
+      if (!owner && ++count > MAX_SOURCES) throw Error("invalid-scale-index");
+      yield readSourceText(row, limits);
+    }
+  }
   const fields = mixed
     ? `${boundedText("unit", DOCX_STORAGE_BYTES.unit)},start,end,line,${boundedText("locator", DOCX_STORAGE_BYTES.locator)},${boundedText("label", DOCX_STORAGE_BYTES.label)},CASE WHEN typeof(body)='text' AND octet_length(body)<=${DOCX_STORAGE_BYTES.body} THEN CAST(body AS BLOB) END AS excerpt`
     : `${boundedText("unit", 6)},start,end,line,CASE WHEN locator IS NULL AND label IS NULL AND typeof(body)='text' AND octet_length(body)<=${MD_SCALE_DESCRIPTOR.maxBytes} AND octet_length(body)=end-start THEN CAST(body AS BLOB) END AS excerpt`;
@@ -313,6 +329,7 @@ export function bindScaleReads(db, mixed = false) {
       : {}),
     ...(mixed
       ? {
+          propertySources,
           phraseCounts: (phrases, ids) => countSourcePhrases(db, phrases, ids),
         }
       : {}),

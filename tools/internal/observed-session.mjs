@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { COPIED_CORPUS_PROFILE } from "../../core/source-coordinates.mjs";
+import { isPropertyCode } from "../../core/property-query.mjs";
 import { exact, validSearch, validRequest, VERSION } from "../fixture-child-protocol.mjs";
 
 // IPC query snapshots admit data fields only; do not normalize getters,
@@ -96,6 +97,10 @@ function guardAuthority(binding, retired, revoke) {
       checkActive();
     },
   };
+}
+
+function allowedFilterError(asyncAuthority, request, error) {
+  return asyncAuthority && request.predicate?.type === "auto" && isPropertyCode(error?.message);
 }
 
 export function bindObservedSession(
@@ -226,14 +231,18 @@ export function bindObservedSession(
           await verifyAsync();
           current(at, admitted);
         } else verify();
-        let result;
+        let result, filterError;
         try {
           result = await session.search(request);
+        } catch (error) {
+          if (!allowedFilterError(asyncAuthority, request, error)) throw error;
+          filterError = error;
         } finally {
           if (asyncAuthority) await verifyAsync(result?.hits);
           else verify();
         }
         current(at, admitted);
+        if (filterError) throw filterError;
         if (original) latest = structuredClone(result.hits);
         return result;
       } finally {

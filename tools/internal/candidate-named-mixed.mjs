@@ -1,4 +1,5 @@
 import { lstatSync } from "node:fs";
+import { guardedPropertyQuery } from "../../core/property-query.mjs";
 import { maintainRestrictedWorker, openRestrictedWorkerReader } from "./restricted-owner.mjs";
 import { leasedRestrictedOperation } from "./restricted-lease.mjs";
 import {
@@ -393,17 +394,7 @@ function openOwnerReader(root, coordinates, verified, expected, envelope, profil
     };
     const catalog = authority.sources;
     const admission = worker?.proof ?? new Map(catalog.map(({ id, pathKey }) => [id, pathKey]));
-    function guarded(work) {
-      try {
-        verify();
-        const result = work();
-        verify();
-        return result;
-      } catch (error) {
-        close();
-        throw error;
-      }
-    }
+    const guarded = (work, automatic) => guardedPropertyQuery(work, verify, close, automatic);
     function search(
       query,
       mode = worker || profile === MD_SCALE_PROFILE ? "verified" : "strict",
@@ -443,7 +434,7 @@ function openOwnerReader(root, coordinates, verified, expected, envelope, profil
         const result = view.current(currentPlan(catalog, observed, coordinates), query, withSpan);
         observed.verify();
         return result;
-      });
+      }, query.predicate?.type === "auto");
     }
     return {
       search,
@@ -460,18 +451,19 @@ function openOwnerReader(root, coordinates, verified, expected, envelope, profil
 }
 export const openPracticalNamedReader = (root, expected, envelope) =>
   openOwnerReader(root, PRACTICAL_COORDINATES, false, expected, envelope);
+function restrictedReader(root, token, profile, worker) {
+  return openOwnerReader(root, PRACTICAL_COORDINATES, true, token, undefined, profile, worker);
+}
 export function copiedCorpusReader(root, token) {
-  const profile = COPIED_CORPUS_PROFILE;
-  const worker = openRestrictedWorkerReader(root, token, profile);
+  const worker = openRestrictedWorkerReader(root, token, COPIED_CORPUS_PROFILE);
   return {
     grant: worker.prior,
-    reader: openOwnerReader(root, PRACTICAL_COORDINATES, true, token, undefined, profile, worker),
+    reader: restrictedReader(root, token, COPIED_CORPUS_PROFILE, worker),
   };
 }
 export function openRestrictedPracticalMarkdownReader(root, expected, fixedWorker = false) {
   const worker = fixedWorker ? openRestrictedWorkerReader(root, expected) : undefined;
-  const profile = MD_SCALE_PROFILE;
-  return openOwnerReader(root, PRACTICAL_COORDINATES, true, expected, undefined, profile, worker);
+  return restrictedReader(root, expected, MD_SCALE_PROFILE, worker);
 }
 export function searchCandidateNamedMixed(root, query, mode = "strict") {
   const reader = openOwnerReader(root, coordinates, mode === "verified");
