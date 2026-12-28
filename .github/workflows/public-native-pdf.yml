@@ -177,10 +177,9 @@ jobs:
           size=$(docker image inspect "$tag" --format '{{.Size}}')
           echo "Qualified temporary image $image bytes $size"
           test "$size" -le 536870912
-          donor=https://raw.githubusercontent.com/NesmachnyDN/obsidian-knowledge-search/85fdb98a391375dbeef1c2086bae039fae1fb923/benchmarks/extraction/fixtures
           if [[ "$GITHUB_REF_NAME" != chore/okp-public-binary-load-run && "$GITHUB_REF_NAME" != chore/okp-public-binary-load-1000-run && "$GITHUB_REF_NAME" != chore/okp-public-binary-load-10000-run ]]; then
             for file in policy.pdf scan.pdf malformed.pdf policy.docx; do
-              curl --fail --silent --show-error --proto '=https' --connect-timeout 15 --max-time 60 --max-filesize 65536 --output "$work/input/$file" "$donor/$file"
+              cp -- "$work/src/tests/fixtures/p1b-retired-donor/$file" "$work/input/$file"
             done
           fi
           cat > "$work/verify.sh" <<'VERIFY'
