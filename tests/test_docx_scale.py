@@ -342,6 +342,44 @@ class DocxScaleControls(unittest.TestCase):
             raw["[Content_Types].xml"] = altered
             self.assert_failed(pack(raw))
 
+    def test_classifies_malformed_declarations_without_relaxing_refusal(self) -> None:
+        data = parts(paragraph("safe synthetic text"))
+        types = data["[Content_Types].xml"]
+        for altered, reason in (
+            (
+                types.replace(b'ContentType="application/xml"', b'ContentType=""'),
+                "invalid-content-types",
+            ),
+            (types.replace(b'ContentType="application/xml"', b""), "invalid-content-types"),
+            (
+                types.replace(b"document.main+xml", b"document.macroEnabled.main+xml"),
+                "active-content-type",
+            ),
+        ):
+            data["[Content_Types].xml"] = altered
+            self.assert_failed(archive(data), reason)
+        data["[Content_Types].xml"] = types
+        rels = data["_rels/.rels"]
+        for altered, reason in (
+            (
+                rels.replace(
+                    b'Target="word/document.xml"',
+                    b'TargetMode="External" Target="https://invalid.example/a"',
+                ),
+                "external-or-invalid-relationship",
+            ),
+            (
+                rels.replace(
+                    b'Target="word/document.xml"',
+                    b'TargetMode="Unknown" Target="word/document.xml"',
+                ),
+                "invalid-relationship",
+            ),
+            (rels.replace(b"<Relationship Id=", b"<Unexpected Id="), "invalid-relationship"),
+        ):
+            data["_rels/.rels"] = altered
+            self.assert_failed(archive(data), reason)
+
     def test_archive_limits_and_ratio(self) -> None:
         raw = fixture("small")
         for name, ceiling, reason in (

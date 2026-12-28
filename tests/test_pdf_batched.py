@@ -214,7 +214,11 @@ class BatchedTests(unittest.TestCase):
                 "native-extraction-failed",
             ),
             (base.replace(b'width="595"', b'width="2001"'), "page-geometry"),
+            (base.replace(b'width="595"', b'width="unknown"'), "page-geometry"),
+            (base.replace(b'width="595"', b""), "page-geometry"),
             (base.replace(b'xMin="50"', b'xMin="nan"'), "word-geometry"),
+            (base.replace(b'xMin="50"', b'xMin="unknown"'), "word-geometry"),
+            (base.replace(b'xMin="50"', b""), "word-geometry"),
             (base.replace(b'xMax="110"', b'xMax="596"'), "word-geometry"),
             (
                 base.replace(b"<line>", b"<other>").replace(b"</line>", b"</other>"),
