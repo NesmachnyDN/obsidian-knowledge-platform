@@ -226,18 +226,32 @@ test("copied grant rejects other selections before resolving their paths", (t) =
   }
 });
 
-test("physical mapping rejects extra names and equal bytes on different inodes", async (t) => {
+test("physical mapping rejects equal bytes on different inodes", async (t) => {
   const root = mkdtempSync("/tmp/okp-copied-map-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const other = join(root, "other");
-  mkdirSync(other);
-  writeFileSync(join(root, "Note.md"), "same");
-  writeFileSync(join(other, "Note.md"), "same");
-  await assert.rejects(copied.mapping(root, other), /REVOKED/u);
-  const empty = join(root, ".empty");
+  const original = join(root, "original");
+  const presentation = join(root, "presentation");
+  mkdirSync(original);
+  mkdirSync(presentation);
+  const a = join(original, "Note.md");
+  const b = join(presentation, "Note.md");
+  writeFileSync(a, "same");
+  writeFileSync(b, "same");
+  assert.deepEqual(readFileSync(a), readFileSync(b));
+  assert.notEqual(lstatSync(a, { bigint: true }).ino, lstatSync(b, { bigint: true }).ino);
+  await assert.rejects(copied.mapping(original, presentation), /REVOKED/u);
+});
+
+test("physical mapping rejects extra and missing presentation names", async (t) => {
+  const root = mkdtempSync("/tmp/okp-copied-names-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const empty = join(root, "empty");
+  const populated = join(root, "populated");
   mkdirSync(empty);
-  await assert.rejects(copied.mapping(empty, other), /REVOKED/u);
-  await assert.rejects(copied.mapping(other, empty));
+  mkdirSync(populated);
+  writeFileSync(join(populated, "Note.md"), "fixture");
+  await assert.rejects(copied.mapping(empty, populated), /REVOKED/u);
+  await assert.rejects(copied.mapping(populated, empty), /REVOKED/u);
 });
 
 function physicalPins(directory, check, retire) {
@@ -462,6 +476,33 @@ for (const signal of ["fail", "exit"]) {
     await registration.dispose();
   });
 }
+
+test("command recheck retires an idle copied reader after host access loss without a Vault event", async (t) => {
+  const f = fixture(t);
+  const { host } = f;
+  const registration = f.register();
+  const { callback } = host.commands[0];
+  await callback();
+  const { modal } = host;
+  modal.input.value = "copied";
+  await modal.search();
+  assert.equal(modal.busy, false);
+  assert.equal(modal.hits.length, 1);
+
+  host.root = source;
+  await callback();
+  assert.equal(modal.closed, true);
+  assert.deepEqual(modal.hits, []);
+  assert.equal(f.revoked(), 1);
+  await f.session.exited;
+
+  host.root = visible;
+  await callback();
+  assert.equal(f.starts(), 1);
+  assert.equal(host.modal, modal);
+  assert.equal(registration.checkAdmission(), false);
+  assert.equal(f.revoked(), 1);
+});
 
 test("ordinary dismissal and a late terminal callback preserve a successor", async (t) => {
   const f = fixture(t);

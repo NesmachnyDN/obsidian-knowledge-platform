@@ -352,7 +352,10 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
   function admitted(report = true) {
     if (registered && !disposed && !quarantined && checkSelection(maintenance, app, vaultRoot))
       return true;
-    if (copied && registered && !disposed) maintenance.close();
+    if (copied && registered && !disposed) {
+      invalidateCopied(maintenance, clearReceipt, opening, active);
+      return false;
+    }
     // Observed access loss fences navigation even without the optional status UI.
     active?.invalidate();
     clearReceipt();
