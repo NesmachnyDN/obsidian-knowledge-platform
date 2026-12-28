@@ -356,8 +356,8 @@ for (const stage of ["render", "expand"]) {
     writeFileSync(child, text);
     const roots = [directory, presentation];
     const stamps = () => roots.map((path) => lstatSync(path, { bigint: true }));
-    const before = stamps();
-    assert.notEqual(before[0].ino, before[1].ino);
+    const initial = stamps();
+    assert.notEqual(initial[0].ino, initial[1].ino);
     assert.notEqual(lstatSync(original).ino, lstatSync(child).ino);
 
     // Model a bind mount at the stat boundary. Only the visible child's
@@ -373,7 +373,7 @@ for (const stage of ["render", "expand"]) {
       check();
       checkMapping();
     };
-    const { dev, ino } = before[0];
+    const { dev, ino } = initial[0];
     const grant = { sources: directory, sourceId: `${dev}:${ino}`, profile: COPIED_CORPUS_PROFILE };
     operations.pinFile = copied.bindFilePin(
       grant,
@@ -392,6 +392,9 @@ for (const stage of ["render", "expand"]) {
       assert.equal(toggle.textContent, "Show more");
       assert.ok(!button.textContent.includes(tail));
     }
+    // Directory enumeration can update access times. Compare the full stamps
+    // across the simulated mount change after all setup reads have finished.
+    const before = stamps();
     mounted = false;
     assert.deepEqual(stamps(), before);
     checkMapping();
