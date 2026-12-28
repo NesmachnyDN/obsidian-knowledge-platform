@@ -10,7 +10,6 @@ import {
   realpathSync,
   renameSync,
   statfsSync,
-  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname } from "node:path";
@@ -25,6 +24,7 @@ import {
   corpusByteLimit,
 } from "../../core/source-coordinates.mjs";
 import {
+  closeTemporaryPublication,
   digestInventoryFile,
   digestInventoryFileAsync,
   readInventoryFile,
@@ -414,8 +414,7 @@ function publishCatalog(path, write, verifyPrior) {
     }
     if (verifyPrior) return { stat: fstatSync(fd, { bigint: true }), digest };
   } finally {
-    closeSync(fd);
-    if (!published) unlinkSync(temporary);
+    closeTemporaryPublication(fd, temporary, published);
   }
 }
 

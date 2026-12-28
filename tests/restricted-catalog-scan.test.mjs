@@ -83,6 +83,43 @@ test("legacy catalogue publication preserves the zero-argument verification cont
   unchanged(result.stat, actual.stat);
 });
 
+test("catalogue publication preserves substituted scratch and canonical bytes", (t) => {
+  const { path, root, db } = proofContext(t);
+  saveCatalog(path, [entry(9)], SCALE_MARKDOWN_COORDINATES);
+  const bytes = readFileSync(path);
+  const proof = prepareRestrictedCatalogRows(db, root, 100, () => {});
+  try {
+    proof.add(entry(1));
+    proof.seal(1);
+    for (const publish of [
+      (verify) => saveCatalog(path, [entry(2)], SCALE_MARKDOWN_COORDINATES, undefined, verify),
+      (verify) => saveRestrictedCatalog(path, proof, verify),
+    ]) {
+      let temporary, moved;
+      assert.throws(
+        () =>
+          publish(() => {
+            temporary = join(
+              dirname(path),
+              readdirSync(dirname(path)).find((n) => n.startsWith("identity.json.")),
+            );
+            moved = temporary + "-moved";
+            fs.renameSync(temporary, moved);
+            writeFileSync(temporary, "unowned replacement", { flag: "wx" });
+          }),
+        /fixture-inventory-changed/u,
+      );
+      assert.deepEqual(readFileSync(path), bytes);
+      assert.equal(readFileSync(temporary, "utf8"), "unowned replacement");
+      assert(lstatSync(moved).isFile());
+      rmSync(temporary);
+      rmSync(moved);
+    }
+  } finally {
+    proof.close();
+  }
+});
+
 test("bounded catalogue record observation crosses the fixture 16 MiB and source count ceilings", async (t) => {
   const path = context(t);
   const fd = openSync(path, "wx", 0o600);

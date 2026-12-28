@@ -15,7 +15,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { sourceDigest } from "../../core/source-primitives.mjs";
 import { COPIED_CORPUS_PROFILE } from "../../core/source-coordinates.mjs";
-import { readInventoryFile, unchanged } from "../fixture-inventory.mjs";
+import { closeTemporaryPublication, readInventoryFile, unchanged } from "../fixture-inventory.mjs";
 import { pilotPaths } from "./named-pilot-paths.mjs";
 import { validToken } from "./markdown-maintenance-protocol.mjs";
 import { requireCopiedNativeEnrollment } from "./native-host.mjs";
@@ -161,18 +161,7 @@ function writeRotation(fd, bytes, verify) {
     unchanged(fstatSync(file, { bigint: true }), lstatSync(target, { bigint: true }));
     verify();
   } finally {
-    try {
-      if (!published) {
-        const owned = fstatSync(file, { bigint: true });
-        const named = lstatSync(temporary, { bigint: true });
-        if (owned.nlink === 1n && named.isFile() && identity(owned) === identity(named)) {
-          unlinkSync(temporary);
-          fsyncSync(fd);
-        }
-      }
-    } finally {
-      closeSync(file);
-    }
+    closeTemporaryPublication(file, temporary, published, () => fsyncSync(fd));
   }
 }
 

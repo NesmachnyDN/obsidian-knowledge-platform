@@ -327,7 +327,7 @@ function rotationPath(path) {
 }
 
 export const { closeSync, constants, fstatSync, fsyncSync, readSync, renameSync, unlinkSync } = fs;
-export { unchanged } from "../tools/fixture-inventory.mjs";
+export { closeTemporaryPublication, unchanged } from "../tools/fixture-inventory.mjs";
 export function openSync(path, ...args) {
   return fs.openSync(rotationPath(path), ...args);
 }
