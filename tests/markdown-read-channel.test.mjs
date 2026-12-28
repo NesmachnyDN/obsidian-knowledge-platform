@@ -11,13 +11,13 @@ import {
   streamedPracticalReply,
 } from "../tools/internal/current-fixture-reply.mjs";
 import { bindMarkdownReadChannel } from "../tools/internal/markdown-read-channel.mjs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { COPIED_CORPUS_PROFILE } from "../core/source-coordinates.mjs";
 import { corpus } from "./support/copied-corpus.mjs";
 import { bindRestrictedAuthorityAsync } from "../tools/internal/named-pilot-authority.mjs";
 import { bindNamedMixedObservedChild } from "../tools/internal/markdown-observed-session.mjs";
 import { spawnOwnedWorker } from "../tools/internal/owned-reader-launch.mjs";
-import { spawnCopiedReader } from "../tools/internal/portable-worker.mjs";
+import { preparePortablePayload } from "./support/pilot-host-harness.mjs";
 import { startPortableCopiedCorpusReader } from "../tools/internal/named-pilot-reader.mjs";
 import {
   spawnPortableNamedMixedReader,
@@ -36,7 +36,7 @@ import {
 const initial = "Архитектура/Решение 17.md";
 
 test("fixed copied reader frames verified mixed hits and subtree-relative originals", async (t) => {
-  const { root, notes, run, token: previous, pdf } = await corpus(t);
+  const { root, vault, notes, run, token: previous, pdf } = await corpus(t);
   writeFileSync(join(notes, "note.md"), "COPYMARK\n");
   const { token } = await run();
   const mode = COPIED_CORPUS_PROFILE;
@@ -63,10 +63,13 @@ test("fixed copied reader frames verified mixed hits and subtree-relative origin
   assert.throws(() => observe({}, "strict", mode), /REVOKED/u);
   assert.throws(() => observe({}, "verified", RESTRICTED_PRACTICAL_MODE), /REVOKED/u);
 
-  // Exercise the fixed script and real framing with the test runtime.
-  const script = fileURLToPath(new URL("../tools/markdown-read-worker.mjs", import.meta.url));
-  const child = spawnCopiedReader(process.execPath, script, root, token);
-  assert.deepEqual(child.spawnargs, [process.execPath, script, root, mode, "stdin"]);
+  // Exercise the actual fixed, digest-admitted portable reader and private framing.
+  const { payload, node } = preparePortablePayload(vault);
+  const portable = await import(pathToFileURL(join(payload, "tools/internal/portable-worker.mjs")));
+  const ticket = await portable.admitPortableWorker(root, vault);
+  const child = portable.spawnPortableRestrictedPracticalReader(ticket, root, token, mode);
+  const script = join(payload, "tools/markdown-read-worker.mjs");
+  assert.deepEqual(child.spawnargs, [node, script, root, mode, "stdin"]);
   assert.equal(readFileSync(`/proc/${child.pid}/cmdline`).includes(token), false);
   const session = observe(child, "verified", mode);
   t.after(() => session.close());

@@ -82,14 +82,19 @@ async function mapping(source, visible) {
     unchanged(roots[1], stat(visible));
   }
   let count = 0;
-  for (const path of [source, visible]) {
+  for (const [path, compare] of [
+    [source, true],
+    [visible, false],
+  ]) {
     const directory = await opendir(path, { bufferSize: 64 });
     for await (const { name } of directory) {
       if (name.startsWith(".")) continue;
       requireAccess(!name.includes("\ufffd"));
-      if (path === source) {
+      if (compare) {
         const a = await lstat(join(source, name), { bigint: true });
-        const b = await lstat(join(visible, name), { bigint: true });
+        const b = await lstat(join(visible, name), { bigint: true }).catch(() => {
+          throw Error("REVOKED");
+        });
         sameEntry(a, b);
         count++;
       } else count--;

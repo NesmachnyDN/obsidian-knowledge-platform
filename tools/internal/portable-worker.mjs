@@ -59,7 +59,7 @@ function spawnFixedReader(ticket, root, mode, token) {
   if (!validToken(token)) throw Error("BAD_REQUEST");
   const restricted = restrictedReadProfile(mode);
   if (ordinaryRoot(root) && mode !== "verified" && !restricted) throw Error("BAD_REQUEST");
-  if (mode === COPIED_CORPUS_PROFILE) return spawnCopiedReader(executable, READER, root, token);
+  if (mode === COPIED_CORPUS_PROFILE) return spawnCopiedReader(executable, root, token);
   const marker =
     mode === RESTRICTED_PRACTICAL_MODE ? "ordinary-practical-markdown" : (restricted ?? "ordinary");
   return spawnOwnedWorker(
@@ -73,9 +73,9 @@ function spawnFixedReader(ticket, root, mode, token) {
 
 // Prefix the existing private stdin stream with exactly 64 ASCII bytes.
 // The worker consumes this prefix before installing the framed request reader.
-export function spawnCopiedReader(executable, worker, root, token) {
+function spawnCopiedReader(executable, root, token) {
   if (!ordinaryRoot(root) || !validToken(token)) throw Error("BAD_REQUEST");
-  const child = spawnOwnedWorker(executable, worker, root, [COPIED_CORPUS_PROFILE, "stdin"], {
+  const child = spawnOwnedWorker(executable, READER, root, [COPIED_CORPUS_PROFILE, "stdin"], {
     TMPDIR: root,
     SQLITE_TMPDIR: root,
   });
