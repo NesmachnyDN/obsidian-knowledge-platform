@@ -219,12 +219,13 @@ export function bindNamedSources(db, scope, coordinates, envelope, owner) {
 // observation. The only returned evidence has passed the original resolver.
 export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, coordinates) {
   const version = db.prepare("PRAGMA data_version");
-  return (admitted, query, readSource, verifyOriginals, withSpan = false, selection = null) => {
+  return (admitted, query, readSource, verifyOriginals, withSpan = false) => {
     if (
       (markdown.owner
         ? admitted !== markdown.owner.admission
         : !(admitted instanceof Map) || admitted.size > MAX_SOURCES) ||
-      !exact(query, ["term", "predicate", "limit"])
+      (!exact(query, ["term", "predicate", "limit"]) &&
+        !exact(query, ["term", "predicate", "limit", "selection"]))
     )
       throw Error("invalid-candidate-request");
     const before = version.get().data_version;
@@ -246,7 +247,7 @@ export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, co
         query.predicate,
         query.limit,
         withSpan,
-        selection,
+        query.selection ?? null,
       );
       if (version.get().data_version !== current) throw Error("evidence-unavailable");
       return candidates;

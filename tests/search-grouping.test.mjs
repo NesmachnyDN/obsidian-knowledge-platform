@@ -35,6 +35,10 @@ test("source selection precedes the limit and preserves ordinary evidence, filte
       ["g01", "g02", "g03"],
     );
     assert.deepEqual(grouped[0], flat[0]);
+    assert.deepEqual(
+      view.search(term, null, 2, false, { kind: "sources", offset: 1 }),
+      grouped.slice(1),
+    );
     assert.deepEqual(view.search(term, null, 2, false, within("g01")), flat.slice(0, 2));
     assert.deepEqual(view.search(term, null, 2, false, within("g01", 2)), flat.slice(2, 4));
     assert.deepEqual(view.search(term, null, 5, false, within("g01", 100_000)), []);
@@ -52,7 +56,7 @@ test("source selection precedes the limit and preserves ordinary evidence, filte
     );
     for (const bad of [
       { kind: "bad" },
-      { kind: "sources", offset: 1 },
+      { kind: "sources", offset: -1 },
       within("wrong"),
       within("g01", -1),
       within("g01", 100_001),
@@ -91,11 +95,10 @@ test("practical v8 verified pages select distinct sources and recheck original r
   const search = (selection, input = query) =>
     reader.verifiedCandidates(
       admitted,
-      input,
+      selection ? { ...input, selection } : input,
       (path) => originals.get(path),
       () => {},
       true,
-      selection,
     );
   const flat = search(null).hits;
   assert.equal(flat.length, 5);

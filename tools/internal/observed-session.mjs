@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { COPIED_CORPUS_PROFILE } from "../../core/source-coordinates.mjs";
 import { exact, validSearch, validRequest, VERSION } from "../fixture-child-protocol.mjs";
 
 // IPC query snapshots admit data fields only; do not normalize getters,
@@ -11,11 +12,18 @@ function dataFields(value, fields) {
   );
 }
 
-function snapshotSearch(query) {
+function snapshotSearch(query, allowSelection) {
+  const fields = ["term", "predicate", "limit"];
+  const selected = allowSelection && dataFields(query, [...fields, "selection"]);
+  const selection = selected ? query.selection : undefined;
   if (
-    !dataFields(query, ["term", "predicate", "limit"]) ||
+    (!selected && !dataFields(query, fields)) ||
+    (selected &&
+      ![["kind"], ["kind", "offset"], ["kind", "sourceId", "offset"]].some((keys) =>
+        dataFields(selection, keys),
+      )) ||
     (query.predicate !== null && !dataFields(query.predicate, ["key", "type", "value"])) ||
-    !validSearch(query)
+    !validSearch(query, allowSelection)
   )
     throw Error("BAD_REQUEST");
   const { term, predicate, limit } = query;
@@ -26,8 +34,11 @@ function snapshotSearch(query) {
         ? null
         : { key: predicate.key, type: predicate.type, value: predicate.value },
     limit,
+    ...(selected ? { selection: structuredClone(selection) } : {}),
   };
-  if (!validRequest({ v: VERSION, id: Number.MAX_SAFE_INTEGER, op: "search", input }))
+  if (
+    !validRequest({ v: VERSION, id: Number.MAX_SAFE_INTEGER, op: "search", input }, allowSelection)
+  )
     throw Error("BAD_REQUEST");
   return input;
 }
@@ -208,7 +219,9 @@ export function bindObservedSession(
         const at = generation;
         // The asynchronous authority boundary must not permit mutation of the
         // request or late dispatch after an intervening cancel/revoke.
-        const request = asyncAuthority ? snapshotSearch(query) : query;
+        const request = asyncAuthority
+          ? snapshotSearch(query, binding.profile === COPIED_CORPUS_PROFILE)
+          : query;
         if (asyncAuthority) {
           await verifyAsync();
           current(at, admitted);

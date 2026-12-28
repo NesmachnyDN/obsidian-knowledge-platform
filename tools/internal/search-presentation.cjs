@@ -158,6 +158,52 @@ function expansionButton(row) {
   });
 }
 
+function modeButton(container, text, action) {
+  const button = container.createEl("button", {
+    text,
+    attr: { type: "button", style: WRAP + " padding: 5px 10px; font-size: var(--font-ui-small);" },
+  });
+  button.addEventListener("click", action);
+  return button;
+}
+
+function sourceMatchesButton(row, modal, hit, permitted) {
+  modeButton(row, "Find matches in document", () => {
+    if (permitted()) return modal.search({ kind: "source", sourceId: hit.sourceId, offset: 0 });
+  });
+}
+
+function copiedResultStatus(response, selection) {
+  const label = selection?.kind === "sources" ? "verified documents" : "verified fragments";
+  const count = response.hits.length;
+  return count
+    ? "Showing " + count + " " + label + " (up to 5). Select a result to open the original."
+    : "No " + label + " on this page. Corpus not exhaustively searched.";
+}
+
+// Each page is a new guarded query: do not leave previous page hit handles
+// active or infer an exhaustive count from verified, bounded candidates.
+function renderGroupingControls(modal, selection, response, permit) {
+  const container = modal.groupControls;
+  container.empty();
+  const generation = modal.generation;
+  const hits = modal.hits;
+  const current = () =>
+    !modal.closed && modal.shown && modal.generation === generation && modal.hits === hits;
+  const search = (next) => () => {
+    if (permit(current)) return modal.search(next);
+  };
+  if (selection?.kind !== "sources")
+    modeButton(container, "By documents", search({ kind: "sources", offset: 0 }));
+  if (selection) modeButton(container, "All fragments", search(null));
+  if (!selection) return;
+  const offset = selection.offset ?? 0;
+  if (offset > 0)
+    modeButton(container, "Previous", search({ ...selection, offset: Math.max(0, offset - 5) }));
+  if (response.hits.length + (response.withheld ?? 0) === 5 && offset < 100_000)
+    modeButton(container, "Next", search({ ...selection, offset: offset + 5 }));
+}
+
 function styleModal(modal) {
   const style = modal.modalEl?.style;
   if (!style) return;
@@ -174,6 +220,9 @@ module.exports = {
   createResults,
   resultButton,
   expansionButton,
+  sourceMatchesButton,
+  copiedResultStatus,
+  renderGroupingControls,
   styleModal,
   SECONDARY,
 };

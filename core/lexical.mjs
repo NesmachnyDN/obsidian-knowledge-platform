@@ -18,7 +18,12 @@ import { bindStorage, openLexicalStorage, transaction } from "./storage/lexical-
 
 import { parseMarkdown } from "./markdown.mjs";
 import { MAX_SOURCES, MAX_CORPUS_BYTES, sourceDigest, checkedRead } from "./source-primitives.mjs";
-import { FIXTURE_COORDINATES, PRACTICAL_COORDINATES, isFixtureId } from "./source-coordinates.mjs";
+import {
+  FIXTURE_COORDINATES,
+  PRACTICAL_COORDINATES,
+  isFixtureId,
+  validSearchSelection,
+} from "./source-coordinates.mjs";
 export { isFixtureId } from "./source-coordinates.mjs";
 
 export { MAX_SOURCES, MAX_CORPUS_BYTES, sourceDigest, checkedRead } from "./source-primitives.mjs";
@@ -178,27 +183,22 @@ function* ordinaryCandidates(storage, admit, expression, predicate, _owner, sele
 // mode and exact locator projection unchanged; the group page is bounded by
 // unique sources before materializing duplicate excerpts.
 function candidateSelection(request, coordinates) {
-  const sources = request?.kind === "sources" && Object.keys(request).length === 1;
-  const within =
-    request?.kind === "source" &&
-    Object.keys(request).length === 3 &&
-    coordinates.id(request.sourceId) &&
-    Number.isSafeInteger(request.offset) &&
-    request.offset >= 0 &&
-    request.offset <= 100_000;
-  if (request !== null && !sources && !within) throw Error("invalid-search-selection");
+  if (request !== null && !validSearchSelection(request, coordinates.id))
+    throw Error("invalid-search-selection");
+  const sources = request?.kind === "sources";
+  const within = request?.kind === "source";
   const shown = new Set();
-  let skip = within ? request.offset : 0;
+  let skip = request?.offset ?? 0;
   const sourceId = within ? request.sourceId : undefined;
   return {
     sourceId,
     includes: (id) => (!sources || !shown.has(id)) && (!within || id === sourceId),
     take(id) {
+      if (sources) shown.add(id);
       if (skip > 0) {
         skip--;
         return false;
       }
-      if (sources) shown.add(id);
       return true;
     },
   };

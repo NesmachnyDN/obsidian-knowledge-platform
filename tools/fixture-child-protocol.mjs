@@ -1,5 +1,6 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, resolve } from "node:path";
+import { validSearchSelection } from "../core/source-coordinates.mjs";
 
 export const VERSION = 1;
 export const MAX_REQUEST_BYTES = 4096;
@@ -128,9 +129,12 @@ function predicate(value) {
   return value.type === (value.value === null ? "null" : typeof value.value);
 }
 
-export function validSearch(input) {
+export function validSearch(input, allowSelection = false) {
   return (
-    exact(input, ["term", "predicate", "limit"]) &&
+    (exact(input, ["term", "predicate", "limit"]) ||
+      (allowSelection &&
+        exact(input, ["term", "predicate", "limit", "selection"]) &&
+        validSearchSelection(input.selection))) &&
     typeof input.term === "string" &&
     input.term.length > 0 &&
     input.term.length <= 256 &&
@@ -143,7 +147,7 @@ export function validSearch(input) {
   );
 }
 
-export function validRequest(message) {
+export function validRequest(message, allowSelection = false) {
   if (
     !record(message) ||
     message.v !== VERSION ||
@@ -156,7 +160,7 @@ export function validRequest(message) {
       ? exact(message, ["v", "id", "op"])
       : message.op === "search" &&
         exact(message, ["v", "id", "op", "input"]) &&
-        validSearch(message.input);
+        validSearch(message.input, allowSelection);
   return shape && sizeWithin(message, MAX_REQUEST_BYTES);
 }
 

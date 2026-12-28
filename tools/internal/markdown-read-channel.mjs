@@ -47,12 +47,19 @@ function bindPracticalReadChannel(channel, root, mode, expected, ownedOriginal, 
     actualRuntime(),
     undefined,
     {
-      search: (term, predicate, limit) =>
-        presentPractical(reader.search({ term, predicate, limit }, semantics, true)),
+      search: (term, predicate, limit, selection) =>
+        presentPractical(
+          reader.search(
+            { term, predicate, limit, ...(selection === undefined ? {} : { selection }) },
+            semantics,
+            true,
+          ),
+        ),
       close: reader.close,
     },
     (result) => ({ result }),
     bindPracticalOriginal(reader, restricted),
+    copied,
   );
 }
 

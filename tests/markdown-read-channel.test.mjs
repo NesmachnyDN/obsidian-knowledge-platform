@@ -98,7 +98,9 @@ test(
 
 test("fixed copied reader frames verified mixed hits and subtree-relative originals", async (t) => {
   const { root, vault, notes, run, token: previous, pdf } = await corpus(t);
-  writeFileSync(join(notes, "note.md"), "COPYMARK\n");
+  writeFileSync(join(notes, "note.md"), "COPYMARK\n" + "GROUPMARK\n".repeat(100));
+  writeFileSync(join(notes, "other.md"), "GROUPMARK architecture evidence\n");
+  writeFileSync(join(notes, "third.md"), "GROUPMARK additional documentation\n");
   const { token } = await run();
   const mode = COPIED_CORPUS_PROFILE;
   const bind = (expected, profile) => bindRestrictedAuthorityAsync(root, expected, profile);
@@ -181,6 +183,30 @@ test("fixed copied reader frames verified mixed hits and subtree-relative origin
     hit.sourcePath = "../" + path;
     assert(!valid(streamedPracticalReply(mode)));
   }
+  const flat = await session.search(q("GROUPMARK"));
+  assert.equal(flat.hits.length, 5);
+  assert(flat.hits.every((hit) => hit.sourcePath === "note.md"));
+  const selection = { kind: "sources", offset: 0 };
+  const grouped = await session.search({ ...q("GROUPMARK"), selection });
+  assert.equal(grouped.hits.length, 3);
+  assert.equal(new Set(grouped.hits.map((hit) => hit.sourceId)).size, 3);
+  const primary = grouped.hits.find((hit) => hit.sourcePath === "note.md");
+  assert(primary);
+  const later = await session.search({
+    ...q("GROUPMARK"),
+    selection: { kind: "source", sourceId: primary.sourceId, offset: 5 },
+  });
+  assert.equal(later.hits.length, 5);
+  assert(later.hits.every((hit) => hit.sourceId === primary.sourceId));
+  assert.equal(new Set([...flat.hits, ...later.hits].map((hit) => hit.id)).size, 10);
+  assert.equal((await session.original(later.hits[0])).path, "note.md");
+  await assert.rejects(
+    session.search({
+      ...q("GROUPMARK"),
+      selection: { kind: "source", path: "../note.md", offset: 0 },
+    }),
+    /BAD_REQUEST/u,
+  );
   writeFileSync(pdf, "changed");
   const stale = await session.search(q("PAGE-TWO-42"));
   assert.deepEqual(stale.hits, []);

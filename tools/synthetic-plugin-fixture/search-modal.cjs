@@ -13,6 +13,9 @@ const {
   createResults,
   resultButton,
   expansionButton,
+  sourceMatchesButton,
+  copiedResultStatus,
+  renderGroupingControls,
   styleModal,
   SECONDARY,
 } = require("../internal/search-presentation.cjs");
@@ -165,7 +168,6 @@ function closeModal(modal, plugin, dismissed) {
   modal.hits = [];
   modal.pins = undefined;
   modal.contentEl.empty();
-  // Keep the command occupied until the owned worker and operation have retired.
   const stopped = plugin.stopFixture();
   void (plugin.waitForIdle ? stopped.then(() => modal.idle) : stopped).then(dismissed, () => {});
 }
@@ -242,7 +244,6 @@ function canDisclose(modal, plugin, current, verify) {
 function renderResultRow(modal, row, hit, plugin, observed, response, hits, verify) {
   const { disclosure, trailing, excerpt } = displayedExcerpt(hit);
   const location = resultLocation(hit, plugin, observed, response);
-  // A preview disclosure explains the delivered window and is never clipped.
   // An unclipped excerpt keeps the legacy "<meta>: excerpt" wording; a clipped
   // excerpt uses the separated form so the clipping ellipsis is presentation
   // only and never reads as delivered excerpt text. Expansion always restores
@@ -253,21 +254,22 @@ function renderResultRow(modal, row, hit, plugin, observed, response, hits, veri
   const current = () =>
     Boolean(modal.shown) && !modal.closed && modal.hits === hits && modal.generation === range;
   const { button, body } = resultButton(row, location, metadata, clipped.text);
-  // Both controls are native `button` elements, so Enter/Space keyboard
-  // activation is provided by the host; the handler only guards staleness.
   button.addEventListener("click", () => {
     if (canDisclose(modal, plugin, current, verify)) return modal.select(hit);
   });
-  if (!clipped.clipped) return;
-  let open = false;
-  const toggle = expansionButton(row);
-  toggle.addEventListener("click", () => {
-    if (!canDisclose(modal, plugin, current, verify)) return;
-    open = !open;
-    body.textContent = open ? excerpt : clipped.text;
-    toggle.textContent = open ? "Show less" : "Show more";
-    toggle.setAttribute("aria-expanded", String(open));
-  });
+  if (clipped.clipped) {
+    let open = false;
+    const toggle = expansionButton(row);
+    toggle.addEventListener("click", () => {
+      if (!canDisclose(modal, plugin, current, verify)) return;
+      open = !open;
+      body.textContent = open ? excerpt : clipped.text;
+      toggle.textContent = open ? "Show less" : "Show more";
+      toggle.setAttribute("aria-expanded", String(open));
+    });
+  }
+  if (plugin.copied && plugin.query?.selection?.kind === "sources")
+    sourceMatchesButton(row, modal, hit, () => canDisclose(modal, plugin, current, verify));
 }
 
 function searchTitle(plugin) {
@@ -308,6 +310,40 @@ async function selectResult(modal, plugin, observed, hit) {
   }
 }
 
+function renderSearchResults(modal, plugin, observed, response) {
+  const hits = observed ? response.hits : response;
+  // Check every selected original before publishing any part of the reply.
+  // Keep the same pins for later disclosure from the rendered rows.
+  const pins =
+    plugin.pinDisclosure &&
+    hits.map((hit, index) =>
+      plugin.pinDisclosure(hit.sourcePath, response.originalStamps?.[index] ?? null),
+    );
+  if (modal.closed) return;
+  if (observed) modal.coverage.textContent = plugin.coverageText(response);
+  modal.hits = hits;
+  modal.pins = pins;
+  modal.shown = true;
+  modal.status.textContent = plugin.copied
+    ? copiedResultStatus(response, plugin.query.selection)
+    : hits.length
+      ? "Select a result."
+      : plugin.verified
+        ? "No verified candidates. Corpus not exhaustively searched."
+        : observed
+          ? "No current matches."
+          : "No results.";
+  for (const [index, hit] of hits.entries()) {
+    const row = modal.results.createEl("li");
+    renderResultRow(modal, row, hit, plugin, observed, response, hits, pins?.[index]);
+  }
+  if (plugin.copied)
+    renderGroupingControls(modal, plugin.query.selection, response, (current) =>
+      canDisclose(modal, plugin, current),
+    );
+  pins?.forEach((verify) => verify());
+}
+
 function createSearchModal(Modal, plugin, dismissed, observed = false) {
   return new (class extends Modal {
     constructor() {
@@ -334,6 +370,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       this.status = createStatus(this.contentEl);
       if (observed) this.coverage = createStatus(this.contentEl, true);
       this.results = createResults(this.contentEl);
+      if (plugin.copied) this.groupControls = this.contentEl.createEl("div");
       const edited = () => {
         updateFilterSummary(this.filter);
         this.generation++;
@@ -362,6 +399,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       this.hits = [];
       this.pins = undefined;
       this.results.empty();
+      this.groupControls?.empty();
       if (observed) this.coverage.textContent = "";
     }
 
@@ -385,7 +423,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       ];
     }
 
-    async search() {
+    async search(selection = { kind: "sources", offset: 0 }) {
       if (this.closed || this.busy) return;
       this.generation++;
       this.clear();
@@ -395,8 +433,13 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
         return;
       }
       const snapshot = this.fields();
-      const query = { term, predicate: propertyPredicate(...snapshot.slice(1)), limit: 5 };
-      if (!validSearch(query)) {
+      const query = {
+        term,
+        predicate: propertyPredicate(...snapshot.slice(1)),
+        limit: 5,
+        ...(plugin.copied && selection ? { selection } : {}),
+      };
+      if (!validSearch(query, Boolean(plugin.copied))) {
         this.status.textContent =
           "Enter a valid property key, type and value, or leave the filter empty.";
         return;
@@ -427,35 +470,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
     }
 
     render(response) {
-      const hits = observed ? response.hits : response;
-      // Check every selected original before publishing any part of the reply.
-      // Keep the same pins for later disclosure from the rendered rows.
-      const pins =
-        plugin.pinDisclosure &&
-        hits.map((hit, index) =>
-          plugin.pinDisclosure(hit.sourcePath, response.originalStamps?.[index] ?? null),
-        );
-      if (this.closed) return;
-      if (observed) this.coverage.textContent = plugin.coverageText(response);
-      this.hits = hits;
-      this.pins = pins;
-      this.shown = true;
-      this.status.textContent = hits.length
-        ? plugin.copied
-          ? "Showing " +
-            hits.length +
-            " verified candidates (up to 5). Select a result to open the original."
-          : "Select a result."
-        : plugin.verified
-          ? "No verified candidates. Corpus not exhaustively searched."
-          : observed
-            ? "No current matches."
-            : "No results.";
-      for (const [index, hit] of hits.entries()) {
-        const row = this.results.createEl("li");
-        renderResultRow(this, row, hit, plugin, observed, response, hits, pins?.[index]);
-      }
-      pins?.forEach((verify) => verify());
+      return renderSearchResults(this, plugin, observed, response);
     }
 
     select(hit) {

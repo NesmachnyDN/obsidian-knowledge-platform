@@ -6,6 +6,7 @@ import {
   restrictedReadProfile,
 } from "./mixed-pilot-mode.mjs";
 import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
+import { COPIED_CORPUS_PROFILE } from "../../core/source-coordinates.mjs";
 // Consumer of an already-owned framed channel and separately checked synthetic
 // Markdown authority. The caller remains responsible for runtime admission.
 import { bindFramedFixtureChild } from "./fixture-stdio-session.mjs";
@@ -93,6 +94,7 @@ export function bindNamedMixedObservedChild(
     ...(practical ? { readyMs: 30000, requestMs: 30000 } : {}),
     ...options,
     ...mixedProtocolOptions(binding, restricted, practical, candidate, mode),
+    allowSelection: restricted === COPIED_CORPUS_PROFILE,
     resultOf: (message) => message.result,
   });
   return {

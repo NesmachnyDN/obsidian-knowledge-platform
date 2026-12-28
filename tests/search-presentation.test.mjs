@@ -52,3 +52,40 @@ test("only the actual modal receives viewport-bounded sizing; sidebar can reuse 
   assert.equal(modal.modalEl.style.overflowY, "auto");
   assert.doesNotThrow(() => styleModal({}));
 });
+
+test("copied search defaults to documents, drills down and returns to a new guarded query", async (t) => {
+  const { fixture } = await import("./support/copied-desktop-fixture.mjs");
+  const f = fixture(t);
+  const calls = [];
+  const originalSearch = f.session.search;
+  const sourceId = "00000000-0000-4000-8000-000000000001";
+  f.session.search = async (query) => {
+    calls.push(query);
+    const reply = await originalSearch();
+    reply.hits[0].sourceId = sourceId;
+    return reply;
+  };
+  await f.register().search();
+  const { modal } = f.host;
+  modal.input.value = "copied";
+  await modal.search();
+  assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0 });
+  assert.match(modal.status.textContent, /verified documents/u);
+  const drill = modal.results.children[0].children.find(
+    (el) => el.textContent === "Find matches in document",
+  );
+  assert(drill);
+  await drill.handlers.click();
+  assert.deepEqual(calls.at(-1).selection, { kind: "source", sourceId, offset: 0 });
+  assert.match(modal.status.textContent, /verified fragments/u);
+  const back = modal.groupControls.children.find((el) => el.textContent === "By documents");
+  assert(back);
+  await back.handlers.click();
+  assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0 });
+  const all = modal.groupControls.children.find((el) => el.textContent === "All fragments");
+  await all.handlers.click();
+  assert.equal(Object.hasOwn(calls.at(-1), "selection"), false);
+  const n = calls.length;
+  await drill.handlers.click();
+  assert.equal(calls.length, n);
+});
