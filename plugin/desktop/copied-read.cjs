@@ -124,7 +124,12 @@ function snapshot() {
 // coordinates have no caller-controlled alternatives.
 async function bindCopiedRead(visible) {
   let retired = false;
-  let initial, ticket, checkMapping;
+  let initial, ticket, checkMapping, authority;
+  function close() {
+    if (retired) return;
+    retired = true;
+    authority?.close();
+  }
   function check() {
     try {
       requireAccess(!retired);
@@ -137,8 +142,9 @@ async function bindCopiedRead(visible) {
       );
       checkMapping();
       if (ticket) checkPortableWorker(ticket, initial.proof.root);
+      authority?.checkCoordinates();
     } catch {
-      retired = true;
+      close();
       throw Error("REVOKED");
     }
   }
@@ -150,20 +156,14 @@ async function bindCopiedRead(visible) {
     const { root, token } = initial.proof;
     ticket = await admitPortableWorker(root, initial.grant.vault, "copied-desktop");
     check();
-    const authority = await bindRestrictedAuthorityAsync(root, token, COPIED_CORPUS_PROFILE);
-    try {
-      check();
-      authority.checkCoordinates();
-    } finally {
-      authority.close();
-    }
+    authority = await bindRestrictedAuthorityAsync(root, token, COPIED_CORPUS_PROFILE);
+    check();
   } catch {
+    close();
     throw Error("REVOKED");
   }
 
-  const pinFile = bindFilePin(initial.grant, VISIBLE, check, () => {
-    retired = true;
-  });
+  const pinFile = bindFilePin(initial.grant, VISIBLE, check, close);
 
   return {
     async start(current) {
@@ -176,7 +176,7 @@ async function bindCopiedRead(visible) {
           current,
         );
       } catch {
-        retired = true;
+        close();
         throw Error("REVOKED");
       }
     },
@@ -187,9 +187,7 @@ async function bindCopiedRead(visible) {
       sourceRoot: SOURCE,
       check,
       pinFile,
-      close() {
-        retired = true;
-      },
+      close,
     },
   };
 }

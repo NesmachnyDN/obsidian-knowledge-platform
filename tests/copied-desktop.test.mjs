@@ -214,6 +214,70 @@ test(
   },
 );
 
+test(
+  "idle copied modal denies expansion after same-byte catalogue replacement",
+  { skip: process.env.OKP_COPIED_DESKTOP_SMOKE !== "1", timeout: 120000 },
+  async (t) => {
+    const desktop = createOrdinaryHost(t, visible);
+    const { h: host } = desktop;
+    const plugin = desktop.instance();
+    const readers = observeReaders(t);
+    const receipt = readFileSync("/pilot/control/token.json");
+    const { root } = JSON.parse(receipt);
+    const catalogue = join(root, "identity.json");
+    const grant = readFileSync(join(root, "grant.json"));
+    const original = readFileSync(catalogue);
+    const before = lstatSync(catalogue, { bigint: true });
+    const replacement = join(root, "identity.json.replacement");
+    try {
+      await plugin.onload();
+      await host.commands[0].callback();
+      const { modal } = host;
+      modal.input.value = "COPYMARK";
+      await modal.search();
+      assert.equal(modal.busy, false);
+      assert.equal(modal.hits.length, 1);
+      // Exercise the real disclosure guard with a clipped synthetic excerpt
+      // even when the provisioned COPYMARK line is short.
+      const excerpt = "copied ".repeat(50) + "hidden suffix";
+      modal.clear();
+      modal.render({
+        basis: "verified-index-candidates",
+        corpusFreshness: "unverified",
+        completeWithinPlan: false,
+        withheld: 0,
+        hits: [{ sourcePath: "note.md", line: 1, excerpt }],
+      });
+      const [button, toggle] = modal.results.children[0].children;
+      assert.equal(toggle.textContent, "Show more");
+      const clipped = button.textContent;
+      assert.ok(!clipped.includes("hidden suffix"));
+      const exited = desktop.getReaderExit();
+      assert.equal(readers.length, 1);
+      assert.equal(readers[0].exitCode, null);
+      assert.equal(readers[0].signalCode, null);
+      writeFileSync(replacement, original, { flag: "wx", mode: 0o600 });
+      renameSync(replacement, catalogue);
+      assert.notEqual(lstatSync(catalogue, { bigint: true }).ino, before.ino);
+      assert.deepEqual(readFileSync(catalogue), original);
+      assert.deepEqual(readFileSync("/pilot/control/token.json"), receipt);
+      assert.deepEqual(readFileSync(join(root, "grant.json")), grant);
+      toggle.activate();
+      assert.equal(button.textContent, clipped);
+      assert.equal(toggle.attr["aria-expanded"], "false");
+      assert.equal(modal.closed, true);
+      assert.deepEqual(modal.hits, []);
+      assert.deepEqual(modal.contentEl.children, []);
+      await exited;
+      await host.commands[0].callback();
+      assert.equal(readers.length, 1);
+    } finally {
+      plugin.onunload();
+      await plugin.retirement;
+    }
+  },
+);
+
 test("copied grant rejects other selections before resolving their paths", (t) => {
   const root = mkdtempSync("/tmp/okp-copied-grant-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
