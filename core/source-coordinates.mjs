@@ -29,6 +29,8 @@ function supportedPunctuation(path) {
   return (
     process.platform === "linux" &&
     leaf.endsWith(".md") &&
+    !leaf.startsWith(":") &&
+    !leaf.endsWith(":.md") &&
     !path.slice(0, path.lastIndexOf("/") + 1).includes(":") &&
     !/^[A-Za-z]:/u.test(leaf)
   );

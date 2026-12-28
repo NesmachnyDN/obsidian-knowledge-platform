@@ -24,6 +24,10 @@ test("Linux Markdown leaf punctuation preserves the other coordinate boundaries"
   ]) {
     assert.equal(coordinates.path("Folder/Topic: detail.md"), process.platform === "linux");
     for (const path of [
+      ":leading.md",
+      "Folder/:leading.md",
+      "trailing:.md",
+      "Folder/trailing:.md",
       "C:relative.md",
       "Folder/C:relative.md",
       "C:/file.md",
