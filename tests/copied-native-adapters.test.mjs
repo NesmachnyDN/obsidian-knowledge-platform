@@ -17,10 +17,11 @@ import { createPracticalNativeAdapters } from "../tools/internal/native-converte
 import {
   createCopiedNativeAdapters,
   maintainCopiedCorpus,
+  repairCopiedPdfFailures,
 } from "../tools/internal/copied-corpus.mjs";
 import { certifiedPdfReceipt } from "../core/pdf-batched-wire.mjs";
 import { encodeFrame } from "../tools/internal/fixture-stdio-frames.mjs";
-import { context, preparePrivateCopy } from "./support/copied-corpus.mjs";
+import { context, preparePrivateCopy, withDatabase } from "./support/copied-corpus.mjs";
 import { pdfUnits } from "./support/practical-pdf.mjs";
 
 const raw = Buffer.alloc(65537, 42);
@@ -107,22 +108,24 @@ function mockHost(t, root) {
   return { enroll, reads, file };
 }
 
-function pdfFrames() {
+function pdfFrames(failed = false) {
   const identity = { revision, profile: BATCHED_PDF_PROFILE };
   const batch = { ...identity, kind: "batch", first_page: 1, last_page: 2, units: pdfUnits };
   const terminal = {
     ...identity,
     kind: "terminal",
-    outcome: "partial",
-    reason: "native-text-only",
-    pages: 2,
-    units: pdfUnits.length,
-    excerpt_bytes: pdfUnits.reduce((n, unit) => n + Buffer.byteLength(unit.excerpt), 0),
+    outcome: failed ? "failed" : "partial",
+    reason: failed ? "native-extraction-failed" : "native-text-only",
+    pages: failed ? 0 : 2,
+    units: failed ? 0 : pdfUnits.length,
+    excerpt_bytes: failed
+      ? 0
+      : pdfUnits.reduce((n, unit) => n + Buffer.byteLength(unit.excerpt), 0),
   };
   return Buffer.concat([batch, terminal].map((event) => encodeFrame(event, 4096)));
 }
 
-function mockPeer(t, afterInput = () => {}) {
+function mockPeer(t, afterInput = () => {}, failPdf = () => false) {
   const launch = t.mock.method(childProcess, "spawn", (exe, args, options) => {
     assert.equal(exe, "/usr/bin/bwrap");
     assert.deepEqual(options, { env: {}, stdio: ["pipe", "pipe", "pipe"] });
@@ -168,7 +171,7 @@ function mockPeer(t, afterInput = () => {}) {
         ],
       };
       child.stderr.end();
-      child.stdout.end(pdf ? pdfFrames() : JSON.stringify(reply));
+      child.stdout.end(pdf ? pdfFrames(failPdf()) : JSON.stringify(reply));
       child.emit("exit", 0, null);
       setImmediate(() => {
         afterInput();
@@ -390,4 +393,64 @@ test("repeated copied binary calls retain attempt and completion checks", async 
       rssBytes: process.memoryUsage().rss,
     }),
   );
+});
+
+test("public selected PDF repair preserves certified failure across cancellation", async (t) => {
+  const { root, token } = await setup(t);
+  let failed = true,
+    abort;
+  const launch = mockPeer(
+    t,
+    () => abort?.abort(),
+    () => failed,
+  );
+  const adapters = createCopiedNativeAdapters(root);
+  const reconcile = (current) =>
+    maintainCopiedCorpus(root, { op: "reconcile", token: current }, adapters);
+  const first = await reconcile(token);
+  const request = { op: "selected", token: first.token, paths: ["sample.pdf"] };
+  const repair = (signal) => repairCopiedPdfFailures(root, request, adapters, signal);
+  const row = () =>
+    withDatabase(root, "index.sqlite", true, (db) =>
+      db.prepare("SELECT * FROM source WHERE path_key='sample.pdf'").get(),
+    );
+  const prior = row();
+  assert.equal(prior.outcome, "failed");
+  assert.equal(JSON.parse(prior.detail).reason, "native-extraction-failed");
+  for (const paths of [[], ["../sample.pdf"], ["sample.docx"], ["sample.pdf", "sample.pdf"]]) {
+    assert.throws(
+      () => repairCopiedPdfFailures(root, { ...request, paths }, adapters),
+      /BAD_REQUEST/u,
+    );
+  }
+  assert.throws(
+    () => repairCopiedPdfFailures(root, { op: "reconcile", token: first.token }, adapters),
+    /BAD_REQUEST/u,
+  );
+  assert.throws(
+    () => repairCopiedPdfFailures(root, request, { ...adapters }),
+    /COPIED_NATIVE_NOT_ADMITTED/u,
+  );
+  assert.throws(() => repairCopiedPdfFailures(root + "x", request, adapters), /REVOKED/u);
+  assert.equal(launch.mock.callCount(), 2);
+  failed = false;
+  abort = new AbortController();
+  await assert.rejects(repair(abort.signal));
+  assert.equal(launch.mock.callCount(), 3);
+  assert.deepEqual(row(), prior);
+  abort = undefined;
+  assert.equal((await reconcile(first.token)).changes.unchanged, 2);
+  assert.equal(launch.mock.callCount(), 3);
+  assert.deepEqual(row(), prior);
+  const recovered = await repair();
+  assert.equal(recovered.status, "updated");
+  assert.equal(recovered.changes.processed, 1);
+  const current = row();
+  assert.equal(current.id, prior.id);
+  assert.equal(current.rev, prior.rev);
+  assert.notEqual(current.generation, prior.generation);
+  assert.equal(current.outcome, "partial");
+  assert.equal((await repair()).changes.unchanged, 1);
+  assert.deepEqual(row(), current);
+  assert.equal(launch.mock.callCount(), 4);
 });

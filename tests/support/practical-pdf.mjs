@@ -11,11 +11,16 @@ export function publishWire(revision, sink, units, mode, during, wireFactory = p
   during?.();
   if (mode === "forged") return { outcome: "partial" };
   if (mode !== "incomplete") {
-    const failed = mode === "failed";
+    const failed = mode === "failed" || mode === "native-failed";
     send({
       kind: "terminal",
       outcome: failed ? "failed" : "partial",
-      reason: failed ? "page-order" : "native-text-only",
+      reason:
+        mode === "native-failed"
+          ? "native-extraction-failed"
+          : failed
+            ? "page-order"
+            : "native-text-only",
       pages: failed ? 0 : 2,
       units: failed ? 0 : units.length,
       excerpt_bytes: failed ? 0 : units.reduce((s, u) => s + Buffer.byteLength(u.excerpt), 0),

@@ -299,17 +299,16 @@ function bindPersistentView(
     guardClaims,
   });
   const extraction = practical
-    ? {
-        replace: bindPracticalPublication(db, storage, admission, {
-          replay,
-          ...extractors,
-          readSnapshot: markdown.readSnapshot,
-          owner,
-          scope,
-          envelope,
-          verifyWrite,
-        }),
-      }
+    ? bindPracticalPublication(db, storage, admission, {
+        replay,
+        ...extractors,
+        readSnapshot: markdown.readSnapshot,
+        owner,
+        scope,
+        envelope,
+        verifyWrite,
+        stageFailedPdfRepair: staging.stageFailedPdfRepair,
+      })
     : bindExtraction(db, storage, admission, {
         scope,
         ...extractors,
@@ -392,6 +391,7 @@ function bindNamedWrites(view, markdown, staging, extraction, coordinates, scope
 
   const mixed = coordinates !== MARKDOWN_COORDINATES;
   if (!markdown.owner) view.indexedSources = markdown.indexed;
+  if (markdown.owner?.mixed) view.repairFailedPdf = extraction.repairFailedPdf;
   if (practical && scope === "restricted") {
     view.indexedPage = markdown.indexedPage;
     view.indexedBatch = markdown.indexedBatch;

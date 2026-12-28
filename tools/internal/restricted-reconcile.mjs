@@ -1,6 +1,13 @@
 import { lstatSync, statfsSync } from "node:fs";
 import { join } from "node:path";
-import { MAX_MARKDOWN_BATCH, PRACTICAL_COORDINATES } from "../../core/source-coordinates.mjs";
+import {
+  COPIED_CORPUS_PROFILE,
+  MAX_MARKDOWN_BATCH,
+  PRACTICAL_COORDINATES,
+  SCALE_MARKDOWN_COORDINATES,
+} from "../../core/source-coordinates.mjs";
+import { repairablePdfFailure } from "../../core/fixture-staging.mjs";
+import { BATCHED_PDF_PROFILE, MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 import { classify } from "../../core/current-coverage.mjs";
 import {
   CURRENT_OUTCOMES,
@@ -9,9 +16,10 @@ import {
 } from "../../core/coverage-contract.mjs";
 import {
   reconciliationRequired,
+  validPaths,
   RestrictedWorkWindowExpired,
 } from "./markdown-maintenance-protocol.mjs";
-import { captureSelectedFiles, stagePending } from "./named-pilot-reconcile.mjs";
+import { captureSelectedFiles, selectedReads, stagePending } from "./named-pilot-reconcile.mjs";
 
 // Keep a reserve for SQLite/WAL growth and claim cleanup. This is a pressure
 // check, not a reservation against concurrent filesystem users.
@@ -206,7 +214,51 @@ export async function resumeRestrictedPage(view, targets, selected, authority, s
   authority.verify();
 }
 
-export async function refreshRestrictedSelection(view, byPath, paths, selected, authority, signal) {
+async function applyFailedPdfRepair(view, targets, files, read, root, changes, signal) {
+  const entries = [...targets].map(([pathKey, id]) => target(id, pathKey, files));
+  const rows = view.indexedBatch(entries.map(({ id }) => id));
+  // Establish all selected coordinates and revisions before any invalidation.
+  if (
+    entries.some(
+      (entry, i) =>
+        entry.profile !== BATCHED_PDF_PROFILE ||
+        rows[i]?.pathKey !== entry.pathKey ||
+        rows[i].revision !== entry.revision,
+    )
+  )
+    throw Error("refresh-not-ready");
+  for (const [i, entry] of entries.entries()) {
+    signal?.throwIfAborted();
+    const previous = rows[i];
+    if (!repairablePdfFailure(previous)) {
+      changes.unchanged++;
+      continue;
+    }
+    checkStorageHeadroom(root);
+    if (
+      !(await view.repairFailedPdf(
+        entry.id,
+        entry.revision,
+        entry.pathKey,
+        previous.generation,
+        read,
+        signal,
+      ))
+    )
+      throw Error("refresh-not-ready");
+    changes.processed++;
+  }
+}
+
+export async function refreshRestrictedSelection(
+  view,
+  byPath,
+  paths,
+  selected,
+  authority,
+  signal,
+  repair = false,
+) {
   const requested = new Set(paths);
   const changes = { processed: 0, unchanged: 0 };
   let count = 0;
@@ -221,7 +273,8 @@ export async function refreshRestrictedSelection(view, byPath, paths, selected, 
   const files = captureSelectedFiles(selected, paths, true);
   if (!files) return reconciliationRequired();
   const targets = new Map(paths.map((path) => [path, byPath.get(path)]));
-  await apply(view, targets, files, selected.read, authority.root, changes, signal);
+  const operation = repair ? applyFailedPdfRepair : apply;
+  await operation(view, targets, files, selected.read, authority.root, changes, signal);
   const rows = view.indexedBatch([...targets.values()]);
   let failed = 0;
   for (const [i, pathKey] of paths.entries()) {
@@ -233,4 +286,33 @@ export async function refreshRestrictedSelection(view, byPath, paths, selected, 
   authority.verify();
   if (failed) return { ...reconciliationRequired(), status: "failed", failed };
   return { ...reconciliationRequired(), status: "updated", changes };
+}
+
+export function restrictedWorkerProfile(coordinates, paths, adapters, discoverCopied, repair) {
+  if (repair && (!adapters || !paths)) throw Error("invalid-restricted-owner");
+  if (adapters && typeof discoverCopied !== "function") throw Error("invalid-restricted-owner");
+  const profile = adapters ? COPIED_CORPUS_PROFILE : MD_SCALE_PROFILE;
+  if (coordinates !== PRACTICAL_COORDINATES) throw Error("invalid-restricted-owner");
+  const allowed = adapters ? PRACTICAL_COORDINATES : SCALE_MARKDOWN_COORDINATES;
+  if (paths !== undefined && !validPaths(paths, allowed)) throw Error("invalid-refresh-hints");
+  return profile;
+}
+
+export async function refreshOwnerSelection(owner, paths, signal, repair) {
+  const { view, proof } = owner;
+  if (paths.some((path) => !proof.idFor(path))) return reconciliationRequired();
+  const selected = selectedReads(owner.paths, PRACTICAL_COORDINATES);
+  const byPath = { get: proof.idFor, size: owner.prior.count };
+  const authority = owner.publish(selected);
+  const result = await refreshRestrictedSelection(
+    view,
+    byPath,
+    paths,
+    selected,
+    authority,
+    signal,
+    repair,
+  );
+  owner.checkpoint();
+  return result;
 }

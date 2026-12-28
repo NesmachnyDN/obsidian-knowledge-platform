@@ -34,13 +34,13 @@ import {
   checkStorageHeadroom,
   pageAllowance,
   reconcileRestricted,
-  refreshRestrictedSelection,
+  refreshOwnerSelection,
+  restrictedWorkerProfile,
   resumeRestrictedPage,
 } from "./restricted-reconcile.mjs";
 import {
   reconciliationRequired,
   RestrictedWorkWindowExpired,
-  validPaths,
   validToken,
 } from "./markdown-maintenance-protocol.mjs";
 import {
@@ -439,17 +439,6 @@ export function openRestrictedWorkerReader(root, token, profile = MD_SCALE_PROFI
   return { before, ...openOwner(root, token, undefined, false, undefined, profile) };
 }
 
-async function refreshOwnerSelection(owner, paths, signal) {
-  const { view, proof } = owner;
-  if (paths.some((path) => !proof.idFor(path))) return reconciliationRequired();
-  const selected = selectedReads(owner.paths, PRACTICAL_COORDINATES);
-  const byPath = { get: proof.idFor, size: owner.prior.count };
-  const authority = owner.publish(selected);
-  const result = await refreshRestrictedSelection(view, byPath, paths, selected, authority, signal);
-  owner.checkpoint();
-  return result;
-}
-
 function restrictedWorkerError(error, owner, token, paths, progress) {
   if (!(error instanceof RestrictedWorkWindowExpired)) {
     if (
@@ -473,17 +462,14 @@ export async function maintainRestrictedWorker(
   signal,
   adapters,
   discoverCopied,
+  repair = false,
 ) {
-  if (adapters && typeof discoverCopied !== "function") throw Error("invalid-restricted-owner");
-  const profile = adapters ? COPIED_CORPUS_PROFILE : MD_SCALE_PROFILE;
-  if (coordinates !== PRACTICAL_COORDINATES) throw Error("invalid-restricted-owner");
-  const allowed = adapters ? PRACTICAL_COORDINATES : SCALE_MARKDOWN_COORDINATES;
-  if (paths !== undefined && !validPaths(paths, allowed)) throw Error("invalid-refresh-hints");
+  const profile = restrictedWorkerProfile(coordinates, paths, adapters, discoverCopied, repair);
   let owner, progress;
   try {
     owner = openOwner(root, token, signal, true, paths, profile, adapters, discoverCopied);
     const { view } = owner;
-    if (paths) return await refreshOwnerSelection(owner, paths, signal);
+    if (paths) return await refreshOwnerSelection(owner, paths, signal, repair);
     const { observed, byPath, authority } = await owner.discover();
     progress = byPath.progress;
     const receipt = await reconcileRestricted(view, { byPath }, observed, authority, signal);

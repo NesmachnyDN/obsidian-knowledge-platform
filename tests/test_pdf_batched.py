@@ -54,7 +54,7 @@ class Peer:
         return 0, self.xml(first, last)
 
 
-class BatchedTests(unittest.TestCase):
+class BatchedFixture(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -74,6 +74,8 @@ class BatchedTests(unittest.TestCase):
         self.assertEqual(events[-1], pdf.PdfTerminal(self.revision, "failed", reason))
         self.assertTrue(all(isinstance(event, pdf.PdfBatch) for event in events[:-1]))
 
+
+class BatchedTests(BatchedFixture):
     def test_ranges_absolute_locators_and_terminal(self) -> None:
         for count in (1, 8, 9, 30, 300, 1000):
             with self.subTest(count=count):
@@ -553,6 +555,74 @@ class BatchedTests(unittest.TestCase):
                 [call.args for call in limit.call_args_list],
                 [(resource.RLIMIT_FSIZE, inherited)] * 2,
             )
+
+
+class MetadataRecoveryTests(BatchedFixture):
+    def test_illegal_xml_character_only_in_unused_metadata(self) -> None:
+        baseline = self.events(Peer(1))
+        for metadata in (
+            b"<title>title\x01metadata</title>",
+            b"<meta name='Creator' content='\x0cdata'/>",
+            b'<meta name="Title" content="\xef\xbf\xbe"/>',
+        ):
+            with self.subTest(metadata=metadata):
+                peer = Peer(1)
+
+                def metadata_layout(first: int, last: int, data: bytes = metadata) -> bytes:
+                    return layout(first, last).replace(
+                        b"<html>",
+                        b'<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" '
+                        b'"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">\n'
+                        b'<html xmlns="http://www.w3.org/1999/xhtml"><head>' + data + b"</head>",
+                    )
+
+                peer.xml = metadata_layout
+                self.assertEqual(self.events(peer), baseline)
+
+    def test_near_limit_metadata_and_rejected_suffix(self) -> None:
+        baseline = self.events(Peer(1))
+        base = layout(1, 1)
+        for suffix in (b"", b"<other/>"):
+            with self.subTest(suffix=suffix):
+                prefix = b"<html><head><title>bad\x01</title>"
+                tail = suffix + b"</head>" + base[len(b"<html>") :]
+                count = (pdf.MAX_OUTPUT - len(prefix) - len(tail)) // len(b"<meta/>")
+                raw = prefix + b"<meta/>" * count + tail
+                self.assertLess(pdf.MAX_OUTPUT - len(raw), len(b"<meta/>"))
+                peer = Peer(1)
+
+                def near_limit_layout(_first: int, _last: int, value: bytes = raw) -> bytes:
+                    return value
+
+                peer.xml = near_limit_layout
+                events = self.events(peer)
+                if suffix:
+                    self.assert_failure(events, "native-extraction-failed")
+                else:
+                    self.assertEqual(events, baseline)
+
+    def test_metadata_recovery_does_not_relax_evidence_or_markup(self) -> None:
+        base = layout(1, 1)
+        for raw in (
+            base.replace(b"<html>", b"<html><head><title>bad\x01</title></head>").replace(
+                b"PAGE-0001", b"PAGE-\x020001"
+            ),
+            base.replace(b"<html>", b"<html><head><meta\x01 name='Creator'/></head>"),
+            base.replace(b"<html>", b"<html><head><title>bad\x01</title><other/></head>"),
+            base.replace(b"<html>", b"<html><head><title>bad\x01</title></head>").replace(
+                b'width="595"', b'width="59\x015"'
+            ),
+            b'<!DOCTYPE html [<!ENTITY x "x">]>'
+            + base.replace(b"<html>", b"<html><head><title>bad\x01</title></head>"),
+        ):
+            with self.subTest(raw=raw):
+                peer = Peer(1)
+
+                def malformed(_first: int, _last: int, data: bytes = raw) -> bytes:
+                    return data
+
+                peer.xml = malformed
+                self.assert_failure(self.events(peer), "native-extraction-failed")
 
 
 if __name__ == "__main__":

@@ -38,12 +38,87 @@ export function replayAdapters(scope, config, pdfExtractor, docxExtractor, envel
   };
 }
 
+// Keep the transaction owner explicit; ordinary publication starts here,
+// whereas selected repair reuses the already-open stage+claim transaction.
+async function asyncPublication(db, work) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = await work();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+async function publishPdfWithin(
+  db,
+  storage,
+  {
+    id,
+    generation,
+    claim,
+    bytes,
+    signal,
+    eligible,
+    budget,
+    extract,
+    replay,
+    identity,
+    beforeCommit,
+  },
+) {
+  const { profile, revision, scope, pathKey } = claim;
+  if (!eligible()) throw Error("stale-candidate-claim");
+  budget(bytes);
+  const terminal = await publishPdfUnits(
+    db,
+    storage,
+    id,
+    revision,
+    extract,
+    signal,
+    true,
+    replay ? claim : undefined,
+  );
+  if (!identity()) throw Error("stale-candidate-claim");
+  storage.finish(
+    id,
+    revision,
+    scope,
+    generation,
+    bytes,
+    terminal.outcome,
+    {
+      reason: terminal.reason,
+      pages: terminal.pages,
+      unitCount: terminal.units,
+      excerpt_bytes: terminal.excerpt_bytes,
+      properties: [],
+    },
+    profile,
+    pathKey,
+  );
+  beforeCommit();
+  return true;
+}
+
 // One acquired claim, one revision-bound adapter, one publication transaction.
 export function bindPracticalPublication(
   db,
   storage,
   admission,
-  { pdfExtractor, docxExtractor, readSnapshot, scope, envelope, verifyWrite, owner, replay },
+  {
+    pdfExtractor,
+    docxExtractor,
+    readSnapshot,
+    scope,
+    envelope,
+    verifyWrite,
+    owner,
+    replay,
+    stageFailedPdfRepair,
+  },
 ) {
   checkOwnerConnection(db, owner);
   const limit = corpusByteLimit(PRACTICAL_COORDINATES, scope, envelope);
@@ -51,7 +126,7 @@ export function bindPracticalPublication(
   function budget(bytes) {
     if (!owner && bytes > limit - sum.get().total) throw Error("corpus-byte-limit");
   }
-  async function publish(id, generation, claim, read, signal) {
+  async function publish(id, generation, claim, read, signal, repair = false) {
     const { profile, revision, scope, pathKey } = claim;
     if (owner && !owner.mixed && profile !== MD_SCALE_PROFILE)
       throw Error("unavailable-extraction-profile");
@@ -62,7 +137,7 @@ export function bindPracticalPublication(
     }
     function beforeCommit() {
       verifyWrite?.([pathKey]);
-      if (replay) signal?.throwIfAborted();
+      if (replay || repair) signal?.throwIfAborted();
     }
     let bytes, result, summary;
     if (profile === MD_SCALE_PROFILE) {
@@ -107,51 +182,27 @@ export function bindPracticalPublication(
         beforeCommit();
         return true;
       });
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      if (!eligible()) throw Error("stale-candidate-claim");
-      budget(bytes);
-      const extract = (rev, sink, abort) =>
-        replay
-          ? pdfExtractor({ claim, bytes }, sink, abort)
-          : pdfExtractor(pathKey, rev, sink, abort);
-      const terminal = await publishPdfUnits(
-        db,
-        storage,
+    const extract = (rev, sink, abort) =>
+      replay
+        ? pdfExtractor({ claim, bytes }, sink, abort)
+        : pdfExtractor(pathKey, rev, sink, abort);
+    const work = () =>
+      publishPdfWithin(db, storage, {
         id,
-        revision,
-        extract,
-        signal,
-        true,
-        replay ? claim : undefined,
-      );
-      if (!identity()) throw Error("stale-candidate-claim");
-      storage.finish(
-        id,
-        revision,
-        scope,
         generation,
+        claim,
         bytes,
-        terminal.outcome,
-        {
-          reason: terminal.reason,
-          pages: terminal.pages,
-          unitCount: terminal.units,
-          excerpt_bytes: terminal.excerpt_bytes,
-          properties: [],
-        },
-        profile,
-        pathKey,
-      );
-      beforeCommit();
-      db.exec("COMMIT");
-      return true;
-    } catch (error) {
-      db.exec("ROLLBACK");
-      throw error;
-    }
+        signal,
+        eligible,
+        budget,
+        extract,
+        replay,
+        identity,
+        beforeCommit,
+      });
+    return repair ? work() : asyncPublication(db, work);
   }
-  return async (id, generation, read, signal) => {
+  async function replace(id, generation, read, signal) {
     signal?.throwIfAborted();
     const claim = admission.acquire(id, generation);
     if (!claim) return false;
@@ -166,7 +217,22 @@ export function bindPracticalPublication(
     } finally {
       if (!committed) admission.release(id, generation, claim, failure);
     }
-  };
+  }
+  async function repairFailedPdf(id, revision, pathKey, previousGeneration, read, signal) {
+    if (!owner?.mixed) throw Error("refresh-not-ready");
+    signal?.throwIfAborted();
+    // Never commit a pending repair generation. Rollback (including process
+    // death) restores the original certified failure and its exact identity.
+    return asyncPublication(db, async () => {
+      const { generation } = stageFailedPdfRepair(id, revision, pathKey, previousGeneration);
+      const claim = admission.acquireWithin(id, generation);
+      if (!claim || !(await publish(id, generation, claim, read, signal, true)))
+        throw Error("refresh-not-ready");
+      signal?.throwIfAborted();
+      return true;
+    });
+  }
+  return { replace, repairFailedPdf };
 }
 
 // A callback must never see its writer's provisional rows or close its connection.
@@ -189,13 +255,16 @@ export function ownedPracticalView(view) {
       },
     ]),
   );
-  owned.replace = async (...args) => {
-    enter();
-    try {
-      return await view.replace(...args);
-    } finally {
-      busy = false;
-    }
-  };
+  for (const name of ["replace", "repairFailedPdf"]) {
+    if (!view[name]) continue;
+    owned[name] = async (...args) => {
+      enter();
+      try {
+        return await view[name](...args);
+      } finally {
+        busy = false;
+      }
+    };
+  }
   return owned;
 }
