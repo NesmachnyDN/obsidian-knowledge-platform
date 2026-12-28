@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   MARKDOWN_COORDINATES,
+  MAX_MARKDOWN_BATCH,
   MIXED_COORDINATES,
   CANDIDATE_MIXED_COORDINATES,
   PRACTICAL_COORDINATES,
@@ -77,4 +78,28 @@ test("copied Markdown colon leaf reconciles, resolves and refreshes without rena
   const [hit] = reader.search(q("NEWCOLONMARKER")).hits;
   assert.equal(hit.sourcePath, relative);
   assert.equal(reader.resolve(evidenceReference(hit)).original.path, "Notes/" + relative);
+});
+
+test("copied automatic properties cross admitted pages, preserving explicit results and global conflicts", async (t) => {
+  const { vault, notes } = context(t);
+  for (let i = 0; i < MAX_MARKDOWN_BATCH * 2 + 1; i++) {
+    const value = i === MAX_MARKDOWN_BATCH * 2 ? '"18"' : "18";
+    writeFileSync(join(notes, i + ".md"), "---\nqty: 18\nconflict: " + value + "\n---\nMARKER\n");
+  }
+  const { root, token, run } = await markdownCopy(vault);
+  const initial = await run(token);
+  assert.equal(initial.changes.processed, MAX_MARKDOWN_BATCH * 2 + 1);
+  const reader = openCopiedCorpusReader(root, initial.token);
+  const query = (key, value, type = "auto") => q("MARKER", { key, value, type });
+  try {
+    const automatic = reader.search(query("qty", "18"));
+    assert.equal(automatic.hits.length, 5);
+    assert.deepEqual(automatic, reader.search(query("qty", 18, "number")));
+    assert.throws(() => reader.search(query("conflict", "18")), { message: "AMBIGUOUS_PROPERTY" });
+    assert.throws(() => reader.search(query("missing", "18")), { message: "UNKNOWN_PROPERTY" });
+    assert.throws(() => reader.search(query("qty", "18x")), { message: "INVALID_PROPERTY_VALUE" });
+    assert.deepEqual(reader.search(query("qty", "18")), automatic);
+  } finally {
+    reader.close();
+  }
 });

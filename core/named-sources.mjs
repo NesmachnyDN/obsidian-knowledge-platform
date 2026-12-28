@@ -242,6 +242,9 @@ export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, co
           (practical ? admitted.get(entry.id) === entry.pathKey : eligible.has(entry.id)),
         coordinates,
         markdown.owner,
+        practical && markdown.owner
+          ? (entries) => admitted.filterPage(entries.filter((entry) => entry.scope === scope))
+          : undefined,
       );
       const candidates = reader.search(
         query.term,

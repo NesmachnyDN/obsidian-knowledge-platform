@@ -21,6 +21,7 @@ import { parseMarkdown } from "./markdown.mjs";
 import { MAX_SOURCES, MAX_CORPUS_BYTES, sourceDigest, checkedRead } from "./source-primitives.mjs";
 import {
   FIXTURE_COORDINATES,
+  MAX_MARKDOWN_BATCH,
   PRACTICAL_COORDINATES,
   isFixtureId,
   validSearchSelection,
@@ -214,7 +215,32 @@ function candidateSelection(request, coordinates, titleTerm) {
   };
 }
 
-function* admittedProperties(storage, admit, owner, key) {
+function* admittedPropertyPages(storage, admitPage, owner, key) {
+  let page = [];
+  function* properties() {
+    owner.signal?.throwIfAborted();
+    for (const { row } of admitPage(page)) {
+      owner.signal?.throwIfAborted();
+      yield* scaleDetail(row, 1).properties;
+    }
+  }
+  for (const row of storage.scaleRead.propertySources(key, owner)) {
+    owner.signal?.throwIfAborted();
+    page.push({ id: row.id, scope: row.scope, pathKey: row.path_key, row });
+    if (page.length === MAX_MARKDOWN_BATCH) {
+      yield* properties();
+      page = [];
+    }
+  }
+  if (page.length) yield* properties();
+  owner.signal?.throwIfAborted();
+}
+
+function* admittedProperties(storage, admit, owner, key, admitPage) {
+  if (admitPage) {
+    yield* admittedPropertyPages(storage, admitPage, owner, key);
+    return;
+  }
   for (const row of storage.scaleRead.propertySources(key, owner)) {
     owner?.signal?.throwIfAborted();
     if (!admit({ id: row.id, scope: row.scope, pathKey: row.path_key })) continue;
@@ -239,7 +265,7 @@ function validateQuery(term, predicate, limit, withSpan, coordinates, storage, a
     throw Error("invalid-projection");
 }
 
-export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES, owner) {
+export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES, owner, admitPage) {
   function search(term, predicate = null, limit = MAX_RESULTS, withSpan = false, request = null) {
     const automatic = predicate?.type === "auto";
     validateQuery(term, predicate, limit, withSpan, coordinates, storage, automatic);
@@ -254,7 +280,7 @@ export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES,
     if (automatic)
       predicate = resolveProperty(
         predicate,
-        admittedProperties(storage, admit, owner, predicate.key),
+        admittedProperties(storage, admit, owner, predicate.key, admitPage),
       );
     for (const hit of candidates(storage, admit, expression, predicate, owner, selection)) {
       hits.push({

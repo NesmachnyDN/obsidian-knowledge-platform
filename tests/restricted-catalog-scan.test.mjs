@@ -31,7 +31,7 @@ import {
   saveCatalog,
   saveRestrictedCatalog,
 } from "../tools/internal/markdown-catalog.mjs";
-import { SCALE_MARKDOWN_COORDINATES } from "../core/source-coordinates.mjs";
+import { MAX_MARKDOWN_BATCH, SCALE_MARKDOWN_COORDINATES } from "../core/source-coordinates.mjs";
 import { unchanged } from "../tools/fixture-inventory.mjs";
 
 function context(t) {
@@ -498,4 +498,42 @@ test("TEMP placement, page budget and connection exclusivity fail closed", (t) =
   } finally {
     proof.close();
   }
+});
+
+test("bounded catalogue admission pages preserve exact identity and fail closed at both fences", (t) => {
+  const { root, db } = proofContext(t);
+  let checks = 0,
+    failAt = Infinity;
+  const proof = prepareRestrictedCatalogRows(db, root, 100, () => {
+    if (++checks === failAt) throw Error("REVOKED");
+  });
+  const a = entry(1),
+    b = entry(2);
+  try {
+    assert.throws(() => proof.filterPage([a]), /invalid-catalog-proof/u);
+    proof.add(a);
+    proof.add(b);
+    proof.seal(2);
+    const page = [a, { ...b, pathKey: a.pathKey }, entry(3), b, { id: entry(3).id }];
+    const before = checks;
+    assert.deepEqual(proof.filterPage(page), [a, b]);
+    assert.equal(checks - before, 2);
+    assert.deepEqual(proof.filterPage([]), []);
+    assert.deepEqual(
+      proof.filterPage(Array(MAX_MARKDOWN_BATCH).fill(a)),
+      Array(MAX_MARKDOWN_BATCH).fill(a),
+    );
+    assert.throws(
+      () => proof.filterPage(Array(MAX_MARKDOWN_BATCH + 1).fill(a)),
+      /invalid-catalog-proof/u,
+    );
+    assert.throws(() => proof.filterPage(null), /invalid-catalog-proof/u);
+    assert.throws(() => proof.filterPage([{ ...a, id: "bad" }]), /invalid-markdown-catalog/u);
+    failAt = checks + 2;
+    assert.throws(() => proof.filterPage([a, b]), /REVOKED/u);
+    assert.throws(() => proof.filterPage([a]), /invalid-catalog-proof/u);
+  } finally {
+    proof.close();
+  }
+  assert.throws(() => proof.filterPage([a]), /invalid-catalog-proof/u);
 });

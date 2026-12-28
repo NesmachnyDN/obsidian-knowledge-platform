@@ -32,6 +32,8 @@ import {
   visitInventoryFile,
 } from "../fixture-inventory.mjs";
 
+import { identityPages, bindIdentityPageFilter } from "./catalog-page.mjs";
+
 const MAX_CATALOG_BYTES = 16 * 1024 * 1024;
 
 function validCatalogRecord(entry, coordinates) {
@@ -265,22 +267,6 @@ function prepareIdentityTable(db, root, pages) {
   );
 }
 
-function identityPages(db, check, table) {
-  const page = db.prepare(
-    `SELECT id,path_key AS pathKey FROM temp.${table} WHERE path_key>? ORDER BY path_key LIMIT ?`,
-  );
-  return function* () {
-    let after = "";
-    for (;;) {
-      check();
-      const rows = page.all(after, MAX_MARKDOWN_BATCH);
-      if (!rows.length) return;
-      after = rows.at(-1).pathKey;
-      yield* rows;
-    }
-  };
-}
-
 export function prepareRestrictedCatalogRows(db, root, pages, checkpoint, coordinates) {
   if (typeof checkpoint !== "function") throw Error("invalid-catalog-checkpoint");
   const identity = privateTempRoot(root);
@@ -328,6 +314,10 @@ function bindIdentityRows(db, check, table, coordinates = SCALE_MARKDOWN_COORDIN
     if (failed || !sealed) throw Error("invalid-catalog-proof");
     check();
   }
+  function findPath(id) {
+    if (!coordinates.id(id)) throw Error("invalid-markdown-catalog");
+    return find.get(id)?.pathKey;
+  }
   const proof = Object.freeze({
     add(row) {
       if (sealed || failed) throw Error("invalid-catalog-proof");
@@ -348,9 +338,9 @@ function bindIdentityRows(db, check, table, coordinates = SCALE_MARKDOWN_COORDIN
     },
     get(id) {
       ready();
-      if (!coordinates.id(id)) throw Error("invalid-markdown-catalog");
-      return find.get(id)?.pathKey;
+      return findPath(id);
     },
+    filterPage: bindIdentityPageFilter(ready, findPath),
     idFor(pathKey) {
       ready();
       if (!coordinates.path(pathKey)) throw Error("invalid-markdown-catalog");

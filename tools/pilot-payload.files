@@ -60,6 +60,7 @@ tools/internal/batched-pdf-index.mjs
 tools/internal/batched-pdf-source.mjs
 tools/internal/batched-pdf-supervisor.mjs
 tools/internal/candidate-named-mixed.mjs
+tools/internal/catalog-page.mjs
 tools/internal/copied-corpus.mjs
 tools/internal/copied-discovery.mjs
 tools/internal/copied-maintenance-launcher.mjs
