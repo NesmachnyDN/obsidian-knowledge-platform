@@ -88,21 +88,28 @@ function registerCopiedDesktopSearch(ItemView, plugin, registerOwner) {
     if (!disposed && owns(leaf)) return leaf;
   }
 
+  function admittedLeaf(leaf) {
+    // Admission also withdraws retained evidence synchronously on loss.
+    return !disposed && registration.checkAdmission() && leaf && owns(leaf);
+  }
+  function admittedView(view) {
+    return current(view) && registration.checkAdmission();
+  }
   async function show() {
     if (disposed || opening) return;
     opening = true;
     try {
       const leaf = await findLeaf();
-      if (!leaf || disposed) return;
+      if (!admittedLeaf(leaf)) return;
       await workspace.revealLeaf(leaf);
-      if (!owns(leaf)) return;
+      if (!admittedLeaf(leaf)) return;
       const view = leaf.view;
-      if (!current(view)) return;
+      if (!admittedView(view)) return;
       if (!view.surface) {
         view.idle("Connecting to the verified search index…");
         await registration.searchIn(surfaceFor(view));
       }
-      if (!current(view)) return;
+      if (!admittedView(view)) return;
       if (view.surface) view.surface.input.focus();
       else view.idle("Search unavailable or another search window is active.");
     } finally {

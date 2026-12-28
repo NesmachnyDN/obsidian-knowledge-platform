@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import viewApi from "../plugin/desktop/copied-search-view.cjs";
 import { ItemView, statusHost } from "./support/pilot-host-harness.mjs";
+import { fixture } from "./support/copied-desktop-fixture.mjs";
 
 const { registerCopiedDesktopSearch, VIEW_TYPE } = viewApi;
 
@@ -30,6 +31,7 @@ function harness(t) {
     return ribbon;
   };
   const registration = registerCopiedDesktopSearch(ItemView, plugin, () => ({
+    checkAdmission: () => true,
     async searchIn(Surface) {
       starts++;
       surface = new (class extends Surface {
@@ -82,6 +84,59 @@ test("command and search ribbon share one native leaf and focus existing control
   await commands[0].callback();
   assert.equal(counts().starts, 2);
 });
+
+for (const entry of ["command", "ribbon"]) {
+  for (const timing of ["before reveal", "during reveal"]) {
+    test(`native ${entry} withdraws retained hits on silent access loss ${timing}`, async (t) => {
+      const f = fixture(t);
+      const { plugin, commands, CaptureModal } = f.host;
+      const h = statusHost(VIEW_TYPE);
+      const workspace = h.plugin.app.workspace;
+      Object.assign(plugin.app.workspace, workspace, { getLeftLeaf: workspace.getRightLeaf });
+      plugin.registerView = h.plugin.registerView;
+      let ribbon;
+      plugin.addRibbonIcon = (icon, label, callback) => {
+        ribbon = callback;
+        return { remove() {} };
+      };
+      class SearchItemView extends ItemView {
+        contentEl = new CaptureModal().contentEl;
+      }
+      const desktop = registerCopiedDesktopSearch(SearchItemView, plugin, () => f.register());
+      t.after(desktop.dispose);
+      const command = commands.find(({ id }) => id === "open-okp-search").callback;
+      await command();
+      const { surface } = h.panel;
+      surface.input.value = "copied";
+      await surface.search();
+      assert.equal(surface.hits.length, 1);
+      assert.match(h.panel.contentEl.textContent, /Exact copied note/u);
+      const focus = t.mock.method(surface.input, "focus");
+      const loseAccess = () => {
+        f.host.root = "/pilot/Copy/Notes";
+      };
+      if (timing === "before reveal") loseAccess();
+      else h.beforeReveal = loseAccess;
+
+      await (entry === "command" ? command : ribbon)();
+      assert.equal(h.revealed, timing === "before reveal" ? 1 : 2);
+      assert.equal(focus.mock.callCount(), 0);
+      assert.equal(surface.closed, true);
+      assert.deepEqual(surface.hits, []);
+      assert.doesNotMatch(h.panel.contentEl.textContent, /Exact copied note/u);
+      assert.equal(f.revoked(), 1);
+      await f.session.exited;
+
+      h.beforeReveal = async () => {};
+      f.host.root = f.operations.vault;
+      await command();
+      await ribbon();
+      assert.equal(f.starts(), 1);
+      assert.equal(f.revoked(), 1);
+      assert.equal(h.panel.surface, undefined);
+    });
+  }
+}
 
 test("unload during native leaf creation fences delayed activation and detaches owned leaf", async (t) => {
   const { h, commands, counts, registration } = harness(t);
