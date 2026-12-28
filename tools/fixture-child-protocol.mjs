@@ -1,6 +1,7 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { validSearchSelection } from "../core/source-coordinates.mjs";
+import { validAutoProperty } from "../core/property-query.mjs";
 
 export const VERSION = 1;
 export const MAX_REQUEST_BYTES = 4096;
@@ -129,6 +130,10 @@ function predicate(value) {
   return value.type === (value.value === null ? "null" : typeof value.value);
 }
 
+function validSearchPredicate(value, allowSelection) {
+  return value?.type === "auto" ? allowSelection && validAutoProperty(value) : predicate(value);
+}
+
 export function validSearch(input, allowSelection = false) {
   return (
     (exact(input, ["term", "predicate", "limit"]) ||
@@ -140,7 +145,7 @@ export function validSearch(input, allowSelection = false) {
     input.term.length <= 256 &&
     input.term.trim().length > 0 &&
     ![...input.term].some((char) => char.charCodeAt(0) < 32) &&
-    predicate(input.predicate) &&
+    validSearchPredicate(input.predicate, allowSelection) &&
     Number.isSafeInteger(input.limit) &&
     input.limit >= 1 &&
     input.limit <= MAX_RESULTS

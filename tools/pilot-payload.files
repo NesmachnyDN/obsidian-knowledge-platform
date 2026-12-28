@@ -20,6 +20,7 @@ core/original-resolver.mjs
 core/pdf-batched-wire.mjs
 core/practical-profiles.mjs
 core/practical-publication.mjs
+core/property-query.mjs
 core/source-coordinates.mjs
 core/source-primitives.mjs
 core/storage/fixture-repair.mjs

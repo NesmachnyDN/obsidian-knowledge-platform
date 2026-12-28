@@ -1,4 +1,5 @@
 import { DOCX_SCALE_PROFILE } from "./docx-scale-evidence.mjs";
+import { resolveProperty, validAutoProperty } from "./property-query.mjs";
 import { practicalUnit } from "./storage/practical-proof.mjs";
 import { descriptorForPath } from "./practical-profiles.mjs";
 import { checkedDocxUnit } from "./docx-evidence.mjs";
@@ -213,11 +214,35 @@ function candidateSelection(request, coordinates, titleTerm) {
   };
 }
 
+function* admittedProperties(storage, admit, owner, key) {
+  for (const row of storage.scaleRead.propertySources(key, owner)) {
+    owner?.signal?.throwIfAborted();
+    if (!admit({ id: row.id, scope: row.scope, pathKey: row.path_key })) continue;
+    yield* scaleDetail(row, 1).properties;
+  }
+  owner?.signal?.throwIfAborted();
+}
+
+function validateAutomatic(predicate, coordinates, storage) {
+  if (
+    coordinates !== PRACTICAL_COORDINATES ||
+    !storage.scaleRead?.propertySources ||
+    !validAutoProperty(predicate)
+  )
+    throw Error("invalid-predicate");
+}
+
+function validateQuery(term, predicate, limit, withSpan, coordinates, storage, automatic) {
+  if (automatic) validateAutomatic(predicate, coordinates, storage);
+  validation(term, automatic ? null : predicate, limit);
+  if (withSpan && (coordinates !== PRACTICAL_COORDINATES || limit > 5))
+    throw Error("invalid-projection");
+}
+
 export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES, owner) {
   function search(term, predicate = null, limit = MAX_RESULTS, withSpan = false, request = null) {
-    validation(term, predicate, limit);
-    if (withSpan && (coordinates !== PRACTICAL_COORDINATES || limit > 5))
-      throw Error("invalid-projection");
+    const automatic = predicate?.type === "auto";
+    validateQuery(term, predicate, limit, withSpan, coordinates, storage, automatic);
     const hits = [];
     const candidates = storage.scaleRead ? scaleCandidates : ordinaryCandidates;
     const expression = matchExpression(term);
@@ -226,6 +251,11 @@ export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES,
       coordinates,
       withSpan ? term.normalize("NFKC").toLowerCase() : undefined,
     );
+    if (automatic)
+      predicate = resolveProperty(
+        predicate,
+        admittedProperties(storage, admit, owner, predicate.key),
+      );
     for (const hit of candidates(storage, admit, expression, predicate, owner, selection)) {
       hits.push({
         sourceId: hit.sourceId,

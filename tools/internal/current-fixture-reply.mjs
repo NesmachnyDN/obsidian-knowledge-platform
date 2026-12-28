@@ -7,6 +7,7 @@ import {
   MAX_RESPONSE_BYTES,
 } from "../fixture-child-protocol.mjs";
 import { MAX_SOURCE_BYTES, MAX_SOURCES } from "../../core/source-primitives.mjs";
+import { isPropertyCode } from "../../core/property-query.mjs";
 import {
   checkedPdfUnit,
   checkedBatchedPdfUnit,
@@ -237,6 +238,21 @@ function validMatchCounts(counts, hits) {
   );
 }
 
+function validCopiedSearchReply(message, op, id, scope, limit, validate) {
+  const { originalStamps, matchCounts, ...result } = message.result ?? {};
+  if (
+    !Array.isArray(result.hits) ||
+    !Array.isArray(originalStamps) ||
+    originalStamps.length !== result.hits.length ||
+    !originalStamps.every((stamp) => typeof stamp === "string" && /^[a-f0-9]{64}$/u.test(stamp))
+  )
+    return false;
+  return (
+    validate({ ...message, result }, op, id, scope, limit) &&
+    (matchCounts === undefined || validMatchCounts(matchCounts, result.hits))
+  );
+}
+
 export function streamedPracticalReply(profile = MD_SCALE_PROFILE) {
   if (![MD_SCALE_PROFILE, COPIED_CORPUS_PROFILE].includes(profile)) throw Error("REVOKED");
   const validate = bindReply(
@@ -253,20 +269,18 @@ export function streamedPracticalReply(profile = MD_SCALE_PROFILE) {
       !sizeWithin(message, MAX_RESPONSE_BYTES)
     )
       return false;
+    if (
+      profile === COPIED_CORPUS_PROFILE &&
+      op === "search" &&
+      message?.ok === false &&
+      isPropertyCode(message.error)
+    )
+      return (
+        exact(message, ["v", "id", "ok", "error"]) && message.v === VERSION && message.id === id
+      );
     if (profile !== COPIED_CORPUS_PROFILE || op !== "search" || message?.ok !== true)
       return validate(message, op, id, scope, limit);
-    const { originalStamps, matchCounts, ...result } = message.result ?? {};
-    if (
-      !Array.isArray(result.hits) ||
-      !Array.isArray(originalStamps) ||
-      originalStamps.length !== result.hits.length ||
-      !originalStamps.every((stamp) => typeof stamp === "string" && /^[a-f0-9]{64}$/u.test(stamp))
-    )
-      return false;
-    return (
-      validate({ ...message, result }, op, id, scope, limit) &&
-      (matchCounts === undefined || validMatchCounts(matchCounts, result.hits))
-    );
+    return validCopiedSearchReply(message, op, id, scope, limit, validate);
   };
 }
 

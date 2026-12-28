@@ -9,6 +9,8 @@ import {
   validRequest,
 } from "../fixture-child-protocol.mjs";
 
+import { isPropertyCode } from "../../core/property-query.mjs";
+
 function selectedReply(message, selection) {
   if (!message.ok) return true;
   const counts = message.result?.matchCounts;
@@ -23,6 +25,7 @@ function selectedReply(message, selection) {
 function validateSearchReply(message, request, validateReply, scope) {
   return (
     validateReply(message, request.op, request.id, scope, request.limit) &&
+    (!isPropertyCode(message.error) || request.automaticProperty) &&
     selectedReply(message, request.selection)
   );
 }
@@ -191,6 +194,7 @@ export function bindOwnedFixtureChild(
       op,
       limit: input?.limit,
       selection: input?.selection,
+      automaticProperty: input?.predicate?.type === "auto",
       deadline: performance.now() + requestMs,
       timer: setTimeout(() => retire("TIMEOUT"), requestMs),
     };

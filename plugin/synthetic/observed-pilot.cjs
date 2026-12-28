@@ -6,6 +6,7 @@ const {
 } = require("../../tools/internal/mixed-pilot-mode.mjs");
 const { MD_SCALE_PROFILE } = require("../../core/extraction-profile.mjs");
 const { COPIED_CORPUS_PROFILE } = require("../../core/source-coordinates.mjs");
+const { isPropertyCode } = require("../../core/property-query.mjs");
 const { dirname, join } = require("node:path");
 const {
   checkedFixtureRoot,
@@ -16,6 +17,10 @@ const registration = require("./observed-registration.cjs");
 const { navigateOriginal } = require("./native-file-handoff.cjs");
 
 // Integration adapter requiring an admitted owned session factory.
+function copiedPropertyFailure(method, input, error) {
+  return method === "search" && input?.predicate?.type === "auto" && isPropertyCode(error?.message);
+}
+
 function registerObservedPilot(Modal, plugin, vaultRoot, start) {
   const { app } = plugin;
   if (
@@ -174,6 +179,11 @@ function guardedPilotSession(session, vaultRoot, context) {
     } catch (error) {
       if (session.failed?.() || error?.cause === "AUTHORITY" || error?.message === "REVOKED") {
         context.readerFailed();
+        throw Error("REVOKED");
+      }
+      if (copiedPropertyFailure(method, input, error)) {
+        if (admitted() && !stopping && current()) throw Error(error.message);
+        throw Error("REVOKED");
       }
       throw Error(error?.message === "RESULT_LIMIT" ? "RESULT_LIMIT" : "REVOKED");
     }

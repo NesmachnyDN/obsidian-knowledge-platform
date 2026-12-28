@@ -88,16 +88,103 @@ async function practicalFixture(t, originals) {
     assert(await writer.replace(id, gen, () => raw));
   }
   const query = { term, predicate: null, limit: 5 };
-  const search = (selection, input = query) =>
+  const search = (
+    selection,
+    input = query,
+    read = (path) => originals.get(path),
+    verify = () => {},
+  ) =>
     reader.verifiedCandidates(
       admitted,
       selection ? { ...input, selection } : input,
-      (path) => originals.get(path),
-      () => {},
+      read,
+      verify,
       true,
     );
-  return { admitted, search, query, originals };
+  return { admitted, search, query, originals, writer };
 }
+
+test("practical automatic filters use admitted indexed metadata before selection and original reads", async (t) => {
+  const note = (yaml, body = term) => Buffer.from(`---\n${yaml}\n---\n${body}\n`);
+  const { originals, admitted, search, query } = await practicalFixture(
+    t,
+    new Map([
+      [
+        "a.md",
+        note(
+          'text: "18"\nqty: 18\nflag: true\nword: "true"\nitems: [18, 19]\nempty: []\nday: 2024-02-29\nmissing: null\nconflict: 18',
+          (term + "\n\n").repeat(10),
+        ),
+      ],
+      ["b.md", note('qty: 18\nitems: []\nconflict: "18"\nmixed: [true, "true"]\nonly: true')],
+      ["denied.md", note('qty: "18"\nsecret: true', "unrelated")],
+    ]),
+  );
+  const [a, b, denied] = admitted.keys();
+  admitted.delete(denied);
+  const input = (key, value, limit = 5) => ({
+    ...query,
+    limit,
+    predicate: { key, type: "auto", value },
+  });
+  const reads = [];
+  const read = (path) => {
+    reads.push(path);
+    return originals.get(path);
+  };
+  for (const [key, value] of [
+    ["text", "18"],
+    ["flag", "true"],
+    ["word", "true"],
+    ["items", "18"],
+    ["day", "2024-02-29"],
+    ["missing", "null"],
+  ]) {
+    reads.length = 0;
+    const result = search(group, input(key, value), read);
+    assert.deepEqual(
+      result.hits.map((hit) => hit.sourceId),
+      [a],
+    );
+    assert.deepEqual(reads, ["a.md"]);
+  }
+  for (const selection of [null, group]) {
+    reads.length = 0;
+    assert.deepEqual(
+      search(selection, input("only", "true", 1), read).hits.map((hit) => hit.sourceId),
+      [b],
+    );
+    assert.deepEqual(reads, ["b.md"]);
+  }
+  reads.length = 0;
+  const page = search(group, input("qty", "18", 2), read);
+  assert.deepEqual(new Set(page.hits.map((hit) => hit.sourceId)), new Set([a, b]));
+  assert.equal(reads.length, 2);
+  assert.deepEqual(
+    page,
+    search(group, { ...query, limit: 2, predicate: { key: "qty", type: "number", value: 18 } }),
+  );
+  for (const [key, value, message] of [
+    ["empty", "1", "UNKNOWN_PROPERTY"],
+    ["secret", "true", "UNKNOWN_PROPERTY"],
+    ["conflict", "18", "AMBIGUOUS_PROPERTY"],
+    ["mixed", "true", "AMBIGUOUS_PROPERTY"],
+    ["day", "2023-02-29", "INVALID_PROPERTY_VALUE"],
+    ["missing", "NULL", "INVALID_PROPERTY_VALUE"],
+    ["flag", "True", "INVALID_PROPERTY_VALUE"],
+  ]) {
+    assert.throws(
+      () => search(within(a), input(key, value, 1), () => assert.fail("original read")),
+      { message },
+    );
+  }
+  originals.set("a.md", Buffer.from("changed"));
+  assert.equal(search(group, input("qty", "18")).withheld, 1);
+  admitted.delete(b);
+  assert.equal(search(group, input("conflict", "18")).withheld, 1);
+  admitted.delete(a);
+  assert.throws(() => search(group, input("qty", "18")), { message: "UNKNOWN_PROPERTY" });
+});
 
 test("practical v8 verified pages select distinct sources and recheck original revision", async (t) => {
   const { originals, admitted, search, query } = await practicalFixture(

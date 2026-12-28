@@ -169,6 +169,67 @@ test("partial DOCX handoff preserves the full delivered window and structural ad
   }
 });
 
+test("copied modal omits the selector and permits localized error recovery and reset", async (t) => {
+  for (const language of ["en", "ru"]) {
+    const f = fixture(t);
+    f.host.plugin.okpLocale = language;
+    const original = f.session.search;
+    const sent = [];
+    let failure;
+    f.session.search = async (query) => {
+      sent.push(query.predicate);
+      if (failure) throw Error(failure);
+      return original();
+    };
+    await f.register().search();
+    const { modal } = f.host;
+    const hasSelect = (element) => element.tag === "select" || element.children.some(hasSelect);
+    assert(!hasSelect(modal.contentEl));
+    assert.equal(modal.filter.type, undefined);
+    modal.input.value = "copied";
+    await modal.search();
+    assert.deepEqual(sent, [null]);
+    modal.filter.key.value = "status";
+    modal.filter.key.handlers.input();
+    assert.equal(modal.hits.length, 0);
+    await modal.search();
+    assert.equal(sent.length, 1);
+    modal.filter.value.value = "18";
+    for (const [code, en, ru] of [
+      [
+        "UNKNOWN_PROPERTY",
+        "No indexed value found for this property.",
+        "Для этого свойства нет значений в индексе.",
+      ],
+      [
+        "AMBIGUOUS_PROPERTY",
+        "This property has conflicting types. Choose another key.",
+        "У этого свойства разные типы. Выберите другой ключ.",
+      ],
+      [
+        "INVALID_PROPERTY_VALUE",
+        "Enter a value that matches the property type.",
+        "Введите значение, соответствующее типу свойства.",
+      ],
+    ]) {
+      failure = code;
+      await modal.search();
+      assert.equal(modal.status.textContent, language === "ru" ? ru : en);
+      assert.equal(modal.results.children.length, 0);
+      assert.equal(modal.filter.value.disabled, false);
+    }
+    assert.deepEqual(sent.at(-1), { key: "status", type: "auto", value: "18" });
+    failure = undefined;
+    await modal.search();
+    assert.equal(modal.hits.length, 1);
+    modal.filter.reset.activate();
+    assert.equal(modal.filter.key.focused, true);
+    assert.equal(modal.hits.length, 0);
+    await modal.search();
+    assert.equal(sent.at(-1), null);
+  }
+});
+
 test("actual shared copied modal uses locale for controls, verified results and invalidation", async (t) => {
   const f = fixture(t, "Слово и слово. <слово>", "Слово.md");
   f.host.plugin.okpLocale = "ru";

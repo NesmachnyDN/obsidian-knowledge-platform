@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { MAX_SOURCES, lexicalReader } from "./lexical.mjs";
+import { PropertyQueryError, propertyOutcome } from "./property-query.mjs";
 import { evidenceReference } from "./original-reference.mjs";
 import { lstatSync } from "node:fs";
 import { bindCurrentCoverage } from "./current-coverage.mjs";
@@ -256,9 +257,16 @@ export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, co
       if (version.get().data_version !== current) throw Error("evidence-unavailable");
       return { candidates, counts };
     };
-    const { candidates, counts } = practical
-      ? markdown.readSnapshot(rank)
-      : transaction(db, rank, true);
+    const ranked = propertyOutcome(
+      () => (practical ? markdown.readSnapshot(rank) : transaction(db, rank, true)),
+      query.predicate?.type === "auto",
+    );
+    if (ranked instanceof PropertyQueryError) {
+      verifyOriginals?.();
+      if (version.get().data_version !== before) throw Error("evidence-unavailable");
+      throw ranked;
+    }
+    const { candidates, counts } = ranked;
     const hits = practical
       ? verifyPracticalCandidates(candidates, readSource)
       : resolveCandidates(candidates, admitted, readSource, resolve);

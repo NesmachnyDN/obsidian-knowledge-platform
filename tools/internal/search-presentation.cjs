@@ -31,6 +31,7 @@ function propertyValue(type, raw) {
 }
 
 function propertyPredicate(key, type, raw) {
+  if (type === "auto") return key || raw ? { key, type, value: raw } : null;
   if (type === "none") return key === "" && raw === "" ? null : undefined;
   if (!raw || raw.length > 256 || /\p{Cc}/u.test(raw)) return undefined;
   const list = type.startsWith("list-");
@@ -41,7 +42,7 @@ function propertyPredicate(key, type, raw) {
   return { key, type: list ? "list" : atomType, value };
 }
 
-function propertyInputs(form, locale) {
+function propertyInputs(form, locale, automatic) {
   const tr = (label) => translate(locale, label);
   const details = form.createEl("details", {
     attr: {
@@ -64,21 +65,22 @@ function propertyInputs(form, locale) {
     maxlength: "64",
     placeholder: tr("e.g. status"),
   });
-  const type = field(fields, tr("Property type"), "select");
-  for (const [value, text] of [
-    ["none", "No filter"],
-    ["string", "Text"],
-    ["number", "Number"],
-    ["boolean", "Boolean (true/false)"],
-    ["date", "Date (YYYY-MM-DD)"],
-    ["null", "Null (enter null)"],
-    ["list-string", "List contains text"],
-    ["list-number", "List contains number"],
-    ["list-boolean", "List contains boolean (true/false)"],
-    ["list-null", "List contains null (enter null)"],
-  ])
-    type.createEl("option", { text: tr(text), attr: { value } });
-  type.value = "none";
+  const type = automatic ? undefined : field(fields, tr("Property type"), "select");
+  if (type)
+    for (const [value, text] of [
+      ["none", "No filter"],
+      ["string", "Text"],
+      ["number", "Number"],
+      ["boolean", "Boolean (true/false)"],
+      ["date", "Date (YYYY-MM-DD)"],
+      ["null", "Null (enter null)"],
+      ["list-string", "List contains text"],
+      ["list-number", "List contains number"],
+      ["list-boolean", "List contains boolean (true/false)"],
+      ["list-null", "List contains null (enter null)"],
+    ])
+      type.createEl("option", { text: tr(text), attr: { value } });
+  if (type) type.value = "none";
   const value = field(fields, tr("Property value"), "input", {
     type: "text",
     maxlength: "256",
@@ -88,18 +90,18 @@ function propertyInputs(form, locale) {
     text: tr("Clear filter"),
     attr: { type: "button", style: WRAP + " margin-top: 10px; padding: 5px 10px;" },
   });
-  return { key, type, value, reset, summary };
+  return { key, ...(type ? { type } : {}), value, reset, summary };
 }
 
 function updateFilterSummary(filter, locale = "en") {
   const tr = (label) => translate(locale, label);
   filter.summary.textContent =
-    filter.key.value || filter.type.value !== "none" || filter.value.value
+    filter.key.value || (filter.type && filter.type.value !== "none") || filter.value.value
       ? tr("Properties filter · configured")
       : tr("Properties filter");
 }
 
-function searchForm(container, caption, locale = "en") {
+function searchForm(container, caption, locale = "en", automatic = false) {
   const tr = (label) => translate(locale, label);
   const form = container.createEl("form", {
     attr: { style: "display: grid; gap: 12px; min-width: 0; margin: 0 0 12px;" },
@@ -127,7 +129,7 @@ function searchForm(container, caption, locale = "en") {
       style: "height: 36px; padding: 0 18px; flex: 0 0 auto;",
     },
   });
-  return { form, input, submit, filter: propertyInputs(form, locale) };
+  return { form, input, submit, filter: propertyInputs(form, locale, automatic) };
 }
 
 function createStatus(container, subtle = false) {

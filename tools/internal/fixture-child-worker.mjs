@@ -1,4 +1,5 @@
 import { buildLexicalView, sourceDigest } from "../../core/lexical.mjs";
+import { PropertyQueryError, isPropertyCode } from "../../core/property-query.mjs";
 import { fixtureReader } from "../fixture-search.mjs";
 import {
   FIXTURES,
@@ -27,6 +28,16 @@ function openFixtureView(root, scope) {
 
 // Common dispatcher for an already admitted, owned channel. This is not a
 // launcher or runtime admission boundary. The caller supplies the read view.
+function workerError(message, error, allowSelection) {
+  const propertyError =
+    allowSelection &&
+    message.op === "search" &&
+    message.input.predicate?.type === "auto" &&
+    error instanceof PropertyQueryError &&
+    isPropertyCode(error.message);
+  return propertyError || error?.message === "RESULT_LIMIT" ? error.message : "BAD_REQUEST";
+}
+
 export function bindTrustedReadWorker(
   channel,
   runtime,
@@ -65,9 +76,7 @@ export function bindTrustedReadWorker(
         channel.send(reply);
       } catch (error) {
         markdownOriginal?.clear();
-        channel.send(
-          responseError(id, error?.message === "RESULT_LIMIT" ? "RESULT_LIMIT" : "BAD_REQUEST"),
-        );
+        channel.send(responseError(id, workerError(message, error, allowSelection)));
       }
     }
     channel.on("message", (message) => {

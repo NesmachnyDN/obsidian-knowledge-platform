@@ -1,4 +1,4 @@
-const { translate } = require("../internal/search-locale.cjs");
+const { translate, searchFailure } = require("../internal/search-locale.cjs");
 const { validSearch } = require("../fixture-child-protocol.mjs");
 const {
   MD_SCALE_PROFILE,
@@ -33,6 +33,10 @@ const { DOCX_SCALE_PROFILE } = require("../../core/docx-scale-evidence.mjs");
 // Clip only the excerpt body to 240 code points and four lines. The clipping
 // ellipsis is presentation, not part of the delivered excerpt, so an excerpt
 // that itself ends with the ellipsis can never be mistaken for a clipped one.
+function automaticFilter(plugin, query) {
+  return plugin.copied && query.predicate?.type === "auto";
+}
+
 function clippedExcerpt(text) {
   const segments = text.split(LINE_BREAK);
   // A "line" is text between separators: exactly EXCERPT_LINES lines allow
@@ -109,7 +113,7 @@ function setModalBusy(modal, waitForIdle, value) {
   modal.input.disabled = value;
   modal.submit.disabled = value;
   for (const field of [modal.filter.key, modal.filter.type, modal.filter.value, modal.filter.reset])
-    field.disabled = value;
+    if (field) field.disabled = value;
 }
 
 function closeModal(modal, plugin, dismissed) {
@@ -349,6 +353,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
         this.contentEl,
         searchLabel(plugin),
         this.locale,
+        plugin.copied,
       );
       Object.assign(this, { input, submit, filter });
       this.status = createStatus(this.contentEl);
@@ -366,12 +371,13 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       };
       for (const field of [this.input, this.filter.key, this.filter.value])
         field.addEventListener("input", edited);
-      this.filter.type.addEventListener("change", edited);
+      this.filter.type?.addEventListener("change", edited);
       this.filter.reset.addEventListener("click", () => {
         if (this.closed || this.busy) return;
         this.filter.key.value = this.filter.value.value = "";
-        this.filter.type.value = "none";
+        if (this.filter.type) this.filter.type.value = "none";
         edited();
+        this.filter.key.focus();
       });
       form.addEventListener("submit", (event) => {
         event.preventDefault();
@@ -405,7 +411,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       return [
         this.input.value,
         this.filter.key.value,
-        this.filter.type.value,
+        this.filter.type?.value ?? "auto",
         this.filter.value.value,
       ];
     }
@@ -428,7 +434,9 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       };
       if (!validSearch(query, Boolean(plugin.copied))) {
         this.status.textContent = tr(
-          "Enter a valid property key, type and value, or leave the filter empty.",
+          plugin.copied
+            ? "Enter a valid property key and value, or leave both empty."
+            : "Enter a valid property key, type and value, or leave the filter empty.",
         );
         return;
       }
@@ -447,10 +455,12 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       } catch (error) {
         if (current()) {
           this.clear();
-          this.status.textContent =
-            plugin.mixed && error?.message === "RESULT_LIMIT"
-              ? tr("Result exceeds bounded delivery. Refine the query.")
-              : tr("Search unavailable.");
+          this.status.textContent = searchFailure(
+            this.locale,
+            error?.message,
+            automaticFilter(plugin, query),
+            plugin.mixed,
+          );
         }
       } finally {
         this.setBusy(false);
