@@ -1,5 +1,5 @@
 // Desktop-only projection of existing admitted lifecycle/query events.
-const { isDeepStrictEqual } = require("node:util");
+const { registerStatusSurface, VIEW_TYPE } = require("./index-status-surface.cjs");
 const { join } = require("node:path");
 const {
   registerManagedMarkdownPilot,
@@ -14,7 +14,6 @@ const {
   validMaintenanceOversized,
 } = require("../../tools/internal/markdown-maintenance-protocol.mjs");
 
-const VIEW_TYPE = "okp-index-status";
 const LABELS = Object.freeze({
   pending: "Pending",
   checking: "Checking index",
@@ -222,207 +221,30 @@ function emptySnapshot(state) {
   return { state, query: null, catalogued: null, maintenance: null, indexBytes: null };
 }
 
-function renderActionButton(view, key, text, action, current) {
-  const button = view.contentEl.createEl("button", { text });
-  button.addEventListener("click", async () => {
-    try {
-      if (view[key] !== button || !view.contentEl.contains(button) || !current()) return;
-      await action();
-    } catch {
-      // The managed owner handles failure state and retirement; no raw errors.
-      console.error("OKP index action unavailable");
-    }
-  });
-  return button;
-}
-
-function renderStatusPanel(view, value, disposed, search, refresh, current) {
-  // Keep the mounted action outside the changing observations so native
-  // keyboard focus is not lost when a lifecycle or query snapshot changes.
-  if (disposed || !view.metrics) {
-    view.contentEl.empty();
-    view.searchButton =
-      !disposed && search
-        ? renderActionButton(view, "searchButton", "Search OKP", search, current)
-        : undefined;
-    view.refreshButton =
-      !disposed && refresh
-        ? renderActionButton(view, "refreshButton", "Refresh Markdown index", refresh, current)
-        : undefined;
-    view.metrics = view.contentEl.createEl("div", { text: "" });
-  }
-  view.metrics.empty();
-  for (const { heading, lines } of statusSections(value)) {
-    view.metrics.createEl("h3", { text: heading });
-    for (const text of lines) view.metrics.createEl("p", { text });
-  }
-}
-
 function withStatusProfile(value, profile) {
   return profile === MD_SCALE_PROFILE ? { ...value, profile } : value;
 }
 
 function registerIndexStatus(plugin, ItemView, admitted, search, refresh, profile) {
-  const workspace = plugin.app.workspace;
-  const views = new Set();
-  let snapshot,
-    item,
-    pendingLeaf,
-    opening = false,
-    disposed = false;
-
-  class IndexStatusView extends ItemView {
-    getViewType() {
-      return VIEW_TYPE;
-    }
-    getDisplayText() {
-      return "OKP index";
-    }
-    async onOpen() {
-      if (disposed) {
-        this.contentEl.empty();
-        return;
-      }
-      views.add(this);
-      update(snapshot, this);
-    }
-    async onClose() {
-      views.delete(this);
-      this.searchButton = undefined;
-      this.refreshButton = undefined;
-      this.metrics = undefined;
-      this.contentEl.empty();
-      update(snapshot);
-    }
-    render(value) {
-      renderStatusPanel(
-        this,
-        value,
-        disposed,
-        search,
-        refresh,
-        () => !disposed && views.has(this) && ownsView(this.leaf) && this.leaf.view === this,
-      );
-    }
-  }
-
-  function render(value = snapshot ?? emptySnapshot("pending"), openedView) {
-    value = withStatusProfile(admitted() ? value : emptySnapshot("unavailable"), profile);
-    if (isDeepStrictEqual(snapshot, value)) {
-      openedView?.render(value);
-      return;
-    }
-    snapshot = value;
-    item.textContent = "OKP: " + (value.query ? value.query.hits + " hits" : COMPACT[value.state]);
-    const tooltip = description(value).join(". ") + ". Open OKP index details.";
-    item.title = tooltip;
-    item.setAttribute("aria-label", tooltip);
-    for (const view of views) view.render(value);
-  }
-
-  function detachPending() {
-    if (!pendingLeaf) return;
-    const { leaf, created } = pendingLeaf;
-    if (ownsView(leaf) || (created && leaf.getViewState().type === "empty")) leaf.detach();
-  }
-
-  function ownsView(leaf) {
-    return leaf.getViewState().type === VIEW_TYPE && leaf.view instanceof IndexStatusView;
-  }
-
-  function dispose() {
-    if (disposed) return;
-    disposed = true;
-    snapshot = emptySnapshot("unavailable");
-    if (item) {
-      item.textContent = "OKP: unavailable";
-      item.title = "";
-      item.setAttribute("aria-label", "OKP index unavailable");
-      item.removeEventListener("click", click);
-      item.removeEventListener("keydown", keydown);
-      item.remove();
-    }
-    for (const view of views) view.render(snapshot);
-    views.clear();
-    detachPending();
-    for (const leaf of workspace.getLeavesOfType(VIEW_TYPE)) if (ownsView(leaf)) leaf.detach();
-  }
-
-  function update(next, openedView) {
-    if (disposed) return;
-    try {
-      render(next, openedView);
-    } catch {
-      // The optional projection must not compromise existing search ownership.
-      try {
-        dispose();
-      } catch {
-        console.error("OKP index status retirement failed");
-      }
-    }
-  }
-
-  async function show() {
-    update(snapshot);
-    if (disposed || opening) return;
-    opening = true;
-    try {
-      const candidates = workspace.getLeavesOfType(VIEW_TYPE);
-      let leaf = candidates.find(ownsView) ?? candidates.find((candidate) => candidate.isDeferred);
-      if (!leaf) {
-        leaf = workspace.getRightLeaf(false);
-        if (!leaf) return;
-        pendingLeaf = { leaf, created: true };
-        await leaf.setViewState({ type: VIEW_TYPE, active: false });
-      }
-      // The public SDK may initially provide a DeferredView. Its type alone
-      // cannot establish ownership, even for a newly allocated leaf.
-      if (leaf.getViewState().type === VIEW_TYPE && leaf.isDeferred) {
-        pendingLeaf ??= { leaf, created: false };
-        await leaf.loadIfDeferred();
-      }
-      update(snapshot);
-      if (!disposed && ownsView(leaf)) await workspace.revealLeaf(leaf);
-    } catch {
-      detachPending();
-    } finally {
-      update(snapshot);
-      if (disposed) detachPending();
-      pendingLeaf = undefined;
-      opening = false;
-    }
-  }
-
-  function click() {
-    void show().catch(() => console.error("OKP index view unavailable"));
-  }
-  function keydown(event) {
-    if (event.key !== "Enter" && event.key !== " ") return;
-    event.preventDefault();
-    click();
-  }
-
-  try {
-    item = plugin.addStatusBarItem();
-    item.setAttribute("role", "button");
-    item.tabIndex = 0;
-    item.addEventListener("click", click);
-    item.addEventListener("keydown", keydown);
-    plugin.registerView(VIEW_TYPE, (leaf) => new IndexStatusView(leaf));
-    render();
-  } catch (error) {
-    dispose();
-    throw error;
-  }
-
+  const surface = registerStatusSurface(plugin, ItemView, search, refresh, {
+    title: "OKP index",
+    searchLabel: "Search OKP",
+    unavailableLabel: "OKP index unavailable",
+    empty: emptySnapshot,
+    normalize: (value) =>
+      withStatusProfile(admitted() ? value : emptySnapshot("unavailable"), profile),
+    compact: (value) => (value.query ? value.query.hits + " hits" : COMPACT[value.state]),
+    sections: statusSections,
+    tooltip: (value) => description(value).join(". ") + ". Open OKP index details.",
+  });
   return {
     state(state, count, observation, bytes) {
-      update(statusSnapshot(state, count, snapshot, observation, bytes));
+      surface.update(statusSnapshot(state, count, surface.snapshot(), observation, bytes));
     },
     query(reply, elapsedMs) {
-      update(querySnapshot(reply, elapsedMs, snapshot));
+      surface.update(querySnapshot(reply, elapsedMs, surface.snapshot()));
     },
-    dispose,
+    dispose: surface.dispose,
   };
 }
 
@@ -476,4 +298,8 @@ function registerDesktopStatusPilot(
   }
 }
 
-module.exports = { registerIndexStatus, registerDesktopStatusPilot, VIEW_TYPE };
+module.exports = {
+  registerIndexStatus,
+  registerDesktopStatusPilot,
+  VIEW_TYPE,
+};

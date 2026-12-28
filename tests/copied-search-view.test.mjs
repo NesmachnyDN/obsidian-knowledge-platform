@@ -7,6 +7,8 @@ import viewApi from "../plugin/desktop/copied-search-view.cjs";
 import observedModal from "../plugin/synthetic/observed-search-modal.cjs";
 import { BATCHED_PDF_PROFILE } from "../core/extraction-profile.mjs";
 import { ItemView, statusHost } from "./support/pilot-host-harness.mjs";
+import statusApi from "../plugin/desktop/index-status.cjs";
+import { setImmediate as turn } from "node:timers/promises";
 import { fixture } from "./support/copied-desktop-fixture.mjs";
 
 const { registerCopiedDesktopSearch, VIEW_TYPE } = viewApi;
@@ -16,8 +18,23 @@ test("operational sidebar retains controls across verified search retirement and
   const { plugin, commands, CaptureModal } = f.host;
   const h = statusHost(VIEW_TYPE);
   const workspace = h.plugin.app.workspace;
-  Object.assign(plugin.app.workspace, workspace, { getLeftLeaf: workspace.getRightLeaf });
-  plugin.registerView = h.plugin.registerView;
+  const right = statusHost(statusApi.VIEW_TYPE);
+  const rightWorkspace = right.plugin.app.workspace;
+  Object.assign(plugin.app.workspace, {
+    getLeavesOfType: (type) =>
+      type === VIEW_TYPE ? workspace.getLeavesOfType(type) : rightWorkspace.getLeavesOfType(type),
+    getLeftLeaf: workspace.getRightLeaf,
+    getRightLeaf: rightWorkspace.getRightLeaf,
+    revealLeaf: (leaf) =>
+      leaf.getViewState().type === VIEW_TYPE
+        ? workspace.revealLeaf(leaf)
+        : rightWorkspace.revealLeaf(leaf),
+  });
+  plugin.registerView = (type, factory) =>
+    type === VIEW_TYPE
+      ? h.plugin.registerView(type, factory)
+      : right.plugin.registerView(type, factory);
+  plugin.addStatusBarItem = right.plugin.addStatusBarItem;
   plugin.addRibbonIcon = () => ({ remove() {} });
   const events = new Map();
   plugin.app.vault.on = (event, callback) => {
@@ -57,6 +74,14 @@ test("operational sidebar retains controls across verified search retirement and
   };
   const desktop = registerCopiedDesktopSearch(SearchItemView, plugin, () => owner, true);
   t.after(desktop.dispose);
+  assert.equal(right.items.length, 1);
+  assert.equal(right.created, 0);
+  assert.equal(h.created, 0);
+  right.item.listeners.get("click")();
+  await turn();
+  assert.equal(right.created, 1);
+  assert.equal(h.created, 0);
+  assert.match(right.item.textContent, /Index ready to start/u);
   const command = (id) => commands.find((item) => item.id === id);
   const ids = commands.map(({ id }) => id);
   assert.deepEqual(ids, [
@@ -119,6 +144,8 @@ test("operational sidebar retains controls across verified search retirement and
   await desktop.dispose();
   assert.equal(events.size, 0);
   assert.equal(subscribers.size, 0);
+  assert.equal(right.item.removed, true);
+  assert.equal(right.panel, undefined);
   assert.equal(start.handlers.click, undefined);
   assert.equal(startCommand(false), false);
   assert.equal(pauseCommand(false), false);

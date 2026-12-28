@@ -1,0 +1,202 @@
+// Shared native status bar and right-leaf ownership; projections supply only presentation data.
+const { isDeepStrictEqual } = require("node:util");
+const VIEW_TYPE = "okp-index-status";
+
+function renderActionButton(view, key, text, action, current) {
+  const button = view.contentEl.createEl("button", { text });
+  button.addEventListener("click", async () => {
+    try {
+      if (view[key] !== button || !view.contentEl.contains(button) || !current()) return;
+      await action();
+    } catch {
+      // The managed owner handles failure state and retirement; no raw errors.
+      console.error("OKP index action unavailable");
+    }
+  });
+  return button;
+}
+
+function renderStatusPanel(view, value, disposed, search, refresh, current, presentation) {
+  // Keep the mounted action outside the changing observations so native
+  // keyboard focus is not lost when a lifecycle or query snapshot changes.
+  if (disposed || !view.metrics) {
+    view.contentEl.empty();
+    view.searchButton =
+      !disposed && search
+        ? renderActionButton(view, "searchButton", presentation.searchLabel, search, current)
+        : undefined;
+    view.refreshButton =
+      !disposed && refresh
+        ? renderActionButton(view, "refreshButton", "Refresh Markdown index", refresh, current)
+        : undefined;
+    view.metrics = view.contentEl.createEl("div", { text: "" });
+  }
+  view.metrics.empty();
+  for (const { heading, lines } of presentation.sections(value)) {
+    view.metrics.createEl("h3", { text: heading });
+    for (const text of lines) view.metrics.createEl("p", { text });
+  }
+}
+
+function registerStatusSurface(plugin, ItemView, search, refresh, presentation) {
+  const workspace = plugin.app.workspace;
+  const views = new Set();
+  let snapshot,
+    item,
+    pendingLeaf,
+    opening = false,
+    disposed = false;
+
+  class IndexStatusView extends ItemView {
+    getViewType() {
+      return VIEW_TYPE;
+    }
+    getDisplayText() {
+      return presentation.title;
+    }
+    async onOpen() {
+      if (disposed) {
+        this.contentEl.empty();
+        return;
+      }
+      views.add(this);
+      update(snapshot, this);
+    }
+    async onClose() {
+      views.delete(this);
+      this.searchButton = undefined;
+      this.refreshButton = undefined;
+      this.metrics = undefined;
+      this.contentEl.empty();
+      update(snapshot);
+    }
+    render(value) {
+      renderStatusPanel(
+        this,
+        value,
+        disposed,
+        search,
+        refresh,
+        () => !disposed && views.has(this) && ownsView(this.leaf) && this.leaf.view === this,
+        presentation,
+      );
+    }
+  }
+
+  function render(value = snapshot ?? presentation.empty("pending"), openedView) {
+    value = presentation.normalize(value);
+    if (isDeepStrictEqual(snapshot, value)) {
+      openedView?.render(value);
+      return;
+    }
+    snapshot = value;
+    item.textContent = "OKP: " + presentation.compact(value);
+    const tooltip = presentation.tooltip(value);
+    item.title = tooltip;
+    item.setAttribute("aria-label", tooltip);
+    for (const view of views) view.render(value);
+  }
+
+  function detachPending() {
+    if (!pendingLeaf) return;
+    const { leaf, created } = pendingLeaf;
+    if (ownsView(leaf) || (created && leaf.getViewState().type === "empty")) leaf.detach();
+  }
+
+  function ownsView(leaf) {
+    return leaf.getViewState().type === VIEW_TYPE && leaf.view instanceof IndexStatusView;
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    snapshot = presentation.empty("unavailable");
+    presentation.onDispose?.();
+    if (item) {
+      item.textContent = "OKP: " + presentation.compact(snapshot);
+      item.title = "";
+      item.setAttribute(
+        "aria-label",
+        presentation.unavailableLabel ?? presentation.tooltip(snapshot),
+      );
+      item.removeEventListener("click", click);
+      item.removeEventListener("keydown", keydown);
+      item.remove();
+    }
+    for (const view of views) view.render(snapshot);
+    views.clear();
+    detachPending();
+    for (const leaf of workspace.getLeavesOfType(VIEW_TYPE)) if (ownsView(leaf)) leaf.detach();
+  }
+
+  function update(next, openedView) {
+    if (disposed) return;
+    try {
+      render(next, openedView);
+    } catch {
+      // The optional projection must not compromise existing search ownership.
+      try {
+        dispose();
+      } catch {
+        console.error("OKP index status retirement failed");
+      }
+    }
+  }
+
+  async function show() {
+    update(presentation.current ? presentation.current() : snapshot);
+    if (disposed || opening) return;
+    opening = true;
+    try {
+      const candidates = workspace.getLeavesOfType(VIEW_TYPE);
+      let leaf = candidates.find(ownsView) ?? candidates.find((candidate) => candidate.isDeferred);
+      if (!leaf) {
+        leaf = workspace.getRightLeaf(false);
+        if (!leaf) return;
+        pendingLeaf = { leaf, created: true };
+        await leaf.setViewState({ type: VIEW_TYPE, active: false });
+      }
+      // The public SDK may initially provide a DeferredView. Its type alone
+      // cannot establish ownership, even for a newly allocated leaf.
+      if (leaf.getViewState().type === VIEW_TYPE && leaf.isDeferred) {
+        pendingLeaf ??= { leaf, created: false };
+        await leaf.loadIfDeferred();
+      }
+      update(snapshot);
+      if (!disposed && ownsView(leaf)) await workspace.revealLeaf(leaf);
+    } catch {
+      detachPending();
+    } finally {
+      update(snapshot);
+      if (disposed) detachPending();
+      pendingLeaf = undefined;
+      opening = false;
+    }
+  }
+
+  function click() {
+    void show().catch(() => console.error("OKP index view unavailable"));
+  }
+  function keydown(event) {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    click();
+  }
+
+  try {
+    item = plugin.addStatusBarItem();
+    item.setAttribute("role", "button");
+    item.tabIndex = 0;
+    item.addEventListener("click", click);
+    item.addEventListener("keydown", keydown);
+    plugin.registerView(VIEW_TYPE, (leaf) => new IndexStatusView(leaf));
+    render();
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+
+  return { update, snapshot: () => snapshot, dispose };
+}
+
+module.exports = { registerStatusSurface, VIEW_TYPE };
