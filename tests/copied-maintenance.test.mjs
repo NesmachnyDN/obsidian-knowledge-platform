@@ -8,6 +8,7 @@ import { register } from "node:module";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { COPIED_CORPUS_PROFILE, PRACTICAL_COORDINATES } from "../core/source-coordinates.mjs";
+import { emptyCopiedFormatOutcomes } from "../core/coverage-contract.mjs";
 import { MD_SCALE_PROFILE } from "../core/extraction-profile.mjs";
 import { MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES } from "../tools/fixture-child-protocol.mjs";
 import { encodeFrame } from "../tools/internal/fixture-stdio-frames.mjs";
@@ -102,6 +103,32 @@ test("only the exact reconcile request and explicitly copied replies are admitte
   assert.equal(valid({ token: next, result: null }), false);
   assert.equal(valid({ token: next, result: { status: "paused", planned: 0 } }), false);
   assert.equal(valid({ error: "MAINTENANCE_FAILED", detail: "note.md" }), false);
+});
+
+test("copied format counts are exact, conserved, bounded and do not disclose new fields", () => {
+  const format = emptyCopiedFormatOutcomes();
+  format.Markdown.complete = 1;
+  format.PDF.complete = 1;
+  format.DOCX.empty = 1;
+  const accepted = { ...reconciled, result: { ...reconciled.result, byFormat: format } };
+  const input = receipt();
+  input.summary.byFormat = format;
+  assert.deepEqual(copiedMaintenanceReply(input, request), accepted);
+  assert.equal(valid(accepted), true);
+  assert.equal(valid(reconciled), true); // legacy aggregate-only remains unavailable by format
+  for (const bad of [
+    { ...format, privatePath: "note.md" },
+    { ...format, PDF: { ...format.PDF, complete: 2 } },
+    { ...format, Markdown: { ...format.Markdown, failed: -1 } },
+    { ...format, DOCX: { ...format.DOCX, detail: "name.docx" } },
+    { ...format, PDF: { ...format.PDF, complete: Number.MAX_SAFE_INTEGER } },
+    null,
+  ]) {
+    assert.equal(valid({ ...accepted, result: { ...accepted.result, byFormat: bad } }), false);
+    input.summary.byFormat = bad;
+    assert.throws(() => copiedMaintenanceReply(input, request), /MAINTENANCE_FAILED/u);
+  }
+  assert.equal(validMaintenanceReply(accepted, request, true, MD_SCALE_PROFILE), false);
 });
 
 test("aggregate totals, exclusions, current coverage and per-window changes are checked", () => {
