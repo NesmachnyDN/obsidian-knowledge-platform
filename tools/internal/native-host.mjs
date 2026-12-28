@@ -2,10 +2,14 @@
 // enrollment and exclusive cgroup ownership.
 import { lstatSync, readFileSync, readdirSync, statfsSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
+import { COPIED_CORPUS_PROFILE } from "../../core/source-coordinates.mjs";
+import { cacheRoot, readGrant } from "./ordinary-grant.mjs";
 
 const CONTROL = ["/writer.procs", "/writer.kill", "/writer.events"];
 const PUBLIC = "/native-authority.json";
 export const COPIED_ENROLLMENT = "/copied-native-authority.json";
+export const COPIED_MAINTENANCE_VAULT = "/pilot/Copy";
+const COPIED_MAINTENANCE_SOURCES = "/pilot/Copy/Notes";
 
 function invalid() {
   throw Error("NATIVE_HOST_NOT_ADMITTED");
@@ -90,6 +94,25 @@ function memberOf(path) {
 export function requireNativeEnrollment() {
   admitNativeHost();
   if (!memberOf("/writer.procs")) invalid();
+}
+
+export function checkCopiedMaintenanceScope(root) {
+  if (root !== cacheRoot(COPIED_MAINTENANCE_VAULT)) invalid();
+  const grant = readGrant(root, COPIED_CORPUS_PROFILE);
+  if (
+    grant.vault !== COPIED_MAINTENANCE_VAULT ||
+    grant.subtree !== "Notes" ||
+    grant.sources !== COPIED_MAINTENANCE_SOURCES
+  )
+    invalid();
+}
+
+export function admitCopiedMaintenanceHost(root) {
+  checkCopiedMaintenanceScope(root);
+  const group = admit(COPIED_ENROLLMENT, COPIED_MAINTENANCE_SOURCES);
+  if (!memberOf("/native-scope/cgroup.procs") || memberOf("/writer.procs") || !group.empty())
+    invalid();
+  return group;
 }
 
 export function requireCopiedNativeEnrollment(sources) {
