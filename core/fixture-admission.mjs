@@ -68,6 +68,10 @@ export function bindFixtureAdmission(
     acquire(id, generation) {
       return transaction(db, () => acquireOne(id, generation));
     },
+    acquireWithin(id, generation) {
+      if (!db.isTransaction) throw Error("refresh-not-ready");
+      return acquireOne(id, generation);
+    },
     // Only Markdown may share a reservation transaction; refuse the entire group before reads.
     acquireMarkdownMany(entries) {
       const unavailable = Symbol("claim-unavailable");

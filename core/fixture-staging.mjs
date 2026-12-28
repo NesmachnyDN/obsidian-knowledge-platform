@@ -164,15 +164,14 @@ export function bindStaging(
       validate(id, revision, profile, pathKey);
       return transaction(db, () => stageOne(id, revision, profile, pathKey));
     },
-    retryFailedPdf(id, revision, pathKey, generation) {
+    stageFailedPdfRepair(id, revision, pathKey, generation) {
+      if (!db.isTransaction) throw Error("refresh-not-ready");
       checkGeneration(generation);
       validate(id, revision, BATCHED_PDF_PROFILE, pathKey);
-      return transaction(db, () => {
-        const result = stageOne(id, revision, BATCHED_PDF_PROFILE, pathKey, generation);
-        fence();
-        verifyWrite([pathKey]);
-        return result;
-      });
+      const result = stageOne(id, revision, BATCHED_PDF_PROFILE, pathKey, generation);
+      fence();
+      verifyWrite([pathKey]);
+      return result;
     },
     stageMany(entries) {
       const mixed = coordinates !== MARKDOWN_COORDINATES;

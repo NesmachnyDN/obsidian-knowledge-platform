@@ -235,13 +235,17 @@ async function applyFailedPdfRepair(view, targets, files, read, root, changes, s
       continue;
     }
     checkStorageHeadroom(root);
-    const { generation } = view.retryFailedPdf(
-      entry.id,
-      entry.revision,
-      entry.pathKey,
-      previous.generation,
-    );
-    if (!(await view.replace(entry.id, generation, read, signal))) throw Error("refresh-not-ready");
+    if (
+      !(await view.repairFailedPdf(
+        entry.id,
+        entry.revision,
+        entry.pathKey,
+        previous.generation,
+        read,
+        signal,
+      ))
+    )
+      throw Error("refresh-not-ready");
     changes.processed++;
   }
 }

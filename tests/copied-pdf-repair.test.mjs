@@ -1,5 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { bindStaging } from "../core/fixture-staging.mjs";
+import { bindStorage, transaction } from "../core/storage/lexical-storage.mjs";
+import {
+  bindRestrictedOwner,
+  checkedRestrictedOwner,
+  COPIED_CORPUS_PROFILE,
+  PRACTICAL_COORDINATES,
+} from "../core/source-coordinates.mjs";
+import { bindRestrictedAuthority } from "../tools/internal/named-pilot-authority.mjs";
+import { openRestrictedLease } from "../tools/internal/restricted-lease.mjs";
 import { writeFileSync } from "node:fs";
 import { writeCopiedCorpus } from "../tools/internal/candidate-named-mixed.mjs";
 import { discoverCopied } from "../tools/internal/copied-discovery.mjs";
@@ -28,6 +40,39 @@ test("explicit copied repair retries only a failed same-revision PDF", async (t)
   assert.equal(failed.outcome, "failed");
   assert.equal((await run(initial.token)).changes.unchanged, 2);
   assert.equal(attempts, 1);
+  // Real restricted staging on the disposable index: a stale generation
+  // cannot open a new pending repair even inside an owned transaction.
+  const authority = bindRestrictedAuthority(root, initial.token, undefined, COPIED_CORPUS_PROFILE);
+  const lease = openRestrictedLease(root, COPIED_CORPUS_PROFILE);
+  try {
+    withDatabase(root, "index.sqlite", false, (db) => {
+      const path = join(root, "index.sqlite");
+      const grant = bindRestrictedOwner(path, authority, () => {}, lease);
+      const owner = checkedRestrictedOwner(path, "restricted", PRACTICAL_COORDINATES, grant);
+      owner.attach(db);
+      const stage = bindStaging(db, bindStorage(db), () => lease.verify(), {
+        scope: "restricted",
+        coordinates: PRACTICAL_COORDINATES,
+        pdfExtractor: adapters.batchedPdfExtractor,
+        docxExtractor: adapters.docxExtractor,
+        owner,
+        verifyWrite: () => authority.verify(),
+        guardClaims: true,
+      }).stageFailedPdfRepair;
+      assert.throws(
+        () => transaction(db, () => stage(failed.id, failed.rev, "columns.pdf", randomUUID())),
+        /refresh-not-ready/u,
+      );
+      assert.throws(
+        () => stage(failed.id, failed.rev, "columns.pdf", failed.generation),
+        /refresh-not-ready/u,
+      );
+    });
+  } finally {
+    lease.close();
+    authority.close();
+  }
+  assert.deepEqual(pdfRow(), failed);
   adapters.batchedPdfExtractor = original;
   const repair = () =>
     writeCopiedCorpus(

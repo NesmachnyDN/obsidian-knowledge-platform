@@ -579,6 +579,28 @@ class MetadataRecoveryTests(BatchedFixture):
                 peer.xml = metadata_layout
                 self.assertEqual(self.events(peer), baseline)
 
+    def test_near_limit_metadata_and_rejected_suffix(self) -> None:
+        baseline = self.events(Peer(1))
+        base = layout(1, 1)
+        for suffix in (b"", b"<other/>"):
+            with self.subTest(suffix=suffix):
+                prefix = b"<html><head><title>bad\x01</title>"
+                tail = suffix + b"</head>" + base[len(b"<html>") :]
+                count = (pdf.MAX_OUTPUT - len(prefix) - len(tail)) // len(b"<meta/>")
+                raw = prefix + b"<meta/>" * count + tail
+                self.assertLess(pdf.MAX_OUTPUT - len(raw), len(b"<meta/>"))
+                peer = Peer(1)
+
+                def near_limit_layout(_first: int, _last: int, value: bytes = raw) -> bytes:
+                    return value
+
+                peer.xml = near_limit_layout
+                events = self.events(peer)
+                if suffix:
+                    self.assert_failure(events, "native-extraction-failed")
+                else:
+                    self.assertEqual(events, baseline)
+
     def test_metadata_recovery_does_not_relax_evidence_or_markup(self) -> None:
         base = layout(1, 1)
         for raw in (

@@ -109,12 +109,30 @@ HEAD_PREFIX = re.compile(
     rb""""http://www\.w3\.org/TR/xhtml1/DTD/xhtml1-transitional\.dtd">[ \t\r\n]*)?"""
     rb"""<html(?: xmlns="http://www\.w3\.org/1999/xhtml")?>[ \t\r\n]*"""
 )
+# Match one element at a time so a rejected suffix cannot retain a stack
+# of backtracking positions for every preceding element. Each possessive
+# field stops at a delimiter that cannot belong to its value.
 HEAD_METADATA = re.compile(
-    rb"""(?:[ \t\r\n]*(?:<title>[^<]*</title>|<title[ \t\r\n]*/>"""
-    rb"""|<meta(?:[ \t\r\n]+(?:name|content)=(?:"[^"<]*"|'[^'<]*'))*"""
-    rb"""[ \t\r\n]*/>))*[ \t\r\n]*"""
+    rb"""<title>[^<]*+</title>|<title[ \t\r\n]*+/>"""
+    rb"""|<meta(?:[ \t\r\n]++(?:name|content)=(?:"[^"<]*+"|'[^'<]*+'))*+"""
+    rb"""[ \t\r\n]*+/>"""
 )
+HEAD_SPACE = re.compile(rb"[ \t\r\n]*+")
 INVALID_XML_CHAR = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]|\xef\xbf[\xbe\xbf]")
+
+
+def conventional_metadata(head: bytes) -> bool:
+    offset = 0
+    while True:
+        space = HEAD_SPACE.match(head, offset)
+        assert space is not None
+        offset = space.end()
+        if offset == len(head):
+            return True
+        element = HEAD_METADATA.match(head, offset)
+        if element is None:
+            return False
+        offset = element.end()
 
 
 def parse_layout(raw: bytes) -> ET.Element:
@@ -135,13 +153,18 @@ def parse_layout(raw: bytes) -> ET.Element:
             raise
         start += len(b"<head>")
         head = raw[start:end]
-        if HEAD_METADATA.fullmatch(head) is None:
+        if not conventional_metadata(head):
             raise
-        repaired = INVALID_XML_CHAR.sub(b" ", head)
-        if repaired == head:
+        # Avoid accumulating one replacement fragment per illegal byte.
+        repaired = bytearray(head)
+        changed = False
+        for match in INVALID_XML_CHAR.finditer(head):
+            repaired[match.start() : match.end()] = b" " * (match.end() - match.start())
+            changed = True
+        if not changed:
             raise
         # The strict parser reruns all original checks on the unchanged body.
-        doc = pdf_native.parse_xml(raw[:start] + repaired + raw[end:], MAX_OUTPUT)
+        doc = pdf_native.parse_xml(raw[:start] + bytes(repaired) + raw[end:], MAX_OUTPUT)
         heads = doc.findall("{*}head")
         if len(heads) != 1 or any(
             node.tag.rsplit("}", 1)[-1] not in ("title", "meta") or len(node) for node in heads[0]
