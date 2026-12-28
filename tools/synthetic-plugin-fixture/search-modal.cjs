@@ -155,11 +155,31 @@ function completeDocxHandoff(modal, outcome, hit, present, current) {
     legacyExcerpt(hit);
   const presented = present(text, current);
   if (!current()) return;
-  if (presented) modal.close();
+  if (presented) finishNavigation(modal, status);
   else {
     modal.clear();
     modal.status.textContent = text;
   }
+}
+
+function finishNavigation(surface, status) {
+  if (surface.persistent) surface.status.textContent = status;
+  else surface.close();
+}
+
+function completePdfHandoff(modal, outcome) {
+  if (outcome.status === "failed") {
+    modal.clear();
+    modal.status.textContent = "PDF opening request failed. Search again.";
+  } else if (outcome.status === "requested" || outcome.status === "accepted") {
+    // The native tab is host-owned. A settled request is not display proof.
+    finishNavigation(
+      modal,
+      outcome.status === "accepted"
+        ? "PDF opening request accepted. Display unverified."
+        : "PDF opening requested. Display unverified.",
+    );
+  } else throw Error("MISMATCH");
 }
 
 function completeNavigation(modal, outcome, observed, hit, presentDocx, current) {
@@ -168,13 +188,7 @@ function completeNavigation(modal, outcome, observed, hit, presentDocx, current)
     return;
   }
   if (outcome?.kind === "native-pdf-handoff") {
-    if (outcome.status === "failed") {
-      modal.clear();
-      modal.status.textContent = "PDF opening request failed. Search again.";
-    } else if (outcome.status === "requested" || outcome.status === "accepted") {
-      // The native tab is host-owned. A settled request is not display proof.
-      modal.close();
-    } else throw Error("MISMATCH");
+    completePdfHandoff(modal, outcome);
   } else if (outcome?.kind === "native-docx-handoff") {
     completeDocxHandoff(modal, outcome, hit, presentDocx, current);
   } else if (
@@ -186,8 +200,8 @@ function completeNavigation(modal, outcome, observed, hit, presentDocx, current)
     // Closing normally restores the selection saved when the modal opened.
     // Preserve only the successfully verified Markdown selection.
     modal.shouldRestoreSelection = false;
-    modal.close();
-  } else if (outcome === undefined) modal.close();
+    finishNavigation(modal, "Original opened. Markdown selection verified.");
+  } else if (outcome === undefined) finishNavigation(modal, "Opening request completed.");
   else throw Error("MISMATCH");
 }
 

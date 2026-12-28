@@ -319,7 +319,8 @@ async function navigateOriginal(app, session, hit, current, recheck, binary) {
     return;
   }
   if (original.profile === MD_SCALE_PROFILE) await verify();
-  const leaf = app.workspace.getLeaf(false);
+  // Never replace the persistent search sidebar with an original.
+  const leaf = app.workspace.getLeaf(binary?.persistent === true);
   if (!current()) throw Error("REVOKED");
   await leaf.setViewState({
     type: "markdown",

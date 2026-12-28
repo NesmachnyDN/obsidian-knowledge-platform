@@ -161,7 +161,12 @@ function createOwnedSearchModal(
 ) {
   const permitted = (current) => () => admitted() && current() && !session.failed?.();
   const navigate = (hit, current, recheck, signal) =>
-    navigateOriginal(hit, permitted(current), recheck, binary && { ...binary, signal, quarantine });
+    navigateOriginal(
+      hit,
+      permitted(current),
+      recheck,
+      binary && { ...binary, signal, quarantine, persistent: Modal.persistent === true },
+    );
   const present = (text, current) => binary.notice.show(text, permitted(current));
   return createObservedSearchModal(
     Modal,

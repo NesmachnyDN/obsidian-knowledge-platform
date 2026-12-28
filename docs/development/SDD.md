@@ -47,11 +47,14 @@ historical receipts.
   exercising fixtures. A conventional hosted VM is the trust boundary;
   do not call it C3, hardened filesystem denial, or real-host acceptance.
   The optional workflow is not an engineering quality gate. Prefer hosted runners for portable synthetic characterization; retain ZenBook-specific installed, resource and physical-authority qualification wherever required. Hosted evidence does not substitute for host-specific acceptance.
-- Synthetic Obsidian pilot: use an explicitly admitted development host
-  and the approved worker, a
-  separate disposable synthetic Vault/profile, bounded input, no real Vault
-  mounts, no unapproved egress, visible search/navigation and explicit
-  cleanup/rollback. Demonstrate actual UI and exact CLI/worker parity.
+- Synthetic Obsidian TEST: use the existing admitted synthetic Vault/profile
+  and approved worker, bounded public/synthetic input, no real Vault mounts,
+  no unapproved egress, visible search/navigation and explicit recovery.
+  Demonstrate actual UI and exact CLI/worker parity where applicable. Do not
+  create a new persistent profile or corpus for each task. Use the existing
+  PREPROD copy for relevant representative acceptance; select the least costly
+  sufficient route under the [shared four-landscape policy](CAD.md#four-landscapes-and-proportionate-promotion),
+  without mandatory sequential promotion or weakened applicable checks.
 - Actual data pilot and phase close: require separate explicit scope,
   applicable native/host security and real Vault protection, full accepted
   product contracts, resource, recovery and independent acceptance.

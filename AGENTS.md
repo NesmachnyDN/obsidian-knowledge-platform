@@ -27,5 +27,9 @@
   [workspace lifecycle](docs/development/SDD.md#workspace-lifecycle) and
   [synthetic smoke/pilot progression](docs/development/SDD.md#proportionate-synthetic-smoke-and-pilot-progression).
   Do not invent preflight infrastructure or write to unrelated repositories.
+- Reuse the four established DEV/TEST/PREPROD/PROD landscapes under the
+  [shared proportionate-promotion policy](docs/development/CAD.md#four-landscapes-and-proportionate-promotion);
+  no additional persistent profiles, Vault copies or duplicate indexes without
+  explicit owner approval. Preserve applicable checks and PROD boundaries.
 - Directory-level AGENTS.md files add only local invariants. Follow the nearest
   applicable instructions in addition to this file.

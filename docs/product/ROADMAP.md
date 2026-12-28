@@ -209,6 +209,8 @@ exit criteria. No additional PHASE_CLOSE gate is introduced.
 | P1    | [UX-STATUS-02 (#109)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/109): click reveals a single native right-sidebar view for statistics, freshness, diagnostics and existing authorized actions; no automatic reveal or separate statistics window. |
 | P2–P4 | Extend the same view as accepted capabilities provide extraction/knowledge/evidence, semantic coverage and scoped maturity/quality information. No speculative providers or future-phase implementation in P1.                                                            |
 
+[UX-SEARCH-01 (#205)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/205): native search ribbon and stable command, one reusable sidebar using the existing guarded search owner and shared presentation, focus and original navigation with results retained. Keep the legacy command until actual pilot migration is qualified. A host startup/layout regression and actual PREPROD acceptance remain explicit; do not make a second index or reader.
+
 Use the public Obsidian plugin/workspace APIs and native styles. Keep the
 persistent indicator compact as capabilities grow. Reuse one canonical
 state/read surface; display unknown, pending, partial, stale and failed
