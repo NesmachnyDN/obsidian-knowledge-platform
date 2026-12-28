@@ -1,20 +1,15 @@
 // Local source-tree owner only. The enrolled writer remains under the existing
 // outer hard deadline and cgroup retirement obligation.
 import { spawn } from "node:child_process";
-import {
-  extractBatchedPdf,
-  extractDocxScale,
-  rejectPublicExtractors,
-  verifyRuntime,
-} from "./native-converter.mjs";
+import { extractBatchedPdf, extractDocxScale, verifyRuntime } from "./native-converter.mjs";
 import { bindCopiedNativeHost } from "./copied-native-host.mjs";
 
 const owners = new WeakMap();
 let active = false;
 
 export function checkCopiedNativeOwner(root, adapters) {
-  rejectPublicExtractors(adapters);
-  if (owners.has(adapters) && owners.get(adapters) !== root) throw Error("REVOKED");
+  if (!owners.has(adapters)) throw Error("COPIED_NATIVE_NOT_ADMITTED");
+  if (owners.get(adapters) !== root) throw Error("REVOKED");
 }
 
 export function createCopiedNativeAdapters(root) {

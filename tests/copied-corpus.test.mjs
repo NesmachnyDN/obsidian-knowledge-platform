@@ -19,16 +19,13 @@ import { MD_SCALE_PROFILE } from "../core/extraction-profile.mjs";
 import { evidenceReference } from "../core/original-reference.mjs";
 import { enableOrdinary } from "../tools/internal/ordinary-grant.mjs";
 import { writeCopiedCorpus } from "../tools/internal/candidate-named-mixed.mjs";
-import {
-  maintainCopiedCorpus,
-  openCopiedCorpusReader,
-  prepareCopiedCorpus,
-} from "../tools/internal/copied-corpus.mjs";
+import { openCopiedCorpusReader, prepareCopiedCorpus } from "../tools/internal/copied-corpus.mjs";
 import { frozen } from "./check_docx_scale_peer.mjs";
 import { pdfUnits, publishWire } from "./support/practical-pdf.mjs";
 import { q } from "./support/markdown-pilot.mjs";
 import {
   context,
+  maintainSyntheticCopiedCorpus,
   corpus,
   preparePrivateCopy,
   markdownCopy,
@@ -742,11 +739,17 @@ test("copied grant rejects other profiles, unbound hints and linked originals", 
   writeFileSync(grant, original);
   full.token = currentToken(granted.root);
   const request = { op: "selected", token: granted.token, paths: ["../other.docx"] };
-  assert.throws(() => maintainCopiedCorpus(granted.root, request, adapters), /BAD_REQUEST/u);
+  assert.throws(
+    () => maintainSyntheticCopiedCorpus(granted.root, request, adapters),
+    /BAD_REQUEST/u,
+  );
   symlinkSync(join(notes, "missing"), join(copy, "Notes", "other.docx"));
-  await assert.rejects(maintainCopiedCorpus(granted.root, full, {}), /unavailable-extraction/u);
   await assert.rejects(
-    maintainCopiedCorpus(granted.root, full, adapters),
+    maintainSyntheticCopiedCorpus(granted.root, full, {}),
+    /unavailable-extraction/u,
+  );
+  await assert.rejects(
+    maintainSyntheticCopiedCorpus(granted.root, full, adapters),
     /invalid-markdown-entry/u,
   );
 });
@@ -754,7 +757,7 @@ test("selected binary refresh rejects stale producer identity", async (t) => {
   const { root, doc, adapters, run, calls } = await corpus(t);
   const { token } = await run();
   const request = { op: "selected", token, paths: ["small.docx"] };
-  const unchanged = await maintainCopiedCorpus(root, request, adapters);
+  const unchanged = await maintainSyntheticCopiedCorpus(root, request, adapters);
   assert.equal(unchanged.changes.unchanged, 1);
   assert.equal(calls.length, 2);
   writeFileSync(doc, "different");
@@ -766,7 +769,7 @@ test("selected binary refresh rejects stale producer identity", async (t) => {
     properties: [],
     reasons: [],
   });
-  await assert.rejects(maintainCopiedCorpus(root, request, adapters));
+  await assert.rejects(maintainSyntheticCopiedCorpus(root, request, adapters));
   const reader = openCopiedCorpusReader(root, token);
   t.after(reader.close);
   assert.deepEqual(reader.search(q("REPEAT-DOCX-142")).hits, []);

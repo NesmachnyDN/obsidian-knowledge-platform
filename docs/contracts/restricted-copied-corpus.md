@@ -158,9 +158,10 @@ transient peak disk use and do not establish native worker resource costs.
 For the [#188 owner decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/188#issuecomment-8133537273),
 the trusted local writer can pass `createCopiedNativeAdapters(root)` from
 `tools/internal/copied-corpus.mjs` to `maintainCopiedCorpus`. The existing
-adapter injection seam remains available to synthetic tests. The copied
-owner rejects the public native factories' extractors. The local writer
-must use the enrolled pair for private inputs.
+lower-level canonical writer is exercised with injected synthetic producers
+only in test support, not through the restricted maintenance entry point.
+The latter positively requires the exact pair registered for the exact root;
+unknown, spread, wrapped, mixed and public pairs are rejected before work.
 
 The trusted host must independently admit the fixed runtime, worker,
 mount namespace and exclusive writer group. It supplies a separate

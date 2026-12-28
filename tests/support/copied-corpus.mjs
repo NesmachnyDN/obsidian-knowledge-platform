@@ -13,10 +13,16 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { COPIED_CORPUS_PROFILE } from "../../core/source-coordinates.mjs";
+import { COPIED_CORPUS_PROFILE, PRACTICAL_COORDINATES } from "../../core/source-coordinates.mjs";
 import { bindRestrictedAuthority } from "../../tools/internal/named-pilot-authority.mjs";
-import { RESTRICTED_WORK_WINDOW_MS } from "../../tools/internal/markdown-maintenance-protocol.mjs";
-import { maintainCopiedCorpus, prepareCopiedCorpus } from "../../tools/internal/copied-corpus.mjs";
+import {
+  RESTRICTED_WORK_WINDOW_MS,
+  restrictedWorkBudget,
+  validMaintenanceRequest,
+} from "../../tools/internal/markdown-maintenance-protocol.mjs";
+import { prepareCopiedCorpus } from "../../tools/internal/copied-corpus.mjs";
+import { writeCopiedCorpus } from "../../tools/internal/candidate-named-mixed.mjs";
+import { discoverCopied } from "../../tools/internal/copied-discovery.mjs";
 import { extractDocxScale } from "../../tools/internal/native-converter.mjs";
 import { withBatchedPdfSource } from "../../tools/internal/batched-pdf-source.mjs";
 import { frozen, localScalePeer } from "../check_docx_scale_peer.mjs";
@@ -45,6 +51,19 @@ export async function preparePrivateCopy(vault) {
   const copy = await prepareCopiedCorpus(vault, "Notes");
   process.env.TMPDIR = process.env.SQLITE_TMPDIR = copy.root;
   return copy;
+}
+// Synthetic producer injection exercises the existing lower-level writer, never
+// the enrolled production maintenance entry point. This helper is not packaged.
+export function maintainSyntheticCopiedCorpus(root, request, adapters, signal) {
+  if (!validMaintenanceRequest(request, PRACTICAL_COORDINATES)) throw Error("BAD_REQUEST");
+  return writeCopiedCorpus(
+    root,
+    request.token,
+    request.paths?.slice(),
+    restrictedWorkBudget(signal),
+    adapters,
+    discoverCopied,
+  );
 }
 export async function corpus(t) {
   const { vault, notes } = context(t);
@@ -107,7 +126,7 @@ check_gold(Path(sys.argv[1]).read_bytes(), "small", json.loads(Path(sys.argv[2])
     },
   };
   const run = (current = token, signal) =>
-    maintainCopiedCorpus(root, { op: "reconcile", token: current }, adapters, signal);
+    maintainSyntheticCopiedCorpus(root, { op: "reconcile", token: current }, adapters, signal);
   return { root, token, vault, notes, pdf, doc, adapters, calls, run };
 }
 
@@ -115,7 +134,7 @@ export async function markdownCopy(vault) {
   const { root, token } = await preparePrivateCopy(vault);
   const adapters = { batchedPdfExtractor: assert.fail, docxExtractor: assert.fail };
   const run = (current, signal) =>
-    maintainCopiedCorpus(root, { op: "reconcile", token: current }, adapters, signal);
+    maintainSyntheticCopiedCorpus(root, { op: "reconcile", token: current }, adapters, signal);
   return { root, token, run };
 }
 export function withDatabase(root, name, readOnly, work) {

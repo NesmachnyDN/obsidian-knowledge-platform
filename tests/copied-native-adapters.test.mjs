@@ -202,6 +202,20 @@ test("fixed peers publish through the copied owner and replay without new launch
   assert.equal((await run(first.token)).changes.unchanged, 2);
   assert.equal(launch.mock.callCount(), 2);
   assert.deepEqual(adapters.receipts(), { attempt: 2, complete: 2 });
+  for (const pair of [
+    { ...adapters },
+    { ...adapters, docxExtractor: adapters.docxExtractor.bind(adapters) },
+  ]) {
+    assert.throws(
+      () => maintainCopiedCorpus(root, { op: "reconcile", token }, pair),
+      /COPIED_NATIVE_NOT_ADMITTED/u,
+    );
+    assert.throws(
+      () => maintainCopiedCorpus(root + "x", { op: "reconcile", token }, pair),
+      /COPIED_NATIVE_NOT_ADMITTED/u,
+    );
+  }
+  assert.equal(launch.mock.callCount(), 2);
   assert.throws(
     () => maintainCopiedCorpus(root + "x", { op: "reconcile", token }, adapters),
     /REVOKED/u,
@@ -244,6 +258,14 @@ test("DOCX completion rejects a changed original and emits no public receipt", a
 
 test("public fixture authority cannot substitute for copied native enrollment", async (t) => {
   const { root, token, host } = await setup(t);
+  const enrolled = createCopiedNativeAdapters(root);
+  const launch = mockPeer(t);
+  const originalWrite = fs.writeSync;
+  const stderr = t.mock.method(fs, "writeSync", (fd, ...args) => {
+    if (fd === 2) throw Error("unexpected-public-receipt");
+    return originalWrite(fd, ...args);
+  });
+  syncBuiltinESMExports();
   const mounts = host.reads.get("/proc/self/mountinfo");
   host.reads.set(
     "/proc/self/mountinfo",
@@ -254,10 +276,26 @@ test("public fixture authority cannot substitute for copied native enrollment", 
   host.reads.set("/native-authority.json", publicJson);
   const publicAdapters = createPracticalNativeAdapters();
   assert.throws(() => createCopiedNativeAdapters(root), /COPIED_NATIVE_NOT_ADMITTED/u);
-  assert.throws(
-    () => maintainCopiedCorpus(root, { op: "reconcile", token }, publicAdapters),
-    /COPIED_NATIVE_NOT_ADMITTED/u,
-  );
+  for (const pair of [
+    publicAdapters,
+    { ...publicAdapters },
+    {
+      batchedPdfExtractor: publicAdapters.batchedPdfExtractor.bind(publicAdapters),
+      docxExtractor: (...args) => publicAdapters.docxExtractor(...args),
+    },
+    {
+      batchedPdfExtractor: enrolled.batchedPdfExtractor,
+      docxExtractor: publicAdapters.docxExtractor,
+    },
+    {},
+  ]) {
+    assert.throws(
+      () => maintainCopiedCorpus(root, { op: "reconcile", token }, pair),
+      /COPIED_NATIVE_NOT_ADMITTED/u,
+    );
+  }
+  assert.equal(launch.mock.callCount(), 0);
+  assert.equal(stderr.mock.calls.filter(({ arguments: args }) => args[0] === 2).length, 0);
 });
 
 test("reject escapes, links, wrong profiles and bad bytes before launch", async (t) => {
@@ -330,3 +368,26 @@ for (const mode of ["success", "cancel", "change", "revoke"]) {
     assert.deepEqual(adapters.receipts(), { attempt: 1, complete: Number(mode === "success") });
   });
 }
+
+// Aggregate repeated call cost; the host/peer are mocked, descriptor reads and
+// grant checks are real. No timing threshold or actual host claim.
+test("repeated copied binary calls retain attempt and completion checks", async (t) => {
+  const { root, doc } = await setup(t);
+  const launch = mockPeer(t);
+  const adapters = createCopiedNativeAdapters(root);
+  const start = performance.now(),
+    cpu = process.cpuUsage();
+  const count = 100;
+  for (let i = 0; i < count; i++) await adapters.docxExtractor(doc, revision);
+  const usage = process.cpuUsage(cpu);
+  assert.equal(launch.mock.callCount(), count);
+  assert.deepEqual(adapters.receipts(), { attempt: count, complete: count });
+  t.diagnostic(
+    JSON.stringify({
+      count,
+      elapsedMs: Math.round(performance.now() - start),
+      cpuMs: (usage.user + usage.system) / 1000,
+      rssBytes: process.memoryUsage().rss,
+    }),
+  );
+});

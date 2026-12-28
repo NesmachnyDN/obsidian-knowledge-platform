@@ -31,23 +31,14 @@ export function maintainCopiedCorpus(root, request, adapters, signal) {
   if (!adapters) throw Error("unavailable-extraction-profile");
   checkCopiedNativeOwner(root, adapters);
   const paths = request.paths?.slice();
-  const budget = restrictedWorkBudget();
-  const work = {
-    get aborted() {
-      return signal?.aborted ?? false;
-    },
-    addEventListener(...args) {
-      signal?.addEventListener(...args);
-    },
-    removeEventListener(...args) {
-      signal?.removeEventListener(...args);
-    },
-    throwIfAborted() {
-      signal?.throwIfAborted();
-      budget.throwIfAborted();
-    },
-  };
-  return writeCopiedCorpus(root, request.token, paths, work, adapters, discoverCopied);
+  return writeCopiedCorpus(
+    root,
+    request.token,
+    paths,
+    restrictedWorkBudget(signal),
+    adapters,
+    discoverCopied,
+  );
 }
 
 export function openCopiedCorpusReader(root, token) {
