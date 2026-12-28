@@ -140,9 +140,13 @@ function pathFields(id, pathKey, coordinates) {
 
 // Preserve the identifier tokenizer; recognize one sentence-final period only
 // for a plain single-word query. No user-controlled MATCH operators.
+function searchPhrases(term) {
+  return /^\p{L}[\p{L}\p{M}]*$/u.test(term) ? [term, term + "."] : [term];
+}
+
 function matchExpression(term) {
-  const quoted = '"' + term.replaceAll('"', '""') + '"';
-  return /^\p{L}[\p{L}\p{M}]*$/u.test(term) ? `(${quoted} OR "${term}.")` : quoted;
+  const quoted = searchPhrases(term).map((phrase) => '"' + phrase.replaceAll('"', '""') + '"');
+  return quoted.length === 1 ? quoted[0] : "(" + quoted.join(" OR ") + ")";
 }
 
 // The operational reader evicts decisions as it ranks. A cache miss repeats
@@ -271,7 +275,14 @@ export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES,
       units: [readUnit({ ...row, profile: source.profile, bytes: source.bytes })],
     };
   }
-  return { search, describe, selected };
+  function phraseCounts(term, hits) {
+    return storage.scaleRead.phraseCounts(
+      matchExpression(term),
+      searchPhrases(term),
+      hits.map((hit) => hit.sourceId),
+    );
+  }
+  return { search, describe, selected, phraseCounts };
 }
 
 export function buildLexicalView(entries, read, admit) {

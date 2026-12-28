@@ -63,6 +63,8 @@ test("copied search defaults to documents, drills down and returns to a new guar
     calls.push(query);
     const reply = await originalSearch();
     reply.hits[0].sourceId = sourceId;
+    if (query.selection?.kind === "sources")
+      reply.matchCounts = [{ sourceId, count: 12, complete: true }];
     return reply;
   };
   await f.register().search();
@@ -72,7 +74,8 @@ test("copied search defaults to documents, drills down and returns to a new guar
   assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0 });
   assert.match(modal.status.textContent, /verified documents/u);
   const result = modal.results.children[0].children[0];
-  assert.equal(result.children[0].textContent, "Note.md");
+  assert.equal(result.children[0].children[0].textContent, "Note.md");
+  assert.equal(result.children[0].children[1].textContent, "12 matches");
   assert.equal(result.attr.title, "Note.md:1");
   assert.equal(result.attr["aria-description"], result.attr.title);
   assert.equal(result.children[1].textContent, "Line 1");
@@ -84,6 +87,7 @@ test("copied search defaults to documents, drills down and returns to a new guar
   await drill.handlers.click();
   assert.deepEqual(calls.at(-1).selection, { kind: "source", sourceId, offset: 0 });
   assert.match(modal.status.textContent, /verified fragments/u);
+  assert.doesNotMatch(modal.results.children[0].textContent, /12 matches/u);
   const back = modal.groupControls.children.find((el) => el.textContent === "By documents");
   assert(back);
   await back.handlers.click();
@@ -124,4 +128,7 @@ test("compact results distinguish identical basenames by accessible full locator
   const partial = render({ ...first, preview: { kind: "fts-match", offset: 2, length: 10 } });
   assert.match(partial.children[1].textContent, /Partial excerpt/u);
   assert.doesNotMatch(partial.textContent, /FTS/u);
+  const lower = render({ ...first, matchCount: { count: 15, complete: false } });
+  assert.equal(lower.children[0].children[1].textContent, "≥15 matches");
+  assert.match(lower.children[0].children[1].attr.title, /incomplete/u);
 });

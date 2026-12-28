@@ -26,6 +26,7 @@ core/storage/fixture-repair.mjs
 core/storage/lexical-storage.mjs
 core/storage/pdf-publication.mjs
 core/storage/practical-proof.mjs
+core/storage/phrase-count.mjs
 core/storage/scale-reads.mjs
 core/storage/schema/0005-fixture-binding.sql
 core/storage/schema/0005-index.sql

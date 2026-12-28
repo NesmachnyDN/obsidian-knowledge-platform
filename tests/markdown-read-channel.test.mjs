@@ -192,11 +192,34 @@ test("fixed copied reader frames verified mixed hits and subtree-relative origin
   assert.equal(new Set(grouped.hits.map((hit) => hit.sourceId)).size, 3);
   const primary = grouped.hits.find((hit) => hit.sourcePath === "note.md");
   assert(primary);
+  assert.deepEqual(
+    grouped.matchCounts.find((entry) => entry.sourceId === primary.sourceId),
+    {
+      sourceId: primary.sourceId,
+      count: 100,
+      complete: true,
+    },
+  );
+  const reply = { v: VERSION, id: 1, ok: true, result: grouped };
+  const valid = () => streamedPracticalReply(mode)(reply, "search", 1, "restricted", 5);
+  assert(valid());
+  const originalCount = grouped.matchCounts[0];
+  for (const bad of [
+    { ...originalCount, count: 0 },
+    { ...originalCount, complete: "true" },
+    { ...originalCount, sourceId: "forged" },
+  ]) {
+    grouped.matchCounts[0] = bad;
+    assert(!valid());
+  }
+  grouped.matchCounts[0] = originalCount;
+  assert(valid());
   const later = await session.search({
     ...q("GROUPMARK"),
     selection: { kind: "source", sourceId: primary.sourceId, offset: 5 },
   });
   assert.equal(later.hits.length, 5);
+  assert.equal(later.matchCounts, undefined);
   assert(later.hits.every((hit) => hit.sourceId === primary.sourceId));
   assert.equal(new Set([...flat.hits, ...later.hits].map((hit) => hit.id)).size, 10);
   assert.equal((await session.original(later.hits[0])).path, "note.md");

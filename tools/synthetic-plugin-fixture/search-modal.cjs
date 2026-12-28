@@ -12,6 +12,7 @@ const {
   createStatus,
   createResults,
   resultButton,
+  copiedResultDetails,
   expansionButton,
   sourceMatchesButton,
   copiedResultStatus,
@@ -227,8 +228,7 @@ function completeNavigation(modal, outcome, observed, hit, presentDocx, current)
   else throw Error("MISMATCH");
 }
 
-// Local generation checks alone cannot authorize disclosure of previously
-// delivered evidence. Reuse the copied owner's existing admission check.
+// Reuse the copied owner's admission check before disclosing retained evidence.
 function canDisclose(modal, plugin, current, verify) {
   if (!current()) return false;
   try {
@@ -244,9 +244,12 @@ function canDisclose(modal, plugin, current, verify) {
 function renderResultRow(modal, row, hit, plugin, observed, response, hits, verify) {
   const { disclosure, trailing, excerpt } = displayedExcerpt(hit);
   const location = resultLocation(hit, plugin, observed, response);
-  // Preserve legacy metadata and keep clipping ellipses separate from delivered evidence.
   const clipped = clippedExcerpt(excerpt);
-  const metadata = plugin.copied ? hit : clipped.clipped ? trailing : disclosure;
+  const metadata = plugin.copied
+    ? copiedResultDetails(hit, response)
+    : clipped.clipped
+      ? trailing
+      : disclosure;
   const range = modal.generation;
   const current = () =>
     Boolean(modal.shown) && !modal.closed && modal.hits === hits && modal.generation === range;

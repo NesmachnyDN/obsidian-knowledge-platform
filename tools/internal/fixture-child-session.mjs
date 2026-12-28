@@ -10,12 +10,14 @@ import {
 } from "../fixture-child-protocol.mjs";
 
 function selectedReply(message, selection) {
-  if (!selection || !message.ok) return true;
+  if (!message.ok) return true;
+  const counts = message.result?.matchCounts;
+  if (!selection) return counts === undefined;
   const hits = message.result?.hits;
   if (!Array.isArray(hits)) return false;
   return selection.kind === "sources"
-    ? new Set(hits.map((hit) => hit.sourceId)).size === hits.length
-    : hits.every((hit) => hit.sourceId === selection.sourceId);
+    ? Array.isArray(counts) && new Set(hits.map((hit) => hit.sourceId)).size === hits.length
+    : counts === undefined && hits.every((hit) => hit.sourceId === selection.sourceId);
 }
 
 function validateSearchReply(message, request, validateReply, scope) {

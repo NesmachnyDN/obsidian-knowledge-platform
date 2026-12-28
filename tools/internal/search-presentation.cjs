@@ -138,22 +138,48 @@ function compactResultMetadata(hit) {
   return place;
 }
 
+function copiedResultDetails(hit, response) {
+  const matchCount = response.matchCounts?.find((entry) => entry.sourceId === hit.sourceId);
+  return { ...hit, matchCount };
+}
+
+function countLabel({ count, complete }) {
+  const label = count === 1 ? " match" : " matches";
+  return (complete ? "" : "≥") + count + label;
+}
+
 function resultButton(row, location, disclosure, excerpt) {
   row.setAttribute("style", ROW);
   const copiedHit = typeof disclosure === "object" ? disclosure : null;
   const compact = Boolean(copiedHit?.sourcePath);
   const hint = compact ? { title: location, "aria-description": location } : {};
   const button = row.createEl("button", { attr: { type: "button", style: RESULT, ...hint } });
-  button.createEl("span", {
+  const count = compact && copiedHit.matchCount;
+  const heading = count
+    ? button.createEl("span", {
+        attr: { style: "display:flex; align-items:baseline; gap:8px; min-width:0;" },
+      })
+    : button;
+  heading.createEl("span", {
     text: compact ? copiedHit.sourcePath.split("/").at(-1) : location + " — ",
     attr: {
       style:
         "display: block; color: var(--text-accent); font-weight: 600; " +
         (compact
-          ? "white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"
+          ? "min-width:0; flex:1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"
           : "overflow-wrap: anywhere;"),
     },
   });
+  if (count)
+    heading.createEl("span", {
+      text: countLabel(count),
+      attr: {
+        style: "flex:0 0 auto; " + SECONDARY,
+        title: count.complete
+          ? "Occurrences in indexed document text"
+          : "At least this many indexed occurrences; count or extraction incomplete",
+      },
+    });
   const metadata = compact
     ? compactResultMetadata(copiedHit)
     : typeof disclosure === "string"
@@ -245,6 +271,7 @@ module.exports = {
   createStatus,
   createResults,
   resultButton,
+  copiedResultDetails,
   expansionButton,
   sourceMatchesButton,
   copiedResultStatus,

@@ -1,3 +1,4 @@
+import { countSourcePhrases } from "./phrase-count.mjs";
 import { DOCX_STORAGE_BYTES } from "../docx-scale-evidence.mjs";
 import { MAX_SOURCES } from "../source-primitives.mjs";
 import {
@@ -290,6 +291,12 @@ export function bindScaleReads(db, mixed = false) {
             admitsHighlight(body)
               ? markedSpan(highlight.get(rowid, expression).marked, body)
               : "span-resource-limit",
+        }
+      : {}),
+    ...(mixed
+      ? {
+          phraseCounts: (expression, phrases, ids) =>
+            countSourcePhrases(db, MATCH_FILTER, expression, phrases, ids),
         }
       : {}),
     matches: (term, sourceId) =>

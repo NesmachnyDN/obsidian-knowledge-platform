@@ -12,7 +12,9 @@ const term = "океан";
 const group = { kind: "sources" };
 const within = (sourceId, offset = 0) => ({ kind: "source", sourceId, offset });
 const filter = { key: "kind", type: "string", value: "manual" };
-const many = Buffer.from("---\nkind: book\n---\n" + (term + "\n\n").repeat(100));
+const many = Buffer.from(
+  "---\nkind: book\n---\n" + (term + "\n\n").repeat(100) + "океан океан океан океан.\n",
+);
 const manual = Buffer.from(
   "---\nkind: manual\n---\n" + term + " documentation architecture requirements\n",
 );
@@ -108,7 +110,18 @@ test("practical v8 verified pages select distinct sources and recheck original r
   assert.equal(result.hits.length, 3);
   assert.equal(new Set(result.hits.map((hit) => hit.sourceId)).size, 3);
   assert.deepEqual(result.hits[0], flat[0]);
+  assert.deepEqual(
+    result.matchCounts.map(({ count, complete }) => ({ count, complete })),
+    [
+      { count: 104, complete: true },
+      { count: 1, complete: true },
+      { count: 1, complete: true },
+    ],
+  );
   assert.deepEqual(search(group), result);
+  const overlap = search(group, { ...query, term: "океан океан" });
+  assert.equal(overlap.matchCounts[0].count, 2);
+  assert.equal(overlap.matchCounts[0].complete, true);
   const first = search(within(id), { ...query, limit: 2 }).hits;
   const next = search(within(id, 2), { ...query, limit: 2 }).hits;
   assert.deepEqual(first, flat.slice(0, 2));
@@ -118,6 +131,8 @@ test("practical v8 verified pages select distinct sources and recheck original r
   originals.set("book.md", Buffer.from("changed original"));
   assert.equal(search(group).withheld, 1);
   assert.equal(search(group).hits.length, 2);
+  assert.equal(search(group).matchCounts.length, 2);
+  assert(search(group).matchCounts.every((entry) => entry.sourceId !== id));
   assert.deepEqual(search(within(id)).hits, []);
   admitted.delete(id);
   assert.equal(search(group).withheld, 0);
