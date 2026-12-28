@@ -8,11 +8,14 @@ import {
 } from "../../core/source-coordinates.mjs";
 import { repairablePdfFailure } from "../../core/fixture-staging.mjs";
 import { BATCHED_PDF_PROFILE, MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
+import { DOCX_SCALE_PROFILE } from "../../core/docx-scale-evidence.mjs";
 import { classify } from "../../core/current-coverage.mjs";
 import {
   CURRENT_OUTCOMES,
   CURRENT_FRESHNESS,
   completeWithinPlan,
+  emptyCopiedFormatOutcomes,
+  validCopiedFormatOutcomes,
 } from "../../core/coverage-contract.mjs";
 import {
   reconciliationRequired,
@@ -149,9 +152,33 @@ async function apply(view, byPath, files, read, root, changes, signal) {
   }
 }
 
+function formatCoverage(progress) {
+  // An old copied coverage cursor has no format breakdown. Replay only this
+  // existing metadata verification pass, preserving applied/retired cursors.
+  const saved = progress?.coverage();
+  const previous =
+    saved && validCopiedFormatOutcomes(saved.byFormat, saved.outcomes) ? saved : undefined;
+  return {
+    previous,
+    byFormat: progress ? (previous?.byFormat ?? emptyCopiedFormatOutcomes()) : undefined,
+  };
+}
+
+const formatByProfile = new Map([
+  [MD_SCALE_PROFILE, "Markdown"],
+  [BATCHED_PDF_PROFILE, "PDF"],
+  [DOCX_SCALE_PROFILE, "DOCX"],
+]);
+function addFormatOutcome(byFormat, profile, outcome) {
+  if (!byFormat) return;
+  const format = formatByProfile.get(profile);
+  if (!format) throw Error("refresh-not-ready");
+  byFormat[format][outcome]++;
+}
+
 function summary(view, byPath, observed, signal) {
   const progress = byPath.progress;
-  const previous = progress?.coverage();
+  const { previous, byFormat } = formatCoverage(progress);
   const outcomes =
     previous?.outcomes ?? Object.fromEntries(CURRENT_OUTCOMES.map((key) => [key, 0]));
   const freshness =
@@ -161,8 +188,10 @@ function summary(view, byPath, observed, signal) {
     signal?.throwIfAborted();
     const { id, pathKey } = row;
     if (byPath.get(pathKey) !== id) throw Error("refresh-not-ready");
-    const status = classify(target(id, pathKey, observed.files), row);
+    const entry = target(id, pathKey, observed.files);
+    const status = classify(entry, row);
     if (status.freshness !== "current") throw Error("refresh-not-ready");
+    addFormatOutcome(byFormat, entry.profile, status.outcome);
     outcomes[status.outcome]++;
     freshness[status.freshness]++;
     planned++;
@@ -170,7 +199,7 @@ function summary(view, byPath, observed, signal) {
   if (progress) {
     for (const rows of pages(view, signal, previous?.cursor)) {
       for (const row of rows) verify(row);
-      progress.saveCoverage({ cursor: rows.at(-1).id, planned, outcomes, freshness });
+      progress.saveCoverage({ cursor: rows.at(-1).id, planned, outcomes, freshness, byFormat });
     }
   } else view.visitIndexed(verify);
   if (planned !== byPath.size) throw Error("refresh-not-ready");
@@ -180,6 +209,7 @@ function summary(view, byPath, observed, signal) {
     excluded: observed.excluded,
     unplanned: 0,
     outcomes,
+    ...(byFormat ? { byFormat } : {}),
     freshness,
     completeWithinPlan:
       !observed.unsupported &&

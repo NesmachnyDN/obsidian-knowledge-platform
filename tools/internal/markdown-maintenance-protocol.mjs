@@ -5,7 +5,11 @@ import {
 } from "../../core/source-coordinates.mjs";
 import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 import { MAX_SOURCES } from "../../core/source-primitives.mjs";
-import { CURRENT_OUTCOMES, completeWithinPlan } from "../../core/coverage-contract.mjs";
+import {
+  CURRENT_OUTCOMES,
+  completeWithinPlan,
+  validCopiedFormatOutcomes,
+} from "../../core/coverage-contract.mjs";
 import {
   exact,
   sizeWithin,
@@ -134,6 +138,7 @@ function validCopiedResult(result) {
       "oversized",
       "unsupported",
       "outcomes",
+      ...(Object.hasOwn(result ?? {}, "byFormat") ? ["byFormat"] : []),
       "changes",
       "completeWithinPlan",
     ]) ||
@@ -144,6 +149,7 @@ function validCopiedResult(result) {
   const profile = COPIED_CORPUS_PROFILE;
   if (
     !validMaintenanceOutcomes(outcomes, planned, profile) ||
+    (Object.hasOwn(result, "byFormat") && !validCopiedFormatOutcomes(result.byFormat, outcomes)) ||
     !validMaintenanceOversized(excluded, planned, profile) ||
     !validMaintenanceOversized(unsupported, oversized, profile) ||
     unsupported + oversized > excluded ||

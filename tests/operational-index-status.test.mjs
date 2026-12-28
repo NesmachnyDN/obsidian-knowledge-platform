@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
+import { emptyCopiedFormatOutcomes } from "../core/coverage-contract.mjs";
 import statusApi from "../plugin/desktop/index-status.cjs";
 import controls from "../plugin/desktop/copied-index-controls.cjs";
 import { ItemView, statusHost, panelText } from "./support/pilot-host-harness.mjs";
@@ -108,6 +109,47 @@ test("operational status is a compact localized projection of only canonical ava
   h.emit({ phase: "reconciled" });
   assert.equal(item.textContent, "OKP: Index unavailable");
   assert.doesNotMatch(item.title, /synthetic private detail|0 catalogued/u);
+});
+
+test("right diagnostics show reconciled per-format outcomes in both locales, never unknown as zero", async (t) => {
+  for (const locale of ["en", "ru"]) {
+    const h = harness(t, locale);
+    h.item.listeners.get("click")();
+    await turn();
+    const byFormat = emptyCopiedFormatOutcomes();
+    byFormat.Markdown.complete = 2;
+    byFormat.PDF.partial = 1;
+    const outcomes = { pending: 0, complete: 2, partial: 1, empty: 0, failed: 0, unsupported: 0 };
+    const aggregate = {
+      status: "reconciled",
+      planned: 3,
+      outcomes,
+      byFormat,
+      completeWithinPlan: false,
+    };
+    h.emit({ phase: "reconciled", aggregate });
+    const text = () => panelText(h.panel);
+    assert.ok(
+      h.panel.contentEl.children[1].children.some(
+        (element) =>
+          element.textContent === (locale === "en" ? "Coverage by format" : "Покрытие по форматам"),
+      ),
+    );
+    assert.match(text(), locale === "en" ? /Markdown · 2 catalogued/u : /Markdown · 2 в каталоге/u);
+    assert.match(text(), locale === "en" ? /DOCX · 0 catalogued/u : /DOCX · 0 в каталоге/u);
+    assert.doesNotMatch(h.item.title, /DOCX/u);
+    h.emit({
+      phase: "reconciled",
+      aggregate: { ...aggregate, byFormat: { ...byFormat, privatePath: "hidden.md" } },
+    });
+    assert.match(
+      text(),
+      locale === "en" ? /Format coverage unavailable/u : /Покрытие по форматам недоступно/u,
+    );
+    assert.doesNotMatch(text(), /hidden.md|DOCX/u);
+    h.emit({ phase: "indexing", aggregate });
+    assert.doesNotMatch(text(), /Markdown|DOCX|PDF/u);
+  }
 });
 
 test("right leaf is explicit, deferred and singular; status and panel share event projection", async (t) => {

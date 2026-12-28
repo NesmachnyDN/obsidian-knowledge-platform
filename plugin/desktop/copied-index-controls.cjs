@@ -1,4 +1,9 @@
 const { translate } = require("../../tools/internal/search-locale.cjs");
+const {
+  COPIED_FORMATS,
+  CURRENT_OUTCOMES,
+  validCopiedFormatOutcomes,
+} = require("../../core/coverage-contract.mjs");
 const { SECONDARY } = require("../../tools/internal/search-presentation.cjs");
 
 const LABELS = {
@@ -55,10 +60,26 @@ function operationalStatusPresentation(snapshot, locale) {
     lines.push(tr("Coverage unavailable"));
   }
   lines.push(tr("Corpus freshness and completeness: unverified"));
-  return {
-    compact,
-    sections: [{ heading: tr("Index status"), lines }],
-  };
+  const sections = [{ heading: tr("Index status"), lines }];
+  if (phase === "reconciled") {
+    const { byFormat, outcomes } = snapshot.aggregate ?? {};
+    const formatLines = validCopiedFormatOutcomes(byFormat, outcomes)
+      ? COPIED_FORMATS.map((format) => {
+          const counts = byFormat[format];
+          const total = CURRENT_OUTCOMES.reduce((sum, outcome) => sum + counts[outcome], 0);
+          return (
+            format +
+            " · " +
+            [
+              `${total} ${tr("catalogued")}`,
+              ...CURRENT_OUTCOMES.map((outcome) => `${counts[outcome]} ${tr(outcome)}`),
+            ].join(" · ")
+          );
+        })
+      : [tr("Format coverage unavailable")];
+    sections.push({ heading: tr("Coverage by format"), lines: formatLines });
+  }
+  return { compact, sections };
 }
 
 // A read-only projection of the canonical copied owner. No worker, reader,
@@ -83,10 +104,7 @@ function registerOperationalIndexStatus(plugin, ItemView, owner, search, locale)
     compact: (value) => value.compact,
     sections: (value) => value.sections,
     tooltip: (value) =>
-      value.sections.flatMap(({ lines }) => lines).join(". ") +
-      ". " +
-      tr("Open OKP index details") +
-      ".",
+      value.sections[0].lines.join(". ") + ". " + tr("Open OKP index details") + ".",
     current,
     onDispose: () => unsubscribe?.(),
   });

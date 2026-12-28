@@ -43,6 +43,8 @@ const RU = Object.freeze({
   "Complete within plan": "Полностью в рамках плана",
   "Coverage incomplete": "Покрытие неполное",
   "Coverage unavailable": "Покрытие недоступно",
+  "Coverage by format": "Покрытие по форматам",
+  "Format coverage unavailable": "Покрытие по форматам недоступно",
   catalogued: "в каталоге",
   excluded: "исключено",
   complete: "полных",

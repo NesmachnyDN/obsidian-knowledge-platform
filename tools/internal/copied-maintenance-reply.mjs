@@ -14,6 +14,7 @@ function reconciled(receipt) {
       "excluded",
       "unplanned",
       "outcomes",
+      ...(Object.hasOwn(summary ?? {}, "byFormat") ? ["byFormat"] : []),
       "freshness",
       "completeWithinPlan",
     ]) ||
@@ -33,6 +34,7 @@ function reconciled(receipt) {
     oversized,
     unsupported,
     outcomes: summary.outcomes,
+    ...(Object.hasOwn(summary, "byFormat") ? { byFormat: summary.byFormat } : {}),
     changes,
     completeWithinPlan: summary.completeWithinPlan,
   };
