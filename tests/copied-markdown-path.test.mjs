@@ -38,6 +38,7 @@ test("Linux Markdown leaf punctuation preserves the other coordinate boundaries"
       "Folder/Topic: bad\\name.md",
       "Folder/Topic: bad\nname.md",
       "Folder/" + "é".repeat(127) + ": detail.md",
+      "Folder/denied:name.md",
       "Folder/Topic: detail.pdf",
       "Folder/Topic: detail.docx",
     ])

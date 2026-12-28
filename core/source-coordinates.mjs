@@ -21,7 +21,7 @@ export function isNamedSourceId(id) {
 }
 
 // Markdown originals are opened by exact local file identity, not a native
-// binary link. Linux permits an embedded colon in such a leaf; do not broaden
+// binary link. Linux permits a colon followed by space in such a leaf; do not broaden
 // directory, drive-like, binary or non-Linux coordinates.
 function supportedPunctuation(path) {
   if (!path.includes(":")) return true;
@@ -29,6 +29,7 @@ function supportedPunctuation(path) {
   return (
     process.platform === "linux" &&
     leaf.endsWith(".md") &&
+    !/:(?! )/u.test(leaf) &&
     !leaf.startsWith(":") &&
     !leaf.endsWith(":.md") &&
     !path.slice(0, path.lastIndexOf("/") + 1).includes(":") &&
