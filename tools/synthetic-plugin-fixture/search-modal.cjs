@@ -236,7 +236,7 @@ function renderResultRow(modal, row, hit, plugin, observed, response, hits, veri
   });
   if (clipped.clipped) {
     let open = false;
-    const toggle = expansionButton(row, modal.locale);
+    const toggle = expansionButton(row, modal.locale, plugin.copied);
     toggle.addEventListener("click", () => {
       if (!canDisclose(modal, plugin, current, verify)) return;
       open = !open;

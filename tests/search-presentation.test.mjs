@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setup } from "./support/search-modal-setup.mjs";
-import { styleModal, resultButton } from "../tools/internal/search-presentation.cjs";
+import {
+  expansionButton,
+  styleModal,
+  resultButton,
+} from "../tools/internal/search-presentation.cjs";
 
 const hit = { sourceId: "folder/Guide", line: 12, excerpt: "<script>literal text</script>" };
 
@@ -43,6 +47,15 @@ test("search presentation groups controls, keeps keyboard form submit and resets
   assert.equal(calls.length, 1);
   await form.handlers.submit({ preventDefault() {} });
   assert.equal(calls.at(-1)[1].predicate, null);
+});
+
+test("only copied results reserve horizontal inset space in the expansion width", () => {
+  const { modal } = setup(async () => []);
+  const row = modal.results.createEl("li");
+  const legacy = expansionButton(row);
+  const copied = expansionButton(row, "en", true);
+  assert.deepEqual(legacy.attr.style.match(/max-width: [^;]+/gu), ["max-width: 100%"]);
+  assert.match(copied.attr.style, /margin: 0 12px 10px; max-width: calc\(100% - 24px\);/u);
 });
 
 test("only the actual modal receives viewport-bounded sizing; sidebar can reuse presentation", () => {

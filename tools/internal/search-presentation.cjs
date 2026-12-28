@@ -293,15 +293,16 @@ function resultButton(row, location, disclosure, excerpt, { locale = "en", term,
   return { button, body };
 }
 
-function expansionButton(row, locale = "en") {
+const COPIED_ACTION_INSET = " display: block; margin: 0 12px 10px; max-width: calc(100% - 24px);";
+
+function expansionButton(row, locale = "en", copied = false) {
+  const inset = copied ? COPIED_ACTION_INSET : " display: block; margin: 0 12px 10px;";
   return row.createEl("button", {
     text: translate(locale, "Show more"),
     attr: {
       type: "button",
       "aria-expanded": "false",
-      style:
-        WRAP +
-        " display: block; margin: 0 12px 10px; max-width: calc(100% - 24px); padding: 5px 10px; font-size: var(--font-ui-small);",
+      style: WRAP + inset + " padding: 5px 10px; font-size: var(--font-ui-small);",
     },
   });
 }
@@ -325,7 +326,7 @@ function sourceMatchesButton(row, modal, hit, permitted) {
     () => {
       if (permitted()) return modal.search({ kind: "source", sourceId: hit.sourceId, offset: 0 });
     },
-    " display: block; margin: 0 12px 10px; max-width: calc(100% - 24px);",
+    COPIED_ACTION_INSET,
   );
 }
 
