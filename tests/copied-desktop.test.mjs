@@ -6,6 +6,7 @@ import fs, { readFileSync } from "node:fs";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { createOrdinaryHost, preparePortablePayload } from "./support/pilot-host-harness.mjs";
 import { checkCopiedGrant } from "../tools/internal/named-pilot-authority.mjs";
+import { mutationTarget, replaceDisposableCatalogue } from "./support/disposable-catalogue.mjs";
 import { join } from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
 import { COPIED_CORPUS_PROFILE } from "../core/source-coordinates.mjs";
@@ -214,21 +215,31 @@ test(
   },
 );
 
+test("a redirected mutation receipt leaves the target untouched", (t) => {
+  const root = mkdtempSync("/tmp/okp-catalogue-redirect-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const target = join(root, "identity.json");
+  const original = Buffer.from("synthetic-original");
+  writeFileSync(target, original, { mode: 0o600 });
+  for (const redirected of [root, root + "/../" + root.split("/").at(-1), "relative"]) {
+    assert.throws(() => replaceDisposableCatalogue(JSON.stringify({ root: redirected }), original));
+    assert.deepEqual(readFileSync(target), original);
+    assert.ok(!fs.existsSync(join(root, "identity.json.replacement")));
+  }
+});
+
 test(
   "idle copied modal denies expansion after same-byte catalogue replacement",
-  { skip: process.env.OKP_COPIED_DESKTOP_SMOKE !== "1", timeout: 120000 },
+  { skip: process.env.OKP_COPIED_CATALOGUE_MUTATION_SMOKE !== "1", timeout: 120000 },
   async (t) => {
     const desktop = createOrdinaryHost(t, visible);
     const { h: host } = desktop;
     const plugin = desktop.instance();
     const readers = observeReaders(t);
     const receipt = readFileSync("/pilot/control/token.json");
-    const { root } = JSON.parse(receipt);
-    const catalogue = join(root, "identity.json");
+    const { root, catalogue, file: before } = mutationTarget(receipt);
     const grant = readFileSync(join(root, "grant.json"));
     const original = readFileSync(catalogue);
-    const before = lstatSync(catalogue, { bigint: true });
-    const replacement = join(root, "identity.json.replacement");
     try {
       await plugin.onload();
       await host.commands[0].callback();
@@ -256,8 +267,7 @@ test(
       assert.equal(readers.length, 1);
       assert.equal(readers[0].exitCode, null);
       assert.equal(readers[0].signalCode, null);
-      writeFileSync(replacement, original, { flag: "wx", mode: 0o600 });
-      renameSync(replacement, catalogue);
+      replaceDisposableCatalogue(receipt, original);
       assert.notEqual(lstatSync(catalogue, { bigint: true }).ino, before.ino);
       assert.deepEqual(readFileSync(catalogue), original);
       assert.deepEqual(readFileSync("/pilot/control/token.json"), receipt);
