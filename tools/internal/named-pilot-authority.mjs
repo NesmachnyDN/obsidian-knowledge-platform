@@ -11,7 +11,7 @@ import {
   CANDIDATE_MIXED_COORDINATES,
   SCALE_MARKDOWN_COORDINATES,
 } from "../../core/source-coordinates.mjs";
-import { unchanged } from "../fixture-inventory.mjs";
+import { readInventoryFile, unchanged } from "../fixture-inventory.mjs";
 import { pilotLocation, pilotPaths } from "./named-pilot-paths.mjs";
 import { ordinaryRoot } from "./ordinary-grant.mjs";
 import { RestrictedWorkWindowExpired } from "./markdown-maintenance-protocol.mjs";
@@ -27,7 +27,24 @@ import {
   observeRestrictedCatalogEntriesAsync,
 } from "./markdown-catalog.mjs";
 
+// Check the fixed desktop grant before pilotPaths can resolve its selection.
+// The isolated owner must keep the private grant immutable during admission.
+export function checkCopiedGrant(root) {
+  const directory = lstatSync(root, { bigint: true });
+  const { bytes } = readInventoryFile(join(root, "grant.json"), directory.dev, 8192);
+  const grant = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  if (
+    grant.vault !== "/pilot/Copy" ||
+    grant.subtree !== "Notes" ||
+    grant.profile !== COPIED_CORPUS_PROFILE ||
+    !bytes.equals(Buffer.from(JSON.stringify(grant)))
+  )
+    throw Error("REVOKED");
+}
+
 function coordinates(root, allowOrdinary) {
+  if (allowOrdinary === COPIED_CORPUS_PROFILE && root.startsWith("/pilot/cache/"))
+    checkCopiedGrant(root);
   const paths = pilotPaths(root, allowOrdinary);
   if (!paths.exists) throw Error("invalid-pilot-coordinate");
   return {

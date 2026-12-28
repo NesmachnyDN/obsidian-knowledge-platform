@@ -17,6 +17,7 @@ import { corpus } from "./support/copied-corpus.mjs";
 import { bindRestrictedAuthorityAsync } from "../tools/internal/named-pilot-authority.mjs";
 import { bindNamedMixedObservedChild } from "../tools/internal/markdown-observed-session.mjs";
 import { spawnOwnedWorker } from "../tools/internal/owned-reader-launch.mjs";
+import { spawnCopiedReader } from "../tools/internal/portable-worker.mjs";
 import { startPortableCopiedCorpusReader } from "../tools/internal/named-pilot-reader.mjs";
 import {
   spawnPortableNamedMixedReader,
@@ -64,10 +65,9 @@ test("fixed copied reader frames verified mixed hits and subtree-relative origin
 
   // Exercise the fixed script and real framing with the test runtime.
   const script = fileURLToPath(new URL("../tools/markdown-read-worker.mjs", import.meta.url));
-  const child = spawnOwnedWorker(process.execPath, script, root, [mode, token, mode], {
-    TMPDIR: root,
-    SQLITE_TMPDIR: root,
-  });
+  const child = spawnCopiedReader(process.execPath, script, root, token);
+  assert.deepEqual(child.spawnargs, [process.execPath, script, root, mode, "stdin"]);
+  assert.equal(readFileSync(`/proc/${child.pid}/cmdline`).includes(token), false);
   const session = observe(child, "verified", mode);
   t.after(() => session.close());
   await session.ready;
@@ -107,6 +107,25 @@ test("fixed copied reader frames verified mixed hits and subtree-relative origin
   await session.close();
   await session.exited;
   await assert.rejects(session.search(q("COPYMARK")), /REVOKED/u);
+});
+
+test("copied startup rejects legacy arguments and malformed or truncated private prefixes", async (t) => {
+  const { root, token } = await corpus(t);
+  const script = fileURLToPath(new URL("../tools/markdown-read-worker.mjs", import.meta.url));
+  const mode = COPIED_CORPUS_PROFILE;
+  for (const [args, prefix] of [
+    [[mode, "0".repeat(64), mode], ""],
+    [[mode, "stdin"], "g".repeat(64)],
+    [[mode, "stdin"], token.slice(0, 63)],
+  ]) {
+    const child = spawnOwnedWorker(process.execPath, script, root, args);
+    const binding = await bindRestrictedAuthorityAsync(root, token, mode);
+    const session = bindNamedMixedObservedChild(child, binding, undefined, true, "verified", mode);
+    child.stdin.end(prefix);
+    await assert.rejects(session.ready);
+    await session.exited;
+    binding.close();
+  }
 });
 
 test("copied channel denies nonfixed, stale and cross-profile admission", async (t) => {

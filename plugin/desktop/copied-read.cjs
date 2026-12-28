@@ -1,7 +1,8 @@
-const { lstatSync, realpathSync, readdirSync } = require("node:fs");
+const { lstatSync, realpathSync } = require("node:fs");
+const { opendir, lstat } = require("node:fs/promises");
 const { networkInterfaces } = require("node:os");
 const { join } = require("node:path");
-const { isDeepStrictEqual } = require("node:util");
+const { checkCopiedGrant } = require("../../tools/internal/named-pilot-authority.mjs");
 const { readInventoryFile, unchanged } = require("../../tools/fixture-inventory.mjs");
 const {
   COPIED_CORPUS_PROFILE,
@@ -59,39 +60,51 @@ function receipt() {
   return { root, token, observed };
 }
 
-function visibleNames(directory) {
-  const names = readdirSync(directory).filter((name) => !name.startsWith("."));
-  requireAccess(names.every((name) => !name.includes("\ufffd")));
-  return names.sort();
-}
-
-function sameEntry(source, visible) {
-  const a = stat(source);
-  const b = stat(visible);
+function sameEntry(a, b) {
   requireAccess(
     a.dev === b.dev &&
       a.ino === b.ino &&
       (a.isDirectory() || (a.isFile() && a.nlink === 1n)) &&
       (b.isDirectory() || (b.isFile() && b.nlink === 1n)),
   );
-  return [a.dev, a.ino];
 }
 
-function mapping() {
-  const vault = stat(VISIBLE);
-  requireAccess(vault.isDirectory() && realpathSync(VISIBLE) === VISIBLE);
-  const names = visibleNames(SOURCE);
-  requireAccess(isDeepStrictEqual(names, visibleNames(VISIBLE)));
-  const entries = names.map((name) => [
-    name,
-    ...sameEntry(join(SOURCE, name), join(VISIBLE, name)),
-  ]);
-  return { vault: [vault.dev, vault.ino], entries };
+// Stream both directories once. Each source name must resolve to the same
+// physical entry in the presentation. Equal counts exclude extra visible names.
+async function mapping(source, visible) {
+  const roots = [source, visible].map((path) => {
+    const directory = stat(path);
+    requireAccess(directory.isDirectory() && realpathSync(path) === path);
+    return directory;
+  });
+  function check() {
+    unchanged(roots[0], stat(source));
+    unchanged(roots[1], stat(visible));
+  }
+  let count = 0;
+  for (const path of [source, visible]) {
+    const directory = await opendir(path, { bufferSize: 64 });
+    for await (const { name } of directory) {
+      if (name.startsWith(".")) continue;
+      requireAccess(!name.includes("\ufffd"));
+      if (path === source) {
+        const a = await lstat(join(source, name), { bigint: true });
+        const b = await lstat(join(visible, name), { bigint: true });
+        sameEntry(a, b);
+        count++;
+      } else count--;
+    }
+    check();
+  }
+  requireAccess(count === 0);
+  return check;
 }
 
 function snapshot() {
   checkHost(process.env, networkInterfaces());
   const proof = receipt();
+  requireAccess(proof.root === cacheRoot("/pilot/Copy"));
+  checkCopiedGrant(proof.root);
   const grant = readGrant(proof.root, COPIED_CORPUS_PROFILE);
   requireAccess(
     grant.vault === "/pilot/Copy" &&
@@ -99,14 +112,14 @@ function snapshot() {
       grant.sources === SOURCE &&
       cacheRoot(grant.vault) === proof.root,
   );
-  return { proof, grant, mapping: mapping() };
+  return { proof, grant };
 }
 
 // Only the desktop loader supplies the visible vault. The receipt and canonical
 // coordinates have no caller-controlled alternatives.
 async function bindCopiedRead(visible) {
   let retired = false;
-  let initial, ticket;
+  let initial, ticket, checkMapping;
   function check() {
     try {
       requireAccess(!retired);
@@ -115,9 +128,9 @@ async function bindCopiedRead(visible) {
       requireAccess(
         current.proof.root === initial.proof.root &&
           current.proof.token === initial.proof.token &&
-          current.grant.stamp === initial.grant.stamp &&
-          isDeepStrictEqual(current.mapping, initial.mapping),
+          current.grant.stamp === initial.grant.stamp,
       );
+      checkMapping();
       if (ticket) checkPortableWorker(ticket, initial.proof.root);
     } catch {
       retired = true;
@@ -127,6 +140,8 @@ async function bindCopiedRead(visible) {
   try {
     requireAccess(visible === VISIBLE);
     initial = snapshot();
+    checkMapping = await mapping(SOURCE, VISIBLE);
+    check();
     const { root, token } = initial.proof;
     ticket = await admitPortableWorker(root, initial.grant.vault);
     check();
@@ -141,35 +156,9 @@ async function bindCopiedRead(visible) {
     throw Error("REVOKED");
   }
 
-  function pinFile(path) {
-    check();
-    try {
-      requireAccess(PRACTICAL_COORDINATES.path(path));
-      const directories = new Map();
-      const inspect = () =>
-        withOriginal(initial.grant, directories, path, (source, device) => {
-          const visibleFile = join(VISIBLE, path);
-          requireAccess(realpathSync(visibleFile) === visibleFile);
-          sameEntry(source, visibleFile);
-          const file = stat(source);
-          requireAccess(file.isFile() && file.dev === device && file.nlink === 1n);
-          return file;
-        });
-      const original = inspect();
-      return () => {
-        check();
-        try {
-          unchanged(original, inspect());
-        } catch {
-          retired = true;
-          throw Error("REVOKED");
-        }
-      };
-    } catch {
-      retired = true;
-      throw Error("REVOKED");
-    }
-  }
+  const pinFile = bindFilePin(initial.grant, VISIBLE, check, () => {
+    retired = true;
+  });
 
   return {
     async start(current) {
@@ -200,4 +189,34 @@ async function bindCopiedRead(visible) {
   };
 }
 
-module.exports = { bindCopiedRead, checkHost };
+function bindFilePin(grant, visible, check, retire) {
+  return (path) => {
+    const directories = new Map();
+    function inspect() {
+      check();
+      requireAccess(PRACTICAL_COORDINATES.path(path));
+      return withOriginal(grant, directories, path, (source, device) => {
+        const visibleFile = join(visible, path);
+        requireAccess(realpathSync(visibleFile) === visibleFile);
+        const file = stat(source);
+        sameEntry(file, stat(visibleFile));
+        requireAccess(file.isFile() && file.dev === device);
+        return file;
+      });
+    }
+    function verify(original) {
+      try {
+        const file = inspect();
+        if (original) unchanged(original, file);
+        return file;
+      } catch {
+        retire();
+        throw Error("REVOKED");
+      }
+    }
+    const original = verify();
+    return () => verify(original);
+  };
+}
+
+module.exports = { bindCopiedRead, checkHost, mapping, bindFilePin };

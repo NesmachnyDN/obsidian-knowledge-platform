@@ -149,12 +149,13 @@ function createDesktopPlugin(
       if (admitHost() !== true) throw Error("HOST_NOT_ADMITTED");
       if (this.#retired) throw Error("REVOKED");
       const ordinary = ordinaryHostAllowed(apiVersion);
+      if (process.env.OKP_COPIED_READ_ONLY !== undefined) {
+        if (!ordinary || process.env.OKP_COPIED_READ_ONLY !== "1") throw Error("HOST_NOT_ADMITTED");
+        if (this.app.vault.configDir !== ".obsidian") throw Error("INVALID_CONFIG_DIR");
+        if (this.app.vault.adapter.getBasePath() !== "/pilot/Architecture-Knowledge-Pilot")
+          throw Error("REVOKED");
+      }
       const location = locate(this, FileSystemAdapter, ordinary);
-      if (
-        process.env.OKP_COPIED_READ_ONLY !== undefined &&
-        this.app.vault.configDir !== ".obsidian"
-      )
-        throw Error("INVALID_CONFIG_DIR");
       if (this.#retired || this.#owner) throw Error("REVOKED");
       // Install the settlement receipt before invoking any loader or bind.
       // Activation failure and verified owner retirement are distinct outcomes.

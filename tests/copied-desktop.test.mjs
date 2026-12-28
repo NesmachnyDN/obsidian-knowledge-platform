@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, renameSync, writeFileSync, rmSync } from "node:fs";
+import { preparePortablePayload } from "./support/pilot-host-harness.mjs";
+import { checkCopiedGrant } from "../tools/internal/named-pilot-authority.mjs";
 import { join } from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
 import { COPIED_CORPUS_PROFILE } from "../core/source-coordinates.mjs";
@@ -43,6 +45,106 @@ test("copied opt-in requires offline ordinary host and excludes synthetic switch
     false,
   );
   await assert.rejects(copied.bindCopiedRead(source), /REVOKED/u);
+});
+
+test("copied loader selects the fixed binder and rejects a different presentation", async (t) => {
+  const directory = mkdtempSync("/tmp/okp-copied-loader-");
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  preparePortablePayload(directory);
+  const plugin = join(directory, ".obsidian/plugins/okp-basic-search");
+  const payload = entry.loadPayload(plugin, undefined, env, undefined, true);
+  assert.equal(payload.bind.name, "bindCopiedRead");
+  await assert.rejects(payload.bind(directory), /REVOKED/u);
+  assert.throws(() => entry.loadPayload(plugin, undefined, env, undefined, false));
+});
+
+test("copied grant rejects other selections before resolving their paths", (t) => {
+  const root = mkdtempSync("/tmp/okp-copied-grant-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const grant = { vault: "/pilot/Copy", subtree: "Notes", profile: COPIED_CORPUS_PROFILE };
+  for (const change of [{ vault: root }, { subtree: "../other" }, { profile: MD_SCALE_PROFILE }]) {
+    writeFileSync(join(root, "grant.json"), JSON.stringify({ ...grant, ...change }), {
+      mode: 0o600,
+    });
+    assert.throws(() => checkCopiedGrant(root), /REVOKED/u);
+  }
+});
+
+test("physical mapping rejects extra names and equal bytes on different inodes", async (t) => {
+  const root = mkdtempSync("/tmp/okp-copied-map-");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const other = join(root, "other");
+  mkdirSync(other);
+  writeFileSync(join(root, "Note.md"), "same");
+  writeFileSync(join(other, "Note.md"), "same");
+  await assert.rejects(copied.mapping(root, other), /REVOKED/u);
+  const empty = join(root, ".empty");
+  mkdirSync(empty);
+  await assert.rejects(copied.mapping(empty, other), /REVOKED/u);
+  await assert.rejects(copied.mapping(other, empty));
+});
+
+function physicalPins(directory, check, retire) {
+  const { dev, ino } = lstatSync(directory, { bigint: true });
+  const grant = { sources: directory, sourceId: `${dev}:${ino}`, profile: COPIED_CORPUS_PROFILE };
+  return copied.bindFilePin(grant, directory, check, retire);
+}
+
+test("physical replacement during navigation permanently revokes the copied command", async (t) => {
+  const f = fixture(t);
+  const { host, operations, directory } = f;
+  const checkMapping = await copied.mapping(directory, directory);
+  const check = operations.check;
+  operations.check = () => {
+    check();
+    checkMapping();
+  };
+  operations.pinFile = physicalPins(directory, operations.check, operations.close);
+  const registration = f.register();
+  await host.commands[0].callback();
+  host.modal.input.value = "copied";
+  await host.modal.search();
+  const file = join(directory, "Note.md");
+  host.afterOpen = () => {
+    renameSync(file, join(directory, ".old"));
+    writeFileSync(file, "Exact copied note");
+  };
+  await host.modal.select(host.modal.hits[0]);
+  assert.deepEqual(host.selected, []);
+  assert.equal(registration.checkAdmission(), false);
+  await registration.dispose();
+  assert.equal(f.revoked(), 1);
+  await host.commands[0].callback();
+  assert.equal(f.starts(), 1);
+});
+
+test("flat presentation mapping and repeated navigation checks report synthetic costs", async (t) => {
+  const directory = mkdtempSync("/tmp/okp-copied-flat-");
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const count = process.env.OKP_COPIED_SCALE === "1" ? 10001 : 128;
+  for (let i = 0; i < count; i++) writeFileSync(join(directory, `${i}.md`), "fixture");
+  const start = performance.now();
+  const check = await copied.mapping(directory, directory);
+  const mappingMs = performance.now() - start;
+  const pin = physicalPins(directory, check, assert.fail)("0.md");
+  const samples = [];
+  for (let i = 0; i < 100; i++) {
+    const before = performance.now();
+    pin();
+    samples.push(performance.now() - before);
+  }
+  samples.sort((a, b) => a - b);
+  t.diagnostic(
+    JSON.stringify({
+      count,
+      mappingMs,
+      pinP95Ms: samples[94],
+      pinMaxMs: samples[99],
+      peakRssKiB: process.resourceUsage().maxRSS,
+    }),
+  );
+  writeFileSync(join(directory, "extra.md"), "new");
+  assert.throws(check);
 });
 
 function fixture(t) {
@@ -127,7 +229,15 @@ function fixture(t) {
     t.after(registration.dispose);
     return registration;
   }
-  return { host, session, operations, register, starts: () => starts, revoked: () => revoked };
+  return {
+    directory,
+    host,
+    session,
+    operations,
+    register,
+    starts: () => starts,
+    revoked: () => revoked,
+  };
 }
 
 test("one read-only command searches verified candidates and selects the visible Markdown range", async (t) => {
