@@ -70,7 +70,7 @@ test("source selection precedes the limit and preserves ordinary evidence, filte
   }
 });
 
-test("practical v8 verified pages select distinct sources and recheck original revision", async (t) => {
+async function practicalFixture(t, originals) {
   const dir = mkdtempSync(join(tmpdir(), "okp-grouping-"));
   const file = join(dir, "index.sqlite");
   const writer = persistentPracticalView(file, "public", { create: true });
@@ -80,11 +80,6 @@ test("practical v8 verified pages select distinct sources and recheck original r
     writer.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  const originals = new Map([
-    ["book.md", many],
-    ["manual-a.md", manual],
-    ["manual-b.md", manual],
-  ]);
   const admitted = new Map();
   for (const [path, raw] of originals) {
     const id = randomUUID();
@@ -92,7 +87,6 @@ test("practical v8 verified pages select distinct sources and recheck original r
     const gen = writer.stage(id, sourceDigest(raw), undefined, path).generation;
     assert(await writer.replace(id, gen, () => raw));
   }
-  const id = [...admitted.keys()][0];
   const query = { term, predicate: null, limit: 5 };
   const search = (selection, input = query) =>
     reader.verifiedCandidates(
@@ -102,6 +96,19 @@ test("practical v8 verified pages select distinct sources and recheck original r
       () => {},
       true,
     );
+  return { admitted, search, query, originals };
+}
+
+test("practical v8 verified pages select distinct sources and recheck original revision", async (t) => {
+  const { originals, admitted, search, query } = await practicalFixture(
+    t,
+    new Map([
+      ["book.md", many],
+      ["manual-a.md", manual],
+      ["manual-b.md", manual],
+    ]),
+  );
+  const id = [...admitted.keys()][0];
   const flat = search(null).hits;
   assert.equal(flat.length, 5);
   assert(flat.every((hit) => hit.sourceId === id));
@@ -137,4 +144,18 @@ test("practical v8 verified pages select distinct sources and recheck original r
   admitted.delete(id);
   assert.equal(search(group).withheld, 0);
   assert.deepEqual(search(within(id)).hits, []);
+});
+
+test("practical grouped ranking promotes matching basenames but not matching folder names", async (t) => {
+  const { search, query } = await practicalFixture(
+    t,
+    new Map([
+      ["Океан/book.md", many],
+      ["vendors/ОКЕАН — руководство.md", manual],
+    ]),
+  );
+  const q = { ...query, limit: 1 };
+  assert.equal(search(null, q).hits[0].sourcePath, "Океан/book.md");
+  assert.equal(search(group, q).hits[0].sourcePath, "vendors/ОКЕАН — руководство.md");
+  assert.equal(search({ ...group, offset: 1 }, q).hits[0].sourcePath, "Океан/book.md");
 });

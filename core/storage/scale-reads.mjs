@@ -222,6 +222,17 @@ function markedSpan(marked, body) {
   return index === body.length && start === null ? best : null;
 }
 
+function titleContains(path, term) {
+  const name = path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]*$/u, "");
+  return Number(name.normalize("NFKC").toLowerCase().includes(term));
+}
+
+function bindTitleRanking(db) {
+  db.function("okp_title_match", { deterministic: true, directOnly: true }, titleContains);
+  return db.prepare(`SELECT source.id AS sourceId,evidence.rowid ${MATCH_FILTER}
+    ORDER BY okp_title_match(source.path_key,?) DESC,bm25(lexical),source.id,evidence.unit`);
+}
+
 export function bindScaleReads(db, mixed = false) {
   const limits = mixed ? MIXED_SOURCE_LIMITS : SCALE_SOURCE_LIMITS;
   const bytesColumn = mixed ? "CASE WHEN typeof(bytes)='integer' THEN bytes END AS bytes" : "bytes";
@@ -235,6 +246,7 @@ export function bindScaleReads(db, mixed = false) {
   const all = db.prepare(`SELECT ${fields} FROM evidence WHERE source=? ORDER BY rowid LIMIT ?`);
   const selected = db.prepare(`SELECT ${fields} FROM evidence WHERE source=? AND unit=?`);
   const matched = db.prepare(`SELECT source.id AS sourceId,evidence.rowid ${MATCH_ROWS}`);
+  const titleRanked = mixed && bindTitleRanking(db);
   const matchedSource = db.prepare(
     `SELECT source.id AS sourceId,evidence.rowid ${MATCH_FILTER} AND source.id=? ${MATCH_ORDER}`,
   );
@@ -299,8 +311,12 @@ export function bindScaleReads(db, mixed = false) {
             countSourcePhrases(db, MATCH_FILTER, expression, phrases, ids),
         }
       : {}),
-    matches: (term, sourceId) =>
-      sourceId === undefined ? matched.iterate(term) : matchedSource.iterate(term, sourceId),
+    matches: (term, sourceId, titleTerm) =>
+      sourceId !== undefined
+        ? matchedSource.iterate(term, sourceId)
+        : titleTerm !== undefined && titleRanked
+          ? titleRanked.iterate(term, titleTerm)
+          : matched.iterate(term),
     hit: (rowid) => evidence(hit.get(rowid)),
   };
 }

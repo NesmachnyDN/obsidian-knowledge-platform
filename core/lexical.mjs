@@ -153,7 +153,11 @@ function matchExpression(term) {
 // the same lookup within the read transaction, preserving ranking and filters.
 function* scaleCandidates(storage, admit, expression, predicate, owner, selection) {
   const decisions = new Map();
-  for (const { sourceId, rowid } of storage.scaleRead.matches(expression, selection.sourceId)) {
+  for (const { sourceId, rowid } of storage.scaleRead.matches(
+    expression,
+    selection.sourceId,
+    selection.titleTerm,
+  )) {
     if (!selection.includes(sourceId)) continue;
     if (!decisions.has(sourceId)) {
       if (owner && decisions.size === MAX_RESULTS) decisions.delete(decisions.keys().next().value);
@@ -186,7 +190,7 @@ function* ordinaryCandidates(storage, admit, expression, predicate, _owner, sele
 // Explicit modes are local to the same admitted search. Keep the legacy flat
 // mode and exact locator projection unchanged; the group page is bounded by
 // unique sources before materializing duplicate excerpts.
-function candidateSelection(request, coordinates) {
+function candidateSelection(request, coordinates, titleTerm) {
   if (request !== null && !validSearchSelection(request, coordinates.id))
     throw Error("invalid-search-selection");
   const sources = request?.kind === "sources";
@@ -196,6 +200,7 @@ function candidateSelection(request, coordinates) {
   const sourceId = within ? request.sourceId : undefined;
   return {
     sourceId,
+    titleTerm: sources ? titleTerm : undefined,
     includes: (id) => (!sources || !shown.has(id)) && (!within || id === sourceId),
     take(id) {
       if (sources) shown.add(id);
@@ -216,7 +221,11 @@ export function lexicalReader(storage, admit, coordinates = FIXTURE_COORDINATES,
     const hits = [];
     const candidates = storage.scaleRead ? scaleCandidates : ordinaryCandidates;
     const expression = matchExpression(term);
-    const selection = candidateSelection(request, coordinates);
+    const selection = candidateSelection(
+      request,
+      coordinates,
+      withSpan ? term.normalize("NFKC").toLowerCase() : undefined,
+    );
     for (const hit of candidates(storage, admit, expression, predicate, owner, selection)) {
       hits.push({
         sourceId: hit.sourceId,
