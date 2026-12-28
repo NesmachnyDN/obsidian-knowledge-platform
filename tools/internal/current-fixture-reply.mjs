@@ -229,7 +229,7 @@ function validMatchCounts(counts, hits) {
     counts.every(
       (entry, i) =>
         exact(entry, ["sourceId", "count", "complete"]) &&
-        entry.sourceId === hits[i].sourceId &&
+        entry.sourceId === hits[i]?.sourceId &&
         Number.isSafeInteger(entry.count) &&
         entry.count > 0 &&
         typeof entry.complete === "boolean",
@@ -260,13 +260,13 @@ export function streamedPracticalReply(profile = MD_SCALE_PROFILE) {
       !Array.isArray(result.hits) ||
       !Array.isArray(originalStamps) ||
       originalStamps.length !== result.hits.length ||
-      !originalStamps.every(
-        (stamp) => typeof stamp === "string" && /^[a-f0-9]{64}$/u.test(stamp),
-      ) ||
-      (matchCounts !== undefined && !validMatchCounts(matchCounts, result.hits))
+      !originalStamps.every((stamp) => typeof stamp === "string" && /^[a-f0-9]{64}$/u.test(stamp))
     )
       return false;
-    return validate({ ...message, result }, op, id, scope, limit);
+    return (
+      validate({ ...message, result }, op, id, scope, limit) &&
+      (matchCounts === undefined || validMatchCounts(matchCounts, result.hits))
+    );
   };
 }
 

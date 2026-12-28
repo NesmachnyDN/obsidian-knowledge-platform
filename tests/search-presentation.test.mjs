@@ -63,6 +63,7 @@ test("copied search defaults to documents, drills down and returns to a new guar
     calls.push(query);
     const reply = await originalSearch();
     reply.hits[0].sourceId = sourceId;
+    reply.withheld = query.selection?.offset === 0 ? 4 : 1;
     if (query.selection?.kind === "sources")
       reply.matchCounts = [{ sourceId, count: 12, complete: true }];
     return reply;
@@ -80,6 +81,27 @@ test("copied search defaults to documents, drills down and returns to a new guar
   assert.equal(result.attr["aria-description"], result.attr.title);
   assert.equal(result.children[1].textContent, "Line 1");
   assert.doesNotMatch(result.textContent, /FTS match/u);
+  const control = (text) => modal.groupControls.children.find((el) => el.textContent === text);
+  const checkPages = async (first) => {
+    assert.match(modal.coverage.textContent, /Withheld: 4/u);
+    assert.equal(control("Previous"), undefined);
+    const next = control("Next");
+    assert(next);
+    await next.handlers.click();
+    assert.deepEqual(calls.at(-1).selection, { ...first, offset: 5 });
+    assert.match(modal.coverage.textContent, /Withheld: 1/u);
+    assert.equal(control("Next"), undefined);
+    const previous = control("Previous");
+    assert(previous);
+    const pageCalls = calls.length;
+    await next.handlers.click();
+    assert.equal(calls.length, pageCalls);
+    await previous.handlers.click();
+    assert.deepEqual(calls.at(-1).selection, first);
+    await previous.handlers.click();
+    assert.equal(calls.length, pageCalls + 1);
+  };
+  await checkPages({ kind: "sources", offset: 0 });
   const drill = modal.results.children[0].children.find(
     (el) => el.textContent === "Find matches in document",
   );
@@ -88,7 +110,8 @@ test("copied search defaults to documents, drills down and returns to a new guar
   assert.deepEqual(calls.at(-1).selection, { kind: "source", sourceId, offset: 0 });
   assert.match(modal.status.textContent, /verified fragments/u);
   assert.doesNotMatch(modal.results.children[0].textContent, /12 matches/u);
-  const back = modal.groupControls.children.find((el) => el.textContent === "By documents");
+  await checkPages({ kind: "source", sourceId, offset: 0 });
+  const back = control("By documents");
   assert(back);
   await back.handlers.click();
   assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0 });

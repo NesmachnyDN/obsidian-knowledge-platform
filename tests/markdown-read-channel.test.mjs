@@ -239,6 +239,75 @@ test("fixed copied reader frames verified mixed hits and subtree-relative origin
   await assert.rejects(session.search(q("COPYMARK")), /REVOKED/u);
 });
 
+test("owned copied sessions retire on malformed hits and selection mismatches", async (t) => {
+  const { root, notes, run } = await corpus(t);
+  writeFileSync(join(notes, "note.md"), "GROUPMARK\nGROUPMARK\n");
+  const { token } = await run();
+  const mode = COPIED_CORPUS_PROFILE;
+  const validateReply = streamedPracticalReply(mode);
+  const query = q("GROUPMARK");
+  const grouped = { ...query, selection: { kind: "sources", offset: 0 } };
+  const within = {
+    ...query,
+    selection: { kind: "source", sourceId: "00000000-0000-4000-8000-000000000001", offset: 0 },
+  };
+  const cases = [
+    ["null hit", grouped, grouped],
+    ["duplicate sources", grouped, query],
+    ["missing counts", grouped, query],
+    ["unexpected counts", query, grouped],
+    ["wrong source", within, query],
+  ];
+  for (const [label, request, workerQuery] of cases) {
+    const p = peer(t, root);
+    const c = bindOwnedFixtureChild(p.child, "restricted", {
+      expectedRuntime: actualRuntime(),
+      validateReply,
+      allowSelection: true,
+      resultOf: (message) => message.result,
+    });
+    bindMarkdownReadChannel(p.worker, root, mode, token, true, true);
+    await c.ready;
+    // Capture a genuine worker frame before delivering it to the owned session.
+    let reply;
+    p.worker.send = (message) => {
+      reply = message;
+    };
+    const pending = c.search(request);
+    await Promise.resolve();
+    if (workerQuery !== request) {
+      // Use a fresh worker request ID for the alternate projection, then bind
+      // its response to the pending request to isolate selection validation.
+      p.worker.emit("message", { v: VERSION, id: 2, op: "search", input: workerQuery });
+      reply.id = 1;
+    }
+    const valid = () => validateReply(reply, "search", 1, "restricted", 5);
+    assert(valid(), label);
+    const { result } = reply;
+    if (label === "null hit") {
+      assert.equal(result.matchCounts.length, 1);
+      result.hits[0] = null;
+      assert.equal(valid(), false);
+    } else if (label === "duplicate sources") {
+      assert.equal(result.hits.length, 2);
+      result.matchCounts = result.hits.map(({ sourceId }) => ({
+        sourceId,
+        count: 2,
+        complete: true,
+      }));
+      assert(valid());
+    } else if (label === "wrong source") {
+      assert.notEqual(result.hits[0].sourceId, within.selection.sourceId);
+    }
+    p.child.emit("message", reply);
+    await assert.rejects(pending, { message: "BAD_RESPONSE" }, label);
+    await c.exited;
+    assert.equal(c.failed(), true, label);
+    assert.deepEqual(p.signals, ["SIGTERM"], label);
+    await assert.rejects(c.search(query), { message: "CLOSED" }, label);
+  }
+});
+
 test("copied startup rejects legacy arguments and malformed or truncated private prefixes", async (t) => {
   const { root, token } = await corpus(t);
   const script = fileURLToPath(new URL("../tools/markdown-read-worker.mjs", import.meta.url));
