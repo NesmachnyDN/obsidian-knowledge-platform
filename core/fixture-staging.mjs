@@ -89,6 +89,26 @@ function checkStageProfile(owner, profile, coordinates, pdfExtractor, docxExtrac
     throw Error("unavailable-extraction-profile");
 }
 
+// Restricted explicit repair is limited to certified generic PDF failures.
+export function repairablePdfFailure(row) {
+  return (
+    row?.profile === BATCHED_PDF_PROFILE &&
+    row.outcome === "failed" &&
+    JSON.parse(row.detail).reason === "native-extraction-failed"
+  );
+}
+
+function verifyPdfRepair(source, owner, scope, revision, generation) {
+  if (
+    !owner?.mixed ||
+    scope !== "restricted" ||
+    source?.rev !== revision ||
+    source.generation !== generation ||
+    !repairablePdfFailure(source)
+  )
+    throw Error("refresh-not-ready");
+}
+
 export function bindStaging(
   db,
   storage,
@@ -111,7 +131,7 @@ export function bindStaging(
     )
       throw Error("invalid-shared-revision");
   }
-  function stageOne(id, revision, profile, pathKey) {
+  function stageOne(id, revision, profile, pathKey, retryGeneration) {
     fence();
     const source = storage.one(id);
     const target = stagePath(storage, source, {
@@ -122,7 +142,10 @@ export function bindStaging(
       pathKey,
       coordinates,
     });
-    if (source?.rev === revision) return { generation: source.generation, outcome: source.outcome };
+    if (retryGeneration !== undefined)
+      verifyPdfRepair(source, owner, scope, revision, retryGeneration);
+    else if (source?.rev === revision)
+      return { generation: source.generation, outcome: source.outcome };
     if (guardClaims && hasPendingClaim(source)) throw Error("refresh-not-ready");
     if (!owner && !source && count.get().total >= MAX_SOURCES) throw Error("source-count-limit");
     const generation = randomUUID();
@@ -140,6 +163,16 @@ export function bindStaging(
               : MD_PROFILE;
       validate(id, revision, profile, pathKey);
       return transaction(db, () => stageOne(id, revision, profile, pathKey));
+    },
+    retryFailedPdf(id, revision, pathKey, generation) {
+      checkGeneration(generation);
+      validate(id, revision, BATCHED_PDF_PROFILE, pathKey);
+      return transaction(db, () => {
+        const result = stageOne(id, revision, BATCHED_PDF_PROFILE, pathKey, generation);
+        fence();
+        verifyWrite([pathKey]);
+        return result;
+      });
     },
     stageMany(entries) {
       const mixed = coordinates !== MARKDOWN_COORDINATES;

@@ -392,6 +392,7 @@ function bindNamedWrites(view, markdown, staging, extraction, coordinates, scope
 
   const mixed = coordinates !== MARKDOWN_COORDINATES;
   if (!markdown.owner) view.indexedSources = markdown.indexed;
+  if (markdown.owner?.mixed) view.retryFailedPdf = staging.retryFailedPdf;
   if (practical && scope === "restricted") {
     view.indexedPage = markdown.indexedPage;
     view.indexedBatch = markdown.indexedBatch;

@@ -100,8 +100,58 @@ def require_identity(path: Path, expected: tuple[int, ...]) -> None:
         raise ValueError("source-changed")
 
 
+# Poppler can emit XML-illegal characters in its unused document metadata.
+# Repair only unused title text or quoted name/content values, never body bytes,
+# geometry, markup, an entity, or an arbitrary XML parsing error.
+HEAD_PREFIX = re.compile(
+    rb"""[ \t\r\n]*(?:<\?xml version="1\.0" encoding="UTF-8"\?>[ \t\r\n]*)?"""
+    rb"""(?:<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1\.0 Transitional//EN" """
+    rb""""http://www\.w3\.org/TR/xhtml1/DTD/xhtml1-transitional\.dtd">[ \t\r\n]*)?"""
+    rb"""<html(?: xmlns="http://www\.w3\.org/1999/xhtml")?>[ \t\r\n]*"""
+)
+HEAD_METADATA = re.compile(
+    rb"""(?:[ \t\r\n]*(?:<title>[^<]*</title>|<title[ \t\r\n]*/>"""
+    rb"""|<meta(?:[ \t\r\n]+(?:name|content)=(?:"[^"<]*"|'[^'<]*'))*"""
+    rb"""[ \t\r\n]*/>))*[ \t\r\n]*"""
+)
+INVALID_XML_CHAR = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]|\xef\xbf[\xbe\xbf]")
+
+
+def parse_layout(raw: bytes) -> ET.Element:
+    try:
+        return pdf_native.parse_xml(raw, MAX_OUTPUT)
+    except ET.ParseError as error:
+        if error.code != 4:
+            raise
+        start, end = raw.find(b"<head>"), raw.find(b"</head>")
+        body = raw.find(b"<body>")
+        if not (0 <= start < end < body) or any(
+            raw.count(tag) != 1 for tag in (b"<head>", b"</head>", b"<body>")
+        ):
+            raise
+        if HEAD_PREFIX.fullmatch(raw[:start]) is None or raw[end + len(b"</head>") : body].strip(
+            b" \t\r\n"
+        ):
+            raise
+        start += len(b"<head>")
+        head = raw[start:end]
+        if HEAD_METADATA.fullmatch(head) is None:
+            raise
+        repaired = INVALID_XML_CHAR.sub(b" ", head)
+        if repaired == head:
+            raise
+        # The strict parser reruns all original checks on the unchanged body.
+        doc = pdf_native.parse_xml(raw[:start] + repaired + raw[end:], MAX_OUTPUT)
+        heads = doc.findall("{*}head")
+        if len(heads) != 1 or any(
+            node.tag.rsplit("}", 1)[-1] not in ("title", "meta") or len(node) for node in heads[0]
+        ):
+            raise
+        return doc
+
+
 def batch_layout(raw: bytes, first: int, last: int) -> list[list[list[pdf_native.Word]]]:
-    doc = pdf_native.parse_xml(raw, MAX_OUTPUT)
+    doc = parse_layout(raw)
     bodies = doc.findall("{*}body")
     if (
         doc.tag.rsplit("}", 1)[-1] != "html"
