@@ -82,7 +82,7 @@ export function guardedPropertyQuery(work, verify, close, automatic = false) {
 }
 
 // The index retains scalar date tags, but list members retain only JSON atoms.
-export function resolveProperty({ key, value: raw }, properties) {
+export function inferPropertyType(key, properties) {
   let shape, atom;
   for (const property of properties) {
     if (property.key !== key) continue;
@@ -101,5 +101,32 @@ export function resolveProperty({ key, value: raw }, properties) {
     }
   }
   if (atom === undefined) throw new PropertyQueryError("UNKNOWN_PROPERTY");
-  return { key, type: shape, value: parseValue(atom, raw) };
+  return { type: shape, atom };
+}
+
+export function convertProperty({ key, value: raw }, { type, atom }) {
+  return { key, type, value: parseValue(atom, raw) };
+}
+
+export function resolveProperty(predicate, properties) {
+  return convertProperty(predicate, inferPropertyType(predicate.key, properties));
+}
+
+// One ephemeral derivation may be carried forward only after an entire
+// successful guarded request. The caller owns the connection/version fence.
+export function prepareOwnedPropertyMemo(previous, version, admitted) {
+  let next = previous?.version === version && previous.admitted === admitted ? previous : undefined;
+  return {
+    resolve(predicate, properties) {
+      if (next?.key === predicate.key) {
+        admitted.filterPage([]);
+        return convertProperty(predicate, next.inferred);
+      }
+      const inferred = inferPropertyType(predicate.key, properties);
+      const converted = convertProperty(predicate, inferred);
+      next = { admitted, version, key: predicate.key, inferred };
+      return converted;
+    },
+    accepted: () => next,
+  };
 }

@@ -1,6 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 import { MAX_SOURCES, lexicalReader } from "./lexical.mjs";
-import { PropertyQueryError, propertyOutcome } from "./property-query.mjs";
+import {
+  PropertyQueryError,
+  propertyOutcome,
+  prepareOwnedPropertyMemo,
+} from "./property-query.mjs";
 import { evidenceReference } from "./original-reference.mjs";
 import { lstatSync } from "node:fs";
 import { bindCurrentCoverage } from "./current-coverage.mjs";
@@ -216,21 +220,32 @@ export function bindNamedSources(db, scope, coordinates, envelope, owner) {
   };
 }
 
+function checkCandidateRequest(markdown, admitted, query) {
+  if (
+    (markdown.owner
+      ? admitted !== markdown.owner.admission
+      : !(admitted instanceof Map) || admitted.size > MAX_SOURCES) ||
+    (!exact(query, ["term", "predicate", "limit"]) &&
+      !exact(query, ["term", "predicate", "limit", "selection"]))
+  )
+    throw Error("invalid-candidate-request");
+}
+
 // Candidate ranking is against the committed index, not a physical corpus
 // observation. The only returned evidence has passed the original resolver.
 export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, coordinates) {
   const version = db.prepare("PRAGMA data_version");
+  // At most one successful type derivation, from this read-only owner and
+  // validated SQLite version. No source property values or query hits retained.
+  let propertyMemo;
   return (admitted, query, readSource, verifyOriginals, withSpan = false) => {
-    if (
-      (markdown.owner
-        ? admitted !== markdown.owner.admission
-        : !(admitted instanceof Map) || admitted.size > MAX_SOURCES) ||
-      (!exact(query, ["term", "predicate", "limit"]) &&
-        !exact(query, ["term", "predicate", "limit", "selection"]))
-    )
-      throw Error("invalid-candidate-request");
+    const previousMemo = propertyMemo;
+    propertyMemo = undefined;
+    checkCandidateRequest(markdown, admitted, query);
     const before = version.get().data_version;
     const practical = coordinates === PRACTICAL_COORDINATES;
+    const owned = practical && markdown.owner;
+    const memo = owned ? prepareOwnedPropertyMemo(previousMemo, before, admitted) : undefined;
     const rank = () => {
       const current = version.get().data_version;
       if (current !== before) throw Error("evidence-unavailable");
@@ -242,9 +257,10 @@ export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, co
           (practical ? admitted.get(entry.id) === entry.pathKey : eligible.has(entry.id)),
         coordinates,
         markdown.owner,
-        practical && markdown.owner
+        owned
           ? (entries) => admitted.filterPage(entries.filter((entry) => entry.scope === scope))
           : undefined,
+        memo?.resolve,
       );
       const candidates = reader.search(
         query.term,
@@ -275,6 +291,7 @@ export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, co
       : resolveCandidates(candidates, admitted, readSource, resolve);
     verifyOriginals?.();
     if (version.get().data_version !== before) throw Error("evidence-unavailable");
+    propertyMemo = memo?.accepted();
     return {
       hits,
       withheld: candidates.length - hits.length,

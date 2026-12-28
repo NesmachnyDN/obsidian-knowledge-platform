@@ -262,6 +262,32 @@ export function bindScaleReads(db, mixed = false) {
       yield readSourceText(row, limits);
     }
   }
+  const propertyLimits = {
+    id: MIXED_SOURCE_LIMITS.id,
+    path_key: MIXED_SOURCE_LIMITS.path_key,
+    scope: MIXED_SOURCE_LIMITS.scope,
+    profile: MIXED_SOURCE_LIMITS.profile,
+    outcome: MIXED_SOURCE_LIMITS.outcome,
+    property: SCALE_DETAIL_BYTES,
+  };
+  // Only called by the restricted reader within its already fully validated
+  // readSnapshot. Read the one requested property, not the other metadata.
+  const projected =
+    mixed &&
+    db.prepare(`SELECT ${textColumns(propertyLimits)} FROM (
+      SELECT source.id,source.path_key,source.scope,source.profile,source.outcome,
+        property.value AS property
+      FROM source JOIN json_each(source.detail,'$.properties') AS property
+      WHERE source.outcome IN ('complete','partial') AND json_extract(property.value,'$.key')=?
+    )`);
+  function* propertyEntries(key, owner) {
+    if (!owner) throw Error("invalid-restricted-owner");
+    checkOwnerConnection(db, owner);
+    for (const row of projected.iterate(key)) {
+      owner.signal?.throwIfAborted();
+      yield readSourceText(row, propertyLimits);
+    }
+  }
   const fields = mixed
     ? `${boundedText("unit", DOCX_STORAGE_BYTES.unit)},start,end,line,${boundedText("locator", DOCX_STORAGE_BYTES.locator)},${boundedText("label", DOCX_STORAGE_BYTES.label)},CASE WHEN typeof(body)='text' AND octet_length(body)<=${DOCX_STORAGE_BYTES.body} THEN CAST(body AS BLOB) END AS excerpt`
     : `${boundedText("unit", 6)},start,end,line,CASE WHEN locator IS NULL AND label IS NULL AND typeof(body)='text' AND octet_length(body)<=${MD_SCALE_DESCRIPTOR.maxBytes} AND octet_length(body)=end-start THEN CAST(body AS BLOB) END AS excerpt`;
@@ -330,6 +356,7 @@ export function bindScaleReads(db, mixed = false) {
     ...(mixed
       ? {
           propertySources,
+          propertyEntries,
           phraseCounts: (phrases, ids) => countSourcePhrases(db, phrases, ids),
         }
       : {}),
