@@ -64,7 +64,10 @@ def positive(raw: tuple[int, bytes]) -> bytes:
 
 
 def geometry(node: ET.Element, width: float, height: float) -> Word:
-    x0, y0, x1, y1 = (float(node.attrib[k]) for k in ("xMin", "yMin", "xMax", "yMax"))
+    try:
+        x0, y0, x1, y1 = (float(node.attrib[k]) for k in ("xMin", "yMin", "xMax", "yMax"))
+    except (KeyError, ValueError) as error:
+        raise ValueError("word-geometry") from error
     if not (
         all(math.isfinite(v) for v in (x0, y0, x1, y1, width, height))
         and 0 <= x0 < x1 <= min(width + 0.1, 2000)
@@ -87,7 +90,10 @@ def parse_xml(raw: bytes, max_output: int) -> ET.Element:
 
 
 def page_geometry(node: ET.Element) -> tuple[float, float]:
-    width, height = float(node.attrib["width"]), float(node.attrib["height"])
+    try:
+        width, height = float(node.attrib["width"]), float(node.attrib["height"])
+    except (KeyError, ValueError) as error:
+        raise ValueError("page-geometry") from error
     if not (
         math.isfinite(width) and math.isfinite(height) and 0 < width <= 2000 and 0 < height <= 2000
     ):

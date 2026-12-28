@@ -152,13 +152,13 @@ def relationships(
     result: dict[str, tuple[str, str]] = {}
     for node in root:
         kind, identity = node.get("Type", ""), node.get("Id", "")
-        if (
-            node.tag != REL + "Relationship"
-            or len(node)
-            or (node.text or "").strip()
-            or node.get("TargetMode", "Internal") != "Internal"
-        ):
+        if node.tag != REL + "Relationship" or len(node) or (node.text or "").strip():
+            raise DocxError("invalid-relationship")
+        mode = node.get("TargetMode", "Internal")
+        if mode == "External":
             raise DocxError("external-or-invalid-relationship")
+        if mode != "Internal":
+            raise DocxError("invalid-relationship")
         target = target_name(owner, node.get("Target", ""))
         if not identity or identity in result or target not in parts or not kind:
             raise DocxError("invalid-relationship")
@@ -203,9 +203,9 @@ def declared_types(
     defaults: dict[str, str] = {}
     for node in root:
         kind = node.get("ContentType", "").casefold()
-        if not kind or any(
-            term in kind for term in ("macroenabled", "vba", "oleobject", "activex")
-        ):
+        if not kind:
+            raise DocxError("invalid-content-types")
+        if any(term in kind for term in ("macroenabled", "vba", "oleobject", "activex")):
             raise DocxError("active-content-type")
         if len(node) or (node.text or "").strip():
             raise DocxError("invalid-content-types")
