@@ -69,7 +69,10 @@ function observeReaders(t) {
   const spawn = ChildProcess.prototype.spawn;
   t.mock.method(ChildProcess.prototype, "spawn", function (options) {
     const result = spawn.call(this, options);
-    if (options.args.includes(COPIED_CORPUS_PROFILE)) readers.push(this);
+    if (options.args.includes(COPIED_CORPUS_PROFILE)) {
+      readers.push(this);
+      assert.equal(options.args.at(-1), "desktop-stdin");
+    }
     return result;
   });
   return readers;
@@ -82,6 +85,33 @@ function readerUsage(child) {
     cpuTicks: Number(fields[11]) + Number(fields[12]),
     peakRssKiB: Number(status.match(/^VmHWM:\s+(\d+)/mu)[1]),
   };
+}
+
+async function measureCopiedCommand(t, host, readers) {
+  const started = performance.now();
+  await host.commands[0].callback();
+  const { modal } = host;
+  modal.input.value = "COPYMARK";
+  const samples = [];
+  for (let i = 0; i < 100; i++) {
+    const before = performance.now();
+    await modal.search();
+    samples.push(performance.now() - before);
+    assert.equal(modal.hits.length, 1);
+    assert.equal(modal.hits[0].sourcePath, "note.md");
+  }
+  const firstSearchMs = samples.shift();
+  samples.sort((a, b) => a - b);
+  t.diagnostic(
+    JSON.stringify({
+      commandAndSearchMs: performance.now() - started,
+      firstSearchMs,
+      warmSearchP95Ms: samples[94],
+      warmSearchMaxMs: samples.at(-1),
+      reader: readerUsage(readers.at(-1)),
+    }),
+  );
+  return modal;
 }
 
 async function navigateFixture(host, term, path) {
@@ -138,6 +168,8 @@ test(
       assert.equal(host.commands.length, 1);
       assert.equal(host.commands[0].id, "copied-read-only-search");
       const startupMs = performance.now() - started;
+      const { root } = JSON.parse(readFileSync("/pilot/control/token.json", "utf8"));
+      const catalogueBytes = lstatSync(join(root, "identity.json")).size;
       await navigateFixture(host, "COPYMARK", "note.md");
       assert.deepEqual(host.selected, [{ from: { line: 0, ch: 0 }, to: { line: 0, ch: 8 } }]);
       await navigateFixture(host, "PAGE-TWO-42", "columns.pdf");
@@ -145,11 +177,7 @@ test(
       assert.deepEqual(links, ["columns.pdf#page=2", "small.docx"]);
       assert.ok(host.notices.at(-1).text.includes(doc.excerpt));
       assert.ok(host.notices.at(-1).text.includes(doc.locator.part));
-      await host.commands[0].callback();
-      const { modal } = host;
-      modal.input.value = "COPYMARK";
-      await modal.search();
-      assert.equal(modal.hits.length, 1);
+      const modal = await measureCopiedCommand(t, host, readers);
       assert.equal(readers.length, 4);
       const reader = readers.at(-1);
       const usage = readerUsage(reader);
@@ -168,6 +196,7 @@ test(
       t.diagnostic(
         JSON.stringify({
           startupMs,
+          catalogueBytes,
           elapsedMs: performance.now() - started,
           failureRetirementMs: performance.now() - beforeExit,
           hostCpuMicros: user + system,

@@ -23,6 +23,10 @@ let error = startupError();
 if (!error && mode === COPIED_CORPUS_PROFILE) {
   try {
     token = await copiedToken();
+    if (argument === "desktop-stdin") {
+      const { checkCopiedGrant } = await import("./internal/named-pilot-authority.mjs");
+      checkCopiedGrant(root);
+    }
   } catch {
     error = "BAD_REQUEST";
   }
@@ -84,7 +88,9 @@ function copiedToken() {
 
 function restrictedStartupError() {
   if (mode === COPIED_CORPUS_PROFILE)
-    return process.argv.length === 5 && argument === "stdin" && ordinaryRoot(root)
+    return process.argv.length === 5 &&
+      ["stdin", "desktop-stdin"].includes(argument) &&
+      ordinaryRoot(root)
       ? undefined
       : "BAD_REQUEST";
   return process.argv.length === 6 &&

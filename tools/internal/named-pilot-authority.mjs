@@ -43,8 +43,6 @@ export function checkCopiedGrant(root) {
 }
 
 function coordinates(root, allowOrdinary) {
-  if (allowOrdinary === COPIED_CORPUS_PROFILE && root.startsWith("/pilot/cache/"))
-    checkCopiedGrant(root);
   const paths = pilotPaths(root, allowOrdinary);
   if (!paths.exists) throw Error("invalid-pilot-coordinate");
   return {

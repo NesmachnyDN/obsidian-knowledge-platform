@@ -1,6 +1,7 @@
 // Trusted local payload for the fixed portable worker.
 // The caller cannot supply a path, executable, environment or worker script.
 import { ordinaryRoot, cacheRoot } from "./ordinary-grant.mjs";
+import { checkCopiedGrant } from "./named-pilot-authority.mjs";
 import { fileURLToPath } from "node:url";
 import { validMarkdownPilotRoot } from "../fixture-child-protocol.mjs";
 import { checkedMarkdownSearchMode, isNamedMixedSearchMode } from "./current-fixture-reply.mjs";
@@ -16,13 +17,15 @@ export const PORTABLE_NODE_SHA256 =
 const READER = fileURLToPath(new URL("../markdown-read-worker.mjs", import.meta.url));
 const admitted = new WeakMap();
 
-export async function admitPortableWorker(root, vault) {
+export async function admitPortableWorker(root, vault, route) {
   if (process.platform !== "linux" || process.arch !== "x64") throw Error("INCOMPATIBLE");
+  if (route !== undefined && (route !== "copied-desktop" || vault !== "/pilot/Copy"))
+    throw Error("BAD_REQUEST");
   if (vault === undefined ? !validMarkdownPilotRoot(root) : cacheRoot(vault) !== root)
     throw Error("BAD_REQUEST");
   const verify = await admitExecutable(NODE, PORTABLE_NODE_SHA256);
   const ticket = Object.freeze({});
-  admitted.set(ticket, { root, verify });
+  admitted.set(ticket, { root, verify, route });
   return ticket;
 }
 
@@ -30,6 +33,7 @@ export function checkPortableWorker(ticket, root) {
   const binding = admitted.get(ticket);
   if (!binding || binding.root !== root) throw Error("INCOMPATIBLE");
   binding.verify();
+  if (binding.route === "copied-desktop") checkCopiedGrant(root);
   return NODE;
 }
 
@@ -59,7 +63,9 @@ function spawnFixedReader(ticket, root, mode, token) {
   if (!validToken(token)) throw Error("BAD_REQUEST");
   const restricted = restrictedReadProfile(mode);
   if (ordinaryRoot(root) && mode !== "verified" && !restricted) throw Error("BAD_REQUEST");
-  if (mode === COPIED_CORPUS_PROFILE) return spawnCopiedReader(executable, root, token);
+  const desktop = admitted.get(ticket).route === "copied-desktop";
+  if (desktop && mode !== COPIED_CORPUS_PROFILE) throw Error("BAD_REQUEST");
+  if (mode === COPIED_CORPUS_PROFILE) return spawnCopiedReader(executable, root, token, desktop);
   const marker =
     mode === RESTRICTED_PRACTICAL_MODE ? "ordinary-practical-markdown" : (restricted ?? "ordinary");
   return spawnOwnedWorker(
@@ -73,9 +79,10 @@ function spawnFixedReader(ticket, root, mode, token) {
 
 // Prefix the existing private stdin stream with exactly 64 ASCII bytes.
 // The worker consumes this prefix before installing the framed request reader.
-function spawnCopiedReader(executable, root, token) {
+function spawnCopiedReader(executable, root, token, desktop) {
   if (!ordinaryRoot(root) || !validToken(token)) throw Error("BAD_REQUEST");
-  const child = spawnOwnedWorker(executable, READER, root, [COPIED_CORPUS_PROFILE, "stdin"], {
+  const args = [COPIED_CORPUS_PROFILE, desktop ? "desktop-stdin" : "stdin"];
+  const child = spawnOwnedWorker(executable, READER, root, args, {
     TMPDIR: root,
     SQLITE_TMPDIR: root,
   });

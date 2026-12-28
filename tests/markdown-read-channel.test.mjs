@@ -13,7 +13,12 @@ import {
 import { bindMarkdownReadChannel } from "../tools/internal/markdown-read-channel.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { COPIED_CORPUS_PROFILE } from "../core/source-coordinates.mjs";
-import { corpus } from "./support/copied-corpus.mjs";
+import {
+  corpus,
+  cumulativePublicationClock,
+  maintainSyntheticCopiedCorpus,
+} from "./support/copied-corpus.mjs";
+import { openCopiedCorpusReader, prepareCopiedCorpus } from "../tools/internal/copied-corpus.mjs";
 import { bindRestrictedAuthorityAsync } from "../tools/internal/named-pilot-authority.mjs";
 import { bindNamedMixedObservedChild } from "../tools/internal/markdown-observed-session.mjs";
 import { spawnOwnedWorker } from "../tools/internal/owned-reader-launch.mjs";
@@ -34,6 +39,53 @@ import {
 } from "../tools/markdown-pilot.mjs";
 
 const initial = "Архитектура/Решение 17.md";
+
+test(
+  "generic copied preparation, publication recovery and read under the desktop cache prefix",
+  { skip: process.env.OKP_COPIED_DESKTOP_SMOKE !== "1" },
+  async (t) => {
+    assert.equal(process.env.XDG_CACHE_HOME, "/pilot/cache");
+    const vault = mkdtempSync("/tmp/okp-generic-copy-");
+    const previous = { TMPDIR: process.env.TMPDIR, SQLITE_TMPDIR: process.env.SQLITE_TMPDIR };
+    let root;
+    t.after(() => {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      if (root) rmSync(root, { recursive: true });
+      rmSync(vault, { recursive: true });
+    });
+    const subtree = "Projects";
+    mkdirSync(join(vault, subtree));
+    writeFileSync(join(vault, subtree, "A.md"), "RECOVERMARK\n");
+    const prepared = await prepareCopiedCorpus(vault, subtree);
+    root = prepared.root;
+    assert.ok(root.startsWith("/pilot/cache/okp-basic-search/"));
+    process.env.TMPDIR = process.env.SQLITE_TMPDIR = root;
+    const adapters = { batchedPdfExtractor: assert.fail, docxExtractor: assert.fail };
+    const run = (token, signal) =>
+      maintainSyntheticCopiedCorpus(root, { op: "reconcile", token }, adapters, signal);
+    const clock = cumulativePublicationClock(t);
+    let paused;
+    try {
+      paused = await run(prepared.token, clock.signal);
+      assert.equal(paused.paused, true);
+      assert.ok(clock.phases.has("publication") && clock.phases.has("binding"));
+      assert.notEqual(paused.token, prepared.token);
+    } finally {
+      clock.restore();
+    }
+    const recovered = await run(paused.token);
+    assert.equal(recovered.summary.planned, 1);
+    const reader = openCopiedCorpusReader(root, recovered.token);
+    try {
+      assert.equal(reader.search(q("RECOVERMARK")).hits[0].sourcePath, "A.md");
+    } finally {
+      reader.close();
+    }
+  },
+);
 
 test("fixed copied reader frames verified mixed hits and subtree-relative originals", async (t) => {
   const { root, vault, notes, run, token: previous, pdf } = await corpus(t);
@@ -131,6 +183,7 @@ test("copied startup rejects legacy arguments and malformed or truncated private
     [[mode, "0".repeat(64), mode], ""],
     [[mode, "stdin"], "g".repeat(64)],
     [[mode, "stdin"], token.slice(0, 63)],
+    [[mode, "desktop-stdin"], token],
   ]) {
     const child = spawnOwnedWorker(process.execPath, script, root, args);
     const binding = await bindRestrictedAuthorityAsync(root, token, mode);

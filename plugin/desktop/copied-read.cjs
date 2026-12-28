@@ -148,7 +148,7 @@ async function bindCopiedRead(visible) {
     checkMapping = await mapping(SOURCE, VISIBLE);
     check();
     const { root, token } = initial.proof;
-    ticket = await admitPortableWorker(root, initial.grant.vault);
+    ticket = await admitPortableWorker(root, initial.grant.vault, "copied-desktop");
     check();
     const authority = await bindRestrictedAuthorityAsync(root, token, COPIED_CORPUS_PROFILE);
     try {

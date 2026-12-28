@@ -532,6 +532,7 @@ export function createOrdinaryHost(t, vault) {
           return session;
         };
         const { reconcile } = pilot.operations;
+        if (typeof reconcile !== "function") return pilot;
         pilot.operations.reconcile = (current) => {
           reconciliations++;
           return reconcile(current);
