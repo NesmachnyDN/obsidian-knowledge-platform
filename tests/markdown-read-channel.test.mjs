@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+  lstatSync,
+} from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { actualRuntime, MAX_RESPONSE_BYTES, VERSION } from "../tools/fixture-child-protocol.mjs";
@@ -10,6 +18,7 @@ import {
   markdownObservedReply,
   streamedPracticalReply,
 } from "../tools/internal/current-fixture-reply.mjs";
+import { inventoryStamp } from "../tools/fixture-inventory.mjs";
 import { bindMarkdownReadChannel } from "../tools/internal/markdown-read-channel.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { COPIED_CORPUS_PROFILE } from "../core/source-coordinates.mjs";
@@ -152,6 +161,9 @@ test("fixed copied reader frames verified mixed hits and subtree-relative origin
     assert.equal(result.hits.length, 1);
     const [hit] = result.hits;
     assert.equal(hit.sourcePath, path);
+    assert.deepEqual(result.originalStamps, [
+      inventoryStamp(lstatSync(join(notes, path), { bigint: true })),
+    ]);
     assert.equal(hit.preview.kind, "fts-match");
     const target = await session.original(hit);
     assert.equal(target.path, path);
@@ -162,6 +174,9 @@ test("fixed copied reader frames verified mixed hits and subtree-relative origin
     const reply = { v: VERSION, id: 1, ok: true, result };
     const valid = (validate) => validate(reply, "search", 1, "restricted", 1);
     assert(valid(streamedPracticalReply(mode)));
+    const stamp = result.originalStamps.pop();
+    assert(!valid(streamedPracticalReply(mode)));
+    result.originalStamps.push(stamp);
     if (hit.locator) assert(!valid(streamedPracticalReply()));
     hit.sourcePath = "../" + path;
     assert(!valid(streamedPracticalReply(mode)));

@@ -4,7 +4,11 @@ const { opendir } = require("node:fs/promises");
 const { networkInterfaces } = require("node:os");
 const { join } = require("node:path");
 const { checkCopiedGrant } = require("../../tools/internal/named-pilot-authority.mjs");
-const { readInventoryFile, unchanged } = require("../../tools/fixture-inventory.mjs");
+const {
+  readInventoryFile,
+  unchanged,
+  inventoryStamp,
+} = require("../../tools/fixture-inventory.mjs");
 const {
   COPIED_CORPUS_PROFILE,
   PRACTICAL_COORDINATES,
@@ -194,7 +198,7 @@ async function bindCopiedRead(visible) {
 }
 
 function bindFilePin(grant, visible, check, retire) {
-  return (path) => {
+  return (path, expectedStamp) => {
     const directories = new Map();
     function inspect() {
       check();
@@ -212,6 +216,7 @@ function bindFilePin(grant, visible, check, retire) {
       try {
         const file = inspect();
         if (original) unchanged(original, file);
+        else if (expectedStamp !== undefined) requireAccess(inventoryStamp(file) === expectedStamp);
         return file;
       } catch {
         retire();

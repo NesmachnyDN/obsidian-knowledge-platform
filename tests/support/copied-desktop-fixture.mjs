@@ -1,18 +1,19 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { COPIED_CORPUS_PROFILE } from "../../core/source-coordinates.mjs";
 import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 import { sourceDigest } from "../../core/source-primitives.mjs";
 import observed from "../../plugin/synthetic/observed-pilot.cjs";
+import { inventoryStamp } from "../../tools/fixture-inventory.mjs";
 import { hostHarness } from "./pilot-host-harness.mjs";
 const visible = "/pilot/Architecture-Knowledge-Pilot";
 const source = "/pilot/Copy/Notes";
 
-export function fixture(t, text = "Exact copied note") {
+export function fixture(t, text = "Exact copied note", name = "Note.md") {
   const directory = mkdtempSync("/tmp/okp-copied-desktop-");
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  writeFileSync(join(directory, "Note.md"), text);
+  writeFileSync(join(directory, name), text);
   const host = hostHarness({ sources: directory });
   host.root = visible;
   host.plugin.app.vault.configDir = ".obsidian";
@@ -23,7 +24,7 @@ export function fixture(t, text = "Exact copied note") {
   let terminal;
   const hit = {
     profile: MD_SCALE_PROFILE,
-    sourcePath: "Note.md",
+    sourcePath: name,
     line: 1,
     excerpt: text,
     preview: { kind: "fts-match", offset: 0, length: text.length, digest: sourceDigest(text) },
@@ -45,6 +46,7 @@ export function fixture(t, text = "Exact copied note") {
     async search() {
       return {
         hits: [hit],
+        originalStamps: [inventoryStamp(lstatSync(join(directory, name), { bigint: true }))],
         basis: "verified-index-candidates",
         withheld: 1,
         corpusFreshness: "unverified",
@@ -69,8 +71,10 @@ export function fixture(t, text = "Exact copied note") {
     check() {
       if (retired) throw Error("REVOKED");
     },
-    pinFile(path) {
+    pinFile(path, stamp) {
       assert.equal(path, hit.sourcePath);
+      if (stamp !== undefined)
+        assert.equal(stamp, inventoryStamp(lstatSync(join(directory, name), { bigint: true })));
       return operations.check;
     },
     close() {

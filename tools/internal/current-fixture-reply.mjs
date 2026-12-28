@@ -231,11 +231,25 @@ export function streamedPracticalReply(profile = MD_SCALE_PROFILE) {
     PRACTICAL_COORDINATES,
     profile === COPIED_CORPUS_PROFILE ? PRACTICAL_COORDINATES : SCALE_MARKDOWN_COORDINATES,
   );
-  return (message, op, id, scope, limit) =>
-    scope === "restricted" &&
-    ["search", "close"].includes(op) &&
-    sizeWithin(message, MAX_RESPONSE_BYTES) &&
-    validate(message, op, id, scope, limit);
+  return (message, op, id, scope, limit) => {
+    if (
+      scope !== "restricted" ||
+      !["search", "close"].includes(op) ||
+      !sizeWithin(message, MAX_RESPONSE_BYTES)
+    )
+      return false;
+    if (profile !== COPIED_CORPUS_PROFILE || op !== "search" || message?.ok !== true)
+      return validate(message, op, id, scope, limit);
+    const { originalStamps, ...result } = message.result ?? {};
+    if (
+      !Array.isArray(result.hits) ||
+      !Array.isArray(originalStamps) ||
+      originalStamps.length !== result.hits.length ||
+      !originalStamps.every((stamp) => typeof stamp === "string" && /^[a-f0-9]{64}$/u.test(stamp))
+    )
+      return false;
+    return validate({ ...message, result }, op, id, scope, limit);
+  };
 }
 
 export function restrictedPracticalObservedReply(sources) {

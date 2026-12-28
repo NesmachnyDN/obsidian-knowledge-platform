@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
 import { COPIED_CORPUS_PROFILE } from "../core/source-coordinates.mjs";
 import { MD_SCALE_PROFILE } from "../core/extraction-profile.mjs";
+import { inventoryStamp } from "../tools/fixture-inventory.mjs";
 import { DOCX_SCALE_PROFILE } from "../core/docx-scale-evidence.mjs";
 import copied from "../plugin/desktop/copied-read.cjs";
 import entry from "../plugin/desktop/entry.cjs";
@@ -257,6 +258,7 @@ test(
         completeWithinPlan: false,
         withheld: 0,
         hits: [{ sourcePath: "note.md", line: 1, excerpt }],
+        originalStamps: [inventoryStamp(lstatSync(join(source, "note.md"), { bigint: true }))],
       });
       const [button, toggle] = modal.results.children[0].children;
       assert.equal(toggle.textContent, "Show more");
@@ -352,17 +354,16 @@ async function openPinnedNote(t) {
   return { f, registration, checkMapping };
 }
 
-for (const stage of ["render", "expand", "handoff"]) {
-  test(`copied ${stage} retires the reader when a visible child mount changes`, async (t) => {
+for (const stage of ["render", "expand", "handoff", "revision"]) {
+  test(`copied ${stage} retires the reader on ${stage === "revision" ? "in-place revision change after verification" : "visible child mount change"}`, async (t) => {
     const tail = "hidden suffix";
     const text = "copied ".repeat(50) + tail;
-    const f = fixture(t, text);
+    const name = stage === "handoff" ? "Note.docx" : "Note.md";
+    const f = fixture(t, text, name);
     const { directory, host, operations } = f;
     const presentation = join(directory, ".presentation");
     mkdirSync(presentation);
-    const name = stage === "handoff" ? "Note.docx" : "Note.md";
     const original = join(directory, name);
-    if (stage === "handoff") renameSync(join(directory, "Note.md"), original);
     const child = join(presentation, name);
     writeFileSync(child, text);
     const roots = [directory, presentation];
@@ -420,6 +421,16 @@ for (const stage of ["render", "expand", "handoff"]) {
         return pending.promise;
       };
     }
+    if (stage === "revision") {
+      const search = f.session.search;
+      f.session.search = async () => {
+        const response = await search();
+        const inode = lstatSync(original).ino;
+        writeFileSync(original, text + " changed after verification");
+        assert.equal(lstatSync(original).ino, inode);
+        return response;
+      };
+    }
     const registration = f.register();
     await registration.search();
     const { modal } = host;
@@ -439,12 +450,16 @@ for (const stage of ["render", "expand", "handoff"]) {
     // Directory enumeration can update access times. Compare the full stamps
     // across the simulated mount change after all setup reads have finished.
     const before = stamps();
-    mounted = false;
+    if (stage !== "revision") mounted = false;
     assert.deepEqual(stamps(), before);
     checkMapping();
-    if (stage === "render") {
+    if (stage === "render" || stage === "revision") {
       await modal.search();
       assert.deepEqual(modal.results.children, []);
+      if (stage === "revision") {
+        assert.deepEqual(stamps(), before);
+        checkMapping();
+      }
     } else if (stage === "handoff") {
       pending.resolve();
       await navigation;

@@ -22,8 +22,8 @@ function guardCopiedPin(operations, readerFailed) {
       throw Error("REVOKED");
     }
   }
-  return (path) => {
-    const verify = checked(() => operations.pinFile(path));
+  return (path, expectedStamp) => {
+    const verify = checked(() => operations.pinFile(path, expectedStamp));
     return () => checked(verify);
   };
 }

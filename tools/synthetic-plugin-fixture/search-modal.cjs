@@ -446,7 +446,11 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       const hits = observed ? response.hits : response;
       // Check every selected original before publishing any part of the reply.
       // Keep the same pins for later disclosure from the rendered rows.
-      const pins = plugin.pinDisclosure && hits.map((hit) => plugin.pinDisclosure(hit.sourcePath));
+      const pins =
+        plugin.pinDisclosure &&
+        hits.map((hit, index) =>
+          plugin.pinDisclosure(hit.sourcePath, response.originalStamps?.[index] ?? null),
+        );
       if (this.closed) return;
       if (observed) this.coverage.textContent = plugin.coverageText(response);
       this.hits = hits;
@@ -463,6 +467,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
         const row = this.results.createEl("li");
         renderResultRow(this, row, hit, plugin, observed, response, hits, pins?.[index]);
       }
+      pins?.forEach((verify) => verify());
     }
 
     select(hit) {

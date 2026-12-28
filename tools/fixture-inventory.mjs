@@ -15,7 +15,12 @@ import { isDeepStrictEqual } from "node:util";
 import { exact } from "../core/evidence-shape.mjs";
 import { sourceProfile } from "../core/extraction-profile.mjs";
 import { isFixtureId } from "../core/source-coordinates.mjs";
-import { MAX_CORPUS_BYTES, MAX_SOURCES, MAX_SOURCE_BYTES } from "../core/source-primitives.mjs";
+import {
+  MAX_CORPUS_BYTES,
+  MAX_SOURCES,
+  MAX_SOURCE_BYTES,
+  sourceDigest,
+} from "../core/source-primitives.mjs";
 import {
   digestFixtureFile,
   digestFixtureFileAsync,
@@ -58,16 +63,15 @@ export function scopedCatalog(catalog, scope, mixed = false) {
   return admitted;
 }
 
+const STAMP_KEYS = ["dev", "ino", "mode", "nlink", "size", "mtimeNs", "ctimeNs"];
+
 function sameStat(a, b) {
-  return (
-    a.dev === b.dev &&
-    a.ino === b.ino &&
-    a.mode === b.mode &&
-    a.nlink === b.nlink &&
-    a.size === b.size &&
-    a.mtimeNs === b.mtimeNs &&
-    a.ctimeNs === b.ctimeNs
-  );
+  return STAMP_KEYS.every((key) => a[key] === b[key]);
+}
+
+// Opaque bounded transport proof of the exact descriptor-bound observation.
+export function inventoryStamp(stat) {
+  return sourceDigest(JSON.stringify(STAMP_KEYS.map((key) => String(stat[key]))));
 }
 
 export function unchanged(expected, actual) {
