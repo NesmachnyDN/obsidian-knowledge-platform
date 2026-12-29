@@ -1276,6 +1276,12 @@ the action and again on use. A visible change cannot start a retry. The single
 retry allowance resets after completed reconciliation and verified reader
 rebind. Search stays fenced through an incomplete retry.
 
+Receipt publication precedes reader startup. The status distinguishes the
+initial receipt pin, initial snapshot, reader startup, receipt recheck,
+mapping and grant verification, registration and final reader admission.
+If cleanup fails or pilot access is later revoked, the status retains the
+first terminal stage and shows the additional condition separately.
+
 For a blocked retry, record the accepted package revision, phase sequence,
 fixed reason and retirement outcome locally. Check admission, resource limits,
 SQLite and receipt state as applicable. Confirm retirement before reopening

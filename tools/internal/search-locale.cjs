@@ -43,6 +43,15 @@ const RU = Object.freeze({
   "Worker timed out": "Истекло время работы обработчика",
   "Invalid or failed worker reply": "Ошибка или неверный ответ обработчика",
   "Reader verification failed": "Не удалось проверить подключение для чтения",
+  "Initial reader receipt pin failed": "Не удалось закрепить исходную квитанцию чтения",
+  "Initial reader snapshot failed": "Не удалось получить исходный снимок для чтения",
+  "Reader startup failed": "Не удалось запустить чтение",
+  "Reader receipt recheck failed": "Не удалось повторно проверить квитанцию чтения",
+  "Reader mapping or grant verification failed":
+    "Не удалось проверить сопоставление или права чтения",
+  "Reader registration failed": "Не удалось зарегистрировать чтение",
+  "Final reader admission failed": "Не удалось подтвердить итоговый допуск к чтению",
+  "Pilot access revoked": "Доступ к пилоту отозван",
   "Worker start timed out": "Истекло время запуска обработчика",
   "Check diagnostics and confirm retirement before reopening Obsidian":
     "Проверьте диагностику и убедитесь в остановке процессов перед перезапуском Obsidian",

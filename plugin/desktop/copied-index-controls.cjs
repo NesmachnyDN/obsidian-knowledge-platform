@@ -28,6 +28,14 @@ const REASONS = {
   timeout: "Worker timed out",
   reply: "Invalid or failed worker reply",
   rebind: "Reader verification failed",
+  readerPin: "Initial reader receipt pin failed",
+  readerSnapshot: "Initial reader snapshot failed",
+  readerBind: "Reader startup failed",
+  readerRepin: "Reader receipt recheck failed",
+  readerVerification: "Reader mapping or grant verification failed",
+  readerRegistration: "Reader registration failed",
+  readerAdmission: "Final reader admission failed",
+  admissionLost: "Pilot access revoked",
   enrollment: "Worker start timed out",
 };
 
@@ -59,15 +67,21 @@ const COMPACT = {
   retryable: "Index unavailable",
 };
 
+function unavailableDetails(snapshot, tr) {
+  const lines = [];
+  if (Object.hasOwn(REASONS, snapshot?.reason)) lines.push(tr(REASONS[snapshot.reason]));
+  if (snapshot?.retirementUnverified === true) lines.push(tr(REASONS.readerRetirement));
+  if (snapshot?.admissionLost === true) lines.push(tr(REASONS.admissionLost));
+  lines.push(tr("Check diagnostics and confirm retirement before reopening Obsidian"));
+  return lines;
+}
+
 function operationalStatusPresentation(snapshot, locale) {
   const tr = (label) => translate(locale, label);
   const phase = Object.hasOwn(LABELS, snapshot?.phase) ? snapshot.phase : "unavailable";
   const lines = [tr(LABELS[phase])];
   let compact = tr(COMPACT[phase]);
-  if (phase === "unavailable") {
-    if (Object.hasOwn(REASONS, snapshot?.reason)) lines.push(tr(REASONS[snapshot.reason]));
-    lines.push(tr("Check diagnostics and confirm retirement before reopening Obsidian"));
-  }
+  if (phase === "unavailable") lines.push(...unavailableDetails(snapshot, tr));
   if (phase === "paused" && snapshot.dirty) {
     compact = tr("Reconciliation required");
     lines.push(tr("Reconciliation required · Resume to restore search"));

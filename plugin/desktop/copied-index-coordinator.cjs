@@ -84,10 +84,10 @@ function createReaderLifecycle(retireReader, restoreReader) {
   }
   return {
     retire,
-    async restore(token) {
+    async restore(token, diagnose) {
       // A partial rebind can acquire a reader even if startup fails.
       retired = false;
-      await restoreReader(token);
+      await restoreReader(token, diagnose);
     },
     isRetired: () => retired,
     markUncertain: () => {
@@ -209,7 +209,7 @@ async function runPlan({
   async function restore(token) {
     requireAdmission();
     diagnose("rebind");
-    await reader.restore(token);
+    await reader.restore(token, diagnose);
     if (state.disposed) return reader.retire();
     requireAdmission();
   }
@@ -255,7 +255,7 @@ async function runPlan({
       try {
         await reader.retire();
       } catch (error) {
-        diagnose("readerRetirement");
+        state.retirementUnverified = true;
         throw error;
       }
     }
@@ -296,6 +296,9 @@ function createCopiedIndexCoordinator({
       phase: state.phase,
       aggregate: state.aggregate && structuredClone(state.aggregate),
       ...(["unavailable", "retryable"].includes(state.phase) && reason ? { reason } : {}),
+      ...(state.retirementUnverified && reason && reason !== "readerRetirement"
+        ? { retirementUnverified: true }
+        : {}),
       ...(state.phase === "paused" && state.dirty ? { dirty: true } : {}),
     };
   }

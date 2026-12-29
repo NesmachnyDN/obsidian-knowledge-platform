@@ -21,17 +21,22 @@ function requireAccess(condition) {
   if (!condition) throw Error("REVOKED");
 }
 
-async function bindReader({ expected, receipt, available, own, Modal, plugin, Notice }) {
+async function bindReader({ expected, receipt, available, own, Modal, plugin, Notice, diagnose }) {
   requireAccess(available());
+  diagnose("readerPin");
   requireAccess((await receipt.pinReceipt()) === expected);
+  diagnose("readerSnapshot");
   const accepted = copiedSnapshot();
   requireAccess(accepted.proof.token === expected && available());
+  diagnose("readerBind");
   const bound = await bindCopiedRead(VISIBLE);
   // Own even a partial bind before the next await or registration attempt.
   own({ dispose: () => bound.operations.close() });
   requireAccess(available());
+  diagnose("readerRepin");
   requireAccess((await receipt.pinReceipt()) === expected);
   requireAccess(available());
+  diagnose("readerVerification");
   const current = copiedSnapshot();
   unchanged(accepted.proof.observed, current.proof.observed);
   requireAccess(
@@ -40,6 +45,7 @@ async function bindReader({ expected, receipt, available, own, Modal, plugin, No
       current.grant.stamp === accepted.grant.stamp,
   );
   bound.operations.check();
+  diagnose("readerRegistration");
   try {
     own(
       registerCopiedReadPilot(Modal, plugin, VISIBLE, bound.start, bound.operations, Notice, {
@@ -50,6 +56,7 @@ async function bindReader({ expected, receipt, available, own, Modal, plugin, No
     if (error.retirement) own({ dispose: () => error.retirement });
     throw error;
   }
+  diagnose("readerAdmission");
   requireAccess(available());
 }
 
@@ -121,13 +128,14 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
 
   const admitted = () => !failed && admittedVault(plugin);
 
-  async function restoreReader(expected) {
+  async function restoreReader(expected, diagnose) {
     requireAccess(!slot.busy());
     await bindReader({
       expected,
       receipt,
       available: () => !disposed && admitted(),
       own: slot.own,
+      diagnose,
       Modal,
       plugin,
       Notice,
@@ -146,6 +154,9 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
     if (!admitted()) {
       failed = true;
       retireReader();
+      const status = index.snapshot();
+      if (status.phase === "unavailable" && status.reason)
+        return status.reason === "admission" ? status : { ...status, admissionLost: true };
       return { phase: "unavailable", aggregate: null, reason: "admission" };
     }
     return index.snapshot();
