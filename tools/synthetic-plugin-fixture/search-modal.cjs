@@ -380,6 +380,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
     clear() {
       this.navigation?.abort();
       this.shown = false;
+      this.pageFields = undefined;
       this.hits = [];
       this.pins = undefined;
       this.results.empty();

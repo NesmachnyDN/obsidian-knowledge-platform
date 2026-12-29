@@ -86,8 +86,14 @@ function copiedPage({ term, predicate, limit, selection }, sourceId, stamp) {
     empty || otherOnly ? 0 : term === "stale" ? consumed : documents ? (offset ? 1 : 4) : 0;
   const hits = Array.from({ length: consumed - withheld }, (_, index) => {
     const rank = offset + index;
-    const document = otherOnly ? 1 : documents ? rank : Math.max(0, rank - 11);
-    const line = document ? 1 : rank + 1;
+    const document = otherOnly
+      ? 1
+      : documents
+        ? rank
+        : kind === "source"
+          ? Number(selection.sourceId.at(-1)) - 1
+          : Math.max(0, rank - 11);
+    const line = document && kind !== "source" ? 1 : rank + 1;
     const start = (line - 1) * 7;
     return {
       sourceId: document ? sourceId.slice(0, -1) + (document + 1) : sourceId,
@@ -621,5 +627,60 @@ for (const [failure, sourcePath, profile, coordinate, outcome] of [
     assert.equal(modal.sourceFields, undefined);
     assert.equal(modal.returnPage, undefined);
     assert.equal(modal.modeButtons[0].attr["aria-pressed"], "true");
+  });
+}
+
+for (const [view, control, edit] of [
+  ["source", "Next", "term"],
+  ["source", "Previous", "property"],
+  ["source", "size", "property"],
+  ["source", "By documents", "term"],
+  ["sources", "drill", "property"],
+  ["fragments", "Next", "term"],
+  ["sources", "Next", "property"],
+]) {
+  test(`stale ${view} ${control} action starts a fresh page after a changed ${edit}`, async (t) => {
+    const { modal, calls, sourceId } = await setupCopiedPagination(t, "other-only");
+    modal.input.value = "copied";
+    await modal.search();
+    const button = (text) => modal.groupControls.children.find((el) => el.textContent === text);
+    const drill = () =>
+      modal.results.children[0].children.find(
+        (el) => el.textContent === "Find matches in document",
+      );
+    if (view === "source") {
+      if (control === "By documents") await button("Next").handlers.click();
+      const selected = modal.hits[0].sourceId;
+      await drill().handlers.click();
+      assert.equal(modal.sourceId, selected);
+      assert.equal(modal.returnPage.offset, control === "By documents" ? 5 : 0);
+      if (control === "Previous") await button("Next").handlers.click();
+    } else if (view === "fragments") {
+      await modal.modeButtons[1].handlers.click();
+    }
+    const action =
+      control === "drill"
+        ? drill()
+        : control === "size"
+          ? modal.pageControls.size
+          : button(control);
+    assert(action);
+    if (edit === "term") modal.input.value = "other-only";
+    else {
+      modal.filter.key.value = "status";
+      modal.filter.value.value = "other-only";
+    }
+    if (control === "size") {
+      action.value = "10";
+      await action.handlers.change();
+      assert.equal(calls.at(-1).limit, 10);
+    } else await action.handlers.click();
+    const kind = view === "fragments" ? "fragments" : "sources";
+    assert.deepEqual(calls.at(-1).selection, { kind, offset: 0, count: true });
+    assert.equal(modal.sourceId, undefined);
+    assert.equal(modal.sourceFields, undefined);
+    assert.equal(modal.returnPage, undefined);
+    assert.equal(modal.hits.length, 1);
+    assert.notEqual(modal.hits[0].sourceId, sourceId);
   });
 }

@@ -22,11 +22,12 @@ function selectMode(modal, plugin, selection) {
   setMode(modal, selection.kind);
 }
 
+function sameFields(fields, snapshot) {
+  return fields?.every((value, i) => value === snapshot[i]);
+}
+
 function initialSelection(modal) {
-  if (
-    modal.mode === "source" &&
-    !modal.sourceFields?.every((value, i) => value === modal.fields()[i])
-  )
+  if (modal.mode === "source" && !sameFields(modal.sourceFields, modal.fields()))
     resetSourceScope(modal);
   return modal.mode === "source"
     ? { kind: "source", sourceId: modal.sourceId, offset: 0 }
@@ -68,12 +69,27 @@ function finishSearch(modal, current, retryFocus, pageFocus) {
   else restorePageFocus(modal, pageFocus);
 }
 
+// An explicit action belongs to the displayed query, not subsequently edited fields.
+function selectionForDisplayedQuery(modal, plugin, selection, snapshot) {
+  if (plugin.copied && modal.shown && !sameFields(modal.pageFields, snapshot)) {
+    resetSourceScope(modal);
+    return initialSelection(modal);
+  }
+  return selection;
+}
+
+function renderPage(modal, response, snapshot) {
+  modal.render(response);
+  if (modal.shown) modal.pageFields = snapshot;
+}
+
 async function runSearch(modal, plugin, selection, focus, canDisclose) {
   if (modal.closed || modal.busy) return;
+  const snapshot = modal.fields();
+  selection = selectionForDisplayedQuery(modal, plugin, selection, snapshot);
   selectMode(modal, plugin, selection);
   modal.generation++;
   modal.clear();
-  const snapshot = modal.fields();
   const query = checkedQuery(modal, plugin, selection, snapshot);
   if (!query) {
     resetSourceScope(modal);
@@ -81,9 +97,7 @@ async function runSearch(modal, plugin, selection, focus, canDisclose) {
   }
   const generation = modal.generation;
   const current = () =>
-    !modal.closed &&
-    modal.generation === generation &&
-    modal.fields().every((value, i) => value === snapshot[i]);
+    !modal.closed && modal.generation === generation && sameFields(snapshot, modal.fields());
   modal.setBusy(true);
   modal.status.textContent = translate(modal.locale, "Searching…");
   plugin.query = query;
@@ -92,7 +106,7 @@ async function runSearch(modal, plugin, selection, focus, canDisclose) {
   try {
     const response = await plugin.search(current);
     if (!canDisclose(modal, plugin, current)) return;
-    modal.render(response);
+    renderPage(modal, response, snapshot);
     pageFocus = focus;
   } catch (error) {
     if (current()) {
