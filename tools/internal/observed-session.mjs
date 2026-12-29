@@ -20,9 +20,13 @@ function snapshotSearch(query, allowSelection) {
   if (
     (!selected && !dataFields(query, fields)) ||
     (selected &&
-      ![["kind"], ["kind", "offset"], ["kind", "sourceId", "offset"]].some((keys) =>
-        dataFields(selection, keys),
-      )) ||
+      ![
+        ["kind"],
+        ["kind", "offset"],
+        ["kind", "sourceId", "offset"],
+        ["kind", "offset", "count"],
+        ["kind", "sourceId", "offset", "count"],
+      ].some((keys) => dataFields(selection, keys))) ||
     (query.predicate !== null && !dataFields(query.predicate, ["key", "type", "value"])) ||
     !validSearch(query, allowSelection)
   )

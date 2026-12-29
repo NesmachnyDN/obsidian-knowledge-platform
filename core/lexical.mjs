@@ -160,6 +160,7 @@ function* scaleCandidates(storage, admit, expression, predicate, owner, selectio
     selection.sourceId,
     selection.titleTerm,
   )) {
+    if (!selection.visit()) break;
     if (!selection.includes(sourceId)) continue;
     if (!decisions.has(sourceId)) {
       if (owner && decisions.size === MAX_RESULTS) decisions.delete(decisions.keys().next().value);
@@ -173,8 +174,10 @@ function* scaleCandidates(storage, admit, expression, predicate, owner, selectio
       decisions.set(sourceId, accepted ? { revision, profile, path_key, bytes } : null);
     }
     const source = decisions.get(sourceId);
-    if (source && selection.take(sourceId))
-      yield { sourceId, rowid, ...source, ...storage.scaleRead.hit(rowid) };
+    if (source && selection.take(sourceId)) {
+      if (selection.full) yield null;
+      else yield { sourceId, rowid, ...source, ...storage.scaleRead.hit(rowid) };
+    }
   }
 }
 
@@ -192,7 +195,7 @@ function* ordinaryCandidates(storage, admit, expression, predicate, _owner, sele
 // Explicit modes are local to the same admitted search. Keep the legacy flat
 // mode and exact locator projection unchanged; the group page is bounded by
 // unique sources before materializing duplicate excerpts.
-function candidateSelection(request, coordinates, titleTerm) {
+function candidateSelection(request, coordinates, titleTerm, limit, signal) {
   if (request !== null && !validSearchSelection(request, coordinates.id))
     throw Error("invalid-search-selection");
   const sources = request?.kind === "sources";
@@ -200,12 +203,41 @@ function candidateSelection(request, coordinates, titleTerm) {
   const shown = new Set();
   let skip = request?.offset ?? 0;
   const sourceId = within ? request.sourceId : undefined;
+  const offset = skip;
+  let visited = 0;
+  let total = 0;
+  const counting = request?.count === true;
   return {
     sourceId,
+    capped: false,
+    get full() {
+      return total > offset + limit;
+    },
+    visit() {
+      signal?.throwIfAborted();
+      if (counting && ++visited > 120_000) this.capped = true;
+      // The count budget is not the page-selection budget. After it is exhausted,
+      // continue only the ranked work needed by the equivalent legacy page.
+      return !this.capped || total < offset + limit;
+    },
+    window() {
+      // A short counted page beyond the cutoff implies natural exhaustion:
+      // visit never stops while the requested legacy page still needs rows.
+      const exact = !this.capped || total < offset + limit;
+      return {
+        kind: request.kind,
+        offset,
+        total,
+        exact,
+        hasPrevious: offset > 0,
+        hasNext: total > offset + limit ? true : exact ? false : null,
+      };
+    },
     titleTerm: sources ? titleTerm : undefined,
     includes: (id) => (!sources || !shown.has(id)) && (!within || id === sourceId),
     take(id) {
       if (sources) shown.add(id);
+      total++;
       if (skip > 0) {
         skip--;
         return false;
@@ -276,8 +308,35 @@ function validateAutomatic(predicate, coordinates, storage) {
 function validateQuery(term, predicate, limit, withSpan, coordinates, storage, automatic) {
   if (automatic) validateAutomatic(predicate, coordinates, storage);
   validation(term, automatic ? null : predicate, limit);
-  if (withSpan && (coordinates !== PRACTICAL_COORDINATES || limit > 5))
+  if (withSpan && coordinates !== PRACTICAL_COORDINATES) throw Error("invalid-projection");
+}
+
+function validateCountProjection(counting, storage, coordinates, withSpan, limit) {
+  if (counting && (!storage.scaleRead || coordinates !== PRACTICAL_COORDINATES))
+    throw Error("invalid-search-selection");
+  if (withSpan && limit > 5 && (!counting || ![10, 20].includes(limit)))
     throw Error("invalid-projection");
+}
+
+function searchHit(hit, coordinates, withSpan, storage, expression) {
+  return {
+    sourceId: hit.sourceId,
+    ...pathFields(hit.sourceId, hit.path_key, coordinates),
+    revision: hit.revision,
+    ...profileFields(hit.profile),
+    ...readUnit(hit),
+    ...(withSpan
+      ? { matchSpan: storage.scaleRead.matchSpan(hit.rowid, expression, hit.excerpt) }
+      : {}),
+  };
+}
+
+function searchResult(hits, selection, counting) {
+  if (!counting) return hits;
+  const window = selection.window();
+  if (window.offset > window.total || (window.offset > 0 && !hits.length))
+    throw Error("evidence-unavailable");
+  return { hits, window };
 }
 
 export function lexicalReader(
@@ -291,6 +350,8 @@ export function lexicalReader(
   function search(term, predicate = null, limit = MAX_RESULTS, withSpan = false, request = null) {
     const automatic = predicate?.type === "auto";
     validateQuery(term, predicate, limit, withSpan, coordinates, storage, automatic);
+    const counting = request?.count === true;
+    validateCountProjection(counting, storage, coordinates, withSpan, limit);
     const hits = [];
     const candidates = storage.scaleRead ? scaleCandidates : ordinaryCandidates;
     const expression = matchExpression(term);
@@ -298,6 +359,8 @@ export function lexicalReader(
       request,
       coordinates,
       withSpan ? term.normalize("NFKC").toLowerCase() : undefined,
+      limit,
+      owner?.signal,
     );
     if (automatic)
       predicate = resolveAutomatic(
@@ -305,19 +368,11 @@ export function lexicalReader(
         admittedProperties(storage, admit, owner, predicate.key, admitPage),
       );
     for (const hit of candidates(storage, admit, expression, predicate, owner, selection)) {
-      hits.push({
-        sourceId: hit.sourceId,
-        ...pathFields(hit.sourceId, hit.path_key, coordinates),
-        revision: hit.revision,
-        ...profileFields(hit.profile),
-        ...readUnit(hit),
-        ...(withSpan
-          ? { matchSpan: storage.scaleRead.matchSpan(hit.rowid, expression, hit.excerpt) }
-          : {}),
-      });
-      if (hits.length === limit) break;
+      if (hit === null) continue;
+      hits.push(searchHit(hit, coordinates, withSpan, storage, expression));
+      if (!counting && hits.length === limit) break;
     }
-    return hits;
+    return searchResult(hits, selection, counting);
   }
   function describe(id) {
     const rows = storage.scaleRead ? null : storage.describe(id);

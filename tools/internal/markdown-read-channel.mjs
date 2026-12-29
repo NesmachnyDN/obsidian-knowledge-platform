@@ -47,14 +47,15 @@ function bindPracticalReadChannel(channel, root, mode, expected, ownedOriginal, 
     actualRuntime(),
     undefined,
     {
-      search: (term, predicate, limit, selection) =>
-        presentPractical(
-          reader.search(
-            { term, predicate, limit, ...(selection === undefined ? {} : { selection }) },
-            semantics,
-            true,
-          ),
-        ),
+      search(term, predicate, limit, selection) {
+        const result = reader.search(
+          { term, predicate, limit, ...(selection === undefined ? {} : { selection }) },
+          semantics,
+          true,
+        );
+        if (selection?.count && !result.window) throw Error("BAD_REQUEST");
+        return presentPractical(result, selection?.count && limit > 5 ? limit : undefined);
+      },
       close: reader.close,
     },
     (result) => ({ result }),

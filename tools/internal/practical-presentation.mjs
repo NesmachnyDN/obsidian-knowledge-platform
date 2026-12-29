@@ -54,8 +54,10 @@ export function uniquePracticalHits(hits) {
   return new Set(hits.map((hit) => JSON.stringify([hit?.sourceId, hit?.id]))).size === hits.length;
 }
 
-export function presentPractical(result) {
-  if (!Array.isArray(result.hits) || result.hits.length > MAX_RESULTS) throw Error("RESULT_LIMIT");
+export function presentPractical(result, limit = MAX_RESULTS) {
+  if (![MAX_RESULTS, 10, 20].includes(limit) || (limit > MAX_RESULTS && !result.window))
+    throw Error("RESULT_LIMIT");
+  if (!Array.isArray(result.hits) || result.hits.length > limit) throw Error("RESULT_LIMIT");
   if (!uniquePracticalHits(result.hits)) throw Error("BAD_RESPONSE");
   return checkedMixedResult({
     ...result,

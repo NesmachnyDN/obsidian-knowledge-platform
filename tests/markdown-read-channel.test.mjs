@@ -11,6 +11,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { createObservedSearchModal } from "../plugin/synthetic/observed-search-modal.cjs";
+import { Modal } from "./support/modal-test-double.mjs";
 import { actualRuntime, MAX_RESPONSE_BYTES, VERSION } from "../tools/fixture-child-protocol.mjs";
 import { bindOwnedFixtureChild } from "../tools/internal/fixture-child-session.mjs";
 import {
@@ -95,6 +97,44 @@ test(
     }
   },
 );
+
+async function checkCopiedPageSizes(session, q) {
+  const flat = await session.search(q("GROUPMARK"));
+  for (const limit of [5, 10, 20]) {
+    const selection = { kind: "fragments", offset: 0, count: true };
+    const page = await session.search({ ...q("GROUPMARK"), limit, selection });
+    assert.deepEqual(page.hits.slice(0, 5), flat.hits);
+    assert.equal(page.hits.length, limit);
+    assert.equal(page.window.total, 102);
+    assert.equal(page.window.hasNext, true);
+    assert(
+      Buffer.byteLength(JSON.stringify({ v: VERSION, id: 1, ok: true, result: page })) <=
+        MAX_RESPONSE_BYTES,
+    );
+  }
+  await assert.rejects(session.search({ ...q("GROUPMARK"), limit: 10 }), /BAD_REQUEST/u);
+  for (const selection of [
+    { kind: "fragments", offset: 0, count: false },
+    {
+      kind: "fragments",
+      offset: 0,
+      get count() {
+        throw Error("getter must not execute");
+      },
+    },
+    { kind: "fragments", offset: -1, count: true },
+  ])
+    await assert.rejects(session.search({ ...q("GROUPMARK"), selection }), /BAD_REQUEST/u);
+  const last = await session.search({
+    ...q("GROUPMARK"),
+    limit: 20,
+    selection: { kind: "fragments", offset: 100, count: true },
+  });
+  assert.equal(last.hits.length, 2);
+  assert.equal(last.window.hasNext, false);
+  assert.equal(flat.window, undefined);
+  return flat;
+}
 
 test("fixed copied reader frames verified mixed hits and subtree-relative originals", async (t) => {
   const { root, vault, notes, run, token: previous, pdf } = await corpus(t);
@@ -183,7 +223,7 @@ test("fixed copied reader frames verified mixed hits and subtree-relative origin
     hit.sourcePath = "../" + path;
     assert(!valid(streamedPracticalReply(mode)));
   }
-  const flat = await session.search(q("GROUPMARK"));
+  const flat = await checkCopiedPageSizes(session, q);
   assert.equal(flat.hits.length, 5);
   assert(flat.hits.every((hit) => hit.sourcePath === "note.md"));
   const selection = { kind: "sources", offset: 0 };
@@ -239,9 +279,72 @@ test("fixed copied reader frames verified mixed hits and subtree-relative origin
   await assert.rejects(session.search(q("COPYMARK")), /REVOKED/u);
 });
 
+test("oversized counted pages clear copied results and retry at five on the same reader", async (t) => {
+  const { root, vault, notes, run } = await corpus(t);
+  // JSON escapes each quote in the path. Together with the three-byte preview
+  // characters this exceeds the frame at 20 hits even before adding metadata.
+  const folder = join(notes, ...[1, 2, 3, 4].map((n) => n + '"'.repeat(220)));
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const line = "WIDEMARK " + "界".repeat(503);
+  writeFileSync(join(folder, "wide.md"), (line + "\n").repeat(20));
+  const { token } = await run();
+  const { payload } = preparePortablePayload(vault);
+  const portable = await import(pathToFileURL(join(payload, "tools/internal/portable-worker.mjs")));
+  const ticket = await portable.admitPortableWorker(root, vault);
+  const named = await import(pathToFileURL(join(payload, "tools/internal/named-pilot-reader.mjs")));
+  const session = await named.startPortableCopiedCorpusReader(root, ticket, token);
+  const navigate = t.mock.fn();
+  const modal = createObservedSearchModal(
+    Modal,
+    {},
+    session,
+    navigate,
+    () => {},
+    undefined,
+    () => true,
+  );
+  modal.open();
+  t.after(async () => {
+    modal.close();
+    await session.exited;
+  });
+  await session.ready;
+  const selection = { kind: "fragments", offset: 0, count: true };
+  const query = { ...q("WIDEMARK"), selection };
+  const first = await session.search(query);
+  assert.equal(first.hits.length, 5);
+  assert.equal(first.window.total, 20);
+  await assert.rejects(session.search({ ...query, limit: 20 }), { message: "RESULT_LIMIT" });
+  await assert.rejects(session.original(first.hits[0]), { message: "MISMATCH" });
+  assert.equal(session.failed(), false);
+
+  modal.input.value = query.term;
+  await modal.modeButtons[1].activate();
+  await modal.search();
+  assert.deepEqual(modal.hits, first.hits);
+  const oldButton = modal.results.children[0].children[0];
+  const size = modal.pageControls.size;
+  size.value = "20";
+  await size.handlers.change();
+  assert.match(modal.status.textContent, /Search again to show 5 results per page/u);
+  assert.deepEqual(modal.hits, []);
+  assert.equal(modal.results.children.length, 0);
+  assert.equal(modal.coverage.textContent, "");
+  assert.equal(modal.pageControls, undefined);
+  assert.equal(modal.submit.disabled, false);
+  await oldButton.activate();
+  assert.equal(navigate.mock.callCount(), 0);
+  await modal.contentEl.children[0].handlers.submit({ preventDefault() {} });
+  assert.equal(modal.input.value, query.term);
+  assert.deepEqual(modal.hits, first.hits);
+  assert.equal(modal.pageControls.size.value, "5");
+  assert.equal(modal.pageControls.next.disabled, false);
+  assert.equal((await session.original(modal.hits[0])).path, first.hits[0].sourcePath);
+});
+
 test("owned copied sessions retire on malformed hits and selection mismatches", async (t) => {
   const { root, notes, run } = await corpus(t);
-  writeFileSync(join(notes, "note.md"), "GROUPMARK\nGROUPMARK\n");
+  writeFileSync(join(notes, "note.md"), "GROUPMARK\nGROUPMARK\n" + "FULLMARK\n".repeat(5));
   const { token } = await run();
   const mode = COPIED_CORPUS_PROFILE;
   const validateReply = streamedPracticalReply(mode);
@@ -251,61 +354,94 @@ test("owned copied sessions retire on malformed hits and selection mismatches", 
     ...query,
     selection: { kind: "source", sourceId: "00000000-0000-4000-8000-000000000001", offset: 0 },
   };
+  const counted = { ...query, selection: { kind: "fragments", offset: 0, count: true } };
+  const full = { ...counted, term: "FULLMARK" };
   const cases = [
     ["null hit", grouped, grouped],
     ["duplicate sources", grouped, query],
     ["missing counts", grouped, query],
     ["unexpected counts", query, grouped],
     ["wrong source", within, query],
+    [
+      "missing window",
+      { ...query, selection: { kind: "fragments", offset: 0, count: true } },
+      query,
+    ],
+    ["inexact short page", counted, counted],
+    ["inexact empty page", counted, counted],
+    ["full inexact unknown continuation", full, full],
   ];
-  for (const [label, request, workerQuery] of cases) {
-    const p = peer(t, root);
-    const c = bindOwnedFixtureChild(p.child, "restricted", {
-      expectedRuntime: actualRuntime(),
-      validateReply,
-      allowSelection: true,
-      resultOf: (message) => message.result,
+  for (const [label, request, workerQuery] of cases)
+    await t.test(label, async (t) => {
+      const p = peer(t, root);
+      const c = bindOwnedFixtureChild(p.child, "restricted", {
+        expectedRuntime: actualRuntime(),
+        validateReply,
+        allowSelection: true,
+        resultOf: (message) => message.result,
+      });
+      bindMarkdownReadChannel(p.worker, root, mode, token, true, true);
+      await c.ready;
+      // Capture a genuine worker frame before delivering it to the owned session.
+      let reply;
+      const send = p.worker.send;
+      p.worker.send = (message) => {
+        reply = message;
+      };
+      const pending = c.search(request);
+      await Promise.resolve();
+      if (workerQuery !== request) {
+        // Use a fresh worker request ID for the alternate projection, then bind
+        // its response to the pending request to isolate selection validation.
+        p.worker.emit("message", { v: VERSION, id: 2, op: "search", input: workerQuery });
+        reply.id = 1;
+      }
+      const valid = () => validateReply(reply, "search", 1, "restricted", 5);
+      assert(valid(), label);
+      const { result } = reply;
+      if (label === "null hit") {
+        assert.equal(result.matchCounts.length, 1);
+        result.hits[0] = null;
+        assert.equal(valid(), false);
+      } else if (label === "duplicate sources") {
+        assert.equal(result.hits.length, 2);
+        result.matchCounts = result.hits.map(({ sourceId }) => ({
+          sourceId,
+          count: 2,
+          complete: true,
+        }));
+        assert(valid());
+      } else if (label === "wrong source") {
+        assert.notEqual(result.hits[0].sourceId, within.selection.sourceId);
+      } else if (label === "inexact short page" || label === "inexact empty page") {
+        assert.equal(result.hits.length, 2);
+        if (label === "inexact empty page") {
+          result.hits = [];
+          result.originalStamps = [];
+          result.window.total = 0;
+        }
+        result.window.exact = false;
+        result.window.hasNext = null;
+      } else if (label === "full inexact unknown continuation") {
+        assert.equal(result.hits.length, 5);
+        result.window.exact = false;
+        result.window.hasNext = null;
+        assert(valid());
+        p.child.emit("message", reply);
+        assert.deepEqual(await pending, result);
+        assert.equal(c.failed(), false);
+        p.worker.send = send;
+        await c.close();
+        await c.exited;
+        return;
+      }
+      p.child.emit("message", reply);
+      await assert.rejects(pending, { message: "BAD_RESPONSE" }, label);
+      await c.exited;
+      assert.equal(c.failed(), true, label);
+      assert.deepEqual(p.signals, ["SIGTERM"], label);
+      await assert.rejects(c.search(query), { message: "CLOSED" }, label);
     });
-    bindMarkdownReadChannel(p.worker, root, mode, token, true, true);
-    await c.ready;
-    // Capture a genuine worker frame before delivering it to the owned session.
-    let reply;
-    p.worker.send = (message) => {
-      reply = message;
-    };
-    const pending = c.search(request);
-    await Promise.resolve();
-    if (workerQuery !== request) {
-      // Use a fresh worker request ID for the alternate projection, then bind
-      // its response to the pending request to isolate selection validation.
-      p.worker.emit("message", { v: VERSION, id: 2, op: "search", input: workerQuery });
-      reply.id = 1;
-    }
-    const valid = () => validateReply(reply, "search", 1, "restricted", 5);
-    assert(valid(), label);
-    const { result } = reply;
-    if (label === "null hit") {
-      assert.equal(result.matchCounts.length, 1);
-      result.hits[0] = null;
-      assert.equal(valid(), false);
-    } else if (label === "duplicate sources") {
-      assert.equal(result.hits.length, 2);
-      result.matchCounts = result.hits.map(({ sourceId }) => ({
-        sourceId,
-        count: 2,
-        complete: true,
-      }));
-      assert(valid());
-    } else if (label === "wrong source") {
-      assert.notEqual(result.hits[0].sourceId, within.selection.sourceId);
-    }
-    p.child.emit("message", reply);
-    await assert.rejects(pending, { message: "BAD_RESPONSE" }, label);
-    await c.exited;
-    assert.equal(c.failed(), true, label);
-    assert.deepEqual(p.signals, ["SIGTERM"], label);
-    await assert.rejects(c.search(query), { message: "CLOSED" }, label);
-  }
 });
 
 test("copied startup rejects legacy arguments and malformed or truncated private prefixes", async (t) => {
