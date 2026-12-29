@@ -176,6 +176,17 @@ test("right leaf is explicit, deferred and singular; status and panel share even
   assert.equal(button.textContent, "Открыть поиск OKP");
   await button.listeners.get("click")();
   assert.equal(h.searchCount(), 1);
+  const [progress, actions] = h.panel.contentEl.children[2].children;
+  const [start, pause, resume] = actions.children;
+  h.emit({ phase: "paused", dirty: true });
+  assert.match(panelText(h.panel), /На паузе.*Требуется сверка/u);
+  assert.equal(start.textContent, "Начать сверку");
+  assert.equal(pause.textContent, "Пауза после этапа");
+  assert.equal(resume.textContent, "Возобновить");
+  assert.equal(start.disabled, true);
+  assert.equal(pause.disabled, true);
+  assert.equal(resume.disabled, false);
+  assert.equal(progress.hidden, true);
   h.emit({
     phase: "reconciled",
     aggregate: { status: "reconciled", planned: 5, outcomes: { partial: 1 } },
