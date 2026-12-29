@@ -106,6 +106,18 @@ const RU = Object.freeze({
   "Find matches in document": "Найти совпадения в документе",
   "By documents": "По документам",
   "All fragments": "Все фрагменты",
+  Documents: "Документы",
+  Fragments: "Фрагменты",
+  "Result mode": "Режим поиска",
+  "Results per page": "Результатов на странице",
+  "In this document": "В этом документе",
+  "Total unknown": "Общее число неизвестно",
+  "More results unknown": "Наличие следующих результатов неизвестно",
+  "Page limit reached": "Достигнут предел страниц",
+  "Indexed candidates": "Кандидаты в индексе",
+  "Verified on page": "Проверено на странице",
+  "Copied index · coverage may be partial · freshness unverified · withheld on page: ":
+    "Индекс копии · покрытие может быть неполным · актуальность не подтверждена · не показано на странице: ",
   Previous: "Назад",
   Next: "Далее",
   "Search Markdown, PDF and DOCX": "Поиск Markdown, PDF и DOCX",
@@ -181,6 +193,21 @@ function matchCountLabel(locale, count, complete) {
   return (complete ? "" : "≥") + count + " " + text;
 }
 
+function indexedStatus(locale, window) {
+  const documents = window.kind === "sources";
+  const count = window.total;
+  const forms =
+    searchLocale(locale) === "ru"
+      ? documents
+        ? ["документ", "документа", "документов"]
+        : ["фрагмент", "фрагмента", "фрагментов"]
+      : documents
+        ? ["document", "documents"]
+        : ["fragment", "fragments"];
+  const prefix = searchLocale(locale) === "ru" ? "В индексе найдено " : "Found in index: ";
+  return prefix + (window.exact ? "" : "≥") + count + " " + plural(locale, count, forms);
+}
+
 function resultStatus(locale, count, documents) {
   if (searchLocale(locale) !== "ru") {
     const label = documents ? "verified document" : "verified fragment";
@@ -218,4 +245,11 @@ function searchFailure(locale, code, automatic, mixed) {
   );
 }
 
-module.exports = { searchLocale, translate, matchCountLabel, resultStatus, searchFailure };
+module.exports = {
+  searchLocale,
+  translate,
+  matchCountLabel,
+  indexedStatus,
+  resultStatus,
+  searchFailure,
+};

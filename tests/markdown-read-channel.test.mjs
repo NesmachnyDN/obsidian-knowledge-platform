@@ -96,6 +96,44 @@ test(
   },
 );
 
+async function checkCopiedPageSizes(session, q) {
+  const flat = await session.search(q("GROUPMARK"));
+  for (const limit of [5, 10, 20]) {
+    const selection = { kind: "fragments", offset: 0, count: true };
+    const page = await session.search({ ...q("GROUPMARK"), limit, selection });
+    assert.deepEqual(page.hits.slice(0, 5), flat.hits);
+    assert.equal(page.hits.length, limit);
+    assert.equal(page.window.total, 102);
+    assert.equal(page.window.hasNext, true);
+    assert(
+      Buffer.byteLength(JSON.stringify({ v: VERSION, id: 1, ok: true, result: page })) <=
+        MAX_RESPONSE_BYTES,
+    );
+  }
+  await assert.rejects(session.search({ ...q("GROUPMARK"), limit: 10 }), /BAD_REQUEST/u);
+  for (const selection of [
+    { kind: "fragments", offset: 0, count: false },
+    {
+      kind: "fragments",
+      offset: 0,
+      get count() {
+        throw Error("getter must not execute");
+      },
+    },
+    { kind: "fragments", offset: -1, count: true },
+  ])
+    await assert.rejects(session.search({ ...q("GROUPMARK"), selection }), /BAD_REQUEST/u);
+  const last = await session.search({
+    ...q("GROUPMARK"),
+    limit: 20,
+    selection: { kind: "fragments", offset: 100, count: true },
+  });
+  assert.equal(last.hits.length, 2);
+  assert.equal(last.window.hasNext, false);
+  assert.equal(flat.window, undefined);
+  return flat;
+}
+
 test("fixed copied reader frames verified mixed hits and subtree-relative originals", async (t) => {
   const { root, vault, notes, run, token: previous, pdf } = await corpus(t);
   writeFileSync(join(notes, "note.md"), "COPYMARK\n" + "GROUPMARK\n".repeat(100));
@@ -183,7 +221,7 @@ test("fixed copied reader frames verified mixed hits and subtree-relative origin
     hit.sourcePath = "../" + path;
     assert(!valid(streamedPracticalReply(mode)));
   }
-  const flat = await session.search(q("GROUPMARK"));
+  const flat = await checkCopiedPageSizes(session, q);
   assert.equal(flat.hits.length, 5);
   assert(flat.hits.every((hit) => hit.sourcePath === "note.md"));
   const selection = { kind: "sources", offset: 0 };
@@ -257,6 +295,11 @@ test("owned copied sessions retire on malformed hits and selection mismatches", 
     ["missing counts", grouped, query],
     ["unexpected counts", query, grouped],
     ["wrong source", within, query],
+    [
+      "missing window",
+      { ...query, selection: { kind: "fragments", offset: 0, count: true } },
+      query,
+    ],
   ];
   for (const [label, request, workerQuery] of cases) {
     const p = peer(t, root);

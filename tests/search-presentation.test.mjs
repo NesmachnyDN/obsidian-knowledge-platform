@@ -76,7 +76,16 @@ test("copied search defaults to documents, drills down and returns to a new guar
     calls.push(query);
     const reply = await originalSearch();
     reply.hits[0].sourceId = sourceId;
-    reply.withheld = query.selection?.offset === 0 ? 4 : 1;
+    const { kind, offset } = query.selection;
+    reply.withheld = offset === 0 ? 4 : 1;
+    reply.window = {
+      kind,
+      offset,
+      total: 7,
+      exact: true,
+      hasPrevious: offset > 0,
+      hasNext: offset === 0,
+    };
     if (query.selection?.kind === "sources")
       reply.matchCounts = [{ sourceId, count: 12, complete: true }];
     return reply;
@@ -85,8 +94,10 @@ test("copied search defaults to documents, drills down and returns to a new guar
   const { modal } = f.host;
   modal.input.value = "copied";
   await modal.search();
-  assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0 });
-  assert.match(modal.status.textContent, /1 verified document \(up to 5\)/u);
+  assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0, count: true });
+  assert.match(modal.status.textContent, /7 documents/u);
+  assert.equal(modal.modeButtons[0].attr["aria-pressed"], "true");
+  assert.doesNotMatch(modal.groupControls.textContent, /1–5/u);
   const result = modal.results.children[0].children[0];
   assert.equal(result.children[0].children[0].textContent, "Note.md");
   assert.equal(result.children[0].children[1].textContent, "12 matches");
@@ -96,21 +107,21 @@ test("copied search defaults to documents, drills down and returns to a new guar
   assert.doesNotMatch(result.textContent, /FTS match/u);
   const control = (text) => modal.groupControls.children.find((el) => el.textContent === text);
   const checkPages = async (first) => {
-    assert.match(modal.coverage.textContent, /Withheld: 4/u);
-    assert.equal(control("Previous"), undefined);
+    assert.match(modal.coverage.textContent, /withheld on page: 4/u);
+    assert.equal(control("Previous").disabled, true);
     const next = control("Next");
     assert(next);
     await next.handlers.click();
-    assert.deepEqual(calls.at(-1).selection, { ...first, offset: 5 });
-    assert.match(modal.coverage.textContent, /Withheld: 1/u);
-    assert.equal(control("Next"), undefined);
+    assert.deepEqual(calls.at(-1).selection, { ...first, offset: 5, count: true });
+    assert.match(modal.coverage.textContent, /withheld on page: 1/u);
+    assert.equal(control("Next").disabled, true);
     const previous = control("Previous");
     assert(previous);
     const pageCalls = calls.length;
     await next.handlers.click();
     assert.equal(calls.length, pageCalls);
     await previous.handlers.click();
-    assert.deepEqual(calls.at(-1).selection, first);
+    assert.deepEqual(calls.at(-1).selection, { ...first, count: true });
     await previous.handlers.click();
     assert.equal(calls.length, pageCalls + 1);
   };
@@ -120,17 +131,23 @@ test("copied search defaults to documents, drills down and returns to a new guar
   );
   assert(drill);
   await drill.handlers.click();
-  assert.deepEqual(calls.at(-1).selection, { kind: "source", sourceId, offset: 0 });
-  assert.match(modal.status.textContent, /1 verified fragment \(up to 5\)/u);
+  assert.deepEqual(calls.at(-1).selection, { kind: "source", sourceId, offset: 0, count: true });
+  assert.match(modal.status.textContent, /7 fragments/u);
   assert.doesNotMatch(modal.results.children[0].textContent, /12 matches/u);
   await checkPages({ kind: "source", sourceId, offset: 0 });
   const back = control("By documents");
   assert(back);
   await back.handlers.click();
-  assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0 });
-  const all = modal.groupControls.children.find((el) => el.textContent === "All fragments");
-  await all.handlers.click();
-  assert.equal(Object.hasOwn(calls.at(-1), "selection"), false);
+  assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0, count: true });
+  await modal.modeButtons[1].handlers.click();
+  assert.deepEqual(calls.at(-1).selection, { kind: "fragments", offset: 0, count: true });
+  await control("Next").handlers.click();
+  const size = modal.pageControls.size;
+  size.value = "10";
+  await size.handlers.change();
+  assert.equal(calls.at(-1).limit, 10);
+  assert.equal(calls.at(-1).selection.offset, 0);
+  assert.equal(calls.at(-1).term, "copied");
   const n = calls.length;
   await drill.handlers.click();
   assert.equal(calls.length, n);

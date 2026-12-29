@@ -221,6 +221,12 @@ function createObservedSearchModal(
           response.withheld < 0
         )
           throw Error("MISMATCH");
+        if (copied && response.window)
+          return (
+            tr(
+              "Copied index · coverage may be partial · freshness unverified · withheld on page: ",
+            ) + response.withheld
+          );
         return (
           (copied
             ? tr(

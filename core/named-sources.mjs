@@ -262,19 +262,20 @@ export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, co
           : undefined,
         memo?.resolve,
       );
-      const candidates = reader.search(
+      const selected = reader.search(
         query.term,
         query.predicate,
         query.limit,
         withSpan,
         query.selection ?? null,
       );
+      const candidates = selected.hits ?? selected;
       const counts =
         practical && withSpan && query.selection?.kind === "sources"
           ? reader.phraseCounts(query.term, candidates)
           : null;
       if (version.get().data_version !== current) throw Error("evidence-unavailable");
-      return { candidates, counts };
+      return { candidates, counts, window: selected.window };
     };
     const ranked = propertyOutcome(
       () => (practical ? markdown.readSnapshot(rank) : transaction(db, rank, true)),
@@ -285,7 +286,7 @@ export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, co
       if (version.get().data_version !== before) throw Error("evidence-unavailable");
       throw ranked;
     }
-    const { candidates, counts } = ranked;
+    const { candidates, counts, window } = ranked;
     const hits = practical
       ? verifyPracticalCandidates(candidates, readSource)
       : resolveCandidates(candidates, admitted, readSource, resolve);
@@ -295,6 +296,7 @@ export function bindVerifiedCandidates(db, storage, scope, markdown, resolve, co
     return {
       hits,
       withheld: candidates.length - hits.length,
+      ...(window ? { window } : {}),
       ...(counts
         ? { matchCounts: hits.map(({ sourceId }) => ({ sourceId, ...counts.get(sourceId) })) }
         : {}),

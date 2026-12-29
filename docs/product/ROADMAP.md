@@ -233,6 +233,12 @@ corpus counts from bounded verified candidates. A core selection increment
 alone does not remove this operational acceptance blocker. Preserve #204
 lifecycle and the existing synthetic/strict audit contracts.
 
+[#241](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/241) follows #240 in the P1 operational queue. Qualify admitted indexed counts, verified document and fragment pages, bounded page sizes and original navigation in the existing PREPROD host after protected delivery. Machine top-K shares retrieval and can omit counting and page state. Agent integration requires separate approval.
+
+[#243](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/243) and [#244](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/244) follow current #241 and dependent P1 operational/manual-acceptance blockers (#204/#205/#215), before #242: compact right status statistics and operational-first search presentation, preserving required coverage/verification disclosures and existing PREPROD acceptance.
+
+[#242](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/242#issuecomment-8176276163) queues the full-source quality audit and remediation after current P1 operational and manual-acceptance blockers and before substantial P2 feature development.
+
 ## Canonical evidence and search quality follow-ups
 
 Owner-directed 2026-12-21; see

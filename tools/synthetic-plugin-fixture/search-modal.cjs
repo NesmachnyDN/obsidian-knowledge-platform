@@ -1,5 +1,5 @@
-const { translate, searchFailure } = require("../internal/search-locale.cjs");
-const { validSearch } = require("../fixture-child-protocol.mjs");
+const { translate } = require("../internal/search-locale.cjs");
+const { runSearch } = require("./search-interaction.cjs");
 const {
   MD_SCALE_PROFILE,
   BATCHED_PDF_PROFILE,
@@ -9,7 +9,6 @@ const {
 
 const {
   searchForm,
-  propertyPredicate,
   updateFilterSummary,
   createStatus,
   createResults,
@@ -21,6 +20,9 @@ const {
   sourceMatchesButton,
   copiedResultStatus,
   renderGroupingControls,
+  modeControls,
+  setMode,
+  setModalBusy,
   styleModal,
   SECONDARY,
 } = require("../internal/search-presentation.cjs");
@@ -33,10 +35,6 @@ const { DOCX_SCALE_PROFILE } = require("../../core/docx-scale-evidence.mjs");
 // Clip only the excerpt body to 240 code points and four lines. The clipping
 // ellipsis is presentation, not part of the delivered excerpt, so an excerpt
 // that itself ends with the ellipsis can never be mistaken for a clipped one.
-function automaticFilter(plugin, query) {
-  return plugin.copied && query.predicate?.type === "auto";
-}
-
 function clippedExcerpt(text) {
   const segments = text.split(LINE_BREAK);
   // A "line" is text between separators: exactly EXCERPT_LINES lines allow
@@ -95,25 +93,6 @@ function resultLocation(hit, plugin, observed, response) {
       ? hit.sourcePath
       : (observed ? (hit.sourcePath ?? hit.sourceId) : hit.sourceId) + ".md";
   return path + ":" + hit.line;
-}
-
-function setModalBusy(modal, waitForIdle, value) {
-  modal.busy = value;
-  if (waitForIdle) {
-    if (value) {
-      const idle = Promise.withResolvers();
-      modal.idle = idle.promise;
-      modal.finishOperation = idle.resolve;
-    } else {
-      modal.finishOperation?.();
-      modal.finishOperation = undefined;
-    }
-  }
-  if (modal.closed) return;
-  modal.input.disabled = value;
-  modal.submit.disabled = value;
-  for (const field of [modal.filter.key, modal.filter.type, modal.filter.value, modal.filter.reset])
-    if (field) field.disabled = value;
 }
 
 function closeModal(modal, plugin, dismissed) {
@@ -342,7 +321,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       this.generation = 0;
       this.setTitle(searchTitle(plugin));
       styleModal(this);
-      if (plugin.verified)
+      if (plugin.verified && !plugin.copied)
         this.contentEl.createEl("p", {
           text:
             (plugin.copied ? tr("Pilot copy · originals read-only. ") : "") +
@@ -356,6 +335,11 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
         plugin.copied,
       );
       Object.assign(this, { input, submit, filter });
+      this.pageSize = 5;
+      if (plugin.copied) {
+        this.modeButtons = modeControls(form, this);
+        setMode(this, "sources");
+      }
       this.status = createStatus(this.contentEl);
       if (observed) this.coverage = createStatus(this.contentEl, true);
       this.results = createResults(this.contentEl, this.locale);
@@ -393,6 +377,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       this.pins = undefined;
       this.results.empty();
       this.groupControls?.empty();
+      this.pageControls = undefined;
       if (observed) this.coverage.textContent = "";
     }
 
@@ -416,55 +401,8 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       ];
     }
 
-    async search(selection = { kind: "sources", offset: 0 }) {
-      if (this.closed || this.busy) return;
-      this.generation++;
-      this.clear();
-      const term = this.input.value;
-      if (!validSearch({ term, predicate: null, limit: 5 }) || /\p{Cc}/u.test(term)) {
-        this.status.textContent = tr("Enter a valid search term (1–256 characters).");
-        return;
-      }
-      const snapshot = this.fields();
-      const query = {
-        term,
-        predicate: propertyPredicate(...snapshot.slice(1)),
-        limit: 5,
-        ...(plugin.copied && selection ? { selection } : {}),
-      };
-      if (!validSearch(query, Boolean(plugin.copied))) {
-        this.status.textContent = tr(
-          plugin.copied
-            ? "Enter a valid property key and value, or leave both empty."
-            : "Enter a valid property key, type and value, or leave the filter empty.",
-        );
-        return;
-      }
-      const generation = this.generation;
-      const current = () =>
-        !this.closed &&
-        this.generation === generation &&
-        this.fields().every((value, i) => value === snapshot[i]);
-      this.setBusy(true);
-      this.status.textContent = tr("Searching…");
-      plugin.query = query;
-      try {
-        const response = await plugin.search(current);
-        if (!canDisclose(this, plugin, current)) return;
-        this.render(response);
-      } catch (error) {
-        if (current()) {
-          this.clear();
-          this.status.textContent = searchFailure(
-            this.locale,
-            error?.message,
-            automaticFilter(plugin, query),
-            plugin.mixed,
-          );
-        }
-      } finally {
-        this.setBusy(false);
-      }
+    search(selection = { kind: this.mode, offset: 0 }, focus) {
+      return runSearch(this, plugin, selection, focus, canDisclose);
     }
 
     render(response) {

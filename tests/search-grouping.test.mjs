@@ -233,6 +233,86 @@ test("practical v8 verified pages select distinct sources and recheck original r
   assert.deepEqual(search(within(id)).hits, []);
 });
 
+test("counted windows preserve ranked evidence and exclude denied sources", async (t) => {
+  const notes = new Map(
+    Array.from({ length: 13 }, (_, i) => [
+      `note-${i}.md`,
+      i === 0 ? Buffer.from((term + "\n").repeat(6)) : manual,
+    ]),
+  );
+  const { search, query, admitted, originals } = await practicalFixture(t, notes);
+  const ids = [...admitted.keys()];
+  admitted.delete(ids[12]);
+  const machine = search(null);
+  assert.equal(machine.window, undefined);
+  for (const [kind, total] of [
+    ["sources", 12],
+    ["fragments", 17],
+  ]) {
+    for (const limit of [5, 10, 20]) {
+      const seen = new Set();
+      for (let offset = 0; offset < total; offset += limit) {
+        const reads = [];
+        const result = search({ kind, offset, count: true }, { ...query, limit }, (path) => {
+          reads.push(path);
+          return originals.get(path);
+        });
+        assert.deepEqual(result.window, {
+          kind,
+          offset,
+          total,
+          exact: true,
+          hasPrevious: offset > 0,
+          hasNext: offset + limit < total,
+        });
+        assert.equal(reads.length, new Set(result.hits.map((hit) => hit.sourceId)).size);
+        if (kind === "fragments" && !offset)
+          assert.deepEqual(result.hits.slice(0, 5), machine.hits);
+        for (const hit of result.hits) {
+          assert.notEqual(hit.sourceId, ids[12]);
+          assert.equal(
+            hit.excerpt,
+            originals.get(hit.sourcePath).subarray(hit.start, hit.end).toString(),
+          );
+          seen.add(kind === "sources" ? hit.sourceId : hit.sourceId + hit.id);
+        }
+      }
+      assert.equal(seen.size, total);
+    }
+  }
+  const page = { kind: "sources", offset: 0, count: true };
+  for (const total of [12, 10, 5, 1, 0]) {
+    for (const id of ids.slice(total)) admitted.delete(id);
+    const offset = Math.max(0, Math.ceil(total / 5) - 1) * 5;
+    const result = search({ ...page, offset });
+    assert.equal(result.window.total, total);
+    assert.equal(result.window.hasNext, false);
+    assert.equal(result.hits.length, total - offset);
+  }
+});
+
+test("counted source windows consume withheld evidence and recheck admission", async (t) => {
+  const { search, admitted, originals, query } = await practicalFixture(
+    t,
+    new Map([["book.md", many]]),
+  );
+  const sourceId = [...admitted.keys()][0];
+  const selection = { ...within(sourceId), count: true };
+  assert.equal(search(selection).window.total, 101);
+  assert.equal(search({ ...selection, offset: 100 }).window.hasNext, false);
+  originals.delete("book.md");
+  const stale = search(selection, query, () => {
+    throw Object.assign(Error(), { code: "ENOENT" });
+  });
+  assert.equal(stale.withheld, 5);
+  assert.equal(stale.hits.length, 0);
+  assert.equal(stale.window.hasNext, true);
+  admitted.delete(sourceId);
+  assert.equal(search(selection).window.total, 0);
+  assert.throws(() => search({ ...selection, offset: 5 }), /evidence-unavailable/u);
+  assert.throws(() => search({ ...selection, count: false }), /invalid-search-selection/u);
+});
+
 test("practical grouped ranking promotes matching basenames but not matching folder names", async (t) => {
   const { search, query } = await practicalFixture(
     t,
@@ -277,6 +357,10 @@ test("frequent sparse-source pages, rare queries and navigation rechecks use bou
   const scenarios = [
     ["flat-frequent", () => search(null, frequent)],
     ["group-frequent", () => search(group, frequent)],
+    ...[5, 10, 20].map((limit) => [
+      `counted-group-${limit}`,
+      () => search({ ...group, offset: 0, count: true }, { ...frequent, limit }),
+    ]),
     ["group-deep", () => search(deep, frequent)],
     ["flat-rare", () => search(null, rare)],
     ["group-rare", () => search(group, rare)],

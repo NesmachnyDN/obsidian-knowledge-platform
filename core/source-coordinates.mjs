@@ -20,24 +20,30 @@ export function isNamedSourceId(id) {
   return typeof id === "string" && SOURCE_ID.test(id);
 }
 
+function validSearchOffset(offset) {
+  return Number.isSafeInteger(offset) && offset >= 0 && offset <= 100_000;
+}
+
 // A source selection is a bounded query projection, never a path or authority.
 export function validSearchSelection(selection, id = isNamedSourceId) {
   if (
     !selection ||
     Object.getPrototypeOf(selection) !== Object.prototype ||
-    !["sources", "source"].includes(selection.kind)
+    !["sources", "source", "fragments"].includes(selection.kind)
   )
     return false;
   const keys = Object.keys(selection);
-  const fields = selection.kind === "sources" ? ["kind", "offset"] : ["kind", "sourceId", "offset"];
+  const fields = selection.kind === "source" ? ["kind", "sourceId", "offset"] : ["kind", "offset"];
+  if (Object.hasOwn(selection, "count")) {
+    if (selection.count !== true) return false;
+    fields.push("count");
+  }
   if (selection.kind === "sources" && keys.length === 1 && keys[0] === "kind") return true;
   return (
     keys.length === fields.length &&
     fields.every((key) => Object.hasOwn(selection, key)) &&
     (selection.kind !== "source" || id(selection.sourceId)) &&
-    Number.isSafeInteger(selection.offset) &&
-    selection.offset >= 0 &&
-    selection.offset <= 100_000
+    validSearchOffset(selection.offset)
   );
 }
 

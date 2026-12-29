@@ -1,6 +1,6 @@
 // Shared presentation for the modal and the future native ItemView.
 // Use the host theme; nothing here owns a search session or discloses new data.
-const { translate, matchCountLabel, resultStatus } = require("./search-locale.cjs");
+const { translate, matchCountLabel, indexedStatus, resultStatus } = require("./search-locale.cjs");
 const { markText } = require("./search-highlight.cjs");
 const INPUT = "width: 100%; min-width: 0; box-sizing: border-box; height: 36px;";
 const LABEL = "display: grid; gap: 5px; min-width: 0; font-size: 0.85em; font-weight: 500;";
@@ -334,42 +334,126 @@ function sourceMatchesButton(row, modal, hit, permitted) {
 }
 
 function copiedResultStatus(response, selection, locale = "en") {
-  return resultStatus(locale, response.hits.length, selection?.kind === "sources");
+  return response.window
+    ? indexedStatus(locale, response.window)
+    : resultStatus(locale, response.hits.length, selection?.kind === "sources");
 }
 
-// Each page is a new guarded query: do not leave previous page hit handles
-// active or infer an exhaustive count from verified, bounded candidates.
+function setModalBusy(modal, waitForIdle, value) {
+  modal.busy = value;
+  if (waitForIdle) {
+    if (value) {
+      const idle = Promise.withResolvers();
+      modal.idle = idle.promise;
+      modal.finishOperation = idle.resolve;
+    } else {
+      modal.finishOperation?.();
+      modal.finishOperation = undefined;
+    }
+  }
+  if (modal.closed) return;
+  modal.input.disabled = value;
+  modal.submit.disabled = value;
+  for (const button of modal.modeButtons ?? []) button.disabled = value;
+  if (modal.pageControls) modal.pageControls.size.disabled = value;
+  for (const field of [modal.filter.key, modal.filter.type, modal.filter.value, modal.filter.reset])
+    if (field) field.disabled = value;
+}
+
+function setMode(modal, kind) {
+  modal.mode = kind;
+  modal.modeButtons.forEach((button, i) => {
+    const active = i === (kind === "sources" ? 0 : 1);
+    button.setAttribute("aria-pressed", String(active));
+    button.setAttribute("class", active ? "mod-cta" : "");
+  });
+}
+
+function modeControls(form, modal) {
+  const group = form.createEl("div", {
+    attr: {
+      role: "group",
+      "aria-label": translate(modal.locale, "Result mode"),
+      style: "display:flex; flex-wrap:wrap; gap:4px; min-width:0;",
+    },
+  });
+  return ["sources", "fragments"].map((kind, index) => {
+    const button = modeButton(
+      group,
+      translate(modal.locale, index ? "Fragments" : "Documents"),
+      () => {
+        if (modal.busy || modal.closed || modal.mode === kind) return;
+        setMode(modal, kind);
+        if (modal.shown) return modal.search();
+      },
+      " flex:1 1 100px;",
+    );
+    return button;
+  });
+}
+
+function pageLabel(locale, response, size) {
+  const { offset, total, exact, kind } = response.window;
+  const count = response.hits.length;
+  const tr = (key) => translate(locale, key);
+  const scope = kind === "source" ? tr("In this document") + " · " : "";
+  const verified = tr("Verified on page") + " " + count;
+  if (!exact) return scope + verified + " · " + tr("Total unknown");
+  if (!total) return scope + verified + " · 0";
+  const page = tr("Page ") + (Math.floor(offset / size) + 1) + "/" + Math.ceil(total / size);
+  const range = response.withheld ? verified : `${offset + 1}–${offset + count}`;
+  return scope + range + tr(" of ") + total + " · " + page;
+}
+
 function renderGroupingControls(modal, selection, response, permit) {
   const container = modal.groupControls;
   container.empty();
   const generation = modal.generation;
-  const hits = modal.hits;
   const current = () =>
-    !modal.closed && modal.shown && modal.generation === generation && modal.hits === hits;
-  const search = (next) => () => {
-    if (permit(current)) return modal.search(next);
+    !modal.closed && !modal.busy && modal.shown && modal.generation === generation;
+  const tr = (key) => translate(modal.locale, key);
+  const size = modal.pageSize;
+  const window = response.window;
+  const offset = selection.offset;
+  const next = window?.hasNext === true && offset + size <= 100_000;
+  const label = window ? pageLabel(modal.locale, response, size) : tr("Total unknown");
+  const note =
+    window?.hasNext === null
+      ? tr("More results unknown")
+      : window?.hasNext && !next
+        ? tr("Page limit reached")
+        : "";
+  const status = createStatus(container, true);
+  status.setAttribute("style", SECONDARY + " flex:1 0 100%; margin:0;");
+  status.textContent = label + (note ? " · " + note : "");
+  const go = (target, focus) => () => {
+    if (permit(current)) return modal.search(target, focus);
   };
-  if (selection?.kind !== "sources")
-    modeButton(
-      container,
-      translate(modal.locale, "By documents"),
-      search({ kind: "sources", offset: 0 }),
-    );
-  if (selection) modeButton(container, translate(modal.locale, "All fragments"), search(null));
-  if (!selection) return;
-  const offset = selection.offset ?? 0;
-  if (offset > 0)
-    modeButton(
-      container,
-      translate(modal.locale, "Previous"),
-      search({ ...selection, offset: Math.max(0, offset - 5) }),
-    );
-  if (response.hits.length + (response.withheld ?? 0) === 5 && offset < 100_000)
-    modeButton(
-      container,
-      translate(modal.locale, "Next"),
-      search({ ...selection, offset: offset + 5 }),
-    );
+  if (selection.kind === "source")
+    modeButton(container, tr("By documents"), go(modal.returnPage, "previous"));
+  const previous = modeButton(
+    container,
+    tr("Previous"),
+    go({ ...selection, offset: offset - size }, "previous"),
+  );
+  previous.disabled = !window?.hasPrevious;
+  const forward = modeButton(
+    container,
+    tr("Next"),
+    go({ ...selection, offset: offset + size }, "next"),
+  );
+  forward.disabled = !next;
+  const select = field(container, tr("Results per page"), "select");
+  for (const value of ["5", "10", "20"])
+    select.createEl("option", { text: value, attr: { value } });
+  select.value = String(size);
+  select.addEventListener("change", () => {
+    if (!permit(current) || !["5", "10", "20"].includes(select.value)) return;
+    modal.pageSize = Number(select.value);
+    modal.returnPage = { kind: "sources", offset: 0 };
+    return modal.search({ ...selection, offset: 0 }, "size");
+  });
+  modal.pageControls = { previous, next: forward, size: select };
 }
 
 function styleModal(modal) {
@@ -395,6 +479,9 @@ module.exports = {
   sourceMatchesButton,
   copiedResultStatus,
   renderGroupingControls,
+  modeControls,
+  setMode,
+  setModalBusy,
   styleModal,
   SECONDARY,
 };

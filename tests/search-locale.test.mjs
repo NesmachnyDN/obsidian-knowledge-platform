@@ -56,6 +56,18 @@ test("Russian match and document plurals preserve lower-bound disclosures", () =
   assert.match(resultStatus("ru", 5, false), /5 проверенных фрагментов/u);
   assert.match(resultStatus("ru", 0, true), /Корпус проверен не полностью/u);
   assert.equal(matchCountLabel("en", 1, true), "1 match");
+  assert.equal(
+    locale.indexedStatus("ru", { total: 12, exact: true, kind: "sources" }),
+    "В индексе найдено 12 документов",
+  );
+  assert.equal(
+    locale.indexedStatus("ru", { total: 22, exact: false, kind: "fragments" }),
+    "В индексе найдено ≥22 фрагмента",
+  );
+  assert.equal(
+    locale.indexedStatus("en", { total: 1, exact: true, kind: "sources" }),
+    "Found in index: 1 document",
+  );
 });
 
 test("display-only highlighting is exact, token-aware and never inserts HTML", () => {
