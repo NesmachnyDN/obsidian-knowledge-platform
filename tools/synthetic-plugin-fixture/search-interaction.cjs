@@ -38,9 +38,11 @@ function restorePageFocus(modal, focus) {
   (button.disabled ? modal.pageControls.size : button).focus();
 }
 
-function finishSearch(modal, current, retryFocus) {
+function finishSearch(modal, current, retryFocus, pageFocus) {
   modal.setBusy(false);
-  if (retryFocus && current() && !modal.submit.disabled) modal.submit.focus();
+  if (!current()) return;
+  if (retryFocus && !modal.submit.disabled) modal.submit.focus();
+  else restorePageFocus(modal, pageFocus);
 }
 
 async function runSearch(modal, plugin, selection, focus, canDisclose) {
@@ -60,11 +62,12 @@ async function runSearch(modal, plugin, selection, focus, canDisclose) {
   modal.status.textContent = translate(modal.locale, "Searching…");
   plugin.query = query;
   let retryFocus = false;
+  let pageFocus;
   try {
     const response = await plugin.search(current);
     if (!canDisclose(modal, plugin, current)) return;
     modal.render(response);
-    restorePageFocus(modal, focus);
+    pageFocus = focus;
   } catch (error) {
     if (current()) {
       modal.clear();
@@ -85,7 +88,7 @@ async function runSearch(modal, plugin, selection, focus, canDisclose) {
       );
     }
   } finally {
-    finishSearch(modal, current, retryFocus);
+    finishSearch(modal, current, retryFocus, pageFocus);
   }
 }
 

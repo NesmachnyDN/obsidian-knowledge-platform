@@ -166,6 +166,16 @@ test("copied search defaults to documents, drills down and returns to a new guar
   assert.equal(result.children[1].textContent, "Line 1");
   assert.doesNotMatch(result.textContent, /FTS match/u);
   const control = (text) => modal.groupControls.children.find((el) => el.textContent === text);
+  const focused = [];
+  const render = modal.render.bind(modal);
+  modal.render = (response) => {
+    render(response);
+    for (const [name, element] of Object.entries(modal.pageControls)) {
+      element.focus = () => {
+        if (!element.disabled && !modal.closed) focused.push(name);
+      };
+    }
+  };
   const checkPages = async (first) => {
     const documents = first.kind === "sources";
     assert.match(
@@ -179,7 +189,8 @@ test("copied search defaults to documents, drills down and returns to a new guar
     assert.equal(control("Previous").disabled, true);
     const next = control("Next");
     assert(next);
-    await next.handlers.click();
+    await next.activate("Enter");
+    assert.deepEqual(focused.splice(0), [documents ? "size" : "next"]);
     assert.deepEqual(calls.at(-1).selection, { ...first, offset: 5, count: true });
     assert.match(
       modal.coverage.textContent,
@@ -191,17 +202,20 @@ test("copied search defaults to documents, drills down and returns to a new guar
     );
     assert.equal(control("Next").disabled, documents);
     if (!documents) {
-      await control("Next").handlers.click();
+      await control("Next").activate("Space");
+      assert.deepEqual(focused.splice(0), ["size"]);
       assert.match(modal.groupControls.textContent, /11–12 of 12/u);
       assert.equal(control("Next").disabled, true);
-      await control("Previous").handlers.click();
+      await control("Previous").activate("Enter");
+      assert.deepEqual(focused.splice(0), ["previous"]);
     }
     const previous = control("Previous");
     assert(previous);
     const pageCalls = calls.length;
     await next.handlers.click();
     assert.equal(calls.length, pageCalls);
-    await previous.handlers.click();
+    await previous.activate("Space");
+    assert.deepEqual(focused.splice(0), ["size"]);
     assert.deepEqual(calls.at(-1).selection, { ...first, count: true });
     await previous.handlers.click();
     assert.equal(calls.length, pageCalls + 1);
@@ -222,10 +236,12 @@ test("copied search defaults to documents, drills down and returns to a new guar
   assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0, count: true });
   await modal.modeButtons[1].handlers.click();
   assert.deepEqual(calls.at(-1).selection, { kind: "fragments", offset: 0, count: true });
-  await control("Next").handlers.click();
+  await control("Next").activate("Enter");
+  assert.deepEqual(focused.splice(0), ["next"]);
   const size = modal.pageControls.size;
   size.value = "10";
   await size.handlers.change();
+  assert.deepEqual(focused.splice(0), ["size"]);
   assert.equal(calls.at(-1).limit, 10);
   assert.equal(calls.at(-1).selection.offset, 0);
   assert.equal(calls.at(-1).term, "copied");
