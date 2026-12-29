@@ -344,7 +344,7 @@ test("oversized counted pages clear copied results and retry at five on the same
 
 test("owned copied sessions retire on malformed hits and selection mismatches", async (t) => {
   const { root, notes, run } = await corpus(t);
-  writeFileSync(join(notes, "note.md"), "GROUPMARK\nGROUPMARK\n");
+  writeFileSync(join(notes, "note.md"), "GROUPMARK\nGROUPMARK\n" + "FULLMARK\n".repeat(5));
   const { token } = await run();
   const mode = COPIED_CORPUS_PROFILE;
   const validateReply = streamedPracticalReply(mode);
@@ -354,6 +354,8 @@ test("owned copied sessions retire on malformed hits and selection mismatches", 
     ...query,
     selection: { kind: "source", sourceId: "00000000-0000-4000-8000-000000000001", offset: 0 },
   };
+  const counted = { ...query, selection: { kind: "fragments", offset: 0, count: true } };
+  const full = { ...counted, term: "FULLMARK" };
   const cases = [
     ["null hit", grouped, grouped],
     ["duplicate sources", grouped, query],
@@ -365,55 +367,81 @@ test("owned copied sessions retire on malformed hits and selection mismatches", 
       { ...query, selection: { kind: "fragments", offset: 0, count: true } },
       query,
     ],
+    ["inexact short page", counted, counted],
+    ["inexact empty page", counted, counted],
+    ["full inexact unknown continuation", full, full],
   ];
-  for (const [label, request, workerQuery] of cases) {
-    const p = peer(t, root);
-    const c = bindOwnedFixtureChild(p.child, "restricted", {
-      expectedRuntime: actualRuntime(),
-      validateReply,
-      allowSelection: true,
-      resultOf: (message) => message.result,
+  for (const [label, request, workerQuery] of cases)
+    await t.test(label, async (t) => {
+      const p = peer(t, root);
+      const c = bindOwnedFixtureChild(p.child, "restricted", {
+        expectedRuntime: actualRuntime(),
+        validateReply,
+        allowSelection: true,
+        resultOf: (message) => message.result,
+      });
+      bindMarkdownReadChannel(p.worker, root, mode, token, true, true);
+      await c.ready;
+      // Capture a genuine worker frame before delivering it to the owned session.
+      let reply;
+      const send = p.worker.send;
+      p.worker.send = (message) => {
+        reply = message;
+      };
+      const pending = c.search(request);
+      await Promise.resolve();
+      if (workerQuery !== request) {
+        // Use a fresh worker request ID for the alternate projection, then bind
+        // its response to the pending request to isolate selection validation.
+        p.worker.emit("message", { v: VERSION, id: 2, op: "search", input: workerQuery });
+        reply.id = 1;
+      }
+      const valid = () => validateReply(reply, "search", 1, "restricted", 5);
+      assert(valid(), label);
+      const { result } = reply;
+      if (label === "null hit") {
+        assert.equal(result.matchCounts.length, 1);
+        result.hits[0] = null;
+        assert.equal(valid(), false);
+      } else if (label === "duplicate sources") {
+        assert.equal(result.hits.length, 2);
+        result.matchCounts = result.hits.map(({ sourceId }) => ({
+          sourceId,
+          count: 2,
+          complete: true,
+        }));
+        assert(valid());
+      } else if (label === "wrong source") {
+        assert.notEqual(result.hits[0].sourceId, within.selection.sourceId);
+      } else if (label === "inexact short page" || label === "inexact empty page") {
+        assert.equal(result.hits.length, 2);
+        if (label === "inexact empty page") {
+          result.hits = [];
+          result.originalStamps = [];
+          result.window.total = 0;
+        }
+        result.window.exact = false;
+        result.window.hasNext = null;
+      } else if (label === "full inexact unknown continuation") {
+        assert.equal(result.hits.length, 5);
+        result.window.exact = false;
+        result.window.hasNext = null;
+        assert(valid());
+        p.child.emit("message", reply);
+        assert.deepEqual(await pending, result);
+        assert.equal(c.failed(), false);
+        p.worker.send = send;
+        await c.close();
+        await c.exited;
+        return;
+      }
+      p.child.emit("message", reply);
+      await assert.rejects(pending, { message: "BAD_RESPONSE" }, label);
+      await c.exited;
+      assert.equal(c.failed(), true, label);
+      assert.deepEqual(p.signals, ["SIGTERM"], label);
+      await assert.rejects(c.search(query), { message: "CLOSED" }, label);
     });
-    bindMarkdownReadChannel(p.worker, root, mode, token, true, true);
-    await c.ready;
-    // Capture a genuine worker frame before delivering it to the owned session.
-    let reply;
-    p.worker.send = (message) => {
-      reply = message;
-    };
-    const pending = c.search(request);
-    await Promise.resolve();
-    if (workerQuery !== request) {
-      // Use a fresh worker request ID for the alternate projection, then bind
-      // its response to the pending request to isolate selection validation.
-      p.worker.emit("message", { v: VERSION, id: 2, op: "search", input: workerQuery });
-      reply.id = 1;
-    }
-    const valid = () => validateReply(reply, "search", 1, "restricted", 5);
-    assert(valid(), label);
-    const { result } = reply;
-    if (label === "null hit") {
-      assert.equal(result.matchCounts.length, 1);
-      result.hits[0] = null;
-      assert.equal(valid(), false);
-    } else if (label === "duplicate sources") {
-      assert.equal(result.hits.length, 2);
-      result.matchCounts = result.hits.map(({ sourceId }) => ({
-        sourceId,
-        count: 2,
-        complete: true,
-      }));
-      assert(valid());
-    } else if (label === "wrong source") {
-      assert.notEqual(result.hits[0].sourceId, within.selection.sourceId);
-    }
-    p.child.emit("message", reply);
-    await assert.rejects(pending, { message: "BAD_RESPONSE" }, label);
-    await c.exited;
-    assert.equal(c.failed(), true, label);
-    assert.deepEqual(p.signals, ["SIGTERM"], label);
-    await assert.rejects(c.search(query), { message: "CLOSED" }, label);
-  }
 });
 
 test("copied startup rejects legacy arguments and malformed or truncated private prefixes", async (t) => {

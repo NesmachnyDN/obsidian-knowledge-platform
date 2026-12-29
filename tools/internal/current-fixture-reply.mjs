@@ -259,6 +259,7 @@ function validWindow(window, result, limit) {
     typeof complete === "boolean" &&
     hasPrevious === offset > 0 &&
     consumed === Math.min(limit, total - offset) &&
+    (complete || consumed === limit) &&
     (offset === 0 || consumed > 0) &&
     hasNext === (total > offset + limit ? true : complete ? false : null)
   );

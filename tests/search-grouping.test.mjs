@@ -398,6 +398,26 @@ test("ranked scan counts duplicate and denied rows against the cutoff before adm
     assert.deepEqual(counted.hits, legacy);
     assert.equal(counted.window.exact, false);
   }
+  // The iterator can naturally exhaust after the count cutoff while the
+  // requested page is still short. Every admitted candidate has been counted.
+  early = 3;
+  for (const [offset, limit] of [
+    [0, 5],
+    [2, 5],
+  ]) {
+    const selection = { kind: "sources", offset };
+    const legacy = reader.search(term, null, limit, false, selection);
+    const counted = reader.search(term, null, limit, false, { ...selection, count: true });
+    assert.deepEqual(counted.hits, legacy);
+    assert.deepEqual(counted.window, {
+      kind: "sources",
+      offset,
+      total: 4,
+      exact: true,
+      hasPrevious: offset > 0,
+      hasNext: false,
+    });
+  }
 });
 
 test("distinct-source scan measures counted and legacy selection with owner eviction", (t) => {

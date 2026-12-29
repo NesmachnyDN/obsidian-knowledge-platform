@@ -221,13 +221,16 @@ function candidateSelection(request, coordinates, titleTerm, limit, signal) {
       return !this.capped || total < offset + limit;
     },
     window() {
+      // A short counted page beyond the cutoff implies natural exhaustion:
+      // visit never stops while the requested legacy page still needs rows.
+      const exact = !this.capped || total < offset + limit;
       return {
         kind: request.kind,
         offset,
         total,
-        exact: !this.capped,
+        exact,
         hasPrevious: offset > 0,
-        hasNext: total > offset + limit ? true : this.capped ? null : false,
+        hasNext: total > offset + limit ? true : exact ? false : null,
       };
     },
     titleTerm: sources ? titleTerm : undefined,
