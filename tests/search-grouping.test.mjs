@@ -318,7 +318,9 @@ test("counted source windows consume withheld evidence and recheck admission", a
 test("ranked scan counts duplicate and denied rows against the cutoff before admission", () => {
   const ids = Array.from({ length: 8 }, (_, i) => `00000000-0000-4000-8000-00000000000${i}`);
   const excerpt = Buffer.from(term);
-  let rows, visited;
+  let rows,
+    visited,
+    early = 5;
   const reads = [];
   const storage = {
     one: (id) => ({
@@ -336,7 +338,7 @@ test("ranked scan counts duplicate and denied rows against the cutoff before adm
           visited++;
           // Five admitted sources, then duplicates and denied rows. The extra
           // row would introduce a sixth admitted source if the scan continued.
-          const index = rowid <= 5 ? rowid : rowid === 120_001 ? 6 : rowid % 2;
+          const index = rowid <= early ? rowid : rowid === 120_001 ? early + 1 : rowid % 2;
           yield { sourceId: ids[index], rowid };
         }
       },
@@ -379,6 +381,22 @@ test("ranked scan counts duplicate and denied rows against the cutoff before adm
       result.hits.map((hit) => hit.sourceId),
       ids.slice(1, limit + 1),
     );
+  }
+  early = 4;
+  rows = 120_001;
+  for (const [offset, limit] of [
+    [0, 5],
+    [4, 1],
+  ]) {
+    const selection = { kind: "sources", offset };
+    const legacy = reader.search(term, null, limit, false, selection);
+    assert.deepEqual(
+      legacy.map((hit) => hit.sourceId),
+      ids.slice(offset + 1, 6),
+    );
+    const counted = reader.search(term, null, limit, false, { ...selection, count: true });
+    assert.deepEqual(counted.hits, legacy);
+    assert.equal(counted.window.exact, false);
   }
 });
 

@@ -160,10 +160,8 @@ function* scaleCandidates(storage, admit, expression, predicate, owner, selectio
     selection.sourceId,
     selection.titleTerm,
   )) {
-    if (!selection.visit() || !selection.includes(sourceId)) {
-      if (selection.capped) break;
-      continue;
-    }
+    if (!selection.visit()) break;
+    if (!selection.includes(sourceId)) continue;
     if (!decisions.has(sourceId)) {
       if (owner && decisions.size === MAX_RESULTS) decisions.delete(decisions.keys().next().value);
       if (decisions.size >= MAX_SOURCES) throw Error("invalid-scale-index");
@@ -218,7 +216,9 @@ function candidateSelection(request, coordinates, titleTerm, limit, signal) {
     visit() {
       signal?.throwIfAborted();
       if (counting && ++visited > 120_000) this.capped = true;
-      return !this.capped;
+      // The count budget is not the page-selection budget. After it is exhausted,
+      // continue only the ranked work needed by the equivalent legacy page.
+      return !this.capped || total < offset + limit;
     },
     window() {
       return {

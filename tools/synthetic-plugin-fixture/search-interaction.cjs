@@ -75,7 +75,10 @@ async function runSearch(modal, plugin, selection, focus, canDisclose) {
   modal.clear();
   const snapshot = modal.fields();
   const query = checkedQuery(modal, plugin, selection, snapshot);
-  if (!query) return;
+  if (!query) {
+    resetSourceScope(modal);
+    return;
+  }
   const generation = modal.generation;
   const current = () =>
     !modal.closed &&
@@ -93,6 +96,7 @@ async function runSearch(modal, plugin, selection, focus, canDisclose) {
     pageFocus = focus;
   } catch (error) {
     if (current()) {
+      resetSourceScope(modal);
       modal.clear();
       if (plugin.copied && error?.message === "RESULT_LIMIT" && query.limit > 5) {
         modal.pageSize = 5;

@@ -337,7 +337,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       Object.assign(this, { input, submit, filter });
       this.pageSize = 5;
       if (plugin.copied) {
-        this.modeButtons = modeControls(form, this);
+        this.modeButtons = modeControls(form, this, resetSourceScope);
         setMode(this, "sources");
         resetSourceScope(this);
       }

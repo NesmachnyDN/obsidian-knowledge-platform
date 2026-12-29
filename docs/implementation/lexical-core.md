@@ -410,10 +410,12 @@ Practical verified reads accept `selection` with `kind` equal to `sources`,
 `fragments` or `source` (the latter requires `sourceId`), an offset from 0
 through 100000 and optional `count: true`. The counted projection returns
 `window` with kind, offset, total, exact, hasPrevious and hasNext. Total counts
-admitted indexed units after filtering. At the 120000 ranked-row scan bound
-it is a lower bound and hasNext may be null. The bound applies to ranked rows
-consumed by the reader, including duplicates and denied rows. SQLite can rank
-and sort more rows before yielding the first candidate. Returned hits and withheld units
+admitted indexed units after filtering. At the 120000 ranked-row count bound
+it is a lower bound and hasNext may be null. The bound includes duplicates
+and denied rows. If the requested page is incomplete at that bound, the reader
+continues only the ranked work needed for the equivalent legacy page, not
+additional count-only work. SQLite can rank and sort more rows before yielding
+the first candidate. Returned hits and withheld units
 jointly consume the window. Only selected evidence is read and verified.
 Each offset is a fresh guarded query. Stable traversal requires an unchanged
 index and admission. Legacy top-K omits the window and has unknown continuation

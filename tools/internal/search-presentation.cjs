@@ -369,7 +369,7 @@ function setMode(modal, kind) {
   });
 }
 
-function modeControls(form, modal) {
+function modeControls(form, modal, resetSourceScope) {
   const group = form.createEl("div", {
     attr: {
       role: "group",
@@ -383,6 +383,7 @@ function modeControls(form, modal) {
       translate(modal.locale, index ? "Fragments" : "Documents"),
       () => {
         if (modal.busy || modal.closed || modal.mode === kind) return;
+        resetSourceScope(modal);
         setMode(modal, kind);
         if (modal.shown) return modal.search();
       },

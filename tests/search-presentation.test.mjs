@@ -149,7 +149,7 @@ async function checkDirectFragments(modal, calls, sourceId) {
   assert.doesNotMatch(modal.groupControls.textContent, /In this document/u);
 }
 
-async function setupCopiedPagination(t, additionalText = "copied") {
+async function setupCopiedPagination(t, additionalText = "copied", fail = () => false) {
   const { fixture } = await import("./support/copied-desktop-fixture.mjs");
   const f = fixture(t, "copied\n".repeat(12));
   for (let i = 1; i <= 6; i++) writeFileSync(join(f.directory, `Note-${i}.md`), additionalText);
@@ -158,6 +158,7 @@ async function setupCopiedPagination(t, additionalText = "copied") {
   const sourceId = "00000000-0000-4000-8000-000000000001";
   f.session.search = async (query) => {
     calls.push(query);
+    if (fail(query)) throw Error("RESULT_LIMIT");
     return copiedPage(query, sourceId, stamp);
   };
   f.operations.pinFile = (path, expected) => {
@@ -344,6 +345,31 @@ test("new query or source authority invalidation drops document scope and stale 
   await enterDocument();
   modal.input.value = "other-only";
   await checkReset(true);
+});
+
+test("failed drill-down cannot retain hidden source scope on retry or mode switch", async (t) => {
+  const { modal, calls, sourceId } = await setupCopiedPagination(
+    t,
+    "copied",
+    (query) => query.selection.kind === "source",
+  );
+  modal.input.value = "copied";
+  await modal.search();
+  const failDrill = async () => {
+    await modal.search({ kind: "source", sourceId, offset: 0 });
+    assert.equal(modal.shown, false);
+    assert.equal(modal.sourceId, undefined);
+    assert.equal(modal.returnPage, undefined);
+  };
+  await failDrill();
+  await modal.search();
+  assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0, count: true });
+  await failDrill();
+  await modal.modeButtons[1].handlers.click();
+  await modal.search();
+  assert.deepEqual(calls.at(-1).selection, { kind: "fragments", offset: 0, count: true });
+  assert.equal(modal.modeButtons[1].attr["aria-pressed"], "true");
+  assert.doesNotMatch(modal.groupControls.textContent, /In this document/u);
 });
 
 test("oversized copied page restores enabled retry focus and ignores stale errors", async (t) => {
