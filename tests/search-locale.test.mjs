@@ -9,6 +9,8 @@ import { DOCX_SCALE_PROFILE } from "../core/docx-scale-evidence.mjs";
 import { presentPractical } from "../tools/internal/practical-presentation.mjs";
 import { Modal } from "./support/modal-test-double.mjs";
 import { fixture } from "./support/copied-desktop-fixture.mjs";
+import { ItemView, statusHost } from "./support/pilot-host-harness.mjs";
+import { setImmediate as turn } from "node:timers/promises";
 
 const { searchLocale, translate, matchCountLabel, resultStatus } = locale;
 const marks = (element) =>
@@ -275,9 +277,8 @@ test("actual shared copied modal uses locale for controls, verified results and 
 test("Russian persistent view registers native command and ribbon labels, and controls retain phases", async () => {
   const { registerCopiedDesktopSearch } =
     await import("../plugin/desktop/copied-search-view.cjs").then((m) => m.default);
-  const { mountIndexControls } = await import("../plugin/desktop/copied-index-controls.cjs").then(
-    (m) => m.default,
-  );
+  const { registerOperationalIndexStatus } =
+    await import("../plugin/desktop/copied-index-controls.cjs").then((m) => m.default);
   const commands = [];
   let ribbon;
   const plugin = {
@@ -309,10 +310,23 @@ test("Russian persistent view registers native command and ribbon labels, and co
       "Возобновить сверку индекса OKP",
     ],
   );
-  const root = new Modal().contentEl;
-  const controls = mountIndexControls(root, owner, () => true, "ru");
-  assert.equal(root.children[0].attr["aria-label"], "Управление индексом");
-  assert.match(root.textContent, /На паузе.*Требуется сверка/u);
-  controls.dispose();
+  const right = statusHost("okp-index-status");
+  class RightItemView extends ItemView {
+    contentEl = new Modal().contentEl;
+  }
+  const status = registerOperationalIndexStatus(right.plugin, RightItemView, owner, () => {}, "ru");
+  right.item.listeners.get("click")();
+  await turn();
+  assert.equal(right.created, 1);
+  assert.match(right.panel.contentEl.textContent, /На паузе.*Требуется сверка/u);
+  const group = right.panel.contentEl.children[2];
+  assert.equal(group.attr["aria-label"], "Управление индексом");
+  const [start, pause, resume] = group.children[1].children;
+  assert.deepEqual(
+    [start, pause, resume].map((button) => button.textContent),
+    ["Начать сверку", "Пауза после этапа", "Возобновить"],
+  );
+  assert.deepEqual([start.disabled, pause.disabled, resume.disabled], [true, true, false]);
+  status.dispose();
   view.dispose();
 });
