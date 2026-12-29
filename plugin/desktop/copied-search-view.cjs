@@ -17,12 +17,14 @@ function makeSearchView(ItemView, { isDisposed, connect, locale }) {
     }
     async onOpen() {
       if (isDisposed() || this.searchEl) return;
+      this.openLifetime = {};
       this.searchEl = this.contentEl;
       this.unsubscribe = connect(this);
     }
     async onClose() {
       this.unsubscribe?.();
       this.unsubscribe = undefined;
+      this.openLifetime = undefined;
       this.attempt = undefined;
       this.searchEl = undefined;
       try {
@@ -130,8 +132,9 @@ function createViewConnection(registration, operational, current, admittedView, 
     try {
       await registration.searchIn(surfaceFor(view, valid, locale));
       if (!valid()) return;
-      if (!admittedView(view)) unavailable(view);
-      else if (!view.surface) view.idle("Search unavailable or another search window is active.");
+      if (!admittedView(view)) return unavailable(view);
+      if (!view.surface) view.idle("Search unavailable or another search window is active.");
+      return view.surface;
     } catch {
       if (valid()) connectionFailed(view);
     } finally {
@@ -143,7 +146,7 @@ function createViewConnection(registration, operational, current, admittedView, 
     if (!current(view)) return;
     try {
       if (!admittedView(view)) return unavailable(view);
-      if (view.surface) return;
+      if (view.surface) return view.surface;
       if (view.attempt) return view.attempt.done;
       view.idle("Connecting to the verified search index…");
       const attempt = {};
@@ -239,12 +242,15 @@ function registerCopiedDesktopSearch(
     opening = true;
     try {
       const leaf = await findLeaf();
+      const view = leaf?.view;
+      const lifetime = view?.openLifetime;
+      const isCurrentLifetime = () => current(view) && view.openLifetime === lifetime;
       if (!(await revealSearch(leaf))) return;
-      const view = leaf.view;
-      await connection.connectView(view);
-      if (!current(view)) return;
-      if (admittedView(view)) view.surface?.input.focus();
-      else connection.unavailable(view);
+      if (!isCurrentLifetime()) return;
+      const surface = await connection.connectView(view);
+      if (!isCurrentLifetime()) return;
+      if (!admittedView(view)) connection.unavailable(view);
+      else if (surface === view.surface) surface?.input.focus();
     } finally {
       if (disposed && pending && owns(pending)) pending.detach();
       pending = undefined;

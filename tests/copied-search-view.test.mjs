@@ -616,7 +616,7 @@ test("unload during native leaf creation fences delayed activation and detaches 
   assert.equal(h.plugin.app.workspace.getLeavesOfType(VIEW_TYPE).length, 0);
 });
 
-test("restored Russian leaf waits for admission and fences late mounts across retirement and close", async (t) => {
+function delayedSearch(t) {
   const f = fixture(t);
   const { plugin, commands, CaptureModal } = f.host;
   plugin.okpLocale = "ru";
@@ -630,6 +630,7 @@ test("restored Russian leaf waits for admission and fences late mounts across re
   const gates = Array.from({ length: 3 }, () => Promise.withResolvers());
   const owner = {
     snapshot: () => ({ phase, dirty: phase === "paused" }),
+    start: t.mock.fn(),
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -640,6 +641,7 @@ test("restored Russian leaf waits for admission and fences late mounts across re
       await gate.promise;
       new (class extends Surface {
         input = { focus: t.mock.fn() };
+        search = t.mock.fn();
         onOpen() {
           this.contentEl.createEl("p", { text: "mounted" });
         }
@@ -652,6 +654,49 @@ test("restored Russian leaf waits for admission and fences late mounts across re
   };
   const desktop = registerCopiedDesktopSearch(SearchItemView, plugin, () => owner, true);
   t.after(desktop.dispose);
+  return { plugin, commands, h, listeners, change, gates, owner };
+}
+
+for (const interruption of ["retirement", "close and reopen"]) {
+  test(`stale activation leaves the replacement unfocused after ${interruption}`, async (t) => {
+    const { plugin, commands, h, change, gates, owner } = delayedSearch(t);
+    const [old, replacement] = gates;
+    const open = commands.find(({ id }) => id === "open-okp-search").callback;
+    const leaf = plugin.app.workspace.getLeftLeaf(false);
+    await leaf.setViewState({ type: VIEW_TYPE, active: false });
+    change("reconciled");
+    const activation = open();
+    await turn();
+    const view = h.panel;
+    assert.equal(owner.searchIn.mock.callCount(), 1);
+    assert.equal(view.surface, undefined);
+    if (interruption === "retirement") {
+      change("indexing");
+      assert.match(view.contentEl.textContent, /поиск временно приостановлен/u);
+      change("reconciled");
+    } else {
+      await view.onClose();
+      await view.onOpen();
+    }
+    assert.equal(owner.searchIn.mock.callCount(), 2);
+    replacement.resolve();
+    await turn();
+    const surface = view.surface;
+    assert.equal(surface.input.focus.mock.callCount(), 0);
+    old.resolve();
+    await activation;
+    assert.equal(view.surface, surface);
+    assert.equal(surface.input.focus.mock.callCount(), 0);
+    assert.equal(surface.search.mock.callCount(), 0);
+    assert.equal(owner.start.mock.callCount(), 0);
+    await open();
+    assert.equal(surface.input.focus.mock.callCount(), 1);
+    assert.equal(owner.searchIn.mock.callCount(), 2);
+  });
+}
+
+test("restored Russian leaf waits for admission and fences late mounts across retirement and close", async (t) => {
+  const { plugin, commands, h, listeners, change, gates, owner } = delayedSearch(t);
   const leaf = plugin.app.workspace.getLeftLeaf(false);
   await leaf.setViewState({ type: VIEW_TYPE, active: false });
   assert.match(h.panel.contentEl.textContent, /Требуется сверка/u);
