@@ -106,10 +106,20 @@ test("right index controls survive verified search retirement and rebind on the 
   assert.equal(pauseCommand(false), false);
   assert.equal(resumeCommand(true), true);
   phase = "pausing";
+  const cancel = t.mock.fn(async () => {
+    phase = "indexing";
+  });
+  owner.resume = cancel;
   assert.equal(resumeCommand(true), true);
+  assert.equal(cancel.mock.callCount(), 0);
   assert.equal(pauseCommand(true), false);
+  assert.equal(resumeCommand(false), true);
+  assert.equal(cancel.mock.callCount(), 1);
+  assert.equal(pauseCommand(true), true);
   phase = "finalizing";
   assert.equal(resumeCommand(true), false);
+  assert.equal(resumeCommand(false), false);
+  assert.equal(cancel.mock.callCount(), 1);
   phase = "idle";
   await legacy();
   const search = h.panel.contentEl;

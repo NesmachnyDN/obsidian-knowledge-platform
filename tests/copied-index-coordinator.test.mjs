@@ -7,7 +7,7 @@ const a = "a".repeat(64),
   b = "b".repeat(64),
   c = "c".repeat(64);
 
-function harness({ reply, publishFails = false, restoration } = {}) {
+function harness({ reply, publishFails = false, publication, restoration } = {}) {
   let token = a,
     reader = true,
     active = 0;
@@ -39,6 +39,10 @@ function harness({ reply, publishFails = false, restoration } = {}) {
       assert.equal(token, old);
       if (publishFails) throw Error("private");
       calls.push("persist");
+      if (publication) {
+        publication.entered.resolve();
+        await publication.gate.promise;
+      }
       token = next;
     },
     async runWindow(old) {
@@ -152,6 +156,58 @@ test("cancel then request pause again does not launch a new window", async () =>
   h.gate.resolve();
   assert.equal((await operation).phase, "paused");
   assert.deepEqual(h.calls, ["retire", "window", "persist", "restore"]);
+  await h.index.dispose();
+});
+
+for (const boundary of ["requested pause", "completed plan", "pause during checkpoint save"]) {
+  test(`final publication fences controls for ${boundary}`, async () => {
+    const publication = { entered: Promise.withResolvers(), gate: Promise.withResolvers() };
+    const completed = boundary === "completed plan";
+    const h = harness({
+      publication,
+      reply: completed ? { token: b, result: reconciled } : undefined,
+    });
+    const operation = h.index.start();
+    await h.first.promise;
+    if (boundary === "requested pause") h.index.pause();
+    h.gate.resolve();
+    await publication.entered.promise;
+    if (boundary === "pause during checkpoint save") {
+      assert.equal(h.index.snapshot().phase, "indexing");
+      assert.equal(h.index.pause(), operation);
+    }
+    assert.equal(h.index.snapshot().phase, "finalizing");
+    assert.equal(h.index.resume(), operation);
+    assert.equal(h.index.pause(), operation);
+    assert.equal(h.index.start(), operation);
+    assert.equal(h.index.snapshot().phase, "finalizing");
+    assert.equal(h.index.canSearch(), false);
+    assert.equal(h.reader(), false);
+    assert.equal(h.token(), a);
+    assert.deepEqual(h.calls, ["retire", "window", "persist"]);
+    publication.gate.resolve();
+    assert.equal((await operation).phase, completed ? "reconciled" : "paused");
+    assert.equal(h.token(), b);
+    assert.equal(h.reader(), true);
+    assert.deepEqual(h.calls, ["retire", "window", "persist", "restore"]);
+    await h.index.dispose();
+  });
+}
+
+test("a change during final publication triggers one follow-up after the receipt commits", async () => {
+  const publication = { entered: Promise.withResolvers(), gate: Promise.withResolvers() };
+  const h = harness({ publication, reply: { token: b, result: reconciled } });
+  const operation = h.index.start();
+  await h.first.promise;
+  h.gate.resolve();
+  await publication.entered.promise;
+  assert.equal(h.index.changed(), operation);
+  assert.equal(h.index.snapshot().phase, "finalizing");
+  assert.deepEqual(h.calls, ["retire", "window", "persist"]);
+  publication.gate.resolve();
+  assert.equal((await operation).phase, "reconciled");
+  assert.equal(h.token(), c);
+  assert.deepEqual(h.calls, ["retire", "window", "persist", "window", "persist", "restore"]);
   await h.index.dispose();
 });
 
