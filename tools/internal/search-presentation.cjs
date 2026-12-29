@@ -399,19 +399,12 @@ function pageLabel(locale, response, size) {
   const tr = (key) => translate(locale, key);
   const scope = kind === "source" ? tr("In this document") + " · " : "";
   const verified = tr("Verified on page") + " " + count;
-  if (!exact)
-    return (
-      scope +
-      verified +
-      " · " +
-      indexedStatus(locale, response.window) +
-      " · " +
-      tr("Total unknown")
-    );
-  if (!total) return scope + verified + " · 0";
+  const indexed = indexedStatus(locale, response.window);
+  if (!exact) return scope + verified + " · " + indexed + " · " + tr("Total unknown");
+  if (!total) return scope + verified + " · " + indexed;
   const page = tr("Page ") + (Math.floor(offset / size) + 1) + "/" + Math.ceil(total / size);
   const range = response.withheld ? verified : `${offset + 1}–${offset + count}`;
-  return scope + range + tr(" of ") + total + " · " + page;
+  return scope + range + " · " + indexed + " · " + page;
 }
 
 function renderGroupingControls(modal, selection, response, permit) {

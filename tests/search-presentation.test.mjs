@@ -214,7 +214,9 @@ test("copied search defaults to documents, drills down and returns to a new guar
     );
     assert.match(
       modal.groupControls.textContent,
-      documents ? /Verified on page 1 of 7/u : /1–5 of 12/u,
+      documents
+        ? /Verified on page 1 · Found in index: 7 documents/u
+        : /1–5 · Found in index: 12 fragments/u,
     );
     assert.equal(control("Previous").disabled, true);
     const next = control("Next");
@@ -228,13 +230,15 @@ test("copied search defaults to documents, drills down and returns to a new guar
     );
     assert.match(
       modal.groupControls.textContent,
-      documents ? /Verified on page 1 of 7/u : /6–10 of 12/u,
+      documents
+        ? /Verified on page 1 · Found in index: 7 documents/u
+        : /6–10 · Found in index: 12 fragments/u,
     );
     assert.equal(control("Next").disabled, documents);
     if (!documents) {
       await control("Next").activate(" ");
       assert.deepEqual(focused.splice(0), ["size"]);
-      assert.match(modal.groupControls.textContent, /11–12 of 12/u);
+      assert.match(modal.groupControls.textContent, /11–12 · Found in index: 12 fragments/u);
       assert.equal(control("Next").disabled, true);
       await control("Previous").activate("Enter");
       assert.deepEqual(focused.splice(0), ["previous"]);
@@ -275,16 +279,19 @@ test("copied search defaults to documents, drills down and returns to a new guar
   assert.equal(calls.at(-1).limit, 10);
   assert.equal(calls.at(-1).selection.offset, 0);
   assert.equal(calls.at(-1).term, "copied");
-  assert.match(modal.groupControls.textContent, /1–10 of 18 · Page 1\/2/u);
+  assert.match(modal.groupControls.textContent, /1–10 · Found in index: 18 fragments · Page 1\/2/u);
   assert.equal(control("Previous").disabled, true);
   assert.equal(control("Next").disabled, false);
   await control("Next").handlers.click();
-  assert.match(modal.groupControls.textContent, /11–18 of 18 · Page 2\/2/u);
+  assert.match(
+    modal.groupControls.textContent,
+    /11–18 · Found in index: 18 fragments · Page 2\/2/u,
+  );
   assert.equal(control("Next").disabled, true);
   modal.pageControls.size.value = "20";
   await modal.pageControls.size.handlers.change();
   assert.equal(calls.at(-1).limit, 20);
-  assert.match(modal.groupControls.textContent, /1–18 of 18 · Page 1\/1/u);
+  assert.match(modal.groupControls.textContent, /1–18 · Found in index: 18 fragments · Page 1\/1/u);
   assert.equal(control("Previous").disabled, true);
   assert.equal(control("Next").disabled, true);
   for (const [term, total] of [
@@ -473,7 +480,7 @@ test("compact results distinguish identical basenames by accessible full locator
   assert.match(lower.children[0].children[1].attr.title, /incomplete/u);
 });
 
-for (const [failure, sourcePath, profile, coordinate, outcome, retainedStatus, language = "en"] of [
+const navigationCases = [
   [
     "rejected original recheck",
     "Note.md",
@@ -580,115 +587,153 @@ for (const [failure, sourcePath, profile, coordinate, outcome, retainedStatus, l
     { kind: "native-docx-handoff", status: "accepted" },
     "DOCX opening request accepted.",
   ],
-]) {
+];
+for (const [
+  failure,
+  sourcePath,
+  profile,
+  coordinate,
+  outcome,
+  retainedStatus,
+  language = "en",
+] of navigationCases) {
   const retaining = Boolean(retainedStatus);
-  test(`navigation after ${failure}: ${retaining ? "retained inexact count" : "clears hidden document scope before retry"}`, async (t) => {
-    const { fixture } = await import("./support/copied-desktop-fixture.mjs");
-    const { default: observedModal } =
-      await import("../plugin/synthetic/observed-search-modal.cjs");
-    const f = fixture(t, "copied", sourcePath);
-    const { host, session, operations } = f;
-    const sourceId = "00000000-0000-4000-8000-000000000001";
-    const stamp = inventoryStamp(lstatSync(join(f.directory, sourcePath), { bigint: true }));
-    const calls = [];
-    let rejectOriginal = false;
-    let navigations = 0;
-    session.pinFile = operations.pinFile;
-    session.search = async (query) => {
-      calls.push(query);
-      if (rejectOriginal) throw Error("REVOKED");
-      const { selection, limit } = query;
-      const reply = presentPractical(
-        {
-          basis: "verified-index-candidates",
-          corpusFreshness: "unverified",
-          completeWithinPlan: false,
-          hits: [
-            {
-              sourceId,
-              sourcePath,
-              revision: "a".repeat(64),
-              profile,
-              ...coordinate,
-              excerpt: "copied",
-              matchSpan: [0, 6],
+  for (const exactRetained of retaining ? [false, true] : [false]) {
+    test(`navigation after ${failure}: ${retaining ? (exactRetained ? "retained exact withheld count" : "retained inexact count") : "clears hidden document scope before retry"}`, async (t) => {
+      const { fixture } = await import("./support/copied-desktop-fixture.mjs");
+      const { default: observedModal } =
+        await import("../plugin/synthetic/observed-search-modal.cjs");
+      const f = fixture(t, "copied", sourcePath);
+      const { host, session, operations } = f;
+      const sourceId = "00000000-0000-4000-8000-000000000001";
+      const stamp = inventoryStamp(lstatSync(join(f.directory, sourcePath), { bigint: true }));
+      const calls = [];
+      let rejectOriginal = false;
+      let navigations = 0;
+      session.pinFile = operations.pinFile;
+      session.search = async (query) => {
+        calls.push(query);
+        if (rejectOriginal) throw Error("REVOKED");
+        const { selection, limit } = query;
+        const reply = presentPractical(
+          {
+            basis: "verified-index-candidates",
+            corpusFreshness: "unverified",
+            completeWithinPlan: false,
+            hits: [
+              {
+                sourceId,
+                sourcePath,
+                revision: "a".repeat(64),
+                profile,
+                ...coordinate,
+                excerpt: "copied",
+                matchSpan: [0, 6],
+              },
+            ],
+            withheld: retaining ? 4 : 0,
+            originalStamps: [stamp],
+            window: {
+              kind: selection.kind,
+              offset: selection.offset,
+              total: retaining ? (exactRetained ? 7 : 5) : 1,
+              exact: !retaining || exactRetained,
+              hasPrevious: false,
+              hasNext: retaining ? (exactRetained ? true : null) : false,
             },
-          ],
-          withheld: retaining ? 4 : 0,
-          originalStamps: [stamp],
-          window: {
-            kind: selection.kind,
-            offset: selection.offset,
-            total: retaining ? 5 : 1,
-            exact: !retaining,
-            hasPrevious: false,
-            hasNext: retaining ? null : false,
+            ...(selection.kind === "sources"
+              ? { matchCounts: [{ sourceId, count: 1, complete: true }] }
+              : {}),
           },
-          ...(selection.kind === "sources"
-            ? { matchCounts: [{ sourceId, count: 1, complete: true }] }
-            : {}),
+          limit,
+        );
+        const validate = streamedPracticalReply(COPIED_CORPUS_PROFILE);
+        assert(
+          validate(
+            { v: VERSION, id: 1, ok: true, result: reply },
+            "search",
+            1,
+            "restricted",
+            limit,
+          ),
+        );
+        return reply;
+      };
+      class Surface extends host.CaptureModal {
+        persistent = true;
+      }
+      const modal = observedModal.createObservedSearchModal(
+        Surface,
+        host.plugin.app,
+        session,
+        async () => {
+          navigations++;
+          return outcome;
         },
-        limit,
+        () => {},
+        () => retaining,
+        () => true,
+        language,
       );
-      const validate = streamedPracticalReply(COPIED_CORPUS_PROFILE);
-      assert(
-        validate({ v: VERSION, id: 1, ok: true, result: reply }, "search", 1, "restricted", limit),
-      );
-      return reply;
-    };
-    class Surface extends host.CaptureModal {
-      persistent = true;
-    }
-    const modal = observedModal.createObservedSearchModal(
-      Surface,
-      host.plugin.app,
-      session,
-      async () => {
-        navigations++;
-        return outcome;
-      },
-      () => {},
-      () => retaining,
-      () => true,
-      language,
-    );
-    modal.open();
-    t.after(() => modal.close());
-    modal.input.value = "copied";
-    const form = modal.contentEl.children[0];
-    await form.handlers.submit({ preventDefault() {} });
-    assert.equal(modal.hits.length, 1);
-    await modal.search({ kind: "source", sourceId, offset: 0 });
-    assert.equal(modal.hits.length, 1);
-    assert.equal(modal.sourceId, sourceId);
-    assert(modal.returnPage);
-    const indexedCount =
-      language === "ru" ? "В индексе найдено ≥5 фрагментов" : "Found in index: ≥5 fragments";
-    if (retaining) assert.equal(modal.status.textContent, indexedCount);
-    const previousHit = modal.hits[0];
-    rejectOriginal = !outcome;
-    await modal.select(previousHit);
-    assert.equal(navigations, outcome ? 1 : 0);
-    if (retaining) {
-      assert.equal(modal.status.textContent, retainedStatus);
-      assert.equal(modal.shown, true);
+      modal.open();
+      t.after(() => modal.close());
+      modal.input.value = "copied";
+      const form = modal.contentEl.children[0];
+      await form.handlers.submit({ preventDefault() {} });
+      assert.equal(modal.hits.length, 1);
+      if (!exactRetained) await modal.search({ kind: "source", sourceId, offset: 0 });
+      assert.equal(modal.hits.length, 1);
+      assert.equal(modal.sourceId, exactRetained ? undefined : sourceId);
+      assert.equal(Boolean(modal.returnPage), !exactRetained);
+      const indexedCount = exactRetained
+        ? language === "ru"
+          ? "В индексе найдено 7 документов"
+          : "Found in index: 7 documents"
+        : language === "ru"
+          ? "В индексе найдено ≥5 фрагментов"
+          : "Found in index: ≥5 fragments";
+      if (retaining) assert.equal(modal.status.textContent, indexedCount);
+      const previousHit = modal.hits[0];
+      rejectOriginal = !outcome;
+      await modal.select(previousHit);
+      assert.equal(navigations, outcome ? 1 : 0);
+      if (retaining) {
+        assert.equal(modal.status.textContent, retainedStatus);
+        assert.equal(modal.shown, true);
+        assert.equal(modal.closed, false);
+        assert.deepEqual(modal.hits, [previousHit]);
+        assert.equal(modal.sourceId, exactRetained ? undefined : sourceId);
+        assert(modal.groupControls.textContent.includes(indexedCount));
+        assert(
+          modal.groupControls.textContent.includes(
+            language === "ru" ? "Проверено на странице 1" : "Verified on page 1",
+          ),
+        );
+        assert(
+          modal.groupControls.textContent.includes(
+            language === "ru"
+              ? exactRetained
+                ? "Страница 1/2"
+                : "Общее число неизвестно"
+              : exactRetained
+                ? "Page 1/2"
+                : "Total unknown",
+          ),
+        );
+        return;
+      }
+      assert.equal(modal.shown, false);
+      assert.equal(modal.hits.length, 0);
       assert.equal(modal.closed, false);
-      assert.deepEqual(modal.hits, [previousHit]);
-      assert.equal(modal.sourceId, sourceId);
-      assert(modal.groupControls.textContent.includes(indexedCount));
-      return;
-    }
-    assert.equal(modal.shown, false);
-    assert.equal(modal.hits.length, 0);
-    assert.equal(modal.closed, false);
-    rejectOriginal = false;
-    await form.handlers.submit({ preventDefault() {} });
-    assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0, count: true });
-    assert.equal(modal.sourceId, undefined);
-    assert.equal(modal.sourceFields, undefined);
-    assert.equal(modal.returnPage, undefined);
-    assert.equal(modal.modeButtons[0].attr["aria-pressed"], "true");
-  });
+      rejectOriginal = false;
+      await form.handlers.submit({ preventDefault() {} });
+      assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0, count: true });
+      assert.equal(modal.sourceId, undefined);
+      assert.equal(modal.sourceFields, undefined);
+      assert.equal(modal.returnPage, undefined);
+      assert.equal(modal.modeButtons[0].attr["aria-pressed"], "true");
+    });
+  }
 }
 
 for (const [view, control, edit] of [
