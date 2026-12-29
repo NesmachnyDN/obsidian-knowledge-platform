@@ -132,6 +132,21 @@ function copiedPage({ term, limit, selection }, sourceId, stamp) {
   return result;
 }
 
+async function checkDirectFragments(modal, calls, sourceId) {
+  const newDrill = modal.results.children[0].children.find(
+    (el) => el.textContent === "Find matches in document",
+  );
+  await newDrill.handlers.click();
+  assert(modal.modeButtons.every((button) => button.attr["aria-pressed"] === "false"));
+  await modal.search();
+  assert.deepEqual(calls.at(-1).selection, { kind: "source", sourceId, offset: 0, count: true });
+  assert.match(modal.groupControls.textContent, /In this document/u);
+  await modal.modeButtons[1].handlers.click();
+  assert.deepEqual(calls.at(-1).selection, { kind: "fragments", offset: 0, count: true });
+  assert.equal(modal.modeButtons[1].attr["aria-pressed"], "true");
+  assert.doesNotMatch(modal.groupControls.textContent, /In this document/u);
+}
+
 test("copied search defaults to documents, drills down and returns to a new guarded query", async (t) => {
   const { fixture } = await import("./support/copied-desktop-fixture.mjs");
   const f = fixture(t, "copied\n".repeat(12));
@@ -235,8 +250,7 @@ test("copied search defaults to documents, drills down and returns to a new guar
   await back.handlers.click();
   assert.deepEqual(focused.splice(0), ["size"]);
   assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0, count: true });
-  await modal.modeButtons[1].handlers.click();
-  assert.deepEqual(calls.at(-1).selection, { kind: "fragments", offset: 0, count: true });
+  await checkDirectFragments(modal, calls, sourceId);
   await control("Next").activate("Enter");
   assert.deepEqual(focused.splice(0), ["next"]);
   const size = modal.pageControls.size;

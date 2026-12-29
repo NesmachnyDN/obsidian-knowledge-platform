@@ -363,7 +363,7 @@ function setModalBusy(modal, waitForIdle, value) {
 function setMode(modal, kind) {
   modal.mode = kind;
   modal.modeButtons.forEach((button, i) => {
-    const active = i === (kind === "sources" ? 0 : 1);
+    const active = kind === (i === 0 ? "sources" : "fragments");
     button.setAttribute("aria-pressed", String(active));
     button.setAttribute("class", active ? "mod-cta" : "");
   });

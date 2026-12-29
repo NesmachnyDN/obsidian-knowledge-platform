@@ -1,5 +1,5 @@
 const { translate } = require("../internal/search-locale.cjs");
-const { runSearch } = require("./search-interaction.cjs");
+const { initialSelection, runSearch } = require("./search-interaction.cjs");
 const {
   MD_SCALE_PROFILE,
   BATCHED_PDF_PROFILE,
@@ -401,7 +401,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       ];
     }
 
-    search(selection = { kind: this.mode, offset: 0 }, focus) {
+    search(selection = initialSelection(this), focus) {
       return runSearch(this, plugin, selection, focus, canDisclose);
     }
 

@@ -5,9 +5,18 @@ const { propertyPredicate, setMode } = require("../internal/search-presentation.
 
 function selectMode(modal, plugin, selection) {
   if (!plugin.copied) return;
-  if (selection.kind === "source" && plugin.query?.selection?.kind === "sources")
-    modal.returnPage = plugin.query.selection;
-  setMode(modal, selection.kind === "sources" ? "sources" : "fragments");
+  if (selection.kind === "source") {
+    if (plugin.query?.selection?.kind === "sources") modal.returnPage = plugin.query.selection;
+    modal.returnPage ??= { kind: "sources", offset: 0 };
+  }
+  modal.sourceId = selection.kind === "source" ? selection.sourceId : undefined;
+  setMode(modal, selection.kind);
+}
+
+function initialSelection(modal) {
+  return modal.mode === "source"
+    ? { kind: "source", sourceId: modal.sourceId, offset: 0 }
+    : { kind: modal.mode, offset: 0 };
 }
 
 function checkedQuery(modal, plugin, selection, snapshot) {
@@ -92,4 +101,4 @@ async function runSearch(modal, plugin, selection, focus, canDisclose) {
   }
 }
 
-module.exports = { runSearch };
+module.exports = { initialSelection, runSearch };
