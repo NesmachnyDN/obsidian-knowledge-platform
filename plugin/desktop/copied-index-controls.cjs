@@ -120,7 +120,7 @@ function operationalStatusPresentation(snapshot, locale) {
 }
 
 // The status bar and right leaf share one projection and one owner subscription.
-function registerOperationalIndexStatus(plugin, ItemView, owner, search, locale) {
+function registerOperationalIndexStatus(plugin, ItemView, owner, locale) {
   const { registerStatusSurface } = require("./index-status-surface.cjs");
   const tr = (label) => translate(locale, label);
   const project = (value) => operationalStatusPresentation(value, locale);
@@ -132,9 +132,8 @@ function registerOperationalIndexStatus(plugin, ItemView, owner, search, locale)
     }
   };
   let unsubscribe;
-  const surface = registerStatusSurface(plugin, ItemView, search, undefined, {
+  const surface = registerStatusSurface(plugin, ItemView, undefined, undefined, {
     title: tr("OKP index"),
-    searchLabel: tr("Open OKP Search"),
     empty: (state) => project({ phase: state === "pending" ? "idle" : "unavailable" }),
     normalize: (value) => value,
     compact: (value) => value.compact,

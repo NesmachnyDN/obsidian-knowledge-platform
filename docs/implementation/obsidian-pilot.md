@@ -1266,6 +1266,21 @@ behavior require separate authorized isolated Obsidian UI qualification.
 This slice does not change
 P1 close criteria or admit the mixed/native product route.
 
+### Copied search and index sidebars (#205)
+
+A restored left search leaf uses the existing copied registration to mount
+the query and Properties controls when search is admitted. Explicit commands
+and the ribbon reveal the leaf and focus the input. Restoring the form runs
+no query or reconciliation. During maintenance the operational owner withdraws
+the old results and the leaf shows the reason search is unavailable. When
+admission returns, the same leaf mounts a fresh form without replaying the
+query. A connection failure can be retried through the search command.
+
+The operational right leaf presents index status, coverage and maintenance
+controls. The managed pilot described above retains its Search OKP action.
+Synthetic lifecycle tests exercise the shared modal and owner notifications.
+Native restart, reinstall and language relaunch still require host evidence.
+
 ### Copied operational recovery (#247)
 
 The right status leaf shows the failed stage and whether a retry is available.
