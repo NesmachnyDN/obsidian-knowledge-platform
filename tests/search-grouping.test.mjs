@@ -4,7 +4,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { buildLexicalView } from "../core/lexical.mjs";
+import { buildLexicalView, lexicalReader } from "../core/lexical.mjs";
+import { PRACTICAL_COORDINATES } from "../core/source-coordinates.mjs";
+import { MD_SCALE_PROFILE } from "../core/extraction-profile.mjs";
 import { persistentPracticalView, readPracticalNamedView } from "../core/fixture-lifecycle.mjs";
 import { sourceDigest } from "../core/source-primitives.mjs";
 
@@ -313,6 +315,73 @@ test("counted source windows consume withheld evidence and recheck admission", a
   assert.throws(() => search({ ...selection, count: false }), /invalid-search-selection/u);
 });
 
+test("ranked scan counts duplicate and denied rows against the cutoff before admission", () => {
+  const ids = Array.from({ length: 8 }, (_, i) => `00000000-0000-4000-8000-00000000000${i}`);
+  const excerpt = Buffer.from(term);
+  let rows, visited;
+  const reads = [];
+  const storage = {
+    one: (id) => ({
+      rev: "a".repeat(64),
+      profile: MD_SCALE_PROFILE,
+      path_key: `${id}.md`,
+      bytes: excerpt.length,
+      scope: "restricted",
+      outcome: "complete",
+      detail: JSON.stringify({ properties: [] }),
+    }),
+    scaleRead: {
+      *matches() {
+        for (let rowid = 1; rowid <= rows; rowid++) {
+          visited++;
+          // Five admitted sources, then duplicates and denied rows. The extra
+          // row would introduce a sixth admitted source if the scan continued.
+          const index = rowid <= 5 ? rowid : rowid === 120_001 ? 6 : rowid % 2;
+          yield { sourceId: ids[index], rowid };
+        }
+      },
+      hit(rowid) {
+        reads.push(rowid);
+        return {
+          id: "h1",
+          start: 0,
+          end: excerpt.length,
+          line: 1,
+          excerpt,
+          locator: null,
+          label: null,
+        };
+      },
+    },
+  };
+  const reader = lexicalReader(storage, ({ id }) => id !== ids[0], PRACTICAL_COORDINATES);
+  for (const [length, limit, exact, hasNext] of [
+    [120_000, 5, true, false],
+    [120_001, 5, false, null],
+    [120_001, 4, false, true],
+  ]) {
+    rows = length;
+    visited = 0;
+    reads.length = 0;
+    const selection = { kind: "sources", offset: 0, count: true };
+    const result = reader.search(term, null, limit, false, selection);
+    assert.equal(visited, length);
+    assert.deepEqual(result.window, {
+      kind: "sources",
+      offset: 0,
+      total: 5,
+      exact,
+      hasPrevious: false,
+      hasNext,
+    });
+    assert.deepEqual(reads, [1, 2, 3, 4, 5].slice(0, limit));
+    assert.deepEqual(
+      result.hits.map((hit) => hit.sourceId),
+      ids.slice(1, limit + 1),
+    );
+  }
+});
+
 test("practical grouped ranking promotes matching basenames but not matching folder names", async (t) => {
   const { search, query } = await practicalFixture(
     t,
@@ -330,8 +399,7 @@ test("practical grouped ranking promotes matching basenames but not matching fol
 test("frequent sparse-source pages, rare queries and navigation rechecks use bounded counts", async (t) => {
   const crowd = Buffer.from("common common\n".repeat(10000));
   const originals = new Map([
-    ["common-folder/crowd-a.md", crowd],
-    ["common-folder/crowd-b.md", crowd],
+    ...Array.from({ length: 12 }, (_, i) => [`common-folder/crowd-${i}.md`, crowd]),
     ...Array.from({ length: 60 }, (_, i) => [
       `common-${String(i).padStart(2, "0")}.md`,
       Buffer.from(i < 5 ? "common common rare\n" : "common\n"),
@@ -344,7 +412,7 @@ test("frequent sparse-source pages, rare queries and navigation rechecks use bou
   const first = search(group, frequent);
   assert.equal(first.hits.length, 5);
   assert(first.hits.every((hit) => /^common-\d\d\.md$/u.test(hit.sourcePath)));
-  assert(first.matchCounts.every(({ count, complete }) => count >= 1 && complete));
+  assert(first.matchCounts.every(({ count }) => count >= 1));
   const deepResult = search(deep, frequent);
   assert.equal(deepResult.hits.length, 5);
   assert(deepResult.hits.every((hit) => /^common-\d\d\.md$/u.test(hit.sourcePath)));
@@ -353,6 +421,11 @@ test("frequent sparse-source pages, rare queries and navigation rechecks use bou
     search(group, rare).matchCounts.map(({ count, complete }) => [count, complete]),
     Array.from({ length: 5 }, () => [1, true]),
   );
+  const countedDeep = { ...deep, count: true };
+  const counted = search(countedDeep, frequent);
+  assert.deepEqual(counted.hits, deepResult.hits);
+  assert.equal(counted.window.exact, false);
+  assert.equal(counted.window.hasNext, true);
   const selected = deepResult.hits[0];
   const scenarios = [
     ["flat-frequent", () => search(null, frequent)],
@@ -362,13 +435,14 @@ test("frequent sparse-source pages, rare queries and navigation rechecks use bou
       () => search({ ...group, offset: 0, count: true }, { ...frequent, limit }),
     ]),
     ["group-deep", () => search(deep, frequent)],
+    ["counted-group-deep", () => search(countedDeep, frequent)],
     ["flat-rare", () => search(null, rare)],
     ["group-rare", () => search(group, rare)],
     [
-      "navigation-recheck",
+      "counted-navigation-recheck",
       () => {
         // The exact decoded hit must still be a member of its query page.
-        const fresh = search(deep, frequent);
+        const fresh = search(countedDeep, frequent);
         assert.deepEqual(
           fresh.hits.find((hit) => hit.sourceId === selected.sourceId),
           selected,
@@ -396,6 +470,6 @@ test("frequent sparse-source pages, rare queries and navigation rechecks use bou
         fsWrite: after.fsWrite - resource.fsWrite,
       });
     }
-    t.diagnostic(JSON.stringify({ label, sources: originals.size, trials }));
+    t.diagnostic(JSON.stringify({ label, sources: originals.size, frequentRows: 120_060, trials }));
   }
 });

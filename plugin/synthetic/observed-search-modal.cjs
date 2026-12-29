@@ -225,7 +225,9 @@ function createObservedSearchModal(
           return (
             tr(
               "Copied index · coverage may be partial · freshness unverified · withheld on page: ",
-            ) + response.withheld
+            ) +
+            response.withheld +
+            (response.hits.length ? "" : tr(". Empty results are not exhaustive."))
           );
         return (
           (copied

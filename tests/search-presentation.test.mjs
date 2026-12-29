@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { lstatSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { inventoryStamp } from "../tools/fixture-inventory.mjs";
 import { setup } from "./support/search-modal-setup.mjs";
+import { COPIED_CORPUS_PROFILE } from "../core/source-coordinates.mjs";
+import { MD_SCALE_PROFILE } from "../core/extraction-profile.mjs";
+import { VERSION } from "../tools/fixture-child-protocol.mjs";
+import { streamedPracticalReply } from "../tools/internal/current-fixture-reply.mjs";
+import { presentPractical } from "../tools/internal/practical-presentation.mjs";
 import {
   expansionButton,
   styleModal,
@@ -66,29 +74,81 @@ test("only the actual modal receives viewport-bounded sizing; sidebar can reuse 
   assert.doesNotThrow(() => styleModal({}));
 });
 
+function copiedPage({ term, limit, selection }, sourceId, stamp) {
+  const { kind, offset } = selection;
+  const documents = kind === "sources";
+  const empty = term === "absent";
+  const total = empty ? 0 : documents ? 7 : kind === "source" ? 12 : 18;
+  const consumed = Math.min(limit, total - offset);
+  const withheld = empty ? 0 : term === "stale" ? consumed : documents ? (offset ? 1 : 4) : 0;
+  const hits = Array.from({ length: consumed - withheld }, (_, index) => {
+    const rank = offset + index;
+    const document = documents ? rank : Math.max(0, rank - 11);
+    const line = document ? 1 : rank + 1;
+    const start = (line - 1) * 7;
+    return {
+      sourceId: document ? sourceId.slice(0, -1) + (document + 1) : sourceId,
+      sourcePath: document ? `Note-${document}.md` : "Note.md",
+      revision: "a".repeat(64),
+      profile: MD_SCALE_PROFILE,
+      id: `h${line}`,
+      line,
+      start,
+      end: start + 6,
+      excerpt: "copied",
+      matchSpan: [0, 6],
+    };
+  });
+  const result = presentPractical(
+    {
+      basis: "verified-index-candidates",
+      corpusFreshness: "unverified",
+      completeWithinPlan: false,
+      hits,
+      withheld,
+      originalStamps: hits.map((hit) => stamp(hit.sourcePath)),
+      window: {
+        kind,
+        offset,
+        total,
+        exact: true,
+        hasPrevious: offset > 0,
+        hasNext: offset + limit < total,
+      },
+      ...(documents
+        ? {
+            matchCounts: hits.map((hit) => ({
+              sourceId: hit.sourceId,
+              count: hit.sourceId === sourceId ? 12 : 1,
+              complete: true,
+            })),
+          }
+        : {}),
+    },
+    limit,
+  );
+  const validate = streamedPracticalReply(COPIED_CORPUS_PROFILE);
+  assert(validate({ v: VERSION, id: 1, ok: true, result }, "search", 1, "restricted", limit));
+  return result;
+}
+
 test("copied search defaults to documents, drills down and returns to a new guarded query", async (t) => {
   const { fixture } = await import("./support/copied-desktop-fixture.mjs");
-  const f = fixture(t);
+  const f = fixture(t, "copied\n".repeat(12));
+  for (let i = 1; i <= 6; i++) writeFileSync(join(f.directory, `Note-${i}.md`), "copied");
+  const stamp = (path) => inventoryStamp(lstatSync(join(f.directory, path), { bigint: true }));
   const calls = [];
-  const originalSearch = f.session.search;
   const sourceId = "00000000-0000-4000-8000-000000000001";
   f.session.search = async (query) => {
     calls.push(query);
-    const reply = await originalSearch();
-    reply.hits[0].sourceId = sourceId;
-    const { kind, offset } = query.selection;
-    reply.withheld = offset === 0 ? 4 : 1;
-    reply.window = {
-      kind,
-      offset,
-      total: 7,
-      exact: true,
-      hasPrevious: offset > 0,
-      hasNext: offset === 0,
+    return copiedPage(query, sourceId, stamp);
+  };
+  f.operations.pinFile = (path, expected) => {
+    assert.equal(stamp(path), expected);
+    return () => {
+      f.operations.check();
+      assert.equal(stamp(path), expected);
     };
-    if (query.selection?.kind === "sources")
-      reply.matchCounts = [{ sourceId, count: 12, complete: true }];
-    return reply;
   };
   await f.register().search();
   const { modal } = f.host;
@@ -107,14 +167,35 @@ test("copied search defaults to documents, drills down and returns to a new guar
   assert.doesNotMatch(result.textContent, /FTS match/u);
   const control = (text) => modal.groupControls.children.find((el) => el.textContent === text);
   const checkPages = async (first) => {
-    assert.match(modal.coverage.textContent, /withheld on page: 4/u);
+    const documents = first.kind === "sources";
+    assert.match(
+      modal.coverage.textContent,
+      documents ? /withheld on page: 4/u : /withheld on page: 0/u,
+    );
+    assert.match(
+      modal.groupControls.textContent,
+      documents ? /Verified on page 1 of 7/u : /1–5 of 12/u,
+    );
     assert.equal(control("Previous").disabled, true);
     const next = control("Next");
     assert(next);
     await next.handlers.click();
     assert.deepEqual(calls.at(-1).selection, { ...first, offset: 5, count: true });
-    assert.match(modal.coverage.textContent, /withheld on page: 1/u);
-    assert.equal(control("Next").disabled, true);
+    assert.match(
+      modal.coverage.textContent,
+      documents ? /withheld on page: 1/u : /withheld on page: 0/u,
+    );
+    assert.match(
+      modal.groupControls.textContent,
+      documents ? /Verified on page 1 of 7/u : /6–10 of 12/u,
+    );
+    assert.equal(control("Next").disabled, documents);
+    if (!documents) {
+      await control("Next").handlers.click();
+      assert.match(modal.groupControls.textContent, /11–12 of 12/u);
+      assert.equal(control("Next").disabled, true);
+      await control("Previous").handlers.click();
+    }
     const previous = control("Previous");
     assert(previous);
     const pageCalls = calls.length;
@@ -132,7 +213,7 @@ test("copied search defaults to documents, drills down and returns to a new guar
   assert(drill);
   await drill.handlers.click();
   assert.deepEqual(calls.at(-1).selection, { kind: "source", sourceId, offset: 0, count: true });
-  assert.match(modal.status.textContent, /7 fragments/u);
+  assert.match(modal.status.textContent, /12 fragments/u);
   assert.doesNotMatch(modal.results.children[0].textContent, /12 matches/u);
   await checkPages({ kind: "source", sourceId, offset: 0 });
   const back = control("By documents");
@@ -148,6 +229,32 @@ test("copied search defaults to documents, drills down and returns to a new guar
   assert.equal(calls.at(-1).limit, 10);
   assert.equal(calls.at(-1).selection.offset, 0);
   assert.equal(calls.at(-1).term, "copied");
+  assert.match(modal.groupControls.textContent, /1–10 of 18 · Page 1\/2/u);
+  assert.equal(control("Previous").disabled, true);
+  assert.equal(control("Next").disabled, false);
+  await control("Next").handlers.click();
+  assert.match(modal.groupControls.textContent, /11–18 of 18 · Page 2\/2/u);
+  assert.equal(control("Next").disabled, true);
+  modal.pageControls.size.value = "20";
+  await modal.pageControls.size.handlers.change();
+  assert.equal(calls.at(-1).limit, 20);
+  assert.match(modal.groupControls.textContent, /1–18 of 18 · Page 1\/1/u);
+  assert.equal(control("Previous").disabled, true);
+  assert.equal(control("Next").disabled, true);
+  for (const [term, total] of [
+    ["absent", 0],
+    ["stale", 18],
+  ]) {
+    modal.input.value = term;
+    await modal.search();
+    assert.equal(modal.hits.length, 0);
+    assert.match(modal.status.textContent, new RegExp(`${total} fragments`, "u"));
+    assert.match(modal.groupControls.textContent, /Verified on page 0/u);
+    assert.match(modal.coverage.textContent, new RegExp(`withheld on page: ${total}`, "u"));
+    assert.match(modal.coverage.textContent, /Empty results are not exhaustive\./u);
+    assert.equal(control("Previous").disabled, true);
+    assert.equal(control("Next").disabled, true);
+  }
   const n = calls.length;
   await drill.handlers.click();
   assert.equal(calls.length, n);
