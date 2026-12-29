@@ -191,13 +191,25 @@ function registerCopiedDesktopSearch(
 
   const SearchView = makeSearchView(ItemView, {
     isDisposed: () => disposed,
-    connect: (view) => connection.watchView(view, opening && view.leaf === pending),
+    connect(view) {
+      const defer = opening && view.leaf === pending && !opening.target;
+      if (defer) opening.target = activationTarget(view);
+      return connection.watchView(view, defer);
+    },
     locale,
   });
 
   const owns = (leaf) => leaf.getViewState().type === VIEW_TYPE && leaf.view instanceof SearchView;
   const current = (view) =>
     !disposed && !!view.searchEl && owns(view.leaf) && view.leaf.view === view;
+
+  function activationTarget(view) {
+    const { openLifetime, attempt, surface } = view;
+    const sameLifetime = () => current(view) && view.openLifetime === openLifetime;
+    const sameConnection = () =>
+      sameLifetime() && view.attempt === attempt && view.surface === surface;
+    return { view, sameLifetime, sameConnection };
+  }
 
   async function findLeaf() {
     const candidates = workspace.getLeavesOfType(VIEW_TYPE);
@@ -220,51 +232,50 @@ function registerCopiedDesktopSearch(
   function admittedView(view) {
     return current(view) && admittedLeaf(view.leaf);
   }
-  async function revealSearch(leaf) {
+  async function revealSearch(leaf, target) {
     // Recheck admission before reveal so retained hits are withdrawn synchronously.
     const admitted = admittedLeaf(leaf);
-    if (disposed || !leaf || !owns(leaf) || (!admitted && !operational)) return false;
-    if (!admitted) connection.unavailable(leaf.view);
+    if (!target.sameLifetime()) return false;
+    if (!admitted) {
+      connection.unavailable(target.view);
+      if (!operational) return false;
+    }
+    let stillAdmitted;
     try {
       await workspace.revealLeaf(leaf);
-    } catch (error) {
-      admittedLeaf(leaf);
-      throw error;
+    } finally {
+      stillAdmitted = admittedLeaf(leaf);
+      if (!stillAdmitted && target.sameConnection()) connection.unavailable(target.view);
     }
-    if (!admittedLeaf(leaf)) {
-      if (!disposed && owns(leaf)) connection.unavailable(leaf.view);
-      return false;
-    }
-    return true;
+    return stillAdmitted && target.sameLifetime();
   }
   async function show() {
+    const leaf = await findLeaf();
+    if (!leaf) return;
+    const target = (opening.target ??= activationTarget(leaf.view));
+    if (!(await revealSearch(leaf, target))) return;
+    const { view } = target;
+    const surface = await connection.connectView(view);
+    if (!target.sameLifetime()) return;
+    if (!admittedView(view)) {
+      if (surface === view.surface && !view.attempt) connection.unavailable(view);
+    } else if (surface === view.surface) surface?.input.focus();
+  }
+
+  async function activate() {
     if (disposed || opening) return;
-    opening = true;
+    opening = {};
     try {
-      const leaf = await findLeaf();
-      const view = leaf?.view;
-      const lifetime = view?.openLifetime;
-      const isCurrentLifetime = () => current(view) && view.openLifetime === lifetime;
-      if (!(await revealSearch(leaf))) return;
-      if (!isCurrentLifetime()) return;
-      const surface = await connection.connectView(view);
-      if (!isCurrentLifetime()) return;
-      if (!admittedView(view)) connection.unavailable(view);
-      else if (surface === view.surface) surface?.input.focus();
+      await show();
+    } catch {
+      const { target } = opening;
+      if (target?.sameConnection() && !target.view.surface)
+        connection.connectionFailed(target.view);
     } finally {
       if (disposed && pending && owns(pending)) pending.detach();
       pending = undefined;
-      opening = false;
+      opening = undefined;
     }
-  }
-
-  function activate() {
-    return show().catch(() => {
-      if (!disposed)
-        for (const leaf of workspace.getLeavesOfType(VIEW_TYPE)) {
-          if (owns(leaf) && !leaf.view.surface) connection.connectionFailed(leaf.view);
-        }
-    });
   }
 
   function dispose() {

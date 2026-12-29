@@ -658,6 +658,53 @@ function delayedSearch(t) {
 }
 
 for (const interruption of ["retirement", "close and reopen"]) {
+  async function replaceConnection(view, change) {
+    if (interruption === "retirement") {
+      change("indexing");
+      assert.match(view.contentEl.textContent, /поиск временно приостановлен/u);
+      change("reconciled");
+    } else {
+      await view.onClose();
+      await view.onOpen();
+    }
+  }
+
+  test(`rejected reveal preserves the pending replacement after ${interruption}`, async (t) => {
+    const { plugin, commands, h, change, gates, owner } = delayedSearch(t);
+    const [old, replacement] = gates;
+    const open = commands.find(({ id }) => id === "open-okp-search").callback;
+    const leaf = plugin.app.workspace.getLeftLeaf(false);
+    await leaf.setViewState({ type: VIEW_TYPE, active: false });
+    change("reconciled");
+    old.resolve();
+    await turn();
+    const view = h.panel;
+    assert.ok(view.surface);
+    const reveal = Promise.withResolvers();
+    h.beforeReveal = () => reveal.promise;
+    const activation = open();
+    await turn();
+    assert.equal(h.revealed, 1);
+    await replaceConnection(view, change);
+    assert.equal(owner.searchIn.mock.callCount(), 2);
+    assert.equal(view.surface, undefined);
+    const connecting = view.contentEl.textContent;
+    reveal.reject(Error("Reveal failed"));
+    await activation;
+    assert.equal(view.contentEl.textContent, connecting);
+    replacement.resolve();
+    await turn();
+    const surface = view.surface;
+    assert.equal(view.contentEl.textContent, "mounted");
+    assert.equal(surface.input.focus.mock.callCount(), 0);
+    assert.equal(surface.search.mock.callCount(), 0);
+    assert.equal(owner.start.mock.callCount(), 0);
+    h.beforeReveal = async () => {};
+    await open();
+    assert.equal(surface.input.focus.mock.callCount(), 1);
+    assert.equal(owner.searchIn.mock.callCount(), 2);
+  });
+
   test(`stale activation leaves the replacement unfocused after ${interruption}`, async (t) => {
     const { plugin, commands, h, change, gates, owner } = delayedSearch(t);
     const [old, replacement] = gates;
@@ -670,14 +717,7 @@ for (const interruption of ["retirement", "close and reopen"]) {
     const view = h.panel;
     assert.equal(owner.searchIn.mock.callCount(), 1);
     assert.equal(view.surface, undefined);
-    if (interruption === "retirement") {
-      change("indexing");
-      assert.match(view.contentEl.textContent, /поиск временно приостановлен/u);
-      change("reconciled");
-    } else {
-      await view.onClose();
-      await view.onOpen();
-    }
+    await replaceConnection(view, change);
     assert.equal(owner.searchIn.mock.callCount(), 2);
     replacement.resolve();
     await turn();
