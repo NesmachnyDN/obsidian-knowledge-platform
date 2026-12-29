@@ -13,6 +13,8 @@ import {
 import { publishPdfUnits } from "./storage/pdf-publication.mjs";
 import { transaction } from "./storage/lexical-storage.mjs";
 
+const NO_RECOVERED_DOCX = Symbol("no-recovered-docx");
+
 function binaryBytes(read, claim, descriptor) {
   const observed = read.observe(claim.pathKey, descriptor.maxBytes);
   if (observed?.revision !== claim.revision) throw Error("revision-mismatch");
@@ -118,6 +120,7 @@ export function bindPracticalPublication(
     owner,
     replay,
     stageFailedPdfRepair,
+    stageFailedDocxRepair,
   },
 ) {
   checkOwnerConnection(db, owner);
@@ -149,7 +152,9 @@ export function bindPracticalPublication(
     } else {
       bytes = binaryBytes(read, claim, descriptor);
       if (profile !== BATCHED_PDF_PROFILE) {
-        if (!readSnapshot(eligible)) return false;
+        // Selected repair already owns the write transaction; the claim fence
+        // validates the same storage/authority invariant without a nested BEGIN.
+        if (!(repair ? eligible() : readSnapshot(eligible))) return false;
         if (replay) ({ result, summary } = await docxExtractor({ claim, bytes }, signal));
         else result = await docxExtractor(pathKey, revision, signal);
       }
@@ -159,13 +164,20 @@ export function bindPracticalPublication(
         throw Error("revision-mismatch");
       return eligible();
     };
-    if (profile !== BATCHED_PDF_PROFILE)
-      return transaction(db, () => {
+    if (profile !== BATCHED_PDF_PROFILE) {
+      const work = () => {
         if (!identity()) return false;
         budget(bytes);
         if (profile !== MD_SCALE_PROFILE) {
           const excerpt_bytes = checkedDocxScaleExcerptBytes(result, revision);
           const { outcome, reasons, units } = result;
+          if (repair) {
+            // This repair may publish only recovered, explicitly partial text.
+            // Certified refusal/no text restores the original generation.
+            if (outcome === "failed" || (outcome === "partial" && !units.length))
+              throw NO_RECOVERED_DOCX;
+            if (outcome !== "partial") throw Error("refresh-not-ready");
+          }
           if (replay)
             checkReplayCoverage(summary, outcome, reasons, null, units.length, excerpt_bytes);
           result = {
@@ -181,7 +193,9 @@ export function bindPracticalPublication(
         // The owner revalidates the prepared original before the transaction commits.
         beforeCommit();
         return true;
-      });
+      };
+      return repair ? work() : transaction(db, work);
+    }
     const extract = (rev, sink, abort) =>
       replay
         ? pdfExtractor({ claim, bytes }, sink, abort)
@@ -218,21 +232,30 @@ export function bindPracticalPublication(
       if (!committed) admission.release(id, generation, claim, failure);
     }
   }
-  async function repairFailedPdf(id, revision, pathKey, previousGeneration, read, signal) {
+  async function repairFailed(stage, id, revision, pathKey, previousGeneration, read, signal) {
     if (!owner?.mixed) throw Error("refresh-not-ready");
     signal?.throwIfAborted();
     // Never commit a pending repair generation. Rollback (including process
     // death) restores the original certified failure and its exact identity.
-    return asyncPublication(db, async () => {
-      const { generation } = stageFailedPdfRepair(id, revision, pathKey, previousGeneration);
-      const claim = admission.acquireWithin(id, generation);
-      if (!claim || !(await publish(id, generation, claim, read, signal, true)))
-        throw Error("refresh-not-ready");
-      signal?.throwIfAborted();
-      return true;
-    });
+    try {
+      return await asyncPublication(db, async () => {
+        const { generation } = stage(id, revision, pathKey, previousGeneration);
+        const claim = admission.acquireWithin(id, generation);
+        if (!claim || !(await publish(id, generation, claim, read, signal, true)))
+          throw Error("refresh-not-ready");
+        signal?.throwIfAborted();
+        return true;
+      });
+    } catch (error) {
+      if (error === NO_RECOVERED_DOCX) return false;
+      throw error;
+    }
   }
-  return { replace, repairFailedPdf };
+  return {
+    replace,
+    repairFailedPdf: (...args) => repairFailed(stageFailedPdfRepair, ...args),
+    repairFailedDocx: (...args) => repairFailed(stageFailedDocxRepair, ...args),
+  };
 }
 
 // A callback must never see its writer's provisional rows or close its connection.
@@ -255,7 +278,7 @@ export function ownedPracticalView(view) {
       },
     ]),
   );
-  for (const name of ["replace", "repairFailedPdf"]) {
+  for (const name of ["replace", "repairFailedPdf", "repairFailedDocx"]) {
     if (!view[name]) continue;
     owned[name] = async (...args) => {
       enter();

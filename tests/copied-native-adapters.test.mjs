@@ -18,11 +18,13 @@ import {
   createCopiedNativeAdapters,
   maintainCopiedCorpus,
   repairCopiedPdfFailures,
+  repairCopiedDocxFailures,
 } from "../tools/internal/copied-corpus.mjs";
 import { certifiedPdfReceipt } from "../core/pdf-batched-wire.mjs";
 import { encodeFrame } from "../tools/internal/fixture-stdio-frames.mjs";
 import { context, preparePrivateCopy, withDatabase } from "./support/copied-corpus.mjs";
 import { pdfUnits } from "./support/practical-pdf.mjs";
+import { validCopiedMaintenanceRequest } from "../tools/internal/markdown-maintenance-protocol.mjs";
 
 const raw = Buffer.alloc(65537, 42);
 const revision = crypto.hash("sha256", raw);
@@ -125,7 +127,7 @@ function pdfFrames(failed = false) {
   return Buffer.concat([batch, terminal].map((event) => encodeFrame(event, 4096)));
 }
 
-function mockPeer(t, afterInput = () => {}, failPdf = () => false) {
+function mockPeer(t, afterInput = () => {}, failPdf = () => false, docxReply = (reply) => reply) {
   const launch = t.mock.method(childProcess, "spawn", (exe, args, options) => {
     assert.equal(exe, "/usr/bin/bwrap");
     assert.deepEqual(options, { env: {}, stdio: ["pipe", "pipe", "pipe"] });
@@ -171,7 +173,7 @@ function mockPeer(t, afterInput = () => {}, failPdf = () => false) {
         ],
       };
       child.stderr.end();
-      child.stdout.end(pdf ? pdfFrames(failPdf()) : JSON.stringify(reply));
+      child.stdout.end(pdf ? pdfFrames(failPdf()) : JSON.stringify(docxReply(reply)));
       child.emit("exit", 0, null);
       setImmediate(() => {
         afterInput();
@@ -453,4 +455,41 @@ test("public selected PDF repair preserves certified failure across cancellation
   assert.equal((await repair()).changes.unchanged, 1);
   assert.deepEqual(row(), current);
   assert.equal(launch.mock.callCount(), 4);
+});
+
+test("trusted DOCX selected repair keeps the fixed copied desktop request surface closed", async (t) => {
+  const { root, token } = await setup(t);
+  let recovered = false;
+  const launch = mockPeer(t, undefined, undefined, (reply) =>
+    recovered
+      ? { ...reply, outcome: "partial", reasons: ["unsupported-package-content"] }
+      : { ...reply, outcome: "failed", reasons: ["part-content-type-mismatch"], units: [] },
+  );
+  const adapters = createCopiedNativeAdapters(root);
+  const initial = await maintainCopiedCorpus(root, { op: "reconcile", token }, adapters);
+  const request = { op: "selected", token: initial.token, paths: ["sample.docx"] };
+  assert.equal(validCopiedMaintenanceRequest(request), false);
+  for (const invalid of [
+    { ...request, paths: ["sample.pdf"] },
+    { ...request, paths: ["sample.docx", "sample.docx"] },
+    { ...request, paths: [] },
+    { ...request, paths: ["../sample.docx"] },
+    { op: "reconcile", token: initial.token },
+  ])
+    assert.throws(() => repairCopiedDocxFailures(root, invalid, adapters), /BAD_REQUEST/u);
+  assert.throws(
+    () => repairCopiedDocxFailures(root, request, { ...adapters }),
+    /COPIED_NATIVE_NOT_ADMITTED/u,
+  );
+  assert.equal(launch.mock.callCount(), 2);
+  recovered = true;
+  const result = await repairCopiedDocxFailures(root, request, adapters);
+  assert.deepEqual(result.changes, { processed: 1, unchanged: 0 });
+  assert.equal(result.status, "updated");
+  assert.equal(launch.mock.callCount(), 3);
+  assert.deepEqual((await repairCopiedDocxFailures(root, request, adapters)).changes, {
+    processed: 0,
+    unchanged: 1,
+  });
+  assert.equal(launch.mock.callCount(), 3);
 });

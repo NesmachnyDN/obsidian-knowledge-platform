@@ -4,6 +4,7 @@ import { bindRestrictedAuthority } from "./named-pilot-authority.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { evidenceReference } from "../../core/original-reference.mjs";
 import { BATCHED_PDF_PROFILE, MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
+import { DOCX_SCALE_PROFILE } from "../../core/docx-scale-evidence.mjs";
 import { copiedCorpusReader, writeCopiedCorpus } from "./candidate-named-mixed.mjs";
 import { discoverCopied } from "./copied-discovery.mjs";
 import { checkCopiedNativeOwner } from "./copied-native-adapters.mjs";
@@ -43,11 +44,11 @@ export function maintainCopiedCorpus(root, request, adapters, signal) {
 
 // Explicit trusted local repair only; the fixed desktop worker still admits
 // reconciliation requests, not path selection or arbitrary retry operations.
-export function repairCopiedPdfFailures(root, request, adapters, signal) {
+function repairCopiedFailures(root, request, adapters, signal, profile) {
   if (
     !validMaintenanceRequest(request, PRACTICAL_COORDINATES) ||
     request.op !== "selected" ||
-    !request.paths.every((path) => PRACTICAL_COORDINATES.profile(path) === BATCHED_PDF_PROFILE)
+    !request.paths.every((path) => PRACTICAL_COORDINATES.profile(path) === profile)
   )
     throw Error("BAD_REQUEST");
   checkCopiedNativeOwner(root, adapters);
@@ -58,8 +59,16 @@ export function repairCopiedPdfFailures(root, request, adapters, signal) {
     restrictedWorkBudget(signal),
     adapters,
     discoverCopied,
-    true,
+    profile === BATCHED_PDF_PROFILE ? true : DOCX_SCALE_PROFILE,
   );
+}
+
+export function repairCopiedPdfFailures(root, request, adapters, signal) {
+  return repairCopiedFailures(root, request, adapters, signal, BATCHED_PDF_PROFILE);
+}
+
+export function repairCopiedDocxFailures(root, request, adapters, signal) {
+  return repairCopiedFailures(root, request, adapters, signal, DOCX_SCALE_PROFILE);
 }
 
 export function openCopiedCorpusReader(root, token) {
