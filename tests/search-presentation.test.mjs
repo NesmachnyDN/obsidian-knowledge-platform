@@ -202,7 +202,7 @@ test("copied search defaults to documents, drills down and returns to a new guar
     );
     assert.equal(control("Next").disabled, documents);
     if (!documents) {
-      await control("Next").activate("Space");
+      await control("Next").activate(" ");
       assert.deepEqual(focused.splice(0), ["size"]);
       assert.match(modal.groupControls.textContent, /11–12 of 12/u);
       assert.equal(control("Next").disabled, true);
@@ -214,7 +214,7 @@ test("copied search defaults to documents, drills down and returns to a new guar
     const pageCalls = calls.length;
     await next.handlers.click();
     assert.equal(calls.length, pageCalls);
-    await previous.activate("Space");
+    await previous.activate(" ");
     assert.deepEqual(focused.splice(0), ["size"]);
     assert.deepEqual(calls.at(-1).selection, { ...first, count: true });
     await previous.handlers.click();
@@ -233,6 +233,7 @@ test("copied search defaults to documents, drills down and returns to a new guar
   const back = control("By documents");
   assert(back);
   await back.handlers.click();
+  assert.deepEqual(focused.splice(0), ["size"]);
   assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0, count: true });
   await modal.modeButtons[1].handlers.click();
   assert.deepEqual(calls.at(-1).selection, { kind: "fragments", offset: 0, count: true });
