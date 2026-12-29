@@ -374,7 +374,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
         event.preventDefault();
         return this.search();
       });
-      this.input.focus();
+      if (!this.persistent) this.input.focus();
     }
 
     clear() {

@@ -348,12 +348,12 @@ test("Russian persistent view registers native command and ribbon labels, and co
   class RightItemView extends ItemView {
     contentEl = new Modal().contentEl;
   }
-  const status = registerOperationalIndexStatus(right.plugin, RightItemView, owner, () => {}, "ru");
+  const status = registerOperationalIndexStatus(right.plugin, RightItemView, owner, "ru");
   right.item.listeners.get("click")();
   await turn();
   assert.equal(right.created, 1);
   assert.match(right.panel.contentEl.textContent, /На паузе.*Требуется сверка/u);
-  const group = right.panel.contentEl.children[2];
+  const group = right.panel.contentEl.children[1];
   assert.equal(group.attr["aria-label"], "Управление индексом");
   const [start, pause, resume] = group.children[1].children;
   assert.deepEqual(

@@ -2,13 +2,13 @@
 const RU = Object.freeze({
   "OKP Search": "Поиск OKP",
   "Open OKP Search": "Открыть поиск OKP",
-  "Open OKP Search to start a verified search.":
-    "Откройте поиск OKP для поиска по проверенным данным.",
   "Search session closed. Open OKP Search to retry.":
     "Сеанс поиска завершён. Откройте поиск OKP ещё раз.",
   "Connecting to the verified search index…": "Подключение к проверенному индексу…",
   "Search unavailable or another search window is active.":
     "Поиск недоступен или уже открыто другое окно поиска.",
+  "Search connection failed. Open OKP Search to retry.":
+    "Не удалось подключиться к поиску. Откройте поиск OKP ещё раз.",
   "Search unavailable.": "Поиск недоступен.",
   "Search OKP copied corpus (read-only)": "Поиск OKP по копии хранилища (только чтение)",
   "Start OKP index reconciliation": "Начать сверку индекса OKP",
