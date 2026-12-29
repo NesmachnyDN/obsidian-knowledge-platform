@@ -224,7 +224,9 @@ def declared_types(
     return overrides, defaults
 
 
-def content_types(root: ET.Element, parts: Collection[str]) -> None:
+def content_types(
+    root: ET.Element, parts: Collection[str], opaque_emf: Collection[str] = ()
+) -> None:
     overrides, defaults = declared_types(root, parts)
     if overrides.get(MAIN) != DOCX_TYPE:
         raise DocxError("invalid-main-content-type")
@@ -233,7 +235,12 @@ def content_types(root: ET.Element, parts: Collection[str]) -> None:
             continue
         ext = "rels" if name.endswith("/.rels") else PurePosixPath(name).suffix[1:].casefold()
         kind = overrides.get(name, defaults.get(ext, ""))
-        if not matches_part_type(name, kind):
+        matched = (
+            kind in ("image/emf", "image/x-emf")
+            if name in opaque_emf
+            else matches_part_type(name, kind)
+        )
+        if not matched:
             raise DocxError("part-content-type-mismatch")
 
 
@@ -246,13 +253,13 @@ def package(raw: bytes) -> tuple[dict[str, ET.Element], dict[str, tuple[str, str
     return validate_package(parts, lambda name: safe_xml(parts[name]), lambda name: None, True)
 
 
-def is_xml_part(name: str) -> bool:
+def is_xml_part(name: str, opaque_emf: Collection[str] = ()) -> bool:
     low = name.casefold()
     if any(term in low for term in ("vbaproject", "activex", "/embeddings/", "vbadata")):
         raise DocxError("active-part")
     if low.endswith((".xml", ".rels")):
         return True
-    if low.endswith((".png", ".jpg", ".jpeg", ".gif")):
+    if name in opaque_emf or low.endswith((".png", ".jpg", ".jpeg", ".gif")):
         return False
     raise DocxError("unsupported-part")
 
@@ -272,14 +279,37 @@ def referenced_ids(root: ET.Element) -> tuple[set[str], set[str]]:
     return references, images
 
 
+def verify_opaque_emf_references(
+    opaque_emf: Collection[str],
+    references: dict[str, tuple[set[str], set[str]]],
+    by_owner: dict[str, dict[str, tuple[str, str]]],
+) -> None:
+    # This exception is only for actual internal DrawingML image references.
+    # It never grants arbitrary unused or non-image binary package parts.
+    if any(
+        target in opaque_emf and kind != OFFICE + "image"
+        for relations in by_owner.values()
+        for kind, target in relations.values()
+    ):
+        raise DocxError("invalid-image-target")
+    referenced = {
+        by_owner[part][identity][1]
+        for part, (_, images) in references.items()
+        for identity in images
+    }
+    if not set(opaque_emf) <= referenced:
+        raise DocxError("invalid-image-reference")
+
+
 def verify_references(
     references: dict[str, tuple[set[str], set[str]]],
     rels: dict[str, dict[str, tuple[str, str]]],
+    opaque_emf: Collection[str] = (),
 ) -> None:
     by_owner = {owner_name(name): relations for name, relations in rels.items()}
     for relations in rels.values():
         for kind, target in relations.values():
-            if kind == OFFICE + "image" and is_xml_part(target):
+            if kind == OFFICE + "image" and is_xml_part(target, opaque_emf):
                 raise DocxError("invalid-image-target")
     for part, (identities, images) in references.items():
         relations = by_owner.get(part, {})
@@ -287,6 +317,8 @@ def verify_references(
             raise DocxError("invalid-relationship-reference")
         if any(relations[identity][0] != OFFICE + "image" for identity in images):
             raise DocxError("invalid-image-reference")
+    if opaque_emf:
+        verify_opaque_emf_references(opaque_emf, references, by_owner)
 
 
 def validate_package(
@@ -294,9 +326,11 @@ def validate_package(
     read_xml: Callable[[str], ET.Element],
     verify_binary: Callable[[str], None],
     retain_all: bool,
+    *,
+    opaque_emf: Collection[str] = (),
 ) -> tuple[dict[str, ET.Element], dict[str, tuple[str, str]], bool]:
     types = read_xml("[Content_Types].xml")
-    content_types(types, parts)
+    content_types(types, parts, opaque_emf)
     xml = {"[Content_Types].xml": types} if retain_all else {}
     rels: dict[str, dict[str, tuple[str, str]]] = {}
     del types
@@ -304,7 +338,7 @@ def validate_package(
     for name in parts:
         if name == "[Content_Types].xml":
             continue
-        if not is_xml_part(name):
+        if not is_xml_part(name, opaque_emf):
             verify_binary(name)
             continue
         root = read_xml(name)
@@ -318,7 +352,7 @@ def validate_package(
             xml[name] = root
         del root
     if not retain_all:
-        verify_references(references, rels)
+        verify_references(references, rels, opaque_emf)
     roots = [
         target for kind, target in rels["_rels/.rels"].values() if kind == OFFICE + "officeDocument"
     ]

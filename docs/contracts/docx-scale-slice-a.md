@@ -110,6 +110,22 @@ an eight-byte prefix temporarily for PNG/JPEG/GIF signature checks and no
 payload in the result. Full raster decoding/validation remains outside the
 scope of this text profile.
 
+For copied-corpus recovery (#203), the scale producer may also admit an opaque
+conventional `word/media/*.emf` member with an exact `image/emf` or the legacy
+`image/x-emf` declaration ([RFC 7903](https://www.rfc-editor.org/rfc/rfc7903)).
+The existing bounded size/CRC pass retains at most 88 initial bytes to check
+the fixed [MS-EMF header](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-emf/e4a35c41-e8e3-43f9-bc07-a18e99bb866d),
+including signature, header and declared byte length. It does not interpret
+any records, decode, render, export, or incorporate graphics into evidence.
+The part must have an actual internal DrawingML image reference and no
+non-image relationship. All other binary parts and all existing active,
+external, archive and XML rejections remain unchanged. Such a document retains
+explicit partial coverage through the existing unknown-package/drawing rules;
+its separately supported textual units and locators are unchanged. This is not
+EMF safety certification or an image extraction feature. The v1 profile
+remains unchanged; any same-revision failed source needs a separately approved
+canonical repair operation, not implicit promotion or a second index.
+
 Every admitted XML/relationship part, including styles and unused parts,
 passes the shared strict UTF-8, encoding declaration, DTD/entity/processing
 instruction, depth and element count checks. Shared OPC content-type,

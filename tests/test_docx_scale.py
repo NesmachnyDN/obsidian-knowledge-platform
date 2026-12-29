@@ -66,6 +66,25 @@ def metadata_archive() -> bytes:
     return stream.getvalue()
 
 
+def opaque_emf_parts(mime: bytes = b"image/emf") -> dict[str, bytes]:
+    # Authored minimal header, one fixed-size control record and EOF. The
+    # parser must only inspect the header; the underlying picture is opaque.
+    data = authored_parts(SHAPES["small"])
+    header = bytearray(88)
+    struct.pack_into("<II", header, 0, 1, len(header))
+    struct.pack_into("<4I", header, 40, 0x464D4520, 0x10000, 120, 3)
+    struct.pack_into("<H", header, 56, 1)
+    payload = bytes(header) + struct.pack("<3I", 17, 12, 1) + struct.pack("<5I", 14, 20, 0, 0, 20)
+    del data[IMAGE]
+    data["word/media/sensor1.emf"] = payload
+    data[RELS] = data[RELS].replace(b"media/sensor1.png", b"media/sensor1.emf")
+    name = "[Content_Types].xml"
+    data[name] = data[name].replace(
+        b"</Types>", b'<Default Extension="emf" ContentType="' + mime + b'"/></Types>'
+    )
+    return data
+
+
 class NonSeekable(BytesIO):
     def seek(self, offset: int, whence: int = 0) -> int:
         raise OSError("nonseekable synthetic writer")
@@ -103,6 +122,81 @@ class DocxScaleControls(unittest.TestCase):
         self.assertIn(b'Target="media/sensor1.png"', data[RELS])
         self.assertIn(b'r:embed="image1"', data[MAIN])
         self.assertIn(b'ContentType="image/png"', data["[Content_Types].xml"])
+
+    def test_opaque_emf_preserves_only_existing_text_evidence(self) -> None:
+        baseline = extract_scale(fixture("small"))
+        for mime in (b"image/emf", b"image/x-emf"):
+            with self.subTest(mime=mime):
+                raw = pack(opaque_emf_parts(mime))
+                result = extract_scale(raw)
+                self.assertEqual(result["revision"], hashlib.sha256(raw).hexdigest())
+                self.assertEqual(result["profile"], PROFILE)
+                self.assertEqual(result["outcome"], "partial")
+                self.assertEqual(result["units"], baseline["units"])
+                self.assertEqual(result["reasons"], baseline["reasons"])
+                self.assertEqual(result["properties"], [])
+                self.assertEqual(extract(raw)["outcome"], "failed")
+                trees, _, unknown = scale_package(raw)
+                self.assertEqual(set(trees), {MAIN, "word/header1.xml"})
+                self.assertTrue(unknown)
+
+    def test_opaque_emf_rejects_bad_type_name_and_header(self) -> None:
+        name = "word/media/sensor1.emf"
+        data = opaque_emf_parts()
+        original = data[name]
+        for offset, value in (
+            (0, 2),
+            (4, 87),
+            (4, 89),
+            (4, 92 + len(original)),
+            (40, 0),
+            (48, 119),
+            (52, 2),
+            (52, 99),
+        ):
+            altered = bytearray(original)
+            struct.pack_into("<I", altered, offset, value)
+            data[name] = bytes(altered)
+            with self.subTest(offset=offset, value=value):
+                self.assert_failed(pack(data), "invalid-image-signature")
+        data[name] = original[:80]
+        self.assert_failed(pack(data), "invalid-image-signature")
+        unaligned = bytearray(original + b"x")
+        struct.pack_into("<I", unaligned, 48, len(unaligned))
+        data[name] = bytes(unaligned)
+        self.assert_failed(pack(data), "invalid-image-signature")
+        self.assert_failed(pack(opaque_emf_parts(b"image/svg+xml")), "part-content-type-mismatch")
+        data = opaque_emf_parts()
+        data["word/other/sensor1.emf"] = data.pop(name)
+        data[RELS] = data[RELS].replace(b"media/sensor1.emf", b"other/sensor1.emf")
+        self.assert_failed(pack(data), "part-content-type-mismatch")
+
+    def test_opaque_emf_requires_actual_internal_image_reference(self) -> None:
+        data = opaque_emf_parts()
+        original = data[RELS]
+        for relation in (
+            original.replace(
+                b'/image" Target="media/sensor1.emf"', b'/styles" Target="media/sensor1.emf"'
+            ),
+            original.replace(
+                b'Target="media/sensor1.emf"', b'TargetMode="External" Target="media/sensor1.emf"'
+            ),
+            original.replace(
+                b'/image" Target="media/sensor1.emf"', b'/oleObject" Target="media/sensor1.emf"'
+            ),
+            original.replace(
+                b"</Relationships>",
+                b'<Relationship Id="extra" Type="urn:other" Target="media/sensor1.emf"/></Relationships>',
+            ),
+        ):
+            data[RELS] = relation
+            self.assert_failed(pack(data))
+        data[RELS] = original
+        data[MAIN] = data[MAIN].replace(b'r:embed="image1"', b'r:embed="image2"')
+        self.assert_failed(pack(data), "invalid-image-reference")
+        data = opaque_emf_parts()
+        data[STYLES] = b"<?unsafe pi?><x/>"
+        self.assert_failed(pack(data), "unsafe-xml")
 
     def test_normal_text_and_partial_boundaries(self) -> None:
         raw = archive(parts(paragraph("Один exact 😀")))

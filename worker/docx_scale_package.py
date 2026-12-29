@@ -161,6 +161,29 @@ def decoded_chunks(payload: memoryview, method: int) -> Iterator[bytes | memoryv
         raise DocxError("archive-compression-mismatch")
 
 
+def is_opaque_emf(name: str) -> bool:
+    path = PurePosixPath(name)
+    return path.parent == PurePosixPath("word/media") and path.suffix.casefold() == ".emf"
+
+
+def emf_header(prefix: bytearray, size: int) -> bool:
+    # MS-EMF Header Object; RFC 7903. This is a bounded identity check,
+    # never full image validation, decoding, rendering or record traversal.
+    if len(prefix) < 88:
+        return False
+    record, header_size = struct.unpack_from("<II", prefix)
+    signature, _, declared_size, records = struct.unpack_from("<4I", prefix, 40)
+    return bool(
+        record == 1
+        and 88 <= header_size <= size
+        and header_size % 4 == 0
+        and size % 4 == 0
+        and signature == 0x464D4520
+        and declared_size == size
+        and 3 <= records <= (size - header_size) // 8 + 1
+    )
+
+
 def raster_signature(name: str, prefix: bytearray) -> bool:
     suffix = PurePosixPath(name).suffix.casefold()
     signatures = {
@@ -188,6 +211,8 @@ class ScalePackage:
         payload = local_payload(self.raw, self.archive, item, self.ends[item.header_offset])
         data = bytearray()
         prefix = bytearray()
+        opaque = is_opaque_emf(name)
+        prefix_limit = 88 if opaque else 8
         size = crc = 0
         for chunk in decoded_chunks(payload, item.compress_type):
             size += len(chunk)
@@ -199,12 +224,14 @@ class ScalePackage:
             crc = zlib.crc32(chunk, crc)
             if retain:
                 data.extend(chunk)
-            elif len(prefix) < 8:
-                prefix.extend(chunk[: 8 - len(prefix)])
+            elif len(prefix) < prefix_limit:
+                prefix.extend(chunk[: prefix_limit - len(prefix)])
         if size != item.file_size or crc != item.CRC:
             raise DocxError("archive-crc-or-size-mismatch")
-        if not retain and not raster_signature(name, prefix):
-            raise DocxError("invalid-image-signature")
+        if not retain:
+            signature_ok = emf_header(prefix, size) if opaque else raster_signature(name, prefix)
+            if not signature_ok:
+                raise DocxError("invalid-image-signature")
         return data
 
     def xml(self, name: str) -> ET.Element:
@@ -236,4 +263,5 @@ def scale_package(raw: bytes) -> tuple[dict[str, ET.Element], dict[str, tuple[st
             raise DocxError("archive-overlap-or-prefix")
         ends = dict(zip(offsets, [*offsets[1:], directory], strict=True))
         reader = ScalePackage(raw, archive, entries, ends)
-        return validate_package(entries, reader.xml, reader.binary, False)
+        opaque_emf = {name for name in entries if is_opaque_emf(name)}
+        return validate_package(entries, reader.xml, reader.binary, False, opaque_emf=opaque_emf)
