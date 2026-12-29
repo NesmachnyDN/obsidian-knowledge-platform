@@ -399,7 +399,15 @@ function pageLabel(locale, response, size) {
   const tr = (key) => translate(locale, key);
   const scope = kind === "source" ? tr("In this document") + " · " : "";
   const verified = tr("Verified on page") + " " + count;
-  if (!exact) return scope + verified + " · " + tr("Total unknown");
+  if (!exact)
+    return (
+      scope +
+      verified +
+      " · " +
+      indexedStatus(locale, response.window) +
+      " · " +
+      tr("Total unknown")
+    );
   if (!total) return scope + verified + " · 0";
   const page = tr("Page ") + (Math.floor(offset / size) + 1) + "/" + Math.ceil(total / size);
   const range = response.withheld ? verified : `${offset + 1}–${offset + count}`;

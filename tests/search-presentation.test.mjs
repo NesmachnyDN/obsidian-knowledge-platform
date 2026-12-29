@@ -473,7 +473,7 @@ test("compact results distinguish identical basenames by accessible full locator
   assert.match(lower.children[0].children[1].attr.title, /incomplete/u);
 });
 
-for (const [failure, sourcePath, profile, coordinate, outcome] of [
+for (const [failure, sourcePath, profile, coordinate, outcome, retainedStatus, language = "en"] of [
   [
     "rejected original recheck",
     "Note.md",
@@ -534,8 +534,55 @@ for (const [failure, sourcePath, profile, coordinate, outcome] of [
     },
     { kind: "native-docx-handoff", status: "accepted" },
   ],
+  [
+    "successful Markdown selection",
+    "Note.md",
+    MD_SCALE_PROFILE,
+    { id: "h1", line: 1, start: 0, end: 6 },
+    { kind: "markdown-selection", verifySelection() {} },
+    "Original opened. Markdown selection verified.",
+  ],
+  [
+    "accepted PDF handoff",
+    "Note.pdf",
+    BATCHED_PDF_PROFILE,
+    {
+      id: "p1l1",
+      locator: {
+        kind: "pdf-page",
+        page: 1,
+        line: 1,
+        startWord: 0,
+        endWord: 1,
+        box: [1, 1, 10, 10],
+      },
+    },
+    { kind: "native-pdf-handoff", status: "accepted" },
+    "Запрос открытия PDF принят. Отображение не подтверждено.",
+    "ru",
+  ],
+  [
+    "accepted DOCX handoff",
+    "Note.docx",
+    DOCX_SCALE_PROFILE,
+    {
+      id: "word/document.xml:0.1",
+      label: "text",
+      locator: {
+        kind: "docx-structure",
+        part: "word/document.xml",
+        path: [0, 1],
+        startChar: 0,
+        endChar: 6,
+        cellRange: null,
+      },
+    },
+    { kind: "native-docx-handoff", status: "accepted" },
+    "DOCX opening request accepted.",
+  ],
 ]) {
-  test(`navigation clearing after ${failure} resets hidden document scope before form retry`, async (t) => {
+  const retaining = Boolean(retainedStatus);
+  test(`navigation after ${failure}: ${retaining ? "retained inexact count" : "clears hidden document scope before retry"}`, async (t) => {
     const { fixture } = await import("./support/copied-desktop-fixture.mjs");
     const { default: observedModal } =
       await import("../plugin/synthetic/observed-search-modal.cjs");
@@ -567,15 +614,15 @@ for (const [failure, sourcePath, profile, coordinate, outcome] of [
               matchSpan: [0, 6],
             },
           ],
-          withheld: 0,
+          withheld: retaining ? 4 : 0,
           originalStamps: [stamp],
           window: {
             kind: selection.kind,
             offset: selection.offset,
-            total: 1,
-            exact: true,
+            total: retaining ? 5 : 1,
+            exact: !retaining,
             hasPrevious: false,
-            hasNext: false,
+            hasNext: retaining ? null : false,
           },
           ...(selection.kind === "sources"
             ? { matchCounts: [{ sourceId, count: 1, complete: true }] }
@@ -601,8 +648,9 @@ for (const [failure, sourcePath, profile, coordinate, outcome] of [
         return outcome;
       },
       () => {},
-      () => false,
+      () => retaining,
       () => true,
+      language,
     );
     modal.open();
     t.after(() => modal.close());
@@ -614,9 +662,22 @@ for (const [failure, sourcePath, profile, coordinate, outcome] of [
     assert.equal(modal.hits.length, 1);
     assert.equal(modal.sourceId, sourceId);
     assert(modal.returnPage);
+    const indexedCount =
+      language === "ru" ? "В индексе найдено ≥5 фрагментов" : "Found in index: ≥5 fragments";
+    if (retaining) assert.equal(modal.status.textContent, indexedCount);
+    const previousHit = modal.hits[0];
     rejectOriginal = !outcome;
-    await modal.select(modal.hits[0]);
+    await modal.select(previousHit);
     assert.equal(navigations, outcome ? 1 : 0);
+    if (retaining) {
+      assert.equal(modal.status.textContent, retainedStatus);
+      assert.equal(modal.shown, true);
+      assert.equal(modal.closed, false);
+      assert.deepEqual(modal.hits, [previousHit]);
+      assert.equal(modal.sourceId, sourceId);
+      assert(modal.groupControls.textContent.includes(indexedCount));
+      return;
+    }
     assert.equal(modal.shown, false);
     assert.equal(modal.hits.length, 0);
     assert.equal(modal.closed, false);
