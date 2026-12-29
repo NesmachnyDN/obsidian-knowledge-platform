@@ -3,10 +3,7 @@
 const { searchLocale, translate } = require("../../tools/internal/search-locale.cjs");
 const VIEW_TYPE = "okp-search";
 
-function makeSearchView(
-  ItemView,
-  { controls, isDisposed, getRegistration, current, views, activate, locale },
-) {
+function makeSearchView(ItemView, { isDisposed, activate, locale }) {
   const tr = (label) => translate(locale, label);
   return class SearchView extends ItemView {
     getViewType() {
@@ -21,30 +18,14 @@ function makeSearchView(
     async onOpen() {
       if (isDisposed() || this.closing) return;
       this.searchEl = this.contentEl;
-      if (controls) {
-        this.contentEl.empty();
-        this.indexControls = controls.mountIndexControls(
-          this.contentEl,
-          getRegistration(),
-          () => current(this),
-          locale,
-        );
-        views.add(this);
-        this.searchEl = this.contentEl.createEl("div", { attr: { style: "min-width:0;" } });
-      }
       this.idle();
     }
     async onClose() {
       this.closing = true;
-      views.delete(this);
       try {
-        this.indexControls?.dispose();
+        this.surface?.close();
       } finally {
-        try {
-          this.surface?.close();
-        } finally {
-          this.contentEl.empty();
-        }
+        this.contentEl.empty();
       }
     }
     idle(message = "Open OKP Search to start a verified search.") {
@@ -56,12 +37,6 @@ function makeSearchView(
         .addEventListener("click", activate);
     }
   };
-}
-
-function canReveal(controls, disposed, leaf, owns, admittedLeaf) {
-  // Withdraw stale evidence before revealing even an operational control-only view.
-  const admitted = admittedLeaf(leaf);
-  return controls ? !disposed && leaf && owns(leaf) : admitted;
 }
 
 function registerOperationalCommands(plugin, owner, activate, isDisposed, locale) {
@@ -131,7 +106,6 @@ function registerCopiedDesktopSearch(
   const controls = operational ? require("./copied-index-controls.cjs") : null;
   const locale = searchLocale(plugin.okpLocale);
   const tr = (label) => translate(locale, label);
-  const views = new Set();
   let stopChanges;
   const workspace = plugin.app.workspace;
   let registration,
@@ -143,11 +117,7 @@ function registerCopiedDesktopSearch(
     disposed = false;
 
   const SearchView = makeSearchView(ItemView, {
-    controls,
     isDisposed: () => disposed,
-    getRegistration: () => registration,
-    current: (view) => current(view),
-    views,
     activate,
     locale,
   });
@@ -172,38 +142,45 @@ function registerCopiedDesktopSearch(
   function admittedLeaf(leaf) {
     // Admission also withdraws retained evidence synchronously on loss.
     if (disposed) return false;
-    const admitted = registration.checkAdmission();
-    if (controls && !admitted) {
-      for (const view of views) view.indexControls.render();
-    }
-    return admitted && leaf && owns(leaf);
+    return registration.checkAdmission() && leaf && owns(leaf);
   }
   function admittedView(view) {
     return current(view) && admittedLeaf(view.leaf);
+  }
+  async function connectView(view) {
+    if (!admittedView(view)) return;
+    if (!view.surface) {
+      view.idle("Connecting to the verified search index…");
+      await registration.searchIn(surfaceFor(view, current, locale));
+    }
+    if (!admittedView(view)) return;
+    if (view.surface) view.surface.input.focus();
+    else view.idle("Search unavailable or another search window is active.");
+  }
+  async function revealSearch(leaf) {
+    // Recheck admission before reveal so retained hits are withdrawn synchronously.
+    const admitted = admittedLeaf(leaf);
+    if (disposed || !leaf || !owns(leaf) || (!admitted && !operational)) return false;
+    if (!admitted && !leaf.view.surface) leaf.view.idle("Search unavailable.");
+    try {
+      await workspace.revealLeaf(leaf);
+    } catch (error) {
+      admittedLeaf(leaf);
+      throw error;
+    }
+    if (!admittedLeaf(leaf)) {
+      if (!disposed && owns(leaf) && !leaf.view.surface) leaf.view.idle("Search unavailable.");
+      return false;
+    }
+    return true;
   }
   async function show() {
     if (disposed || opening) return;
     opening = true;
     try {
       const leaf = await findLeaf();
-      // Operational controls must remain reachable during maintenance and failure.
-      if (!canReveal(controls, disposed, leaf, owns, admittedLeaf)) return;
-      try {
-        await workspace.revealLeaf(leaf);
-      } catch (error) {
-        if (!disposed) registration.checkAdmission();
-        throw error;
-      }
-      if (!admittedLeaf(leaf)) return;
-      const view = leaf.view;
-      if (!admittedView(view)) return;
-      if (!view.surface) {
-        view.idle("Connecting to the verified search index…");
-        await registration.searchIn(surfaceFor(view, current, locale));
-      }
-      if (!admittedView(view)) return;
-      if (view.surface) view.surface.input.focus();
-      else view.idle("Search unavailable or another search window is active.");
+      if (!(await revealSearch(leaf))) return;
+      await connectView(leaf.view);
     } finally {
       if (disposed && pending && owns(pending)) pending.detach();
       pending = undefined;
@@ -231,8 +208,6 @@ function registerCopiedDesktopSearch(
           console.error("OKP index status retirement failed");
         }
         stopChanges?.();
-        for (const view of views) view.indexControls.dispose();
-        views.clear();
       } finally {
         retirement = registration?.dispose();
       }

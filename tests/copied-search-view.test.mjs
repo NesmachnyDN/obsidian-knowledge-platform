@@ -13,9 +13,7 @@ import { fixture } from "./support/copied-desktop-fixture.mjs";
 
 const { registerCopiedDesktopSearch, VIEW_TYPE } = viewApi;
 
-test("operational sidebar retains controls across verified search retirement and rebind", async (t) => {
-  const f = fixture(t);
-  const { plugin, commands, CaptureModal } = f.host;
+function sidebarHosts(plugin, CaptureModal) {
   const h = statusHost(VIEW_TYPE);
   const workspace = h.plugin.app.workspace;
   const right = statusHost(statusApi.VIEW_TYPE);
@@ -46,6 +44,13 @@ test("operational sidebar retains controls across verified search retirement and
   class SearchItemView extends ItemView {
     contentEl = new CaptureModal().contentEl;
   }
+  return { h, right, events, SearchItemView };
+}
+
+test("right index controls survive verified search retirement and rebind on the left", async (t) => {
+  const f = fixture(t);
+  const { plugin, commands, CaptureModal } = f.host;
+  const { h, right, events, SearchItemView } = sidebarHosts(plugin, CaptureModal);
   const subscribers = new Set();
   let phase = "idle";
   let reader = f.register(undefined, { callbacks: false });
@@ -72,7 +77,8 @@ test("operational sidebar retains controls across verified search retirement and
     },
     dispose: () => reader.dispose(),
   };
-  const desktop = registerCopiedDesktopSearch(SearchItemView, plugin, () => owner, true);
+  const registerOwner = t.mock.fn(() => owner);
+  const desktop = registerCopiedDesktopSearch(SearchItemView, plugin, registerOwner, true);
   t.after(desktop.dispose);
   assert.equal(right.items.length, 1);
   assert.equal(right.created, 0);
@@ -100,22 +106,35 @@ test("operational sidebar retains controls across verified search retirement and
   assert.equal(pauseCommand(false), false);
   assert.equal(resumeCommand(true), true);
   await legacy();
-  const [group, search] = h.panel.contentEl.children;
+  const search = h.panel.contentEl;
+  assert.equal(h.panel.indexControls, undefined);
+  assert.doesNotMatch(search.textContent, /Index status|Start reconciliation|Pause after window/u);
+  assert.equal(subscribers.size, 1);
+  const group = right.panel.contentEl.children[2];
+  const [progress, actions] = group.children;
+  assert.equal(progress.tag, "progress");
+  const [start, pause, resume] = actions.children;
+  assert.equal(start.textContent, "Start / resume reconciliation");
+  assert.equal(pause.textContent, "Pause after window");
+  assert.equal(resume.textContent, "Resume");
   const surface = h.panel.surface;
   assert.equal(surface.contentEl, search);
   surface.input.value = "copied";
   await surface.search();
   assert.match(search.textContent, /Exact copied note/u);
-  const start = group.children[2].children[0];
-  await start.activate();
+  const running = start.handlers.click();
+  assert.equal(progress.hidden, false);
+  assert.equal(pause.disabled, false);
+  await running;
   assert.equal(surface.closed, true);
   assert.doesNotMatch(search.textContent, /Exact copied note/u);
-  assert.equal(h.panel.contentEl.children[0], group);
-  assert.match(group.textContent, /Reconciled/u);
+  assert.equal(progress.hidden, true);
+  assert.match(right.item.textContent, /Coverage unavailable/u);
+  assert.doesNotMatch(search.textContent, /Reconciled|Index status/u);
   await open();
   assert.notEqual(h.panel.surface, surface);
   assert.equal(h.panel.surface.contentEl, search);
-  assert.equal(group.children[2].children[0], start);
+  assert.equal(right.panel.contentEl.children[2].children[1].children[0], start);
   await legacy();
   assert.equal(commands.length, ids.length);
   assert.equal(events.size, 4);
@@ -140,8 +159,11 @@ test("operational sidebar retains controls across verified search retirement and
   await starting.mock.calls[0].result;
   await events.get("modify")({ path: "Note.md" });
   assert.equal(h.panel.surface, undefined);
-  assert.equal(h.panel.contentEl.children[0], group);
+  assert.equal(h.panel.indexControls, undefined);
+  assert.equal(registerOwner.mock.callCount(), 1);
+  const retained = start.handlers.click;
   await desktop.dispose();
+  await retained();
   assert.equal(events.size, 0);
   assert.equal(subscribers.size, 0);
   assert.equal(right.item.removed, true);
@@ -407,7 +429,8 @@ for (const entry of ["command", "ribbon", "operational command", "operational ri
         assert.equal(observed.closed, true);
         assert.deepEqual(observed.hits, []);
         assert.doesNotMatch(observed.text, /Exact copied note/u);
-        assert.match(observed.text, /Index unavailable/u);
+        assert.match(observed.text, /Search unavailable/u);
+        assert.doesNotMatch(observed.text, /Index unavailable|Pause after window/u);
       } else if (beforeReveal) assert.equal(observed, undefined);
       assert.equal(focus.mock.callCount(), 0);
       assert.equal(surface.closed, true);

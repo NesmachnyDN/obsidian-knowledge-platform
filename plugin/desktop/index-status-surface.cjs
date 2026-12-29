@@ -20,6 +20,8 @@ function renderStatusPanel(view, value, disposed, search, refresh, current, pres
   // Keep the mounted action outside the changing observations so native
   // keyboard focus is not lost when a lifecycle or query snapshot changes.
   if (disposed || !view.metrics) {
+    view.indexControls?.dispose();
+    view.indexControls = undefined;
     view.contentEl.empty();
     view.searchButton =
       !disposed && search
@@ -30,7 +32,9 @@ function renderStatusPanel(view, value, disposed, search, refresh, current, pres
         ? renderActionButton(view, "refreshButton", "Refresh Markdown index", refresh, current)
         : undefined;
     view.metrics = view.contentEl.createEl("div", { text: "" });
+    if (!disposed) view.indexControls = presentation.mountControls?.(view.contentEl, current);
   }
+  view.indexControls?.render(value.phase);
   view.metrics.empty();
   for (const { heading, lines } of presentation.sections(value)) {
     view.metrics.createEl("h3", { text: heading });
@@ -64,6 +68,8 @@ function registerStatusSurface(plugin, ItemView, search, refresh, presentation) 
     }
     async onClose() {
       views.delete(this);
+      this.indexControls?.dispose();
+      this.indexControls = undefined;
       this.searchButton = undefined;
       this.refreshButton = undefined;
       this.metrics = undefined;

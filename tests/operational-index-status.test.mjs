@@ -135,6 +135,12 @@ test("right diagnostics show reconciled per-format outcomes in both locales, nev
           element.textContent === (locale === "en" ? "Coverage by format" : "Покрытие по форматам"),
       ),
     );
+    const metrics = h.panel.contentEl.children[1];
+    const labels = metrics.children.map((row) => row.textContent);
+    assert.equal(labels.filter((label) => label === labels[0]).length, 1);
+    assert.equal(labels.filter((label) => label === labels[3]).length, 1);
+    assert.equal(labels.filter((label) => label === labels[4]).length, 1);
+    assert.equal(h.panel.contentEl.children[2].children.length, 2);
     assert.match(text(), locale === "en" ? /Markdown · 2 catalogued/u : /Markdown · 2 в каталоге/u);
     assert.match(text(), locale === "en" ? /DOCX · 0 catalogued/u : /DOCX · 0 в каталоге/u);
     assert.doesNotMatch(h.item.title, /DOCX/u);
@@ -170,6 +176,17 @@ test("right leaf is explicit, deferred and singular; status and panel share even
   assert.equal(button.textContent, "Открыть поиск OKP");
   await button.listeners.get("click")();
   assert.equal(h.searchCount(), 1);
+  const [progress, actions] = h.panel.contentEl.children[2].children;
+  const [start, pause, resume] = actions.children;
+  h.emit({ phase: "paused", dirty: true });
+  assert.match(panelText(h.panel), /На паузе.*Требуется сверка/u);
+  assert.equal(start.textContent, "Начать сверку");
+  assert.equal(pause.textContent, "Пауза после этапа");
+  assert.equal(resume.textContent, "Возобновить");
+  assert.equal(start.disabled, true);
+  assert.equal(pause.disabled, true);
+  assert.equal(resume.disabled, false);
+  assert.equal(progress.hidden, true);
   h.emit({
     phase: "reconciled",
     aggregate: { status: "reconciled", planned: 5, outcomes: { partial: 1 } },
@@ -197,6 +214,48 @@ test("right leaf is explicit, deferred and singular; status and panel share even
   click();
   await turn();
   assert.equal(h.created, 1);
+});
+
+test("right controls retain focus targets and retire on close, replacement and disposal", async (t) => {
+  const h = harness(t);
+  h.item.listeners.get("click")();
+  await turn();
+  const view = h.panel;
+  const group = view.contentEl.children[2];
+  const [progress, actions] = group.children;
+  const [start, pause, resume] = actions.children;
+  const retained = start.listeners.get("click");
+  h.emit({ phase: "indexing" });
+  assert.equal(view.contentEl.children[2], group);
+  assert.equal(actions.children[1], pause);
+  assert.equal(progress.hidden, false);
+  assert.equal(pause.disabled, false);
+  h.emit({ phase: "paused", dirty: true });
+  assert.equal(actions.children[2], resume);
+  assert.equal(resume.disabled, false);
+  assert.equal(progress.hidden, true);
+  h.emit({ phase: "idle" });
+  assert.equal(actions.children[0], start);
+  assert.equal(start.disabled, false);
+  view.leaf.view = new ItemView(view.leaf);
+  await retained();
+  assert.equal(start.disabled, false);
+  view.leaf.view = view;
+  await view.onClose();
+  assert.equal(start.listeners.has("click"), false);
+  assert.equal(h.subscribers.size, 1);
+  await view.onOpen();
+  const fresh = view.contentEl.children[2].children[1].children[0];
+  assert.notEqual(fresh, start);
+  await retained();
+  assert.equal(fresh.disabled, false);
+  h.breakSnapshot();
+  h.emit({ phase: "idle" });
+  assert.equal(fresh.disabled, true);
+  assert.match(panelText(view), /Index unavailable/u);
+  h.status.dispose();
+  assert.equal(fresh.listeners.has("click"), false);
+  assert.equal(h.subscribers.size, 0);
 });
 
 test("optional status registration failure unsubscribes, preserves unrelated view and never invokes search", () => {

@@ -123,6 +123,8 @@ test("sidebar groups canonical observations without replacing the mounted action
   t.after(status.dispose);
   const action = await reveal(host);
   const metrics = host.panel.contentEl.children[1];
+  assert.equal(host.panel.indexControls, undefined);
+  assert.equal(host.panel.contentEl.children.length, 2);
   assert.equal(host.panel.contentEl.children[0], action);
   const headings = () => metrics.children.filter((row) => row.tag === "h3").map((row) => row.text);
   assert.deepEqual(headings(), ["Index and coverage", "Search"]);
