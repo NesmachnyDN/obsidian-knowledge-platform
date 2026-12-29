@@ -75,17 +75,9 @@ function admittedVault(plugin) {
 
 // The caller owns host admission and forwards vault events once. No host
 // callback belongs to an individual reader generation.
-async function createCopiedOperationalOwner(Modal, plugin, Notice) {
-  requireAccess(!reserved);
-  reserved = true;
-  const listeners = new Set();
-  let reader, retiring, disposal, index, receipt;
-  let disposed = false;
-  let failed = false;
-
-  const admitted = () => !failed && admittedVault(plugin);
-
-  function retireReader() {
+function createReaderSlot() {
+  let reader, retiring;
+  function retire() {
     if (retiring) return retiring;
     if (!reader) return Promise.resolve();
     const owned = reader;
@@ -107,20 +99,40 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
     return settled.promise;
   }
 
+  return {
+    retire,
+    current: () => reader,
+    busy: () => !!reader || !!retiring,
+    own(value) {
+      reader = value;
+    },
+  };
+}
+
+async function createCopiedOperationalOwner(Modal, plugin, Notice) {
+  requireAccess(!reserved);
+  reserved = true;
+  const listeners = new Set();
+  let disposal, index, receipt;
+  const slot = createReaderSlot();
+  const retireReader = slot.retire;
+  let disposed = false;
+  let failed = false;
+
+  const admitted = () => !failed && admittedVault(plugin);
+
   async function restoreReader(expected) {
-    requireAccess(!reader && !retiring);
+    requireAccess(!slot.busy());
     await bindReader({
       expected,
       receipt,
       available: () => !disposed && admitted(),
-      own: (value) => {
-        reader = value;
-      },
+      own: slot.own,
       Modal,
       plugin,
       Notice,
     });
-    requireAccess(!disposed && admitted() && reader.checkAdmission());
+    requireAccess(!disposed && admitted() && slot.current().checkAdmission());
   }
 
   function report(status) {
@@ -130,7 +142,13 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
   }
 
   function snapshot() {
-    return disposed || !admitted() ? { phase: "unavailable", aggregate: null } : index.snapshot();
+    if (disposed) return { phase: "unavailable", aggregate: null };
+    if (!admitted()) {
+      failed = true;
+      retireReader();
+      return { phase: "unavailable", aggregate: null, reason: "admission" };
+    }
+    return index.snapshot();
   }
 
   function subscribe(listener) {
@@ -140,6 +158,7 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
   }
 
   function checkAdmission() {
+    const reader = slot.current();
     if (disposed || failed || !index.canSearch() || !reader) {
       if (!disposed && !failed && !admitted()) {
         failed = true;
@@ -155,11 +174,11 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
 
   async function searchIn(Surface) {
     if (!checkAdmission()) return;
-    const owned = reader;
+    const owned = slot.current();
     try {
       await owned.searchIn(Surface);
     } finally {
-      if (reader === owned) checkAdmission();
+      if (slot.current() === owned) checkAdmission();
     }
   }
 

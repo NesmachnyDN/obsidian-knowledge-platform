@@ -217,6 +217,23 @@ test("right leaf is explicit, deferred and singular; status and panel share even
   assert.equal(h.created, 1);
 });
 
+for (const locale of ["en", "ru"]) {
+  test(`recovery and blocked status use fixed localized diagnostics in ${locale}`, (t) => {
+    const h = harness(t, locale);
+    h.emit({ phase: "retryable", reason: "enrollment" });
+    assert.match(
+      h.item.title,
+      locale === "ru" ? /повторите сверку один раз/u : /retry reconciliation once/u,
+    );
+    h.emit({ phase: "unavailable", reason: "publication" });
+    assert.match(h.item.title, locale === "ru" ? /сохранить квитанцию/u : /publication failed/u);
+    assert.match(h.item.title, locale === "ru" ? /повтор заблокирован/u : /retry blocked/u);
+    h.emit({ phase: "unavailable", reason: "private token" });
+    assert.doesNotMatch(h.item.title, /private token/u);
+    assert.match(h.item.title, /Obsidian/u);
+  });
+}
+
 test("right controls retain focus targets and retire on close, replacement and disposal", async (t) => {
   const h = harness(t);
   h.item.listeners.get("click")();

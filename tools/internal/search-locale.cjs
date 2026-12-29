@@ -27,8 +27,25 @@ const RU = Object.freeze({
   "Reconciled · coverage incomplete": "Сверка завершена · покрытие неполное",
   Paused: "На паузе",
   Reconciled: "Сверка завершена",
-  "Index unavailable · check admission or maintenance failure":
-    "Индекс недоступен · проверьте доступ или состояние обработки",
+  "Index unavailable · retry blocked": "Индекс недоступен · повтор заблокирован",
+  "Worker start timed out · retry reconciliation once":
+    "Истекло время запуска обработчика · повторите сверку один раз",
+  "Retry reconciliation": "Повторить сверку",
+  "Check pilot access and runtime": "Проверьте доступ к пилоту и среду выполнения",
+  "Check index receipt and catalogue": "Проверьте квитанцию индекса и каталог",
+  "Receipt publication failed": "Не удалось сохранить квитанцию",
+  "Reader retirement unverified": "Остановка чтения не подтверждена",
+  "Worker retirement unverified": "Остановка обработчика не подтверждена",
+  "Check worker exit, resource limits and SQLite":
+    "Проверьте завершение обработчика, лимиты ресурсов и SQLite",
+  "Worker exited without a verified result": "Обработчик завершился без проверенного результата",
+  "Writer already reserved": "Запись уже зарезервирована",
+  "Worker timed out": "Истекло время работы обработчика",
+  "Invalid or failed worker reply": "Ошибка или неверный ответ обработчика",
+  "Reader verification failed": "Не удалось проверить подключение для чтения",
+  "Worker start timed out": "Истекло время запуска обработчика",
+  "Check diagnostics and confirm retirement before reopening Obsidian":
+    "Проверьте диагностику и убедитесь в остановке процессов перед перезапуском Obsidian",
   "Index controls": "Управление индексом",
   "Index reconciliation in progress": "Выполняется сверка индекса",
   "Index status": "Состояние индекса",

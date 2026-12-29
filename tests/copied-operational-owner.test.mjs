@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { COPIED_CORPUS_PROFILE } from "../core/source-coordinates.mjs";
+import { RetiredEnrollmentTimeout } from "../tools/internal/markdown-maintenance-child.mjs";
 
 const require = createRequire(import.meta.url);
 const root = "/pilot/Architecture-Knowledge-Pilot";
@@ -143,6 +144,8 @@ function fixture() {
         await state.window?.promise;
         if (state.workerFailure) throw Error("private");
         state.writer = false;
+        if (state.enrollmentTimeout) throw new RetiredEnrollmentTimeout("TIMEOUT");
+        if (state.failedReply) return { error: "MAINTENANCE_FAILED" };
         return { token: state.nextToken ?? b, result: state.result ?? complete };
       },
     },
@@ -359,13 +362,75 @@ test("visible changes coalesce, including a rename out of scope, with bounded fo
   assert.equal(owner.notify("modify", "a.md"), undefined);
 });
 
-for (const failure of ["publishFailure", "workerFailure", "invalid"]) {
+test("one explicit retry revalidates the checkpoint and restores search only after rebind", async () => {
+  const h = fixture();
+  const owner = await h.createReconciled();
+  const hits = [];
+  const search = () => owner.searchIn((id) => hits.push(id));
+  h.state.enrollmentTimeout = true;
+  await assert.rejects(owner.start(), /INDEX_UNAVAILABLE/u);
+  assert.deepEqual(
+    { ...owner.snapshot() },
+    { phase: "retryable", aggregate: null, reason: "enrollment" },
+  );
+  await owner.notify("modify", "note.md");
+  await assert.rejects(owner.start(), /INDEX_UNAVAILABLE/u);
+  await search();
+  assert.deepEqual(hits, []);
+  assert.deepEqual(h.calls, ["revoke:1", "close:1", "window"]);
+  h.state.enrollmentTimeout = false;
+  h.state.entered = Promise.withResolvers();
+  h.state.window = Promise.withResolvers();
+  const retry = owner.resume();
+  assert.equal(owner.resume(), retry);
+  await h.state.entered.promise;
+  await search();
+  assert.deepEqual(hits, []);
+  h.state.window.resolve();
+  assert.equal((await retry).phase, "reconciled");
+  await search();
+  assert.deepEqual(hits, [2]);
+  assert.deepEqual(h.calls.slice(3), ["window", "publish", "bind:2"]);
+  assert.equal((await owner.start()).phase, "reconciled");
+  await search();
+  assert.deepEqual(hits, [2, 3]);
+  await owner.dispose();
+});
+
+for (const failure of ["repeated timeout", "changed receipt", "revoked vault"]) {
+  test(`recovery blocks on ${failure}`, async () => {
+    const h = fixture();
+    const owner = await h.create();
+    h.state.enrollmentTimeout = true;
+    await assert.rejects(owner.resume(), /INDEX_UNAVAILABLE/u);
+    assert.equal(owner.snapshot().phase, "retryable");
+    if (failure === "changed receipt") h.state.token = b;
+    if (failure === "revoked vault") h.vault.configDir = "other";
+    await assert.rejects(owner.resume(), /INDEX_UNAVAILABLE/u);
+    assert.equal(owner.snapshot().phase, "unavailable");
+    assert.equal(owner.checkAdmission(), false);
+    await assert.rejects(owner.resume(), /INDEX_UNAVAILABLE/u);
+    assert.deepEqual(h.calls, failure === "repeated timeout" ? ["window", "window"] : ["window"]);
+    await owner.dispose();
+  });
+}
+
+for (const failure of ["publishFailure", "workerFailure", "invalid", "failedReply"]) {
   test(`${failure} prevents rebind and retains failure on unload`, async () => {
     const h = fixture();
     const owner = await h.createReconciled();
     h.state[failure] = true;
     await assert.rejects(owner.start(), /INDEX_UNAVAILABLE/u);
     assert.equal(owner.snapshot().phase, "unavailable");
+    assert.equal(
+      owner.snapshot().reason,
+      {
+        publishFailure: "publication",
+        workerFailure: "worker",
+        invalid: "receipt",
+        failedReply: "reply",
+      }[failure],
+    );
     assert.equal(owner.checkAdmission(), false);
     assert.equal(h.state.generation, 1);
     await assert.rejects(owner.resume(), /INDEX_UNAVAILABLE/u);
@@ -385,6 +450,7 @@ test("a rejected reader retirement prevents the writer and retains the reservati
   const running = owner.start();
   h.state.retirement.reject(Error("private"));
   await assert.rejects(running, /INDEX_RETIREMENT_UNVERIFIED/u);
+  assert.equal(owner.snapshot().reason, "readerRetirement");
   await assert.rejects(owner.dispose(), /INDEX_RETIREMENT_UNVERIFIED/u);
   assert.ok(!h.calls.includes("window"));
   await assert.rejects(h.create(), /REVOKED/u);
@@ -410,6 +476,7 @@ test("grant replacement during bind closes the partial reader", async () => {
   await assert.rejects(owner.resume(), /INDEX_UNAVAILABLE/u);
   assert.equal(owner.checkAdmission(), false);
   assert.deepEqual(h.calls, ["window", "publish", "bind:1", "close:1"]);
+  assert.equal(owner.snapshot().reason, "rebind");
   await owner.dispose();
 });
 
