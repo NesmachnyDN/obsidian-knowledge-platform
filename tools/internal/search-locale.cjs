@@ -18,6 +18,13 @@ const RU = Object.freeze({
   "Ready to start or resume": "Готов к запуску или возобновлению",
   "Reconciling · search temporarily paused": "Сверка · поиск временно приостановлен",
   "Pausing after the current window": "Пауза после текущего этапа",
+  "Pause requested · finishing current window": "Пауза запрошена · завершается текущий этап",
+  "Finalizing index · saving verified state":
+    "Завершение индексации · сохранение проверенного состояния",
+  "Pause requested": "Пауза запрошена",
+  Finalizing: "Завершение",
+  "Cancel pause request": "Отменить паузу",
+  "Reconciled · coverage incomplete": "Сверка завершена · покрытие неполное",
   Paused: "На паузе",
   Reconciled: "Сверка завершена",
   "Index unavailable · check admission or maintenance failure":

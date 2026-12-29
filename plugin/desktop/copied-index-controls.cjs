@@ -8,7 +8,8 @@ const {
 const LABELS = {
   idle: "Ready to start or resume",
   indexing: "Reconciling · search temporarily paused",
-  pausing: "Pausing after the current window",
+  pausing: "Pause requested · finishing current window",
+  finalizing: "Finalizing index · saving verified state",
   paused: "Paused",
   reconciled: "Reconciled",
   unavailable: "Index unavailable · check admission or maintenance failure",
@@ -34,7 +35,8 @@ function coverage(aggregate, tr) {
 const COMPACT = {
   idle: "Index ready to start",
   indexing: "Reconciling",
-  pausing: "Pausing",
+  pausing: "Pause requested",
+  finalizing: "Finalizing",
   paused: "Paused",
   reconciled: "Reconciled",
   unavailable: "Index unavailable",
@@ -54,7 +56,8 @@ function operationalStatusPresentation(snapshot, locale) {
     const details = coverage(aggregate, tr) || tr("Coverage unavailable");
     lines.push(details);
     if (details === tr("Coverage unavailable")) compact = details;
-    else if (aggregate.completeWithinPlan !== true) compact = tr("Coverage incomplete");
+    else if (aggregate.completeWithinPlan !== true)
+      compact = tr("Reconciled · coverage incomplete");
   } else {
     lines.push(tr("Coverage unavailable"));
   }
@@ -143,13 +146,14 @@ function mountIndexControls(parent, owner, current, locale = "en", update) {
   function render(phase) {
     if (disposed) return;
     if (failed || !Object.hasOwn(LABELS, phase)) phase = "unavailable";
-    progress.hidden = phase !== "indexing" && phase !== "pausing";
+    progress.hidden = !["indexing", "pausing", "finalizing"].includes(phase);
     buttons.get("start").textContent = tr(
       phase === "idle" ? "Start / resume reconciliation" : "Start reconciliation",
     );
     buttons.get("start").disabled = phase !== "idle" && phase !== "reconciled";
     buttons.get("pause").disabled = phase !== "indexing";
-    buttons.get("resume").disabled = phase !== "paused";
+    buttons.get("resume").textContent = tr(phase === "pausing" ? "Cancel pause request" : "Resume");
+    buttons.get("resume").disabled = phase !== "paused" && phase !== "pausing";
   }
 
   for (const [action, text] of [

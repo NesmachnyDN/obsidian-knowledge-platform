@@ -9,7 +9,7 @@ const {
 } = require("../../tools/internal/markdown-maintenance-protocol.mjs");
 const { reconcileCopiedWindow } = require("../../tools/internal/copied-maintenance-launcher.mjs");
 
-async function reconcile(token, runWindow, requireAdmission, publishReceipt, markUncertain) {
+async function reconcile(token, runWindow, requireAdmission, markUncertain) {
   requireAdmission();
   let reply;
   try {
@@ -25,18 +25,16 @@ async function reconcile(token, runWindow, requireAdmission, publishReceipt, mar
   )
     throw Error("MAINTENANCE_FAILED");
   requireAdmission();
-  // The existing worker's completion receipt proves its window has retired.
-  // Publish only through the trusted owner's exact CAS/durable receipt API.
-  await publishReceipt(token, reply.token);
   return reply;
 }
 
-async function reconcilePlan(token, revision, shouldContinue, runWindow) {
+async function reconcilePlan(token, revision, shouldContinue, runWindow, publish) {
   let result, observed;
   let followUp = false;
   while (shouldContinue()) {
     observed = revision();
     const reply = await runWindow(token);
+    await publish(token, reply);
     token = reply.token;
     result = reply.result;
     if (result.status !== "reconciled") continue;
@@ -86,6 +84,49 @@ function coveredRevisionFor(result, observed, dirty, revision) {
   return result?.status === "reconciled" ? observed : dirty ? undefined : revision;
 }
 
+function canDisclose({ disposed, pending, dirty, phase, reader, admitted }) {
+  try {
+    return (
+      !disposed &&
+      !pending &&
+      !dirty &&
+      phase !== "unavailable" &&
+      !reader.isRetired() &&
+      admitted() === true
+    );
+  } catch {
+    return false;
+  }
+}
+
+function checkAdmission(admitted) {
+  if (admitted() !== true) throw Error("REVOKED");
+}
+
+function createWindowHandoff(publishReceipt, shouldContinue, setPhase) {
+  let publishing = false;
+
+  async function publish(token, reply) {
+    // The verified reply proves retirement. Fence cancellation before the durable CAS.
+    publishing = true;
+    try {
+      if (!shouldContinue() || reply.result.status === "reconciled") setPhase("finalizing");
+      await publishReceipt(token, reply.token);
+    } finally {
+      publishing = false;
+    }
+  }
+
+  function continuePlan() {
+    if (!shouldContinue()) return false;
+    // A revision change during publication can require the bounded follow-up.
+    setPhase("indexing");
+    return shouldContinue();
+  }
+
+  return { publish, continuePlan, isPublishing: () => publishing };
+}
+
 function createCopiedIndexCoordinator({
   admitted,
   readReceipt,
@@ -105,9 +146,7 @@ function createCopiedIndexCoordinator({
   let retirement,
     revision = 0;
   const reader = createReaderLifecycle(retireReader, restoreReader);
-  function requireAdmission() {
-    if (admitted() !== true) throw Error("REVOKED");
-  }
+  const requireAdmission = () => checkAdmission(admitted);
   function snapshot() {
     // Never reveal tokens, paths, errors containing private data or a guessed percentage.
     return {
@@ -123,6 +162,12 @@ function createCopiedIndexCoordinator({
       /* Optional status projection cannot change ownership. */
     }
   }
+  function setPhase(next) {
+    if (disposed || phase === next) return;
+    phase = next;
+    emit();
+  }
+  const handoff = createWindowHandoff(publishReceipt, () => !pauseRequested && !disposed, setPhase);
   async function restore(token) {
     requireAdmission();
     await reader.restore(token);
@@ -143,11 +188,12 @@ function createCopiedIndexCoordinator({
       } = await reconcilePlan(
         token,
         () => revision,
-        () => !pauseRequested && !disposed,
-        (value) =>
-          reconcile(value, runWindow, requireAdmission, publishReceipt, reader.markUncertain),
+        handoff.continuePlan,
+        (value) => reconcile(value, runWindow, requireAdmission, reader.markUncertain),
+        handoff.publish,
       );
       if (disposed) return snapshot();
+      setPhase("finalizing");
       // A checkpoint can precede discovery of a new source. Only a completed
       // plan can clear a pending change or the fence established at startup.
       const coveredRevision = coveredRevisionFor(result, observed, dirty, revision);
@@ -169,12 +215,12 @@ function createCopiedIndexCoordinator({
   }
   function start(resuming = false) {
     if (disposed || phase === "unavailable") return Promise.reject(Error("INDEX_UNAVAILABLE"));
-    if (pending) return pending;
+    if (pending && (!resuming || phase !== "pausing")) return pending;
     if (phase === "paused" && !resuming) return Promise.resolve(snapshot());
     pauseRequested = false;
     phase = "indexing";
     aggregate = null;
-    pending = Promise.resolve()
+    pending ??= Promise.resolve()
       .then(run)
       .finally(() => {
         pending = undefined;
@@ -201,8 +247,7 @@ function createCopiedIndexCoordinator({
   function pause() {
     if (pending && !disposed && phase === "indexing") {
       pauseRequested = true;
-      phase = "pausing";
-      emit();
+      setPhase(handoff.isPublishing() ? "finalizing" : "pausing");
     }
     return pending ?? Promise.resolve(snapshot());
   }
@@ -217,18 +262,7 @@ function createCopiedIndexCoordinator({
     return retirement;
   }
   function canSearch() {
-    try {
-      return (
-        !disposed &&
-        !pending &&
-        !dirty &&
-        phase !== "unavailable" &&
-        !reader.isRetired() &&
-        admitted() === true
-      );
-    } catch {
-      return false;
-    }
+    return canDisclose({ disposed, pending, dirty, phase, reader, admitted });
   }
   return {
     start: () => start(),
