@@ -3,17 +3,31 @@ const { translate, searchFailure } = require("../internal/search-locale.cjs");
 const { validSearch } = require("../fixture-child-protocol.mjs");
 const { propertyPredicate, setMode } = require("../internal/search-presentation.cjs");
 
+// A drill-down is query-local, not an implicit filter for later submissions.
+function resetSourceScope(modal) {
+  modal.sourceId = undefined;
+  modal.sourceFields = undefined;
+  modal.returnPage = undefined;
+  if (modal.mode === "source") setMode(modal, "sources");
+}
+
 function selectMode(modal, plugin, selection) {
   if (!plugin.copied) return;
   if (selection.kind === "source") {
     if (plugin.query?.selection?.kind === "sources") modal.returnPage = plugin.query.selection;
     modal.returnPage ??= { kind: "sources", offset: 0 };
-  }
-  modal.sourceId = selection.kind === "source" ? selection.sourceId : undefined;
+    modal.sourceId = selection.sourceId;
+    modal.sourceFields = modal.fields();
+  } else resetSourceScope(modal);
   setMode(modal, selection.kind);
 }
 
 function initialSelection(modal) {
+  if (
+    modal.mode === "source" &&
+    !modal.sourceFields?.every((value, i) => value === modal.fields()[i])
+  )
+    resetSourceScope(modal);
   return modal.mode === "source"
     ? { kind: "source", sourceId: modal.sourceId, offset: 0 }
     : { kind: modal.mode, offset: 0 };
@@ -101,4 +115,4 @@ async function runSearch(modal, plugin, selection, focus, canDisclose) {
   }
 }
 
-module.exports = { initialSelection, runSearch };
+module.exports = { initialSelection, resetSourceScope, runSearch };

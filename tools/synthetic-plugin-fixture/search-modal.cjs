@@ -1,5 +1,5 @@
 const { translate } = require("../internal/search-locale.cjs");
-const { initialSelection, runSearch } = require("./search-interaction.cjs");
+const { initialSelection, resetSourceScope, runSearch } = require("./search-interaction.cjs");
 const {
   MD_SCALE_PROFILE,
   BATCHED_PDF_PROFILE,
@@ -339,6 +339,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       if (plugin.copied) {
         this.modeButtons = modeControls(form, this);
         setMode(this, "sources");
+        resetSourceScope(this);
       }
       this.status = createStatus(this.contentEl);
       if (observed) this.coverage = createStatus(this.contentEl, true);
@@ -350,6 +351,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
       const edited = () => {
         updateFilterSummary(this.filter, this.locale);
         this.generation++;
+        resetSourceScope(this);
         this.clear();
         this.status.textContent = "";
       };
@@ -384,6 +386,7 @@ function createSearchModal(Modal, plugin, dismissed, observed = false) {
     invalidate() {
       if (this.closed) return;
       this.generation++;
+      resetSourceScope(this);
       this.clear();
       this.status.textContent = tr("Sources or access changed. Search again.");
     }

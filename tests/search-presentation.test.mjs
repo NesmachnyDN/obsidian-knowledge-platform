@@ -74,16 +74,18 @@ test("only the actual modal receives viewport-bounded sizing; sidebar can reuse 
   assert.doesNotThrow(() => styleModal({}));
 });
 
-function copiedPage({ term, limit, selection }, sourceId, stamp) {
+function copiedPage({ term, predicate, limit, selection }, sourceId, stamp) {
   const { kind, offset } = selection;
   const documents = kind === "sources";
-  const empty = term === "absent";
-  const total = empty ? 0 : documents ? 7 : kind === "source" ? 12 : 18;
+  const otherOnly = term === "other-only" || predicate?.value === "other-only";
+  const empty = term === "absent" || (otherOnly && kind === "source");
+  const total = empty ? 0 : otherOnly ? 1 : documents ? 7 : kind === "source" ? 12 : 18;
   const consumed = Math.min(limit, total - offset);
-  const withheld = empty ? 0 : term === "stale" ? consumed : documents ? (offset ? 1 : 4) : 0;
+  const withheld =
+    empty || otherOnly ? 0 : term === "stale" ? consumed : documents ? (offset ? 1 : 4) : 0;
   const hits = Array.from({ length: consumed - withheld }, (_, index) => {
     const rank = offset + index;
-    const document = documents ? rank : Math.max(0, rank - 11);
+    const document = otherOnly ? 1 : documents ? rank : Math.max(0, rank - 11);
     const line = document ? 1 : rank + 1;
     const start = (line - 1) * 7;
     return {
@@ -147,10 +149,10 @@ async function checkDirectFragments(modal, calls, sourceId) {
   assert.doesNotMatch(modal.groupControls.textContent, /In this document/u);
 }
 
-test("copied search defaults to documents, drills down and returns to a new guarded query", async (t) => {
+async function setupCopiedPagination(t, additionalText = "copied") {
   const { fixture } = await import("./support/copied-desktop-fixture.mjs");
   const f = fixture(t, "copied\n".repeat(12));
-  for (let i = 1; i <= 6; i++) writeFileSync(join(f.directory, `Note-${i}.md`), "copied");
+  for (let i = 1; i <= 6; i++) writeFileSync(join(f.directory, `Note-${i}.md`), additionalText);
   const stamp = (path) => inventoryStamp(lstatSync(join(f.directory, path), { bigint: true }));
   const calls = [];
   const sourceId = "00000000-0000-4000-8000-000000000001";
@@ -167,6 +169,11 @@ test("copied search defaults to documents, drills down and returns to a new guar
   };
   await f.register().search();
   const { modal } = f.host;
+  return { modal, calls, sourceId };
+}
+
+test("copied search defaults to documents, drills down and returns to a new guarded query", async (t) => {
+  const { modal, calls, sourceId } = await setupCopiedPagination(t);
   modal.input.value = "copied";
   await modal.search();
   assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0, count: true });
@@ -289,6 +296,54 @@ test("copied search defaults to documents, drills down and returns to a new guar
   const n = calls.length;
   await drill.handlers.click();
   assert.equal(calls.length, n);
+});
+
+test("new query or source authority invalidation drops document scope and stale return page", async (t) => {
+  const { modal, calls, sourceId } = await setupCopiedPagination(t, "other-only");
+  const enterDocument = async () => {
+    modal.input.value = "copied";
+    modal.input.handlers.input();
+    modal.filter.reset.handlers.click();
+    await modal.search();
+    assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0, count: true });
+    const drill = modal.results.children[0].children.find(
+      (el) => el.textContent === "Find matches in document",
+    );
+    await drill.handlers.click();
+    assert.deepEqual(calls.at(-1).selection, { kind: "source", sourceId, offset: 0, count: true });
+    await modal.search();
+    assert.deepEqual(calls.at(-1).selection, { kind: "source", sourceId, offset: 0, count: true });
+    assert.match(modal.groupControls.textContent, /In this document/u);
+    assert(modal.returnPage);
+  };
+  const checkReset = async (otherOnly) => {
+    await modal.search();
+    assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0, count: true });
+    assert.equal(modal.returnPage, undefined);
+    assert.equal(modal.sourceId, undefined);
+    assert.equal(modal.modeButtons[0].attr["aria-pressed"], "true");
+    assert.doesNotMatch(modal.groupControls.textContent, /In this document/u);
+    if (otherOnly) {
+      assert.equal(modal.hits.length, 1);
+      assert.notEqual(modal.hits[0].sourceId, sourceId);
+      assert.equal(modal.hits[0].sourcePath, "Note-1.md");
+    }
+  };
+  await enterDocument();
+  modal.input.value = "other-only";
+  modal.input.handlers.input();
+  await checkReset(true);
+  await enterDocument();
+  modal.filter.key.value = "status";
+  modal.filter.value.value = "other-only";
+  modal.filter.value.handlers.input();
+  await checkReset(true);
+  await enterDocument();
+  modal.invalidate();
+  await checkReset(false);
+  await enterDocument();
+  modal.input.value = "other-only";
+  await checkReset(true);
 });
 
 test("oversized copied page restores enabled retry focus and ignores stale errors", async (t) => {
