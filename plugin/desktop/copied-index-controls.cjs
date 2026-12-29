@@ -12,7 +12,31 @@ const LABELS = {
   finalizing: "Finalizing index · saving verified state",
   paused: "Paused",
   reconciled: "Reconciled",
-  unavailable: "Index unavailable · check admission or maintenance failure",
+  retryable: "Worker start timed out · retry reconciliation once",
+  unavailable: "Index unavailable · retry blocked",
+};
+
+const REASONS = {
+  admission: "Check pilot access and runtime",
+  receipt: "Check index receipt and catalogue",
+  publication: "Receipt publication failed",
+  readerRetirement: "Reader retirement unverified",
+  workerRetirement: "Worker retirement unverified",
+  worker: "Check worker exit, resource limits and SQLite",
+  exit: "Worker exited without a verified result",
+  busy: "Writer already reserved",
+  timeout: "Worker timed out",
+  reply: "Invalid or failed worker reply",
+  rebind: "Reader verification failed",
+  readerPin: "Initial reader receipt pin failed",
+  readerSnapshot: "Initial reader snapshot failed",
+  readerBind: "Reader startup failed",
+  readerRepin: "Reader receipt recheck failed",
+  readerVerification: "Reader mapping or grant verification failed",
+  readerRegistration: "Reader registration failed",
+  readerAdmission: "Final reader admission failed",
+  admissionLost: "Pilot access revoked",
+  enrollment: "Worker start timed out",
 };
 
 function coverage(aggregate, tr) {
@@ -40,13 +64,24 @@ const COMPACT = {
   paused: "Paused",
   reconciled: "Reconciled",
   unavailable: "Index unavailable",
+  retryable: "Index unavailable",
 };
+
+function unavailableDetails(snapshot, tr) {
+  const lines = [];
+  if (Object.hasOwn(REASONS, snapshot?.reason)) lines.push(tr(REASONS[snapshot.reason]));
+  if (snapshot?.retirementUnverified === true) lines.push(tr(REASONS.readerRetirement));
+  if (snapshot?.admissionLost === true) lines.push(tr(REASONS.admissionLost));
+  lines.push(tr("Check diagnostics and confirm retirement before reopening Obsidian"));
+  return lines;
+}
 
 function operationalStatusPresentation(snapshot, locale) {
   const tr = (label) => translate(locale, label);
   const phase = Object.hasOwn(LABELS, snapshot?.phase) ? snapshot.phase : "unavailable";
   const lines = [tr(LABELS[phase])];
   let compact = tr(COMPACT[phase]);
+  if (phase === "unavailable") lines.push(...unavailableDetails(snapshot, tr));
   if (phase === "paused" && snapshot.dirty) {
     compact = tr("Reconciliation required");
     lines.push(tr("Reconciliation required · Resume to restore search"));
@@ -145,6 +180,13 @@ function mountIndexControls(parent, owner, current, locale = "en", update) {
 
   function render(phase) {
     if (disposed) return;
+    if (failed && ["retryable", "indexing", "finalizing", "reconciled"].includes(phase)) {
+      try {
+        failed = owner.snapshot().phase !== phase;
+      } catch {
+        // An unreadable owner cannot lift the fence.
+      }
+    }
     if (failed || !Object.hasOwn(LABELS, phase)) phase = "unavailable";
     progress.hidden = !["indexing", "pausing", "finalizing"].includes(phase);
     buttons.get("start").textContent = tr(
@@ -152,8 +194,12 @@ function mountIndexControls(parent, owner, current, locale = "en", update) {
     );
     buttons.get("start").disabled = phase !== "idle" && phase !== "reconciled";
     buttons.get("pause").disabled = phase !== "indexing";
-    buttons.get("resume").textContent = tr(phase === "pausing" ? "Cancel pause request" : "Resume");
-    buttons.get("resume").disabled = phase !== "paused" && phase !== "pausing";
+    const resumeLabel = {
+      pausing: "Cancel pause request",
+      retryable: "Retry reconciliation",
+    };
+    buttons.get("resume").textContent = tr(resumeLabel[phase] ?? "Resume");
+    buttons.get("resume").disabled = !["paused", "pausing", "retryable"].includes(phase);
   }
 
   for (const [action, text] of [
@@ -175,6 +221,8 @@ function mountIndexControls(parent, owner, current, locale = "en", update) {
         await owner[action]();
       } catch {
         if (disposed) return;
+        // The owner publishes its transition before the action settles.
+        // Re-render from that snapshot, never infer authority from the error.
         failed = true;
         render("unavailable");
       }

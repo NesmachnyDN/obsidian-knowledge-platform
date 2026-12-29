@@ -19,7 +19,10 @@ import {
   checkCopiedMaintenanceScope,
 } from "../tools/internal/native-host.mjs";
 import { withNativeRetirement } from "../tools/internal/native-writer-retirement.mjs";
-import { ownMaintenanceChild } from "../tools/internal/markdown-maintenance-child.mjs";
+import {
+  ownMaintenanceChild,
+  RetiredEnrollmentTimeout,
+} from "../tools/internal/markdown-maintenance-child.mjs";
 import {
   RESTRICTED_HARD_DEADLINE_MS,
   RESTRICTED_WORK_WINDOW_MS,
@@ -522,9 +525,57 @@ for (const reason of ["foreign member", "timeout", "cancellation"]) {
     await assert.rejects(run(token), /NATIVE_WRITER_BUSY/u);
     child.emit("exit", null, "SIGKILL");
     child.emit("close", null, "SIGKILL");
-    await assert.rejects(operation, /CHILD_EXIT|TIMEOUT|CLOSED/u);
+    await assert.rejects(operation, (error) => {
+      assert.match(error.message, /CHILD_EXIT|TIMEOUT|CLOSED/u);
+      assert.equal(error instanceof RetiredEnrollmentTimeout, reason === "timeout");
+      return true;
+    });
   });
 }
+
+test("enrollment timeout with forced descendant cleanup cannot authorize recovery", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { run, children, files, release } = await launcherFixture(t);
+  fixture.deferEnrollment = true;
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  release();
+  const operation = run(token);
+  await Promise.resolve();
+  const child = children[0];
+  now = 5000;
+  t.mock.timers.tick(5);
+  assert.equal(child.stdin.read(), null);
+  files.set("/writer.events", "populated 1");
+  fixture.retirementUnconfirmed = true;
+  child.emit("exit", null, "SIGKILL");
+  files.set("/writer.events", "populated 0");
+  child.emit("close", null, "SIGKILL");
+  assert.equal(fixture.kills, 1);
+  await assert.rejects(operation, (error) => {
+    assert.equal(error.message, "TIMEOUT");
+    assert.ok(!(error instanceof RetiredEnrollmentTimeout));
+    return true;
+  });
+});
+
+test("timeout after dispatch cannot authorize recovery even after clean retirement", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { run, children, release } = await launcherFixture(t);
+  release();
+  const operation = run(token);
+  await Promise.resolve();
+  const child = children[0];
+  assert.ok(child.stdin.read());
+  t.mock.timers.tick(RESTRICTED_HARD_DEADLINE_MS);
+  child.emit("exit", null, "SIGKILL");
+  child.emit("close", null, "SIGKILL");
+  await assert.rejects(operation, (error) => {
+    assert.equal(error.message, "TIMEOUT");
+    assert.ok(!(error instanceof RetiredEnrollmentTimeout));
+    return true;
+  });
+});
 
 test("the launcher reserves admission through confirmed close and then admits the next window", async (t) => {
   const { run, children, launch, release } = await launcherFixture(t);

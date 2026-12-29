@@ -217,6 +217,64 @@ test("right leaf is explicit, deferred and singular; status and panel share even
   assert.equal(h.created, 1);
 });
 
+for (const locale of ["en", "ru"]) {
+  test(`recovery and blocked status use fixed localized diagnostics in ${locale}`, (t) => {
+    const h = harness(t, locale);
+    h.emit({ phase: "retryable", reason: "enrollment" });
+    assert.match(
+      h.item.title,
+      locale === "ru" ? /повторите сверку один раз/u : /retry reconciliation once/u,
+    );
+    h.emit({ phase: "unavailable", reason: "publication" });
+    assert.match(h.item.title, locale === "ru" ? /сохранить квитанцию/u : /publication failed/u);
+    assert.match(h.item.title, locale === "ru" ? /повтор заблокирован/u : /retry blocked/u);
+    for (const [reason, en, ru] of [
+      [
+        "readerPin",
+        "Initial reader receipt pin failed",
+        "Не удалось закрепить исходную квитанцию чтения",
+      ],
+      [
+        "readerSnapshot",
+        "Initial reader snapshot failed",
+        "Не удалось получить исходный снимок для чтения",
+      ],
+      ["readerBind", "Reader startup failed", "Не удалось запустить чтение"],
+      [
+        "readerRepin",
+        "Reader receipt recheck failed",
+        "Не удалось повторно проверить квитанцию чтения",
+      ],
+      [
+        "readerVerification",
+        "Reader mapping or grant verification failed",
+        "Не удалось проверить сопоставление или права чтения",
+      ],
+      ["readerRegistration", "Reader registration failed", "Не удалось зарегистрировать чтение"],
+      [
+        "readerAdmission",
+        "Final reader admission failed",
+        "Не удалось подтвердить итоговый допуск к чтению",
+      ],
+    ]) {
+      h.emit({ phase: "unavailable", reason, retirementUnverified: true, admissionLost: true });
+      const expected = locale === "ru" ? ru : en;
+      assert.ok(h.item.title.includes(expected));
+      assert.ok(
+        h.item.title.includes(
+          locale === "ru" ? "Остановка чтения не подтверждена" : "Reader retirement unverified",
+        ),
+      );
+      assert.ok(
+        h.item.title.includes(locale === "ru" ? "Доступ к пилоту отозван" : "Pilot access revoked"),
+      );
+    }
+    h.emit({ phase: "unavailable", reason: "private token" });
+    assert.doesNotMatch(h.item.title, /private token/u);
+    assert.match(h.item.title, /Obsidian/u);
+  });
+}
+
 test("right controls retain focus targets and retire on close, replacement and disposal", async (t) => {
   const h = harness(t);
   h.item.listeners.get("click")();

@@ -221,6 +221,34 @@ function fixture(t) {
 
 const revoked = { message: "REVOKED" };
 
+for (const stage of ["before offer", "before retry"]) {
+  test(`recovery checks exclusive writer ownership ${stage}`, async (t) => {
+    const { RetiredEnrollmentTimeout } =
+      await import("../tools/internal/markdown-maintenance-child.mjs");
+    const h = fixture(t);
+    const runWindow = t.mock.fn(async () => {
+      if (stage === "before offer") h.state.empty = false;
+      throw new RetiredEnrollmentTimeout("TIMEOUT");
+    });
+    const index = coordinator.createCopiedIndexCoordinator({
+      admitted: () => true,
+      readReceipt: h.readReceipt,
+      retireReader: async () => {},
+      runWindow,
+      publishReceipt: h.publishReceipt,
+      restoreReader: () => assert.fail(),
+    });
+    await assert.rejects(index.start(), /INDEX_UNAVAILABLE/u);
+    assert.equal(index.snapshot().phase, stage === "before offer" ? "unavailable" : "retryable");
+    h.state.empty = false;
+    await assert.rejects(index.resume(), /INDEX_UNAVAILABLE/u);
+    assert.equal(index.snapshot().reason, "receipt");
+    assert.equal(index.canSearch(), false);
+    assert.equal(runWindow.mock.callCount(), 1);
+    await index.dispose();
+  });
+}
+
 for (const confirmed of [true, false]) {
   test(`concurrent copied startup waits for ${confirmed ? "confirmed" : "rejected"} retirement`, async (t) => {
     const h = fixture(t);

@@ -1266,6 +1266,29 @@ behavior require separate authorized isolated Obsidian UI qualification.
 This slice does not change
 P1 close criteria or admit the mixed/native product route.
 
+### Copied operational recovery (#247)
+
+The right status leaf shows the failed stage and whether a retry is available.
+Only a timeout before dispatch with confirmed child exit and clean subgroup
+retirement offers **Retry reconciliation**. The owner checks admission and
+the current receipt, mapping, catalogue and empty writer group before offering
+the action and again on use. A visible change cannot start a retry. The single
+retry allowance resets after completed reconciliation and verified reader
+rebind. Search stays fenced through an incomplete retry.
+
+Receipt publication precedes reader startup. The status distinguishes the
+initial receipt pin, initial snapshot, reader startup, receipt recheck,
+mapping and grant verification, registration and final reader admission.
+If cleanup fails or pilot access is later revoked, the status retains the
+first terminal stage and shows the additional condition separately.
+
+For a blocked retry, record the accepted package revision, phase sequence,
+fixed reason and retirement outcome locally. Check admission, resource limits,
+SQLite and receipt state as applicable. Confirm retirement before reopening
+Obsidian through the existing admission route. Exclude paths, tokens and raw
+errors from shared evidence. A failed stage alone cannot establish the
+underlying runtime cause.
+
 ## Compact result excerpts (#128)
 
 The shared search modal (`tools/synthetic-plugin-fixture/search-modal.cjs`)

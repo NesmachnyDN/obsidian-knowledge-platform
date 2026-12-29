@@ -120,6 +120,10 @@ test("right index controls survive verified search retirement and rebind on the 
   assert.equal(resumeCommand(true), false);
   assert.equal(resumeCommand(false), false);
   assert.equal(cancel.mock.callCount(), 1);
+  phase = "retryable";
+  assert.equal(startCommand(true), false);
+  assert.equal(pauseCommand(true), false);
+  assert.equal(resumeCommand(true), true);
   phase = "idle";
   await legacy();
   const search = h.panel.contentEl;

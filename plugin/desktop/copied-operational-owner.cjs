@@ -21,17 +21,22 @@ function requireAccess(condition) {
   if (!condition) throw Error("REVOKED");
 }
 
-async function bindReader({ expected, receipt, available, own, Modal, plugin, Notice }) {
+async function bindReader({ expected, receipt, available, own, Modal, plugin, Notice, diagnose }) {
   requireAccess(available());
+  diagnose("readerPin");
   requireAccess((await receipt.pinReceipt()) === expected);
+  diagnose("readerSnapshot");
   const accepted = copiedSnapshot();
   requireAccess(accepted.proof.token === expected && available());
+  diagnose("readerBind");
   const bound = await bindCopiedRead(VISIBLE);
   // Own even a partial bind before the next await or registration attempt.
   own({ dispose: () => bound.operations.close() });
   requireAccess(available());
+  diagnose("readerRepin");
   requireAccess((await receipt.pinReceipt()) === expected);
   requireAccess(available());
+  diagnose("readerVerification");
   const current = copiedSnapshot();
   unchanged(accepted.proof.observed, current.proof.observed);
   requireAccess(
@@ -40,6 +45,7 @@ async function bindReader({ expected, receipt, available, own, Modal, plugin, No
       current.grant.stamp === accepted.grant.stamp,
   );
   bound.operations.check();
+  diagnose("readerRegistration");
   try {
     own(
       registerCopiedReadPilot(Modal, plugin, VISIBLE, bound.start, bound.operations, Notice, {
@@ -50,6 +56,7 @@ async function bindReader({ expected, receipt, available, own, Modal, plugin, No
     if (error.retirement) own({ dispose: () => error.retirement });
     throw error;
   }
+  diagnose("readerAdmission");
   requireAccess(available());
 }
 
@@ -75,17 +82,9 @@ function admittedVault(plugin) {
 
 // The caller owns host admission and forwards vault events once. No host
 // callback belongs to an individual reader generation.
-async function createCopiedOperationalOwner(Modal, plugin, Notice) {
-  requireAccess(!reserved);
-  reserved = true;
-  const listeners = new Set();
-  let reader, retiring, disposal, index, receipt;
-  let disposed = false;
-  let failed = false;
-
-  const admitted = () => !failed && admittedVault(plugin);
-
-  function retireReader() {
+function createReaderSlot() {
+  let reader, retiring;
+  function retire() {
     if (retiring) return retiring;
     if (!reader) return Promise.resolve();
     const owned = reader;
@@ -107,20 +106,41 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
     return settled.promise;
   }
 
-  async function restoreReader(expected) {
-    requireAccess(!reader && !retiring);
+  return {
+    retire,
+    current: () => reader,
+    busy: () => !!reader || !!retiring,
+    own(value) {
+      reader = value;
+    },
+  };
+}
+
+async function createCopiedOperationalOwner(Modal, plugin, Notice) {
+  requireAccess(!reserved);
+  reserved = true;
+  const listeners = new Set();
+  let disposal, index, receipt;
+  const slot = createReaderSlot();
+  const retireReader = slot.retire;
+  let disposed = false;
+  let failed = false;
+
+  const admitted = () => !failed && admittedVault(plugin);
+
+  async function restoreReader(expected, diagnose) {
+    requireAccess(!slot.busy());
     await bindReader({
       expected,
       receipt,
       available: () => !disposed && admitted(),
-      own: (value) => {
-        reader = value;
-      },
+      own: slot.own,
+      diagnose,
       Modal,
       plugin,
       Notice,
     });
-    requireAccess(!disposed && admitted() && reader.checkAdmission());
+    requireAccess(!disposed && admitted() && slot.current().checkAdmission());
   }
 
   function report(status) {
@@ -130,7 +150,16 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
   }
 
   function snapshot() {
-    return disposed || !admitted() ? { phase: "unavailable", aggregate: null } : index.snapshot();
+    if (disposed) return { phase: "unavailable", aggregate: null };
+    if (!admitted()) {
+      failed = true;
+      retireReader();
+      const status = index.snapshot();
+      if (status.phase === "unavailable" && status.reason)
+        return status.reason === "admission" ? status : { ...status, admissionLost: true };
+      return { phase: "unavailable", aggregate: null, reason: "admission" };
+    }
+    return index.snapshot();
   }
 
   function subscribe(listener) {
@@ -140,6 +169,7 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
   }
 
   function checkAdmission() {
+    const reader = slot.current();
     if (disposed || failed || !index.canSearch() || !reader) {
       if (!disposed && !failed && !admitted()) {
         failed = true;
@@ -155,11 +185,11 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
 
   async function searchIn(Surface) {
     if (!checkAdmission()) return;
-    const owned = reader;
+    const owned = slot.current();
     try {
       await owned.searchIn(Surface);
     } finally {
-      if (reader === owned) checkAdmission();
+      if (slot.current() === owned) checkAdmission();
     }
   }
 
