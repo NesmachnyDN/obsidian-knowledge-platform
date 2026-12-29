@@ -136,6 +136,8 @@ const RU = Object.freeze({
   "Enter a value that matches the property type.":
     "Введите значение, соответствующее типу свойства.",
   "Searching…": "Поиск…",
+  "Page too large. Search again to show 5 results per page.":
+    "Страница слишком велика. Повторите поиск, чтобы показать по 5 результатов на странице.",
   "Result exceeds bounded delivery. Refine the query.":
     "Результат превышает допустимый объём. Уточните запрос.",
   "Opening…": "Открытие…",

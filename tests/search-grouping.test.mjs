@@ -382,6 +382,89 @@ test("ranked scan counts duplicate and denied rows against the cutoff before adm
   }
 });
 
+test("distinct-source scan measures counted and legacy selection with owner eviction", (t) => {
+  const sources = 120_000;
+  const excerpt = Buffer.from(term);
+  let lookups = 0;
+  const storage = {
+    one(id) {
+      lookups++;
+      return {
+        rev: "a".repeat(64),
+        profile: MD_SCALE_PROFILE,
+        path_key: `${id}.md`,
+        bytes: excerpt.length,
+        scope: "restricted",
+        outcome: "complete",
+        detail: JSON.stringify({ properties: [] }),
+      };
+    },
+    scaleRead: {
+      *matches() {
+        for (let rowid = 1; rowid <= sources; rowid++) {
+          const suffix = String(rowid).padStart(12, "0");
+          yield { sourceId: `00000000-0000-4000-8000-${suffix}`, rowid };
+        }
+      },
+      hit: () => ({
+        id: "h1",
+        start: 0,
+        end: excerpt.length,
+        line: 1,
+        excerpt,
+        locator: null,
+        label: null,
+      }),
+    },
+  };
+  const reader = lexicalReader(storage, () => true, PRACTICAL_COORDINATES, {});
+  const page = { ...group, offset: 0 };
+  const legacy = () => reader.search(term, null, 5, false, page);
+  const counted = () => reader.search(term, null, 5, false, { ...page, count: true });
+  const expected = legacy();
+  const check = () => {
+    const result = counted();
+    assert.equal(result.window.total, sources);
+    assert.equal(result.window.exact, true);
+    assert.deepEqual(result.hits, expected);
+  };
+  for (const [label, run, expectedLookups] of [
+    ["legacy", legacy, 5],
+    ["counted", check, sources],
+    ["counted-navigation-recheck", check, sources],
+  ]) {
+    run();
+    run();
+    const trials = [];
+    for (let i = 0; i < 3; i++) {
+      lookups = 0;
+      const before = process.memoryUsage();
+      const resource = process.resourceUsage();
+      const cpu = process.cpuUsage();
+      const start = performance.now();
+      run();
+      const elapsedMs = performance.now() - start;
+      const used = process.cpuUsage(cpu);
+      const after = process.resourceUsage();
+      const memory = process.memoryUsage();
+      assert.equal(lookups, expectedLookups);
+      trials.push({
+        elapsedMs,
+        cpuMs: (used.user + used.system) / 1000,
+        lookupCount: lookups,
+        rssBefore: before.rss,
+        rssAfter: memory.rss,
+        heapBefore: before.heapUsed,
+        heapAfter: memory.heapUsed,
+        maxRSSKiB: after.maxRSS,
+        fsRead: after.fsRead - resource.fsRead,
+        fsWrite: after.fsWrite - resource.fsWrite,
+      });
+    }
+    t.diagnostic(JSON.stringify({ label, sources, storage: "synthetic iterator", trials }));
+  }
+});
+
 test("practical grouped ranking promotes matching basenames but not matching folder names", async (t) => {
   const { search, query } = await practicalFixture(
     t,

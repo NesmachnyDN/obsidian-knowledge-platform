@@ -11,6 +11,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { createObservedSearchModal } from "../plugin/synthetic/observed-search-modal.cjs";
+import { Modal } from "./support/modal-test-double.mjs";
 import { actualRuntime, MAX_RESPONSE_BYTES, VERSION } from "../tools/fixture-child-protocol.mjs";
 import { bindOwnedFixtureChild } from "../tools/internal/fixture-child-session.mjs";
 import {
@@ -275,6 +277,69 @@ test("fixed copied reader frames verified mixed hits and subtree-relative origin
   await session.close();
   await session.exited;
   await assert.rejects(session.search(q("COPYMARK")), /REVOKED/u);
+});
+
+test("oversized counted pages clear copied results and retry at five on the same reader", async (t) => {
+  const { root, vault, notes, run } = await corpus(t);
+  // JSON escapes each quote in the path. Together with the three-byte preview
+  // characters this exceeds the frame at 20 hits even before adding metadata.
+  const folder = join(notes, ...[1, 2, 3, 4].map((n) => n + '"'.repeat(220)));
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const line = "WIDEMARK " + "界".repeat(503);
+  writeFileSync(join(folder, "wide.md"), (line + "\n").repeat(20));
+  const { token } = await run();
+  const { payload } = preparePortablePayload(vault);
+  const portable = await import(pathToFileURL(join(payload, "tools/internal/portable-worker.mjs")));
+  const ticket = await portable.admitPortableWorker(root, vault);
+  const named = await import(pathToFileURL(join(payload, "tools/internal/named-pilot-reader.mjs")));
+  const session = await named.startPortableCopiedCorpusReader(root, ticket, token);
+  const navigate = t.mock.fn();
+  const modal = createObservedSearchModal(
+    Modal,
+    {},
+    session,
+    navigate,
+    () => {},
+    undefined,
+    () => true,
+  );
+  modal.open();
+  t.after(async () => {
+    modal.close();
+    await session.exited;
+  });
+  await session.ready;
+  const selection = { kind: "fragments", offset: 0, count: true };
+  const query = { ...q("WIDEMARK"), selection };
+  const first = await session.search(query);
+  assert.equal(first.hits.length, 5);
+  assert.equal(first.window.total, 20);
+  await assert.rejects(session.search({ ...query, limit: 20 }), { message: "RESULT_LIMIT" });
+  await assert.rejects(session.original(first.hits[0]), { message: "MISMATCH" });
+  assert.equal(session.failed(), false);
+
+  modal.input.value = query.term;
+  await modal.modeButtons[1].activate();
+  await modal.search();
+  assert.deepEqual(modal.hits, first.hits);
+  const oldButton = modal.results.children[0].children[0];
+  const size = modal.pageControls.size;
+  size.value = "20";
+  await size.handlers.change();
+  assert.match(modal.status.textContent, /Search again to show 5 results per page/u);
+  assert.deepEqual(modal.hits, []);
+  assert.equal(modal.results.children.length, 0);
+  assert.equal(modal.coverage.textContent, "");
+  assert.equal(modal.pageControls, undefined);
+  assert.equal(modal.submit.disabled, false);
+  await oldButton.activate();
+  assert.equal(navigate.mock.callCount(), 0);
+  await modal.contentEl.children[0].handlers.submit({ preventDefault() {} });
+  assert.equal(modal.input.value, query.term);
+  assert.deepEqual(modal.hits, first.hits);
+  assert.equal(modal.pageControls.size.value, "5");
+  assert.equal(modal.pageControls.next.disabled, false);
+  assert.equal((await session.original(modal.hits[0])).path, first.hits[0].sourcePath);
 });
 
 test("owned copied sessions retire on malformed hits and selection mismatches", async (t) => {

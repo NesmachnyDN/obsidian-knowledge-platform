@@ -62,6 +62,15 @@ async function runSearch(modal, plugin, selection, focus, canDisclose) {
   } catch (error) {
     if (current()) {
       modal.clear();
+      if (plugin.copied && error?.message === "RESULT_LIMIT" && query.limit > 5) {
+        modal.pageSize = 5;
+        modal.status.textContent = translate(
+          modal.locale,
+          "Page too large. Search again to show 5 results per page.",
+        );
+        modal.submit.focus();
+        return;
+      }
       modal.status.textContent = searchFailure(
         modal.locale,
         error?.message,
