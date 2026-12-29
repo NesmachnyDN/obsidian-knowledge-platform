@@ -98,13 +98,29 @@ export function repairablePdfFailure(row) {
   );
 }
 
-function verifyPdfRepair(source, owner, scope, revision, generation) {
+// Narrow #236 same-revision recovery: only a certified singleton type refusal.
+export function repairableDocxFailure(row) {
+  if (row?.profile !== DOCX_SCALE_PROFILE || row.outcome !== "failed") return false;
+  const { reason, reasons } = JSON.parse(row.detail);
+  return (
+    reason === undefined &&
+    Array.isArray(reasons) &&
+    reasons.length === 1 &&
+    reasons[0] === "part-content-type-mismatch"
+  );
+}
+
+function verifyRepair(source, owner, scope, revision, generation, profile) {
+  const repairable =
+    profile === BATCHED_PDF_PROFILE
+      ? repairablePdfFailure(source)
+      : profile === DOCX_SCALE_PROFILE && repairableDocxFailure(source);
   if (
     !owner?.mixed ||
     scope !== "restricted" ||
     source?.rev !== revision ||
     source.generation !== generation ||
-    !repairablePdfFailure(source)
+    !repairable
   )
     throw Error("refresh-not-ready");
 }
@@ -143,7 +159,7 @@ export function bindStaging(
       coordinates,
     });
     if (retryGeneration !== undefined)
-      verifyPdfRepair(source, owner, scope, revision, retryGeneration);
+      verifyRepair(source, owner, scope, revision, retryGeneration, profile);
     else if (source?.rev === revision)
       return { generation: source.generation, outcome: source.outcome };
     if (guardClaims && hasPendingClaim(source)) throw Error("refresh-not-ready");
@@ -151,6 +167,15 @@ export function bindStaging(
     const generation = randomUUID();
     storage.stage(id, revision, scope, generation, profile, target);
     return { generation, outcome: "pending" };
+  }
+  function stageFailedRepair(id, revision, profile, pathKey, generation) {
+    if (!db.isTransaction) throw Error("refresh-not-ready");
+    checkGeneration(generation);
+    validate(id, revision, profile, pathKey);
+    const result = stageOne(id, revision, profile, pathKey, generation);
+    fence();
+    verifyWrite([pathKey]);
+    return result;
   }
   return {
     stage(id, revision, profile, pathKey) {
@@ -165,13 +190,10 @@ export function bindStaging(
       return transaction(db, () => stageOne(id, revision, profile, pathKey));
     },
     stageFailedPdfRepair(id, revision, pathKey, generation) {
-      if (!db.isTransaction) throw Error("refresh-not-ready");
-      checkGeneration(generation);
-      validate(id, revision, BATCHED_PDF_PROFILE, pathKey);
-      const result = stageOne(id, revision, BATCHED_PDF_PROFILE, pathKey, generation);
-      fence();
-      verifyWrite([pathKey]);
-      return result;
+      return stageFailedRepair(id, revision, BATCHED_PDF_PROFILE, pathKey, generation);
+    },
+    stageFailedDocxRepair(id, revision, pathKey, generation) {
+      return stageFailedRepair(id, revision, DOCX_SCALE_PROFILE, pathKey, generation);
     },
     stageMany(entries) {
       const mixed = coordinates !== MARKDOWN_COORDINATES;

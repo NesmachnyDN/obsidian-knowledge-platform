@@ -6,7 +6,7 @@ import {
   PRACTICAL_COORDINATES,
   SCALE_MARKDOWN_COORDINATES,
 } from "../../core/source-coordinates.mjs";
-import { repairablePdfFailure } from "../../core/fixture-staging.mjs";
+import { repairableDocxFailure, repairablePdfFailure } from "../../core/fixture-staging.mjs";
 import { BATCHED_PDF_PROFILE, MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 import { DOCX_SCALE_PROFILE } from "../../core/docx-scale-evidence.mjs";
 import { classify } from "../../core/current-coverage.mjs";
@@ -244,14 +244,18 @@ export async function resumeRestrictedPage(view, targets, selected, authority, s
   authority.verify();
 }
 
-async function applyFailedPdfRepair(view, targets, files, read, root, changes, signal) {
+async function applyFailedRepair(view, targets, files, read, root, changes, signal, repair) {
+  const docx = repair === DOCX_SCALE_PROFILE;
+  const profile = docx ? DOCX_SCALE_PROFILE : BATCHED_PDF_PROFILE;
+  const repairable = docx ? repairableDocxFailure : repairablePdfFailure;
+  const repairOne = docx ? view.repairFailedDocx : view.repairFailedPdf;
   const entries = [...targets].map(([pathKey, id]) => target(id, pathKey, files));
   const rows = view.indexedBatch(entries.map(({ id }) => id));
   // Establish all selected coordinates and revisions before any invalidation.
   if (
     entries.some(
       (entry, i) =>
-        entry.profile !== BATCHED_PDF_PROFILE ||
+        entry.profile !== profile ||
         rows[i]?.pathKey !== entry.pathKey ||
         rows[i].revision !== entry.revision,
     )
@@ -260,23 +264,22 @@ async function applyFailedPdfRepair(view, targets, files, read, root, changes, s
   for (const [i, entry] of entries.entries()) {
     signal?.throwIfAborted();
     const previous = rows[i];
-    if (!repairablePdfFailure(previous)) {
+    if (!repairable(previous)) {
       changes.unchanged++;
       continue;
     }
     checkStorageHeadroom(root);
-    if (
-      !(await view.repairFailedPdf(
-        entry.id,
-        entry.revision,
-        entry.pathKey,
-        previous.generation,
-        read,
-        signal,
-      ))
-    )
-      throw Error("refresh-not-ready");
-    changes.processed++;
+    const recovered = await repairOne(
+      entry.id,
+      entry.revision,
+      entry.pathKey,
+      previous.generation,
+      read,
+      signal,
+    );
+    if (recovered) changes.processed++;
+    else if (docx) changes.unchanged++;
+    else throw Error("refresh-not-ready");
   }
 }
 
@@ -303,8 +306,9 @@ export async function refreshRestrictedSelection(
   const files = captureSelectedFiles(selected, paths, true);
   if (!files) return reconciliationRequired();
   const targets = new Map(paths.map((path) => [path, byPath.get(path)]));
-  const operation = repair ? applyFailedPdfRepair : apply;
-  await operation(view, targets, files, selected.read, authority.root, changes, signal);
+  const args = [view, targets, files, selected.read, authority.root, changes, signal];
+  if (repair) await applyFailedRepair(...args, repair);
+  else await apply(...args);
   const rows = view.indexedBatch([...targets.values()]);
   let failed = 0;
   for (const [i, pathKey] of paths.entries()) {
@@ -319,7 +323,11 @@ export async function refreshRestrictedSelection(
 }
 
 export function restrictedWorkerProfile(coordinates, paths, adapters, discoverCopied, repair) {
-  if (repair && (!adapters || !paths)) throw Error("invalid-restricted-owner");
+  if (
+    (repair !== false && repair !== true && repair !== DOCX_SCALE_PROFILE) ||
+    (repair && (!adapters || !paths))
+  )
+    throw Error("invalid-restricted-owner");
   if (adapters && typeof discoverCopied !== "function") throw Error("invalid-restricted-owner");
   const profile = adapters ? COPIED_CORPUS_PROFILE : MD_SCALE_PROFILE;
   if (coordinates !== PRACTICAL_COORDINATES) throw Error("invalid-restricted-owner");

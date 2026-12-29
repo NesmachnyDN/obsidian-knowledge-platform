@@ -126,6 +126,17 @@ EMF safety certification or an image extraction feature. The v1 profile
 remains unchanged; any same-revision failed source needs a separately approved
 canonical repair operation, not implicit promotion or a second index.
 
+The trusted local copied owner (#237) admits an explicit bounded selection
+only for the scale-v2 singleton certified `part-content-type-mismatch`
+failure of the same original revision, canonical path and generation.
+It reuses the restricted lease, stage/claim and publication transaction
+from the selected PDF repair. Only a validated partial result with
+textual units commits; a still-failed or textless result restores the
+original certification and generation; other results, interruption,
+changed identity or authority fail closed. No ordinary reconciliation
+retry, desktop IPC selector, new profile/index or security relaxation.
+Actual copied-source publication requires separate isolated acceptance.
+
 Every admitted XML/relationship part, including styles and unused parts,
 passes the shared strict UTF-8, encoding declaration, DTD/entity/processing
 instruction, depth and element count checks. Shared OPC content-type,

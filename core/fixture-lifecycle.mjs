@@ -308,6 +308,7 @@ function bindPersistentView(
         envelope,
         verifyWrite,
         stageFailedPdfRepair: staging.stageFailedPdfRepair,
+        stageFailedDocxRepair: staging.stageFailedDocxRepair,
       })
     : bindExtraction(db, storage, admission, {
         scope,
@@ -392,6 +393,7 @@ function bindNamedWrites(view, markdown, staging, extraction, coordinates, scope
   const mixed = coordinates !== MARKDOWN_COORDINATES;
   if (!markdown.owner) view.indexedSources = markdown.indexed;
   if (markdown.owner?.mixed) view.repairFailedPdf = extraction.repairFailedPdf;
+  if (markdown.owner?.mixed) view.repairFailedDocx = extraction.repairFailedDocx;
   if (practical && scope === "restricted") {
     view.indexedPage = markdown.indexedPage;
     view.indexedBatch = markdown.indexedBatch;
