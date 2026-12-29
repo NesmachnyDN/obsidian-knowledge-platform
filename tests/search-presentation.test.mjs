@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { inventoryStamp } from "../tools/fixture-inventory.mjs";
 import { setup } from "./support/search-modal-setup.mjs";
 import { COPIED_CORPUS_PROFILE } from "../core/source-coordinates.mjs";
-import { MD_SCALE_PROFILE } from "../core/extraction-profile.mjs";
+import { MD_SCALE_PROFILE, BATCHED_PDF_PROFILE } from "../core/extraction-profile.mjs";
+import { DOCX_SCALE_PROFILE } from "../core/docx-scale-evidence.mjs";
 import { VERSION } from "../tools/fixture-child-protocol.mjs";
 import { streamedPracticalReply } from "../tools/internal/current-fixture-reply.mjs";
 import { presentPractical } from "../tools/internal/practical-presentation.mjs";
@@ -465,3 +466,160 @@ test("compact results distinguish identical basenames by accessible full locator
   assert.equal(lower.children[0].children[1].textContent, "≥15 matches");
   assert.match(lower.children[0].children[1].attr.title, /incomplete/u);
 });
+
+for (const [failure, sourcePath, profile, coordinate, outcome] of [
+  [
+    "rejected original recheck",
+    "Note.md",
+    MD_SCALE_PROFILE,
+    { id: "h1", line: 1, start: 0, end: 6 },
+    undefined,
+  ],
+  [
+    "failed PDF handoff",
+    "Note.pdf",
+    BATCHED_PDF_PROFILE,
+    {
+      id: "p1l1",
+      locator: {
+        kind: "pdf-page",
+        page: 1,
+        line: 1,
+        startWord: 0,
+        endWord: 1,
+        box: [1, 1, 10, 10],
+      },
+    },
+    { kind: "native-pdf-handoff", status: "failed" },
+  ],
+  [
+    "failed DOCX handoff",
+    "Note.docx",
+    DOCX_SCALE_PROFILE,
+    {
+      id: "word/document.xml:0.1",
+      label: "text",
+      locator: {
+        kind: "docx-structure",
+        part: "word/document.xml",
+        path: [0, 1],
+        startChar: 0,
+        endChar: 6,
+        cellRange: null,
+      },
+    },
+    { kind: "native-docx-handoff", status: "failed" },
+  ],
+  [
+    "DOCX Notice unavailable",
+    "Note.docx",
+    DOCX_SCALE_PROFILE,
+    {
+      id: "word/document.xml:0.1",
+      label: "text",
+      locator: {
+        kind: "docx-structure",
+        part: "word/document.xml",
+        path: [0, 1],
+        startChar: 0,
+        endChar: 6,
+        cellRange: null,
+      },
+    },
+    { kind: "native-docx-handoff", status: "accepted" },
+  ],
+]) {
+  test(`navigation clearing after ${failure} resets hidden document scope before form retry`, async (t) => {
+    const { fixture } = await import("./support/copied-desktop-fixture.mjs");
+    const { default: observedModal } =
+      await import("../plugin/synthetic/observed-search-modal.cjs");
+    const f = fixture(t, "copied", sourcePath);
+    const { host, session, operations } = f;
+    const sourceId = "00000000-0000-4000-8000-000000000001";
+    const stamp = inventoryStamp(lstatSync(join(f.directory, sourcePath), { bigint: true }));
+    const calls = [];
+    let rejectOriginal = false;
+    let navigations = 0;
+    session.pinFile = operations.pinFile;
+    session.search = async (query) => {
+      calls.push(query);
+      if (rejectOriginal) throw Error("REVOKED");
+      const { selection, limit } = query;
+      const reply = presentPractical(
+        {
+          basis: "verified-index-candidates",
+          corpusFreshness: "unverified",
+          completeWithinPlan: false,
+          hits: [
+            {
+              sourceId,
+              sourcePath,
+              revision: "a".repeat(64),
+              profile,
+              ...coordinate,
+              excerpt: "copied",
+              matchSpan: [0, 6],
+            },
+          ],
+          withheld: 0,
+          originalStamps: [stamp],
+          window: {
+            kind: selection.kind,
+            offset: selection.offset,
+            total: 1,
+            exact: true,
+            hasPrevious: false,
+            hasNext: false,
+          },
+          ...(selection.kind === "sources"
+            ? { matchCounts: [{ sourceId, count: 1, complete: true }] }
+            : {}),
+        },
+        limit,
+      );
+      const validate = streamedPracticalReply(COPIED_CORPUS_PROFILE);
+      assert(
+        validate({ v: VERSION, id: 1, ok: true, result: reply }, "search", 1, "restricted", limit),
+      );
+      return reply;
+    };
+    class Surface extends host.CaptureModal {
+      persistent = true;
+    }
+    const modal = observedModal.createObservedSearchModal(
+      Surface,
+      host.plugin.app,
+      session,
+      async () => {
+        navigations++;
+        return outcome;
+      },
+      () => {},
+      () => false,
+      () => true,
+    );
+    modal.open();
+    t.after(() => modal.close());
+    modal.input.value = "copied";
+    const form = modal.contentEl.children[0];
+    await form.handlers.submit({ preventDefault() {} });
+    assert.equal(modal.hits.length, 1);
+    await modal.search({ kind: "source", sourceId, offset: 0 });
+    assert.equal(modal.hits.length, 1);
+    assert.equal(modal.sourceId, sourceId);
+    assert(modal.returnPage);
+    rejectOriginal = !outcome;
+    await modal.select(modal.hits[0]);
+    assert.equal(navigations, outcome ? 1 : 0);
+    assert.equal(modal.shown, false);
+    assert.equal(modal.hits.length, 0);
+    assert.equal(modal.closed, false);
+    rejectOriginal = false;
+    await form.handlers.submit({ preventDefault() {} });
+    assert.deepEqual(calls.at(-1).selection, { kind: "sources", offset: 0, count: true });
+    assert.equal(modal.sourceId, undefined);
+    assert.equal(modal.sourceFields, undefined);
+    assert.equal(modal.returnPage, undefined);
+    assert.equal(modal.modeButtons[0].attr["aria-pressed"], "true");
+  });
+}

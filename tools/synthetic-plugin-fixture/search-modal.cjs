@@ -106,10 +106,15 @@ function closeModal(modal, plugin, dismissed) {
   void (plugin.waitForIdle ? stopped.then(() => modal.idle) : stopped).then(dismissed, () => {});
 }
 
+function clearNavigationPage(modal) {
+  resetSourceScope(modal);
+  modal.clear();
+}
+
 function completeDocxHandoff(modal, outcome, hit, present, current) {
   if (![DOCX_PROFILE, DOCX_SCALE_PROFILE].includes(hit.profile)) throw Error("MISMATCH");
   if (outcome.status === "failed") {
-    modal.clear();
+    clearNavigationPage(modal);
     modal.status.textContent = translate(
       modal.locale,
       "DOCX opening request failed. Check that a compatible viewer is available. Search again.",
@@ -131,7 +136,7 @@ function completeDocxHandoff(modal, outcome, hit, present, current) {
   if (!current()) return;
   if (presented) finishNavigation(modal, status);
   else {
-    modal.clear();
+    clearNavigationPage(modal);
     modal.status.textContent = text;
   }
 }
@@ -143,7 +148,7 @@ function finishNavigation(surface, status) {
 
 function completePdfHandoff(modal, outcome) {
   if (outcome.status === "failed") {
-    modal.clear();
+    clearNavigationPage(modal);
     modal.status.textContent = translate(modal.locale, "PDF opening request failed. Search again.");
   } else if (outcome.status === "requested" || outcome.status === "accepted") {
     // The native tab is host-owned. A settled request is not display proof.
@@ -262,7 +267,7 @@ async function selectResult(modal, plugin, observed, hit) {
       completeNavigation(modal, outcome, observed, hit, plugin.presentDocx, permitted);
   } catch {
     if (current()) {
-      modal.clear();
+      clearNavigationPage(modal);
       modal.status.textContent = translate(modal.locale, "Result unavailable. Search again.");
     }
   } finally {
