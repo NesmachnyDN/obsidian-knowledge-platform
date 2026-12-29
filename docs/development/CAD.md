@@ -134,6 +134,12 @@ Preserve local quick, hosted required CI, scope and Vault safeguards, expected-
 HEAD protected merge, post-merge CI and Product Alignment. Measure actual
 attempts, latency and usage per accepted result; do not claim unmeasured savings.
 
+## Minimal sufficient scope and AI economics
+
+[Owner decision, 2026-12-29](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/248), coordinated with [KMM](https://github.com/NesmachnyDN/knowledge-metamodel/issues/50). Apply the [SDD minimal sufficient change policy](SDD.md#minimal-sufficient-change) to new dispatches; do not disrupt active protected delivery. Use existing issue/PR and immutable packet mechanism, no second workflow or ledger. The supervising architect defines the bounded contract; the developer implements it; the independent reviewer evaluates traceability and scope against the complete candidate. Missing decisive context requires retrieval, not relaxed acceptance.
+
+Measure lead time and actual attempts/calls, input/output/cache usage and cost when available, repair/review cycles, changed files, scope drift and reopened defects using existing receipts/dashboard. Report unknown rather than zero, record provider/effort/currency/cache provenance, and compare equivalent acceptance scopes. Never publish private content or invent savings. Baseline first, then evaluate changes in shadow/read-only mode, with tests and rollback before enabling any new pipeline behavior under a separate bounded task. Current pilot priority, existing CI authority and review gates remain unchanged.
+
 ## Four landscapes and proportionate promotion
 
 [Joint owner decision (2026-12-28)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/7#issuecomment-8141760549) applies to OKP and KMM. Maintain four logical, reusable landscapes, not four mandatory separate machines or new installations:

@@ -35,3 +35,5 @@
   applicable instructions in addition to this file.
 
 - Apply [proportionate engineering and evidence reuse](docs/development/CAD.md#proportionate-engineering-and-evidence-reuse): deterministic preflight, exact-evidence reuse and two bounded author repair rounds; no Quality Gate waiver.
+
+- Apply Simplicity First, No Unrequested Features and AI Cost Awareness under the [minimal sufficient change policy](docs/development/SDD.md#minimal-sufficient-change). Meet accepted requirements and quality controls; do not introduce speculative abstractions or functionality.
