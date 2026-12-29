@@ -260,6 +260,67 @@ test("copied search defaults to documents, drills down and returns to a new guar
   assert.equal(calls.length, n);
 });
 
+test("oversized copied page restores enabled retry focus and ignores stale errors", async (t) => {
+  const { fixture } = await import("./support/copied-desktop-fixture.mjs");
+  const f = fixture(t, "copied\n".repeat(12));
+  const stamp = (path) => inventoryStamp(lstatSync(join(f.directory, path), { bigint: true }));
+  const sourceId = "00000000-0000-4000-8000-000000000001";
+  const calls = [];
+  let rejectPage;
+  let started;
+  f.session.search = async (query) => {
+    calls.push(query.limit);
+    if (query.limit > 5) {
+      const pending = Promise.withResolvers();
+      rejectPage = pending.reject;
+      started.resolve();
+      return pending.promise;
+    }
+    return copiedPage(query, sourceId, stamp);
+  };
+  await f.register().search();
+  const { modal } = f.host;
+  modal.input.value = "copied";
+  await modal.search({ kind: "source", sourceId, offset: 0 });
+  let focusCount = 0;
+  modal.submit.focus = () => {
+    if (!modal.submit.disabled && !modal.closed) focusCount++;
+  };
+  const reject = async () => {
+    modal.pageSize = 10;
+    started = Promise.withResolvers();
+    const pending = modal.search({ kind: "source", sourceId, offset: 0 }, "size");
+    assert.equal(modal.submit.disabled, true);
+    await started.promise;
+    return {
+      pending,
+      fail: () => {
+        rejectPage(Error("RESULT_LIMIT"));
+        rejectPage = undefined;
+      },
+    };
+  };
+  const first = await reject();
+  first.fail();
+  await first.pending;
+  assert.equal(modal.pageSize, 5);
+  assert.equal(modal.submit.disabled, false);
+  assert.equal(focusCount, 1);
+  assert.match(modal.status.textContent, /Page too large/u);
+  await modal.search({ kind: "source", sourceId, offset: 0 });
+  assert.equal(calls.at(-1), 5);
+  const stale = await reject();
+  modal.invalidate();
+  stale.fail();
+  await stale.pending;
+  assert.equal(focusCount, 1);
+  const closed = await reject();
+  modal.close();
+  closed.fail();
+  await closed.pending;
+  assert.equal(focusCount, 1);
+});
+
 test("compact results distinguish identical basenames by accessible full locators and disclose preview limits", () => {
   const { modal } = setup(async () => []);
   const rows = modal.results;

@@ -38,6 +38,11 @@ function restorePageFocus(modal, focus) {
   (button.disabled ? modal.pageControls.size : button).focus();
 }
 
+function finishSearch(modal, current, retryFocus) {
+  modal.setBusy(false);
+  if (retryFocus && current() && !modal.submit.disabled) modal.submit.focus();
+}
+
 async function runSearch(modal, plugin, selection, focus, canDisclose) {
   if (modal.closed || modal.busy) return;
   selectMode(modal, plugin, selection);
@@ -54,6 +59,7 @@ async function runSearch(modal, plugin, selection, focus, canDisclose) {
   modal.setBusy(true);
   modal.status.textContent = translate(modal.locale, "Searching…");
   plugin.query = query;
+  let retryFocus = false;
   try {
     const response = await plugin.search(current);
     if (!canDisclose(modal, plugin, current)) return;
@@ -68,7 +74,7 @@ async function runSearch(modal, plugin, selection, focus, canDisclose) {
           modal.locale,
           "Page too large. Search again to show 5 results per page.",
         );
-        modal.submit.focus();
+        retryFocus = true;
         return;
       }
       modal.status.textContent = searchFailure(
@@ -79,7 +85,7 @@ async function runSearch(modal, plugin, selection, focus, canDisclose) {
       );
     }
   } finally {
-    modal.setBusy(false);
+    finishSearch(modal, current, retryFocus);
   }
 }
 
