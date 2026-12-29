@@ -18,6 +18,7 @@ function makeSearchView(ItemView, { isDisposed, connect, locale }) {
     async onOpen() {
       if (isDisposed() || this.searchEl) return;
       this.openLifetime = {};
+      this.connectionGeneration = {};
       this.searchEl = this.contentEl;
       this.unsubscribe = connect(this);
     }
@@ -94,6 +95,7 @@ function surfaceFor(view, current, locale) {
     close() {
       if (view.surface !== this) return;
       view.surface = undefined;
+      view.connectionGeneration = {};
       try {
         this.onClose();
       } finally {
@@ -106,6 +108,7 @@ function surfaceFor(view, current, locale) {
 function createViewConnection(registration, operational, current, admittedView, locale) {
   function unavailable(view) {
     if (!current(view)) return;
+    view.connectionGeneration = {};
     view.attempt = undefined;
     view.surface?.close();
     let message = "Search unavailable.";
@@ -122,6 +125,7 @@ function createViewConnection(registration, operational, current, admittedView, 
   }
 
   function connectionFailed(view) {
+    view.connectionGeneration = {};
     view.attempt = undefined;
     view.surface?.close();
     view.idle("Search connection failed. Open OKP Search to retry.");
@@ -133,7 +137,10 @@ function createViewConnection(registration, operational, current, admittedView, 
       await registration.searchIn(surfaceFor(view, valid, locale));
       if (!valid()) return;
       if (!admittedView(view)) return unavailable(view);
-      if (!view.surface) view.idle("Search unavailable or another search window is active.");
+      if (!view.surface) {
+        view.connectionGeneration = {};
+        view.idle("Search unavailable or another search window is active.");
+      }
       return view.surface;
     } catch {
       if (valid()) connectionFailed(view);
@@ -204,10 +211,11 @@ function registerCopiedDesktopSearch(
     !disposed && !!view.searchEl && owns(view.leaf) && view.leaf.view === view;
 
   function activationTarget(view) {
-    const { openLifetime, attempt, surface } = view;
+    const { openLifetime, connectionGeneration } = view;
     const sameLifetime = () => current(view) && view.openLifetime === openLifetime;
+    // Pending-to-mounted is the same connection; retirement invalidates it.
     const sameConnection = () =>
-      sameLifetime() && view.attempt === attempt && view.surface === surface;
+      sameLifetime() && view.connectionGeneration === connectionGeneration;
     return { view, sameLifetime, sameConnection };
   }
 
@@ -247,7 +255,7 @@ function registerCopiedDesktopSearch(
       stillAdmitted = admittedLeaf(leaf);
       if (!stillAdmitted && target.sameConnection()) connection.unavailable(target.view);
     }
-    return stillAdmitted && target.sameLifetime();
+    return stillAdmitted && target.sameConnection();
   }
   async function show() {
     const leaf = await findLeaf();
@@ -256,10 +264,10 @@ function registerCopiedDesktopSearch(
     if (!(await revealSearch(leaf, target))) return;
     const { view } = target;
     const surface = await connection.connectView(view);
-    if (!target.sameLifetime()) return;
+    if (!target.sameConnection()) return;
     if (!admittedView(view)) {
       if (surface === view.surface && !view.attempt) connection.unavailable(view);
-    } else if (surface === view.surface) surface?.input.focus();
+    } else if (target.sameConnection() && surface === view.surface) surface?.input.focus();
   }
 
   async function activate() {

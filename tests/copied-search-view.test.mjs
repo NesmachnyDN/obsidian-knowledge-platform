@@ -669,41 +669,45 @@ for (const interruption of ["retirement", "close and reopen"]) {
     }
   }
 
-  test(`rejected reveal preserves the pending replacement after ${interruption}`, async (t) => {
-    const { plugin, commands, h, change, gates, owner } = delayedSearch(t);
-    const [old, replacement] = gates;
-    const open = commands.find(({ id }) => id === "open-okp-search").callback;
-    const leaf = plugin.app.workspace.getLeftLeaf(false);
-    await leaf.setViewState({ type: VIEW_TYPE, active: false });
-    change("reconciled");
-    old.resolve();
-    await turn();
-    const view = h.panel;
-    assert.ok(view.surface);
-    const reveal = Promise.withResolvers();
-    h.beforeReveal = () => reveal.promise;
-    const activation = open();
-    await turn();
-    assert.equal(h.revealed, 1);
-    await replaceConnection(view, change);
-    assert.equal(owner.searchIn.mock.callCount(), 2);
-    assert.equal(view.surface, undefined);
-    const connecting = view.contentEl.textContent;
-    reveal.reject(Error("Reveal failed"));
-    await activation;
-    assert.equal(view.contentEl.textContent, connecting);
-    replacement.resolve();
-    await turn();
-    const surface = view.surface;
-    assert.equal(view.contentEl.textContent, "mounted");
-    assert.equal(surface.input.focus.mock.callCount(), 0);
-    assert.equal(surface.search.mock.callCount(), 0);
-    assert.equal(owner.start.mock.callCount(), 0);
-    h.beforeReveal = async () => {};
-    await open();
-    assert.equal(surface.input.focus.mock.callCount(), 1);
-    assert.equal(owner.searchIn.mock.callCount(), 2);
-  });
+  for (const outcome of ["rejected", "resolved"]) {
+    test(`${outcome} reveal preserves the pending replacement after ${interruption}`, async (t) => {
+      const { plugin, commands, h, change, gates, owner } = delayedSearch(t);
+      const [old, replacement] = gates;
+      const open = commands.find(({ id }) => id === "open-okp-search").callback;
+      const leaf = plugin.app.workspace.getLeftLeaf(false);
+      await leaf.setViewState({ type: VIEW_TYPE, active: false });
+      change("reconciled");
+      old.resolve();
+      await turn();
+      const view = h.panel;
+      assert.ok(view.surface);
+      const reveal = Promise.withResolvers();
+      h.beforeReveal = () => reveal.promise;
+      const activation = open();
+      await turn();
+      assert.equal(h.revealed, 1);
+      await replaceConnection(view, change);
+      assert.equal(owner.searchIn.mock.callCount(), 2);
+      assert.equal(view.surface, undefined);
+      const connecting = view.contentEl.textContent;
+      if (outcome === "rejected") reveal.reject(Error("Reveal failed"));
+      else reveal.resolve();
+      await turn();
+      assert.equal(view.contentEl.textContent, connecting);
+      replacement.resolve();
+      await activation;
+      await turn();
+      const surface = view.surface;
+      assert.equal(view.contentEl.textContent, "mounted");
+      assert.equal(surface.input.focus.mock.callCount(), 0);
+      assert.equal(surface.search.mock.callCount(), 0);
+      assert.equal(owner.start.mock.callCount(), 0);
+      h.beforeReveal = async () => {};
+      await open();
+      assert.equal(surface.input.focus.mock.callCount(), 1);
+      assert.equal(owner.searchIn.mock.callCount(), 2);
+    });
+  }
 
   test(`stale activation leaves the replacement unfocused after ${interruption}`, async (t) => {
     const { plugin, commands, h, change, gates, owner } = delayedSearch(t);
@@ -746,11 +750,19 @@ test("restored Russian leaf waits for admission and fences late mounts across re
   await turn();
   change("indexing");
   change("reconciled");
+  const reveal = Promise.withResolvers();
+  h.beforeReveal = () => reveal.promise;
   const activation = commands[0].callback();
   await turn();
+  assert.equal(h.revealed, 1);
   assert.equal(owner.searchIn.mock.callCount(), 2);
   ready.resolve();
+  await turn();
+  const surface = h.panel.surface;
+  assert.equal(surface.input.focus.mock.callCount(), 0);
+  reveal.resolve();
   await activation;
+  assert.equal(h.panel.surface, surface);
   old.resolve();
   await turn();
   assert.equal(h.panel.contentEl.textContent, "mounted");
