@@ -51,7 +51,8 @@ test("native actions track window boundaries and exact phase enablement", async 
   for (const [phase, enabled] of [
     ["idle", ["start"]],
     ["indexing", ["pause"]],
-    ["pausing", []],
+    ["pausing", ["resume"]],
+    ["finalizing", []],
     ["paused", ["resume"]],
     ["reconciled", ["start"]],
     ["unavailable", []],
@@ -60,7 +61,7 @@ test("native actions track window boundaries and exact phase enablement", async 
     h.report(phase);
     for (const action of ["start", "pause", "resume"])
       assert.equal(h[action].disabled, !enabled.includes(action), `${phase} ${action}`);
-    assert.equal(h.progress.hidden, !["indexing", "pausing"].includes(phase));
+    assert.equal(h.progress.hidden, !["indexing", "pausing", "finalizing"].includes(phase));
   }
   h.report("idle");
   assert.equal(h.progress.tag, "progress");
@@ -77,13 +78,21 @@ test("native actions track window boundaries and exact phase enablement", async 
   const pausing = h.pause.activate();
   assert.equal(h.progress.hidden, false);
   assert.equal(h.pause.disabled, true);
+  assert.equal(h.resume.disabled, false);
+  assert.equal(h.resume.textContent, "Cancel pause request");
+  const cancelled = h.resume.activate();
   assert.equal(h.resume.disabled, true);
+  assert.equal(h.pause.disabled, false);
+  const pausingAgain = h.pause.activate();
+  h.report("finalizing");
+  assert.ok([h.start, h.pause, h.resume].every((button) => button.disabled));
+  assert.equal(h.progress.hidden, false);
   h.report("paused");
   h.pending.resolve();
-  await Promise.all([running, pausing]);
+  await Promise.all([running, pausing, cancelled, pausingAgain]);
   assert.equal(h.progress.hidden, true);
   await h.resume.activate();
-  assert.deepEqual(h.calls, ["start", "pause", "resume"]);
+  assert.deepEqual(h.calls, ["start", "pause", "resume", "pause", "resume"]);
   h.report("reconciled");
   assert.equal(h.start.disabled, false);
   assert.equal(h.start.textContent, "Start reconciliation");

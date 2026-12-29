@@ -86,6 +86,10 @@ function coveredRevisionFor(result, observed, dirty, revision) {
   return result?.status === "reconciled" ? observed : dirty ? undefined : revision;
 }
 
+function checkAdmission(admitted) {
+  if (admitted() !== true) throw Error("REVOKED");
+}
+
 function createCopiedIndexCoordinator({
   admitted,
   readReceipt,
@@ -105,9 +109,7 @@ function createCopiedIndexCoordinator({
   let retirement,
     revision = 0;
   const reader = createReaderLifecycle(retireReader, restoreReader);
-  function requireAdmission() {
-    if (admitted() !== true) throw Error("REVOKED");
-  }
+  const requireAdmission = () => checkAdmission(admitted);
   function snapshot() {
     // Never reveal tokens, paths, errors containing private data or a guessed percentage.
     return {
@@ -148,6 +150,8 @@ function createCopiedIndexCoordinator({
           reconcile(value, runWindow, requireAdmission, publishReceipt, reader.markUncertain),
       );
       if (disposed) return snapshot();
+      phase = "finalizing";
+      emit();
       // A checkpoint can precede discovery of a new source. Only a completed
       // plan can clear a pending change or the fence established at startup.
       const coveredRevision = coveredRevisionFor(result, observed, dirty, revision);
@@ -169,12 +173,12 @@ function createCopiedIndexCoordinator({
   }
   function start(resuming = false) {
     if (disposed || phase === "unavailable") return Promise.reject(Error("INDEX_UNAVAILABLE"));
-    if (pending) return pending;
+    if (pending && (!resuming || phase !== "pausing")) return pending;
     if (phase === "paused" && !resuming) return Promise.resolve(snapshot());
     pauseRequested = false;
     phase = "indexing";
     aggregate = null;
-    pending = Promise.resolve()
+    pending ??= Promise.resolve()
       .then(run)
       .finally(() => {
         pending = undefined;

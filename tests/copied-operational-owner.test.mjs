@@ -199,7 +199,15 @@ test("retire the exact reader before writing, pause at the boundary, rebind and 
   h.state.result = complete;
   assert.equal((await owner.resume()).phase, "reconciled");
   assert.equal(owner.checkAdmission(), true);
-  assert.deepEqual(phases, ["indexing", "pausing", "paused", "indexing", "reconciled"]);
+  assert.deepEqual(phases, [
+    "indexing",
+    "pausing",
+    "finalizing",
+    "paused",
+    "indexing",
+    "finalizing",
+    "reconciled",
+  ]);
   assert.equal(h.state.commands, 0);
   assert.equal(h.state.events, 0);
   unsubscribe();

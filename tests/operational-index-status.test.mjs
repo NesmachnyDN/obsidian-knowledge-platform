@@ -58,7 +58,8 @@ test("operational status is a compact localized projection of only canonical ava
   assert.equal(item.textContent, "OKP: Index ready to start");
   for (const [phase, label] of [
     ["indexing", "Reconciling"],
-    ["pausing", "Pausing"],
+    ["pausing", "Pause requested"],
+    ["finalizing", "Finalizing"],
     ["paused", "Paused"],
     ["unavailable", "Index unavailable"],
     ["unknown", "Index unavailable"],
@@ -83,7 +84,7 @@ test("operational status is a compact localized projection of only canonical ava
       privatePath: "DO-NOT-RENDER.md",
     },
   });
-  assert.equal(item.textContent, "OKP: Coverage incomplete");
+  assert.equal(item.textContent, "OKP: Reconciled · coverage incomplete");
   assert.match(item.title, /23 catalogued.*1 excluded.*19 complete.*1 partial.*2 failed/u);
   assert.match(item.title, /freshness and completeness: unverified/u);
   assert.doesNotMatch(item.title, /DO-NOT-RENDER|-1 pending/u);
@@ -191,7 +192,7 @@ test("right leaf is explicit, deferred and singular; status and panel share even
     phase: "reconciled",
     aggregate: { status: "reconciled", planned: 5, outcomes: { partial: 1 } },
   });
-  assert.equal(h.item.textContent, "OKP: Покрытие неполное");
+  assert.equal(h.item.textContent, "OKP: Сверка завершена · покрытие неполное");
   assert.match(panelText(h.panel), /5 в каталоге.*1 частичных/u);
   assert.equal(h.panel.contentEl.children[0], button);
   let prevented = false;
@@ -230,6 +231,13 @@ test("right controls retain focus targets and retire on close, replacement and d
   assert.equal(actions.children[1], pause);
   assert.equal(progress.hidden, false);
   assert.equal(pause.disabled, false);
+  h.emit({ phase: "pausing" });
+  assert.equal(resume.textContent, "Cancel pause request");
+  assert.equal(resume.disabled, false);
+  assert.match(panelText(view), /Pause requested · finishing current window/u);
+  h.emit({ phase: "finalizing" });
+  assert.ok([start, pause, resume].every((button) => button.disabled));
+  assert.equal(progress.hidden, false);
   h.emit({ phase: "paused", dirty: true });
   assert.equal(actions.children[2], resume);
   assert.equal(resume.disabled, false);

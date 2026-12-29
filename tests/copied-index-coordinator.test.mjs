@@ -7,7 +7,7 @@ const a = "a".repeat(64),
   b = "b".repeat(64),
   c = "c".repeat(64);
 
-function harness({ reply, publishFails = false } = {}) {
+function harness({ reply, publishFails = false, restoration } = {}) {
   let token = a,
     reader = true,
     active = 0;
@@ -27,6 +27,10 @@ function harness({ reply, publishFails = false } = {}) {
       assert.equal(active, 0);
       assert.equal(token, next);
       calls.push("restore");
+      if (restoration) {
+        restoration.entered.resolve();
+        await restoration.gate.promise;
+      }
       reader = true;
     },
     async publishReceipt(old, next) {
@@ -122,6 +126,55 @@ for (const options of [
   });
 }
 
+test("cancel pending pause keeps the same writer and sequential durable windows", async () => {
+  const h = harness();
+  const operation = h.index.start();
+  await h.first.promise;
+  assert.equal(h.index.pause(), operation);
+  assert.equal(h.index.snapshot().phase, "pausing");
+  assert.equal(h.index.resume(), operation);
+  assert.equal(h.index.snapshot().phase, "indexing");
+  assert.equal(h.index.canSearch(), false);
+  assert.equal(h.index.start(), operation);
+  h.gate.resolve();
+  assert.equal((await operation).phase, "reconciled");
+  assert.deepEqual(h.calls, ["retire", "window", "persist", "window", "persist", "restore"]);
+  await h.index.dispose();
+});
+
+test("cancel then request pause again does not launch a new window", async () => {
+  const h = harness();
+  const operation = h.index.start();
+  await h.first.promise;
+  h.index.pause();
+  h.index.resume();
+  h.index.pause();
+  h.gate.resolve();
+  assert.equal((await operation).phase, "paused");
+  assert.deepEqual(h.calls, ["retire", "window", "persist", "restore"]);
+  await h.index.dispose();
+});
+
+test("finalizing fences controls while the committed reader is being restored", async () => {
+  const restoration = { entered: Promise.withResolvers(), gate: Promise.withResolvers() };
+  const h = harness({ restoration });
+  const operation = h.index.start();
+  await h.first.promise;
+  h.index.pause();
+  h.gate.resolve();
+  await restoration.entered.promise;
+  assert.equal(h.index.snapshot().phase, "finalizing");
+  assert.equal(h.index.pause(), operation);
+  assert.equal(h.index.resume(), operation);
+  assert.equal(h.index.start(), operation);
+  assert.equal(h.index.snapshot().phase, "finalizing");
+  assert.equal(h.index.canSearch(), false);
+  restoration.gate.resolve();
+  assert.equal((await operation).phase, "paused");
+  assert.deepEqual(h.calls, ["retire", "window", "persist", "restore"]);
+  await h.index.dispose();
+});
+
 test("unload waits for current safe boundary, publishes before retiring without reopening reader", async () => {
   const h = harness();
   const operation = h.index.start();
@@ -165,7 +218,7 @@ test("status projection failure cannot interrupt maintenance or leak a receipt",
   await index.start();
   assert.deepEqual(
     events.map((x) => x.phase),
-    ["indexing", "reconciled"],
+    ["indexing", "finalizing", "reconciled"],
   );
   assert.ok(!JSON.stringify(events).includes(a));
   assert.ok(!JSON.stringify(events).includes(b));
