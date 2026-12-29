@@ -4,7 +4,6 @@ const {
   CURRENT_OUTCOMES,
   validCopiedFormatOutcomes,
 } = require("../../core/coverage-contract.mjs");
-const { SECONDARY } = require("../../tools/internal/search-presentation.cjs");
 
 const LABELS = {
   idle: "Ready to start or resume",
@@ -79,11 +78,10 @@ function operationalStatusPresentation(snapshot, locale) {
       : [tr("Format coverage unavailable")];
     sections.push({ heading: tr("Coverage by format"), lines: formatLines });
   }
-  return { compact, sections };
+  return { phase, compact, sections };
 }
 
-// A read-only projection of the canonical copied owner. No worker, reader,
-// query, scan, or independent lifecycle is started by the status surface.
+// The status bar and right leaf share one projection and one owner subscription.
 function registerOperationalIndexStatus(plugin, ItemView, owner, search, locale) {
   const { registerStatusSurface } = require("./index-status-surface.cjs");
   const tr = (label) => translate(locale, label);
@@ -106,6 +104,8 @@ function registerOperationalIndexStatus(plugin, ItemView, owner, search, locale)
     tooltip: (value) =>
       value.sections[0].lines.join(". ") + ". " + tr("Open OKP index details") + ".",
     current,
+    mountControls: (parent, ownsView) =>
+      mountIndexControls(parent, owner, ownsView, locale, () => surface.update(current())),
     onDispose: () => unsubscribe?.(),
   });
   try {
@@ -118,7 +118,7 @@ function registerOperationalIndexStatus(plugin, ItemView, owner, search, locale)
   }
 }
 
-function mountIndexControls(parent, owner, current, locale = "en") {
+function mountIndexControls(parent, owner, current, locale = "en", update) {
   const tr = (label) => translate(locale, label);
   const group = parent.createEl("section", {
     attr: {
@@ -127,7 +127,6 @@ function mountIndexControls(parent, owner, current, locale = "en") {
         "display:grid; gap:6px; margin-bottom:12px; padding:9px 10px; border:1px solid var(--background-modifier-border); border-radius:8px; background:var(--background-secondary); color:var(--text-normal); font-size:var(--font-ui-small);",
     },
   });
-  const status = group.createEl("div", { attr: { role: "status", "aria-atomic": "true" } });
   const progress = group.createEl("progress", {
     attr: {
       "aria-label": tr("Index reconciliation in progress"),
@@ -140,19 +139,10 @@ function mountIndexControls(parent, owner, current, locale = "en") {
   const buttons = new Map();
   let disposed = false;
   let failed = false;
-  let unsubscribe;
 
-  function render() {
+  function render(phase) {
     if (disposed) return;
-    const snapshot = failed ? null : owner.snapshot();
-    const phase = Object.hasOwn(LABELS, snapshot?.phase) ? snapshot.phase : "unavailable";
-    status.textContent = `${tr("Index status")} · ${tr(LABELS[phase])}`;
-    if (phase === "paused" && snapshot.dirty)
-      status.textContent += " · " + tr("Reconciliation required · Resume to restore search");
-    if (phase === "reconciled") {
-      const text = coverage(snapshot.aggregate, tr);
-      if (text) status.createEl("div", { text, attr: { style: SECONDARY } });
-    }
+    if (failed || !Object.hasOwn(LABELS, phase)) phase = "unavailable";
     progress.hidden = phase !== "indexing" && phase !== "pausing";
     buttons.get("start").textContent = tr(
       phase === "idle" ? "Start / resume reconciliation" : "Start reconciliation",
@@ -175,13 +165,16 @@ function mountIndexControls(parent, owner, current, locale = "en") {
       },
     });
     const click = async () => {
-      if (disposed || button.disabled || !current()) return;
+      if (disposed || button.disabled) return;
       try {
+        if (!current() || !parent.contains(button)) return;
         await owner[action]();
       } catch {
+        if (disposed) return;
         failed = true;
+        render("unavailable");
       }
-      render();
+      if (!disposed) update();
     };
     button.addEventListener("click", click);
     buttons.set(action, button);
@@ -191,16 +184,8 @@ function mountIndexControls(parent, owner, current, locale = "en") {
   function dispose() {
     if (disposed) return;
     disposed = true;
-    unsubscribe?.();
     for (const button of buttons.values()) button.removeClick();
     group.empty();
-  }
-  try {
-    unsubscribe = owner.subscribe(render);
-    render();
-  } catch (error) {
-    dispose();
-    throw error;
   }
   return { dispose, render };
 }

@@ -31,6 +31,10 @@ class Element {
     return child;
   }
 
+  contains(element) {
+    return this === element || this.children.some((child) => child.contains(element));
+  }
+
   addEventListener(event, handler) {
     this.handlers[event] = handler;
   }
