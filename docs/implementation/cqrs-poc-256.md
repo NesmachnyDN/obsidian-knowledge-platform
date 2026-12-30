@@ -108,7 +108,7 @@ No instrumentation in paired timings.
 
 | Phase                             |          Wall ms |           CPU ms | Observations                                                                                                         |
 | --------------------------------- | ---------------: | ---------------: | -------------------------------------------------------------------------------------------------------------------- |
-| Unchanged reconcile, three passes | 1732, 1731, 1750 | 1831, 1787, 1840 | Each made 136,357 lstat and 74,984 realpath calls, together 840–858 ms. Timed SQL 253–258 ms. Hash updates 24–25 ms. |
+| Unchanged reconcile, three passes | 1732, 1731, 1750 | 1831, 1787, 1840 | Each made 136,357 lstat and 74,984 realpath calls, together 840–858 ms. Timed SQL 253–260 ms. Hash updates 24–25 ms. |
 | Rebind and first query            |    111, 104, 102 |    113, 129, 103 | Full open plus first search. Timed SQL sums 46.40, 41.42 and 41.89 ms, mostly evidence.                              |
 | Initial open                      |           125.90 |           179.32 | 2,029 evidence statement calls, 32.91 ms. Source statements 9.43 ms.                                                 |
 | First common query                |            12.35 |            12.29 | Five hits, 323 lstat calls. Timed MATCH calls 0.30 ms, excluding ranking iteration.                                  |
