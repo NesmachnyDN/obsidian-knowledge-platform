@@ -24,6 +24,11 @@ class DiscoveryPressure extends Error {}
 // is only a coordinate and stamp until the descriptor observer admits it.
 function spool({ db, binding, batch, checkpoint }) {
   const put = db.prepare("INSERT INTO walk VALUES(?,?,?,?,?,?)");
+  const putState = db.prepare(`INSERT INTO walk VALUES(?,?,?,?,?,?)
+    ON CONFLICT(kind,path_key) DO UPDATE SET stamp=excluded.stamp,
+      revision=NULL, id=NULL, proof=excluded.proof
+    WHERE walk.stamp IS NOT excluded.stamp OR walk.proof IS NOT excluded.proof
+      OR walk.revision IS NOT NULL OR walk.id IS NOT NULL`);
   const remove = db.prepare("DELETE FROM walk WHERE kind=? AND path_key=?");
   const find = db.prepare("SELECT * FROM walk WHERE kind=? AND path_key=?");
   const page = db.prepare(
@@ -54,8 +59,9 @@ function spool({ db, binding, batch, checkpoint }) {
     }
   }
   function save(state) {
-    remove.run("state", "");
-    add("state", "", JSON.stringify(state));
+    // A resumed ready walk can reach the same checkpoint without advancing.
+    const stamp = JSON.stringify(state);
+    putState.run("state", "", stamp, null, null, proof("state", "", stamp, null, null));
   }
   return {
     add,
