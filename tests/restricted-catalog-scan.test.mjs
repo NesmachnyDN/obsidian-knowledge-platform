@@ -511,6 +511,7 @@ test("bounded catalogue admission pages preserve exact identity and fail closed 
     b = entry(2);
   try {
     assert.throws(() => proof.filterPage([a]), /invalid-catalog-proof/u);
+    assert.throws(() => proof.idsForPage([a.pathKey]), /invalid-catalog-proof/u);
     proof.add(a);
     proof.add(b);
     proof.seal(2);
@@ -518,6 +519,14 @@ test("bounded catalogue admission pages preserve exact identity and fail closed 
     const before = checks;
     assert.deepEqual(proof.filterPage(page), [a, b]);
     assert.equal(checks - before, 2);
+    const keys = [b.pathKey, "missing.md", a.pathKey, b.pathKey];
+    assert.deepEqual(proof.idsForPage(keys), [b.id, undefined, a.id, b.id]);
+    assert.equal(checks - before, 4);
+    assert.throws(() => proof.idsForPage(["../bad.md"]), /invalid-markdown-catalog/u);
+    assert.throws(
+      () => proof.idsForPage(Array(MAX_MARKDOWN_BATCH + 1).fill(a.pathKey)),
+      /invalid-catalog-proof/u,
+    );
     assert.deepEqual(proof.filterPage([]), []);
     assert.deepEqual(
       proof.filterPage(Array(MAX_MARKDOWN_BATCH).fill(a)),
@@ -536,4 +545,23 @@ test("bounded catalogue admission pages preserve exact identity and fail closed 
     proof.close();
   }
   assert.throws(() => proof.filterPage([a]), /invalid-catalog-proof/u);
+});
+
+test("catalogue path pages refuse revocation at either boundary", (t) => {
+  const { root, db } = proofContext(t);
+  for (const boundary of [1, 2]) {
+    let remaining = Infinity;
+    const proof = prepareRestrictedCatalogRows(db, root, 100, () => {
+      if (--remaining === 0) throw Error("REVOKED");
+    });
+    try {
+      proof.add(entry(1));
+      proof.seal(1);
+      remaining = boundary;
+      assert.throws(() => proof.idsForPage([entry(1).pathKey]), /REVOKED/u);
+      assert.throws(() => proof.idsForPage([]), /invalid-catalog-proof/u);
+    } finally {
+      proof.close();
+    }
+  }
 });

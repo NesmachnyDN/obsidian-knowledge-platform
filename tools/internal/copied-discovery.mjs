@@ -182,7 +182,7 @@ function enumerate(store, grant, directories, row, state, signal) {
   withOriginal(grant, directories, key, visit, true);
 }
 
-function observeFile(store, grant, directories, row, state, memo, prior) {
+function observeFile(store, grant, directories, row, state, memo, observed) {
   const key = row.path_key;
   withOriginal(grant, directories, key, (path, device) => {
     const result = observeOriginal(grant, path, key, device, memo);
@@ -190,10 +190,8 @@ function observeFile(store, grant, directories, row, state, memo, prior) {
     unchanged(result.stat, lstatSync(path, { bigint: true }));
     store.remove(row);
     if (result.kind === "observed") {
-      const id = prior.idFor(key);
-      state.changed ||= !id;
       state.count++;
-      store.add("observed", key, row.stamp, result.revision, id ?? randomUUID());
+      observed.push({ key, stamp: row.stamp, revision: result.revision });
     } else {
       state.excluded++;
       if (result.kind === "oversized") state.oversized++;
@@ -354,6 +352,7 @@ function finish(store, grant, snapshot, state, prior, checkpoint, indexSnapshot)
     byPath: {
       ...byPath,
       get: changed ? byPath.get : prior.idFor,
+      idsForPage: changed ? undefined : prior.idsForPage,
       progress: reconciliationProgress(store, state, indexSnapshot),
     },
     publish(work, recoveryToken) {
@@ -408,13 +407,21 @@ export function discoverCopied(grant, prior, token, memo, checkpoint, signal, in
       store.batch(() => {
         // Keep individual commits for new hashes. A bounded group of
         // cached candidates can roll back together without losing body work.
+        const observed = [];
         for (let count = 1; ; count++) {
-          observeFile(store, grant, directories, row, state, memo, prior);
+          observeFile(store, grant, directories, row, state, memo, observed);
           if (count === MAX_MARKDOWN_BATCH) break;
           row = store.next("file");
           if (!row || !memo.lookup(row.path_key, decodeStat(row.stamp))) break;
           checkpoint();
         }
+        // Resolve identities only after the descriptor checks, within the
+        // same walk transaction. Never retain a lookup across batches.
+        const ids = prior.idsForPage(observed.map(({ key }) => key));
+        observed.forEach(({ key, stamp, revision }, i) => {
+          state.changed ||= !ids[i];
+          store.add("observed", key, stamp, revision, ids[i] ?? randomUUID());
+        });
         store.save(state);
       });
     }
