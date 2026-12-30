@@ -85,8 +85,12 @@ walk with unchanged catalogue membership and complete coverage tied to the
 current physical index snapshot skips the preliminary live sweep.
 It still verifies the catalogue, reconciles from the committed cursors,
 checks coverage and sweeps the entire live tree before disclosure. Catalogue
-replacement always requires the preliminary sweep. Successful reconciliation
-retires the memo.
+replacement always requires the preliminary sweep. Successful copied reconciliation
+retires the sealed walk, scheduling and validation cursors and prunes absent
+paths. Lease-bound verified observation hints may remain in the existing
+private memo. A new walk must enumerate live membership and validate the
+complete original stamp and proof before reusing a digest; a hint neither
+certifies freshness nor authorizes disclosure. Invalid proof fails closed.
 
 Node's directory stream has no portable seek or restart cookie. A single
 directory's raw enumeration must fit a window. A partial enumeration rolls
