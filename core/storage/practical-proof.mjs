@@ -20,13 +20,14 @@ function invalid() {
   throw Error("invalid-practical-evidence");
 }
 
-export function practicalUnit(row) {
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+export function practicalUnit(row, profile = row.profile) {
   const locator = JSON.parse(row.locator);
   if (JSON.stringify(locator) !== row.locator) invalid();
-  const excerpt = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(row.excerpt);
-  const unit = { id: row.id, locator, excerpt };
-  if (row.profile === DOCX_SCALE_PROFILE) return { ...unit, label: row.label };
-  return checkedBatchedPdfUnit(unit);
+  const excerpt = UTF8.decode(row.excerpt);
+  if (profile === DOCX_SCALE_PROFILE) return { id: row.id, locator, excerpt, label: row.label };
+  return checkedBatchedPdfUnit({ id: row.id, locator, excerpt });
 }
 
 function checkPdf(source, detail, rows, descriptor) {
@@ -43,7 +44,7 @@ function checkPdf(source, detail, rows, descriptor) {
     count = 0,
     bytes = 0;
   for (const row of rows) {
-    const { locator, excerpt } = practicalUnit({ ...row, profile: source.profile });
+    const { locator, excerpt } = row;
     count++;
     const next = (locator.page - 1) * 65536 + locator.line;
     if (next <= ordinal || locator.page > detail.pages) invalid();
@@ -67,23 +68,23 @@ function checkPdf(source, detail, rows, descriptor) {
   );
 }
 
-function* checkedBinaryRows(rows, progress, signal) {
+function* checkedBinaryRows(reads, source, descriptor, progress, signal) {
   let count = 0;
-  for (const row of rows) {
+  for (const row of reads.proofRows(source.id, source.bytes, descriptor)) {
     if (++count % 256 === 0) {
       if (progress) progress.check();
       else signal?.throwIfAborted();
     }
-    yield row;
+    yield practicalUnit(reads.evidence(row), source.profile);
   }
 }
 
 function checkBinary(reads, source, descriptor, detail, progress, signal) {
-  const rows = checkedBinaryRows(reads.rows(source.id, source.bytes, descriptor), progress, signal);
+  const rows = checkedBinaryRows(reads, source, descriptor, progress, signal);
   if (source.bytes === 0) invalid();
   if (source.profile === DOCX_SCALE_PROFILE) {
     if (!exact(detail, ["properties", "reasons", "unitCount", "excerpt_bytes"])) invalid();
-    const units = Array.from(rows, (row) => practicalUnit({ ...row, profile: source.profile }));
+    const units = Array.from(rows);
     const { unitCount, excerpt_bytes, ...metadata } = detail;
     const bytes = checkedDocxScaleExcerptBytes(
       {

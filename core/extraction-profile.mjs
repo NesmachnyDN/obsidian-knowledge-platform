@@ -47,14 +47,18 @@ function checkedLineUnit(unit, maxBytes, checkLocator) {
   )
     throw Error("invalid-pdf-evidence");
   const locator = checkLocator(unit.locator);
-  const words = unit.excerpt.split(" ");
+  // Count ASCII separators without allocating words or arrays of code points.
+  let words = 1;
+  for (let i = 0; i < unit.excerpt.length; i++) {
+    const code = unit.excerpt.charCodeAt(i);
+    if (code < 32) throw Error("invalid-pdf-evidence");
+    if (code === 32) words++;
+  }
   if (
     unit.id !== `p${locator.page}l${locator.line}` ||
     locator.startWord !== 0 ||
-    locator.endWord !== words.length ||
-    words.some(
-      (word) => !word || /\s/u.test(word) || [...word].some((char) => char.charCodeAt(0) < 32),
-    )
+    locator.endWord !== words ||
+    /^ | $|  |[^ \S]/u.test(unit.excerpt)
   )
     throw Error("invalid-pdf-evidence");
   return { id: unit.id, locator, excerpt: unit.excerpt };

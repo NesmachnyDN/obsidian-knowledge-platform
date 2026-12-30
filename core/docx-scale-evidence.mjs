@@ -171,15 +171,12 @@ function checkExcerpt(excerpt, endChar) {
     invalid();
   const bytes = Buffer.byteLength(excerpt);
   if (bytes > MAX_EXCERPTS) invalid();
-  let count = 0;
-  for (const char of excerpt) {
-    if (
-      (char.charCodeAt(0) < 32 && !["\t", "\n", "\r"].includes(char)) ||
-      char === "\ufffe" ||
-      char === "\uffff"
-    )
-      invalid();
-    count++;
+  // Well-formed UTF-16 has exactly one high surrogate per supplementary scalar.
+  let count = excerpt.length;
+  for (let i = 0; i < excerpt.length; i++) {
+    const code = excerpt.charCodeAt(i);
+    if ((code < 32 && code !== 9 && code !== 10 && code !== 13) || code >= 0xfffe) invalid();
+    if (code >= 0xd800 && code <= 0xdbff) count--;
   }
   if (count !== endChar) invalid();
   return bytes;
