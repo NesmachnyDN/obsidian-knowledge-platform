@@ -392,7 +392,7 @@ test("each format retains every outcome and its own localized total", async (t) 
     const formats = Object.keys(byFormat);
     for (const [i, format] of formats.entries()) {
       for (const [j, key] of CURRENT_OUTCOMES.entries()) {
-        const count = (i + 1) * 1000 + j;
+        const count = (i + 1) * 1_000_000_000 + j;
         byFormat[format][key] = count;
         outcomes[key] += count;
       }
@@ -404,6 +404,14 @@ test("each format retains every outcome and its own localized total", async (t) 
     });
     const children = h.panel.metrics.children;
     assert.equal(children.filter((child) => child.tag === "dl").length, 4);
+    const expectedPairs = [
+      ["catalogued", "complete", "empty", "partial", "pending", "failed", "unsupported"].flatMap(
+        (key) => [
+          translate(locale, key),
+          (key === "catalogued" ? planned : outcomes[key]).toLocaleString(locale),
+        ],
+      ),
+    ];
     for (const format of formats) {
       const index = children.findIndex((child) => child.text === format);
       assert.ok(index >= 0);
@@ -415,13 +423,63 @@ test("each format retains every outcome and its own localized total", async (t) 
         translate(locale, key),
         count.toLocaleString(locale),
       ]);
-      assert.deepEqual(
-        list.children.map((child) => child.text),
-        expected,
-      );
-      assert.match(list.children[1].attributes.get("style"), /text-align:right/u);
+      expectedPairs.push(expected);
     }
+    const view = h.panel;
+    const metrics = view.metrics;
+    const actions = view.contentEl.children[1].children[1];
+    const button = actions.children[0];
+    button.focus();
+    function checkLayout(stacked) {
+      const lists = metrics.children.filter((child) => child.tag === "dl");
+      assert.equal(lists.length, expectedPairs.length);
+      for (const [i, list] of lists.entries()) {
+        const style = list.attributes.get("style");
+        assert.match(style, /display:grid;/u);
+        assert.equal(
+          style.match(/grid-template-columns:([^;]+)/u)[1],
+          stacked ? "minmax(0,1fr)" : "minmax(0,1fr) fit-content(55%)",
+        );
+        assert.deepEqual(
+          list.children.map(({ tag, text }) => [tag, text]),
+          expectedPairs[i].map((text, index) => [index % 2 ? "dd" : "dt", text]),
+        );
+        for (const child of list.children) {
+          if (child.tag === "dd") assert.match(child.attributes.get("style"), /text-align:right/u);
+        }
+      }
+      assert.equal(view.contentEl.children[1].children[1].children[0], button);
+      assert.equal(actions.activeElement, button);
+    }
+    checkLayout(true);
+    const observer = metrics.observer;
+    for (const width of [245, 280, 320, 321, 480, 280, 480]) {
+      observer.resize(width);
+      checkLayout(width <= 320);
+    }
+    h.emit({
+      phase: "reconciled",
+      dirty: true,
+      aggregate: { status: "reconciled", planned, outcomes, byFormat },
+    });
+    assert.equal(metrics.observer, observer);
+    checkLayout(false);
+    if (locale === "en") {
+      await view.onClose();
+      assert.equal(metrics.observer, undefined);
+      await view.onOpen();
+      view.metrics.observer.resize(480);
+      observer.resize(245);
+      for (const list of view.metrics.children.filter((child) => child.tag === "dl")) {
+        assert.match(list.attributes.get("style"), /fit-content\(55%\)/u);
+      }
+    }
+    const active = view.metrics.observer;
     h.emit({ phase: "unavailable" });
-    assert.ok(!h.panel.metrics.children.some((child) => child.tag === "dl"));
+    assert.ok(!view.metrics.children.some((child) => child.tag === "dl"));
+    h.status.dispose();
+    assert.equal(active.target.observer, undefined);
+    active.resize(245);
+    assert.equal(view.metrics, undefined);
   }
 });

@@ -16,7 +16,39 @@ function renderActionButton(view, key, text, action, current) {
   return button;
 }
 
-function renderStructuredPanel(parent, sections) {
+function observeMetrics(view, current) {
+  const metrics = view.metrics;
+  const ResizeObserver = metrics.ownerDocument?.defaultView?.ResizeObserver;
+  if (!ResizeObserver) return;
+  const observer = new ResizeObserver(([entry]) => {
+    if (view.metricsObserver !== observer || !current()) return;
+    const wide = entry.contentRect.width > 320;
+    if (view.wideMetrics === wide) return;
+    view.wideMetrics = wide;
+    for (const list of view.metricLists) setGridLayout(list, wide);
+  });
+  view.metricsObserver = observer;
+  observer.observe(metrics);
+}
+
+function stopObservingMetrics(view) {
+  view.metricsObserver?.disconnect();
+  view.metricsObserver = undefined;
+  view.wideMetrics = undefined;
+  view.metricLists = [];
+}
+
+function setGridLayout(list, wide) {
+  const columns = wide ? "minmax(0,1fr) fit-content(55%)" : "minmax(0,1fr)";
+  list.setAttribute(
+    "style",
+    `display:grid; grid-template-columns:${columns}; gap:var(--size-4-1) var(--size-4-2); margin:0;`,
+  );
+}
+
+function renderStructuredPanel(view, sections) {
+  const parent = view.metrics;
+  view.metricLists = [];
   const style =
     "font-size:var(--font-ui-small); line-height:var(--line-height-tight); overflow-wrap:anywhere;";
   parent.setAttribute("style", style + "color:var(--text-normal); min-width:0;");
@@ -41,12 +73,9 @@ function renderStructuredPanel(parent, sections) {
       });
     }
     if (!rows) continue;
-    const list = parent.createEl("dl", {
-      attr: {
-        style:
-          "display:grid; grid-template-columns:minmax(0,1fr) fit-content(55%); gap:var(--size-4-1) var(--size-4-2); margin:0;",
-      },
-    });
+    const list = parent.createEl("dl", {});
+    view.metricLists.push(list);
+    setGridLayout(list, view.wideMetrics);
     for (const { label, value } of rows) {
       list.createEl("dt", { text: label, attr: { style: "color:var(--text-muted);" } });
       list.createEl("dd", {
@@ -63,6 +92,7 @@ function renderStatusPanel(view, value, disposed, search, refresh, current, pres
   // Keep the mounted action outside the changing observations so native
   // keyboard focus is not lost when a lifecycle or query snapshot changes.
   if (disposed || !view.metrics) {
+    stopObservingMetrics(view);
     view.indexControls?.dispose();
     view.indexControls = undefined;
     view.contentEl.empty();
@@ -75,12 +105,15 @@ function renderStatusPanel(view, value, disposed, search, refresh, current, pres
         ? renderActionButton(view, "refreshButton", "Refresh Markdown index", refresh, current)
         : undefined;
     view.metrics = view.contentEl.createEl("div", { text: "" });
-    if (!disposed) view.indexControls = presentation.mountControls?.(view.contentEl, current);
+    if (!disposed) {
+      if (presentation.structured) observeMetrics(view, current);
+      view.indexControls = presentation.mountControls?.(view.contentEl, current);
+    }
   }
   view.indexControls?.render(value.phase);
   view.metrics.empty();
   const sections = presentation.sections(value);
-  if (presentation.structured) return renderStructuredPanel(view.metrics, sections);
+  if (presentation.structured) return renderStructuredPanel(view, sections);
   for (const { heading, lines } of sections) {
     view.metrics.createEl("h3", { text: heading });
     for (const text of lines) view.metrics.createEl("p", { text });
@@ -113,6 +146,7 @@ function registerStatusSurface(plugin, ItemView, search, refresh, presentation) 
     }
     async onClose() {
       views.delete(this);
+      stopObservingMetrics(this);
       this.indexControls?.dispose();
       this.indexControls = undefined;
       this.searchButton = undefined;

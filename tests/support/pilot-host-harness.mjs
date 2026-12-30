@@ -118,6 +118,29 @@ export function hostHarness(f) {
 }
 
 class Element {
+  ownerDocument = {
+    defaultView: {
+      ResizeObserver: class {
+        constructor(callback) {
+          this.callback = callback;
+        }
+        observe(target) {
+          assert.equal(target.observer, undefined);
+          target.observer = this;
+          this.target = target;
+        }
+        disconnect() {
+          this.target.observer = undefined;
+        }
+        resize(width) {
+          this.callback([{ target: this.target, contentRect: { width } }]);
+        }
+      },
+    },
+  };
+  focus() {
+    this.parent.activeElement = this;
+  }
   children = [];
   listeners = new Map();
   attributes = new Map();
