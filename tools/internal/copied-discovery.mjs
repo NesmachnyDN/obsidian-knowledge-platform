@@ -406,7 +406,15 @@ export function discoverCopied(grant, prior, token, memo, checkpoint, signal, in
     while ((row = store.next("file"))) {
       checkpoint();
       store.batch(() => {
-        observeFile(store, grant, directories, row, state, memo, prior);
+        // Keep individual commits for new hashes. A bounded group of
+        // cached candidates can roll back together without losing body work.
+        for (let count = 1; ; count++) {
+          observeFile(store, grant, directories, row, state, memo, prior);
+          if (count === MAX_MARKDOWN_BATCH) break;
+          row = store.next("file");
+          if (!row || !memo.lookup(row.path_key, decodeStat(row.stamp))) break;
+          checkpoint();
+        }
         store.save(state);
       });
     }

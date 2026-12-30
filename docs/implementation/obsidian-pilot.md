@@ -102,6 +102,25 @@ publication, so batching never retains a group of large extracted notes or
 changes publication and recovery semantics. Do not copy a cache between
 vaults; create an explicit grant in a fresh private cache.
 
+### Copied startup (#253)
+
+The copied writer retains verified digest observations in the existing private
+SQLite discovery memo after successful reconciliation. The restricted copied corpus contract describes this bounded retention.
+The same transaction prunes absent paths and clears the walk, validation
+cursor and scheduling hints. Every new walk enumerates membership and checks
+the live grant, path, device, inode, mode, link count, size, nanosecond mtime
+and ctime. A matching lease-bound observation can skip a body read.
+The catalogue, extraction checks, coverage, final sweep and desktop rebind
+still govern search admission. Consecutive cached candidates share a commit
+in groups of at most 16. A rollback leaves their queue entries available.
+
+The synthetic copied restart test measures reconciliation wall time, process
+CPU and discovery body bytes. Host qualification still needs cold and warm
+launches and repeated native language restarts on existing PREPROD. Record
+aggregate discovery, hashing, transaction, coverage and rebind timings
+through the first successful search. Compare against the proposed 10 s cold
+and 5 s warm targets.
+
 Ordinary Markdown discovery opens the granted directory and checks its device
 and inode before enumeration. It resolves each child through the open parent
 using Linux `/proc/self/fd` and refuses symbolic links. Extraction, selected
