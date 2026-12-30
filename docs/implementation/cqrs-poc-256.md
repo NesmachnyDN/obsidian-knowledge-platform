@@ -11,13 +11,9 @@ after [#263 closure](https://github.com/NesmachnyDN/obsidian-knowledge-platform/
 CAP/AC-01, 02 and 08 under [ADR-0001](../adr/0001-embedded-lexical-core.md),
 [P1](../contracts/p1-basic-search.md) and the [copied contract](../contracts/restricted-copied-corpus.md).
 Direct Codex author, isolated synthetic DEV, supplied base
-`cf0397c1cdae7e7c96617f5b13706cbc096fce29`. The empty local Git marker
-precluded status and HEAD verification. The remote commit and eight local
-blob hashes matched the exact ref for ROADMAP, `named-sources`, `scale-reads`,
-`practical-proof`, `candidate-named-mixed`, `restricted-owner`,
-`copied-index-coordinator` and the copied test helper. The runner owns
-full checkout and dispatch verification, including model effort and included
-capacity. Retain #253's 4/4 + 2/2 and #263's two content rounds and two
+`cf0397c1cdae7e7c96617f5b13706cbc096fce29`. The isolated runner created a worktree at the exact accepted base and verified HEAD before publishing its only two documentation changes. The model-side empty Git marker prevented a full Git check inside the sandbox. At publication all tracked runtime, dependency-lock and fixture blobs remained identical to the accepted base; at R2 the clean R1 checkout and complete exact base-to-candidate diff were reverified, with no runtime/fixture diff. Eight sampled local blob hashes also matched the remote accepted reference. The runner mounted the pinned Node binary read-only at /runtime/node; original events item_20, item_91, item_178, item_232 and item_257 identify node v22.24.0, SQLite 3.54.1 and process.execPath /runtime/node. Item_212 hashes that binary; R2 independently checked the identical binary and version. This establishes the runner-bound source/runtime and publication state, not continuous per-file attestation during every command. See the retained original synthetic event record below.
+
+Retain #253's 4/4 + 2/2 and #263's two content rounds and two
 reviews under the existing 2+2 policy. No reset or independent review here.
 
 Reuse the Apache-2.0 repository reader, writer and synthetic harness, Node
@@ -51,8 +47,7 @@ KMM remains separate.
   the query, verifies asynchronously before dispatch, sends a bounded
   framed request and verifies returned UUID/path pairs against the
   catalogue before accepting the response. Generation and admission
-  checks protect delivery. The worker projects bounded previews and
-  retains only the latest accepted hits for original navigation.
+  checks protect delivery. The worker projects bounded previews. The observed session retains only the latest accepted hits for original navigation and clears them when its generation changes.
 - [Reader](../../tools/internal/candidate-named-mixed.mjs)
   `openOwnerReader` pins the physical index and guards both sides of
   each operation with authority and index checks. The
@@ -114,7 +109,7 @@ No instrumentation in paired timings.
 | Phase                             |          Wall ms |           CPU ms | Observations                                                                                                         |
 | --------------------------------- | ---------------: | ---------------: | -------------------------------------------------------------------------------------------------------------------- |
 | Unchanged reconcile, three passes | 1732, 1731, 1750 | 1831, 1787, 1840 | Each made 136,357 lstat and 74,984 realpath calls, together 840–858 ms. Timed SQL 253–258 ms. Hash updates 24–25 ms. |
-| Rebind and first query            |    111, 104, 102 |    113, 129, 103 | Full open plus first search. Timed SQL 42–46 ms, mostly evidence.                                                    |
+| Rebind and first query            |    111, 104, 102 |    113, 129, 103 | Full open plus first search. Timed SQL sums 46.40, 41.42 and 41.89 ms, mostly evidence.                              |
 | Initial open                      |           125.90 |           179.32 | 2,029 evidence statement calls, 32.91 ms. Source statements 9.43 ms.                                                 |
 | First common query                |            12.35 |            12.29 | Five hits, 323 lstat calls. Timed MATCH calls 0.30 ms, excluding ranking iteration.                                  |
 | Typed Properties query            |           237.32 |           285.42 | One hit, 1,001 source and 2,014 other SQL calls. 20,211 lstat and 12,112 realpath calls took 129 ms.                 |
@@ -175,7 +170,7 @@ reader.close();
 parent.close();
 ```
 
-Record the expected results before the pairs. Use the same sequence with
+The exact original driver commands, outputs, exit codes and SHA-256 bindings are retained in the evidence record below; item_111 creates/runs the baseline driver and item_161 creates/runs the paired checkpoint driver (including the writer barrier and timer boundaries). Item_185 derives the change driver and item_195 derives the authority-fence driver. No benchmark was rerun for documentation correction. Record the expected results before the pairs. Use the same sequence with
 the reader kept open until writer exit for the overlap arm. Recheck the
 first query after exit in that arm before closing. All 30 comparisons
 and three post-exit checks matched full ordered objects, including
@@ -199,11 +194,10 @@ or lower total work. The control has no in-maintenance results.
 Main DB 528,384 bytes, catalogue 65,055, discovery 647,168 and lease
 8,192 after build. Main WAL 0 and SHM 32,768 at the checkpoint in both
 arms. After writer exit the control had no sidecars, while the retained
-reader kept SHM and the empty WAL. Linux process I/O deltas per pair
+reader kept SHM and the empty WAL. Linux process I/O deltas per arm
 were about 6.08 MB read and 4.44 MB written by the parent including its
 waited child. Writer alone reported 2.59/4.44 MB. These are logical
-rchar/wchar including pipes and accounting reads. Physical read/write
-counters were zero on tmpfs. Peak RSS high-water marks were 98,724–106,276
+rchar/wchar including pipes and accounting reads. Physical read/write counters were zero. Filesystem backing is not established by these counters. Do not add writer-only figures to the parent figures including its waited child. Peak RSS high-water marks were 98,724–106,276
 KiB for the reused parent including fixture setup and 82,944–83,784 KiB
 for fresh writers. These are neither concurrent sums nor idle deltas.
 No unlinked scratch, peak sidecar, swap or lock-wait attribution.
@@ -253,12 +247,9 @@ against each fixture unit. SQL and row materialization took
 assertion overhead, excluding metadata sweeps and terminal proof.
 It gives no estimate for the audited binary population.
 
-The synthetic framed probe using the existing worker with the private
-stdin prefix and observed session returned `CHILD_EXIT` before readiness.
-A separate raw framed check saw exit zero without a ready frame.
-The repository's fixed portable reader test also returned `CHILD_EXIT`
-in the existing framed session. This was on the unmodified runtime.
-No IPC latency or cause established. No native maintenance launcher,
+The custom framed-child attempt (item_221) and existing-worker attempt (item_240) both failed with CHILD_EXIT before readiness. Item_266 caught CHILD_EXIT and printed a misleading ready 45.98 with rpc []; its successful exit covered only the separate PDF projection diagnostic, not framed search. Item_281 exited zero without a ready frame or search reply. The repository fixed portable reader test (item_322) also returned CHILD_EXIT. No successful framed ready/search exchange, IPC latency or cause was established; runtime remained unmodified.
+
+No native maintenance launcher,
 actual UI, installed rebind, active input, PREPROD or PROD run.
 The direct measurements exclude framing, IPC, renderer, actual host
 admission and native extraction. The full frozen 1k/10k cycle, pressure,
@@ -295,7 +286,31 @@ and was rejected. The supplied #253 pilot recorded 27.295 s warm,
 51.444 s cold and 11.319/10.614 s search. The startup and interactive
 goals remain unmet. Those observations have different boundaries.
 No installed acceleration or acceptance follows from this PoC.
-#256 and #253 remain open.
+The separately authorized existing PREPROD exit requires unchanged startup ≤5 s warm and ≤10 s cold, and available, responsive search while reconciliation is active, with actual verified results and all existing authority and freshness fences. #256 and #253 remain open; the present direct probe cannot qualify those conditions.
+
+## Retained exact original synthetic evidence
+
+The coordinator preserved the bounded synthetic command record with exact commands, outputs, exit codes, original event IDs and SHA-256 hashes, no new harness or rerun. Local engineering evidence receipt **okp-256-cqrs-poc-synthetic-evidence-r2-20261230.json** (SHA-256 5bf1fe0be61de87c87efb97a1bd2f39adbad8bd6482c86e020558047c5fd3d85).
+The original author JSONL SHA-256 is 7b9ccadd0686bececb084d7a7ed778fbb80f4072012ee972fc9dea9949b192b6;
+the existing author runner SHA-256 is 21fca0e68cea512a0c91c6239146968a2ecec64740e606ff5904e0805f6397b8.
+The receipt is retrievable by its name and digest from the existing local engineering evidence store; it contains the full selected synthetic commands and results, not any private or installed corpus. Current R1 source tree was verified clean at its exact HEAD, with only the two documentation paths changed from accepted base; the unchanged lockfiles, runtime source and fixtures match Git blobs. Node binary and version were reconfirmed without rerunning the benchmark.
+
+| Original event                                   | Command/result binding                                                                                                                |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| item_20, item_91, item_178, item_232, item_257   | Pinned runtime/version and executable identity                                                                                        |
+| item_111, item_161                               | Exact baseline and paired driver command, checkpoint, timings and 1,002-file manifest emitted                                         |
+| item_185, item_195                               | Change and authority-fence drivers including initial failed assertion and subsequent checks                                           |
+| item_212                                         | Original SHA-256 of node and four temporary scripts                                                                                   |
+| item_292                                         | Derived 128-note manifest and dense-unit digest printed in the original author session; these were not emitted by each measured probe |
+| item_221, item_240, item_266, item_281, item_322 | Actual framed/transport attempts and fixed-test failure; no successful ready/search exchange                                          |
+| item_182                                         | 17 focused in-process passes                                                                                                          |
+
+Driver digests captured by item_212 (original executed scratch scripts):
+baseline 6e5a5428b5dafafcb5d8380f4dbb6b74c4f2b64755efeecd6e53a5a2a806a981;
+paired f80e7960ea2b81f3dc8214b90c5244e336a96548a9d15c4d4d0266fb2d6849c1;
+change 724c7cdc90eb9764dab67142fad0aa20fb8ba9cc5bb45ab9b44864b40be26bca;
+fence 47b0a5b85df1c09eac9b2642e9c42b1521f25d18ca62c37bf3edbeaf1a4a54eb.
+The original report describes the recipe; the retained exact commands reconstruct the scripts and invocation. Derived fixture hashes in item_292 are not independently emitted by each benchmark. No installed timing, filesystem attribution or successful framed-search proof is claimed.
 
 ## Focused checks
 
