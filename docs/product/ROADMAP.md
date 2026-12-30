@@ -235,6 +235,8 @@ lifecycle and the existing synthetic/strict audit contracts.
 
 [#241](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/241) follows #240 in the P1 operational queue. Qualify admitted indexed counts, verified document and fragment pages, bounded page sizes and original navigation in the existing PREPROD host after protected delivery. Machine top-K shares retrieval and can omit counting and page state. Agent integration requires separate approval.
 
+[PERF-DB-01 (#256)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256) remains open. The owner prioritized the [v8 storage and binary proof audit](../implementation/storage-performance-256.md) before actual #253 PREPROD acceptance. Both issues remain open. Retain the earlier #253 4/4 + 2/2 evidence and require actual unchanged reconciliation and search qualification on the existing PREPROD installation.
+
 [#253](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/253) follows #243 and precedes #244, #246 and #133. Measure unchanged startup and native language restarts against #204, #193 and #247. Preserve live membership checks, reconciliation and search rebind. Require synthetic restart and mutation evidence and separate existing PREPROD acceptance.
 
 [#243](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/243) and [#244](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/244) follow current #241 and dependent P1 operational/manual-acceptance blockers (#204/#205/#215), before #242: compact right status statistics and operational-first search presentation, preserving required coverage/verification disclosures and existing PREPROD acceptance.
