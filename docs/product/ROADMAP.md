@@ -237,7 +237,13 @@ lifecycle and the existing synthetic/strict audit contracts.
 
 [PERF-DB-01 (#256)](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256) remains open. The owner prioritized the [v8 storage and binary proof audit](../implementation/storage-performance-256.md) before actual #253 PREPROD acceptance. Both issues remain open. Retain the earlier #253 4/4 + 2/2 evidence and require actual unchanged reconciliation and search qualification on the existing PREPROD installation.
 
-The [logical CQRS PoC](../implementation/cqrs-poc-256.md) found earlier verified candidates at a synthetic discovery checkpoint. The desktop disclosure fence and reader retirement contract still apply. Retain the current lifecycle and full proof after peer changes. The next decision is whether to authorize a bounded maintenance disclosure contract after measuring installed phase costs. #256 and #253 remain open pending separately authorized actual existing PREPROD acceptance: unchanged startup ≤5 s warm / ≤10 s cold and available, responsive verified search while reconciliation is active, preserving all authority and freshness checks.
+[Owner priority](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8228367838) and [installed observations](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8228695720) guide the following sequence.
+
+- **P1** — Reduce repeated writer I/O and proof work while preserving exact source evidence. The [reconcile measurements](../implementation/reconcile-performance-256.md) cover fresh coordinate checks. The [logical CQRS PoC](../implementation/cqrs-poc-256.md) found earlier verified candidates at a synthetic discovery checkpoint. Consider a separate ADR only after qualifying safe disclosure and measurable benefit. Keep reader retirement, the publication barrier and full proof after peer changes. Measure result projection, grouping and IPC through actual verified delivery.
+- **P2** — Evaluate targeted Properties indexes and FTS5 changes against measured plans, selectivity and write costs.
+- **P3** — Consider another engine only if causal measurements establish an engine bottleneck.
+
+#256 and #253 remain open. After independent review, protected merge and post-merge CI, separately authorize installation and acceptance on the existing PREPROD copy. Require unchanged startup ≤5 s warm / ≤10 s cold and available, responsive verified search during reconciliation with all authority and freshness checks.
 
 [#253](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/253) follows #243 and precedes #244, #246 and #133. Measure unchanged startup and native language restarts against #204, #193 and #247. Preserve live membership checks, reconciliation and search rebind. Require synthetic restart and mutation evidence and separate existing PREPROD acceptance.
 

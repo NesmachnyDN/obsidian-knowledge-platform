@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, lstatSync, openSync, realpathSync } from "node:fs";
+import { closeSync, lstatSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
 import { sourceDigest } from "../../core/source-primitives.mjs";
 import { pilotPaths } from "./named-pilot-paths.mjs";
+import { canonicalCoordinate } from "../fixture-inventory.mjs";
 import { bindRestrictedAuthority } from "./named-pilot-authority.mjs";
 
 const MAX_LEASE_BYTES = 64 * 1024;
@@ -27,7 +28,7 @@ export function privateRestrictedMetadataFile(
     (stat.mode & 0o777n) !== 0o600n ||
     stat.dev !== device ||
     (maxBytes !== null && stat.size > BigInt(maxBytes)) ||
-    realpathSync(path) !== path
+    !canonicalCoordinate(path)
   )
     throw Error(invalid);
   return stat;

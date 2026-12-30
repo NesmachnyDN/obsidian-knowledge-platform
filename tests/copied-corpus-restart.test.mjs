@@ -51,6 +51,34 @@ test("copied coordinate checks use validated root devices and revalidate on ever
   assert.throws(authority.checkCoordinates, /REVOKED/u);
 });
 
+test("copied coordinates reject a symlink ancestor even with the original subtree identity", async (t) => {
+  const { vault } = context(t);
+  const { root, token } = await markdownCopy(vault);
+  const authority = bindRestrictedAuthority(root, token, undefined, COPIED_CORPUS_PROFILE);
+  t.after(() => authority.close());
+  fs.renameSync(vault, vault + "-moved");
+  fs.symlinkSync(vault + "-moved", vault);
+  assert.throws(authority.checkCoordinates, /REVOKED/u);
+  fs.unlinkSync(vault);
+  fs.renameSync(vault + "-moved", vault);
+  assert.throws(authority.checkCoordinates, /REVOKED/u);
+});
+
+test("copied coordinates reject a byte-distinct canonical path on revalidation", async (t) => {
+  const { vault } = context(t);
+  const { root, token } = await markdownCopy(vault);
+  const authority = bindRestrictedAuthority(root, token, undefined, COPIED_CORPUS_PROFILE);
+  t.after(() => authority.close());
+  const resolve = fs.realpathSync.native;
+  t.mock.method(fs.realpathSync, "native", (path, options) => {
+    if (path === root) return Buffer.concat([Buffer.from(root), Buffer.from([255])]);
+    return resolve(path, options);
+  });
+  assert.throws(authority.checkCoordinates, /REVOKED/u);
+  t.mock.restoreAll();
+  assert.throws(authority.checkCoordinates, /REVOKED/u);
+});
+
 test("copied coordinate checks reject a grant or catalogue on a different device", async (t) => {
   const { vault } = context(t);
   const { root, token } = await markdownCopy(vault);
