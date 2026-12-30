@@ -8,12 +8,42 @@ import { openCopiedCorpusReader } from "../tools/internal/copied-corpus.mjs";
 import { q } from "./support/markdown-pilot.mjs";
 import {
   context,
+  corpus,
   currentToken,
   expireDiscovery,
   markdownCopy,
   withDatabase,
   walkStatus,
 } from "./support/copied-corpus.mjs";
+
+test("warm mixed discovery bounds durable commits without re-extraction", async (t) => {
+  const { root, notes, run, calls } = await corpus(t);
+  for (let i = 0; i < 128; i++) writeFileSync(join(notes, i + ".md"), "WARMTEST");
+  const first = await run();
+  const exec = DatabaseSync.prototype.exec;
+  let commits = 0;
+  t.mock.method(DatabaseSync.prototype, "exec", function (sql) {
+    if (sql === "COMMIT" && this.location() === join(root, "restricted-discovery.sqlite"))
+      commits++;
+    return exec.call(this, sql);
+  });
+  const start = performance.now();
+  const cpu = process.cpuUsage();
+  const result = await run(first.token);
+  const { user, system } = process.cpuUsage(cpu);
+  t.diagnostic(
+    JSON.stringify({ commits, wallMs: performance.now() - start, cpuMs: (user + system) / 1000 }),
+  );
+  assert.equal(result.changes.unchanged, 130);
+  assert.deepEqual(calls, ["pdf", "docx"]);
+  assert.equal(walkStatus(root).state, undefined);
+  assert.ok(commits > 0 && commits <= 20, String(commits));
+  const paused = await expireDiscovery(t, run, result.token, "summary", 20);
+  assert.equal(walkStatus(root).state.coverage.planned, 16);
+  const resumed = await run(paused.token);
+  assert.deepEqual(resumed.summary, result.summary);
+  assert.deepEqual(calls, ["pdf", "docx"]);
+});
 
 test("copied restart reuses verified digests but rediscovers membership and restored-mtime edits", async (t) => {
   const { vault, notes } = context(t);

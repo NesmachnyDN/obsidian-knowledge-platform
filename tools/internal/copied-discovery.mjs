@@ -14,6 +14,9 @@ import {
 } from "./ordinary-grant.mjs";
 import { decodeStat, encodeStat } from "./restricted-discovery.mjs";
 
+// Bound replay independently of the smaller admission and identity pages.
+const checkpointPages = 4;
+const checkpointRows = checkpointPages * MAX_MARKDOWN_BATCH;
 const invalid = () => Error("invalid-discovery-checkpoint");
 class DiscoveryPressure extends Error {}
 
@@ -227,16 +230,15 @@ function verifyPages(store, grant, directories, state, checkpoint) {
         checkpoint();
         verifyStamp(grant, directories, row);
         state.cursor = row.path_key;
-        if (++pending === MAX_MARKDOWN_BATCH) {
+        if (++pending === checkpointRows) {
           store.batch(() => store.save(state));
           pending = 0;
         }
       }
       state.phase = phases[phases.indexOf(kind) + 1] ?? "ready";
       state.cursor = "";
-      store.batch(() => store.save(state));
-      pending = 0;
     }
+    store.batch(() => store.save(state));
   } catch (error) {
     if (pending && error instanceof RestrictedWorkWindowExpired)
       store.batch(() => store.save(state));
@@ -264,7 +266,17 @@ function boundedUnit(store, unit, work) {
 // against the same physical index snapshot and the same sealed walk.
 function reconciliationProgress(store, state, indexSnapshot) {
   let snapshot;
+  let pending = 0;
+  function flush() {
+    if (!pending) return;
+    store.batch(() => store.save(state));
+    pending = 0;
+  }
+  function pageComplete() {
+    if (++pending === checkpointPages) flush();
+  }
   return {
+    flush,
     retired: state.retired,
     applied: state.applied,
     applicationExpiry(id, revision) {
@@ -284,7 +296,7 @@ function reconciliationProgress(store, state, indexSnapshot) {
       state[phase] = cursor;
       if (phase === "applied") delete state.applicationStall;
       state.coverage = null;
-      store.batch(() => store.save(state));
+      pageComplete();
     },
     coverage() {
       snapshot = indexSnapshot();
@@ -295,8 +307,9 @@ function reconciliationProgress(store, state, indexSnapshot) {
     },
     saveCoverage(summary) {
       if (!snapshot) return;
-      state.coverage = { ...summary, snapshot };
-      store.batch(() => store.save(state));
+      // The next page mutates the counters before its cursor is safe to save.
+      state.coverage = { ...structuredClone(summary), snapshot };
+      pageComplete();
     },
   };
 }
@@ -407,21 +420,23 @@ export function discoverCopied(grant, prior, token, memo, checkpoint, signal, in
       store.batch(() => {
         // Keep individual commits for new hashes. A bounded group of
         // cached candidates can roll back together without losing body work.
-        const observed = [];
-        for (let count = 1; ; count++) {
-          observeFile(store, grant, directories, row, state, memo, observed);
-          if (count === MAX_MARKDOWN_BATCH) break;
-          row = store.next("file");
-          if (!row || !memo.lookup(row.path_key, decodeStat(row.stamp))) break;
-          checkpoint();
+        for (let page = 0; page < checkpointPages && row; page++) {
+          const observed = [];
+          for (let count = 1; ; count++) {
+            observeFile(store, grant, directories, row, state, memo, observed);
+            row = store.next("file");
+            if (row && !memo.lookup(row.path_key, decodeStat(row.stamp))) row = null;
+            if (!row || count === MAX_MARKDOWN_BATCH) break;
+            checkpoint();
+          }
+          // Resolve identities in bounded pages inside the same walk transaction.
+          const ids = prior.idsForPage(observed.map(({ key }) => key));
+          observed.forEach(({ key, stamp, revision }, i) => {
+            state.changed ||= !ids[i];
+            store.add("observed", key, stamp, revision, ids[i] ?? randomUUID());
+          });
+          if (row) checkpoint();
         }
-        // Resolve identities only after the descriptor checks, within the
-        // same walk transaction. Never retain a lookup across batches.
-        const ids = prior.idsForPage(observed.map(({ key }) => key));
-        observed.forEach(({ key, stamp, revision }, i) => {
-          state.changed ||= !ids[i];
-          store.add("observed", key, stamp, revision, ids[i] ?? randomUUID());
-        });
         store.save(state);
       });
     }
