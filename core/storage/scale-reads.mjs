@@ -44,8 +44,8 @@ function exactText(value, error) {
   } catch {
     throw Error(error);
   }
-  if (decoded.includes("\0") || !Buffer.from(decoded).equals(Buffer.from(value)))
-    throw Error(error);
+  // Fatal UTF-8 rejects noncanonical encodings and ignoreBOM preserves the BOM.
+  if (decoded.includes("\0")) throw Error(error);
   return decoded;
 }
 function readSourceText(row, limits) {
@@ -310,18 +310,19 @@ export function bindScaleReads(db, mixed = false) {
   );
   function evidence(row) {
     if (!row) return undefined;
-    const { unit, excerpt, ...locator } = row;
+    const { unit, excerpt, start, end, line, locator, label } = row;
     if (!(excerpt instanceof Uint8Array)) throw Error("invalid-scale-evidence");
     return {
       id: exactText(unit, "invalid-scale-evidence"),
-      ...locator,
+      start,
+      end,
+      line,
       excerpt,
-      locator:
-        locator.locator == null ? null : exactText(locator.locator, "invalid-scale-evidence"),
-      label: locator.label == null ? null : exactText(locator.label, "invalid-scale-evidence"),
+      locator: locator == null ? null : exactText(locator, "invalid-scale-evidence"),
+      label: label == null ? null : exactText(label, "invalid-scale-evidence"),
     };
   }
-  function* rows(id, bytes, descriptor = MD_SCALE_DESCRIPTOR) {
+  function checkedBudget(id, bytes, descriptor) {
     const count = budget.get(id, descriptor.maxUnits + 1);
     if (
       !Number.isSafeInteger(bytes) ||
@@ -331,7 +332,19 @@ export function bindScaleReads(db, mixed = false) {
       count.bytes > (descriptor.maxExcerpts ?? bytes)
     )
       throw Error("invalid-scale-evidence");
+    return count;
+  }
+  function* rows(id, bytes, descriptor = MD_SCALE_DESCRIPTOR) {
+    checkedBudget(id, bytes, descriptor);
     for (const row of all.iterate(id, descriptor.maxUnits + 1)) yield evidence(row);
+  }
+  function proofRows(id, bytes, descriptor) {
+    const count = checkedBudget(id, bytes, descriptor);
+    // Materialize only small sources. Larger sources retain streaming bounds.
+    const limit = descriptor.maxUnits + 1;
+    return count.units <= 256 && count.bytes <= 1024 ** 2
+      ? all.all(id, limit)
+      : all.iterate(id, limit);
   }
   return {
     one(id) {
@@ -343,6 +356,8 @@ export function bindScaleReads(db, mixed = false) {
       return row && { id: exactText(row.id, "invalid-scale-index") };
     },
     rows,
+    proofRows,
+    evidence,
     describe: (id, bytes, descriptor) => Array.from(rows(id, bytes, descriptor)),
     selected: (id, unit) => evidence(selected.get(id, unit)),
     ...(mixed
