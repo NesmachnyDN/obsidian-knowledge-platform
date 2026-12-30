@@ -1,9 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 import fs, { rmSync, statSync, writeFileSync } from "node:fs";
+import { canonicalCoordinate } from "../tools/fixture-inventory.mjs";
 import { openCopiedCorpusReader } from "../tools/internal/copied-corpus.mjs";
 import { COPIED_CORPUS_PROFILE } from "../core/source-coordinates.mjs";
 import { bindRestrictedAuthority } from "../tools/internal/named-pilot-authority.mjs";
@@ -52,31 +53,66 @@ test("copied coordinate checks use validated root devices and revalidate on ever
 });
 
 test("copied coordinates reject a symlink ancestor even with the original subtree identity", async (t) => {
-  const { vault } = context(t);
+  const { vault: original } = context(t);
+  const parent = join(dirname(original), "parent");
+  fs.mkdirSync(parent, { mode: 0o700 });
+  const vault = join(parent, "Copy");
+  fs.renameSync(original, vault);
   const { root, token } = await markdownCopy(vault);
   const authority = bindRestrictedAuthority(root, token, undefined, COPIED_CORPUS_PROFILE);
   t.after(() => authority.close());
-  fs.renameSync(vault, vault + "-moved");
-  fs.symlinkSync(vault + "-moved", vault);
-  assert.throws(authority.checkCoordinates, /REVOKED/u);
-  fs.unlinkSync(vault);
-  fs.renameSync(vault + "-moved", vault);
+  const paths = [vault, join(vault, "Notes")];
+  const identities = paths.map((path) => {
+    const stat = fs.lstatSync(path, { bigint: true });
+    assert.ok(stat.isDirectory());
+    return [stat.dev, stat.ino];
+  });
+  fs.renameSync(parent, parent + "-moved");
+  fs.symlinkSync(parent + "-moved", parent);
+  try {
+    assert.ok(fs.lstatSync(parent).isSymbolicLink());
+    assert.deepEqual(
+      paths.map((path) => {
+        const stat = fs.lstatSync(path, { bigint: true });
+        assert.ok(stat.isDirectory());
+        return [stat.dev, stat.ino];
+      }),
+      identities,
+    );
+    assert.throws(authority.checkCoordinates, /REVOKED/u);
+  } finally {
+    fs.unlinkSync(parent);
+    fs.renameSync(parent + "-moved", parent);
+  }
   assert.throws(authority.checkCoordinates, /REVOKED/u);
 });
 
 test("copied coordinates reject a byte-distinct canonical path on revalidation", async (t) => {
-  const { vault } = context(t);
+  const { vault: original } = context(t);
+  const vault = join(dirname(original), "Copy-\uFFFD");
+  fs.renameSync(original, vault);
   const { root, token } = await markdownCopy(vault);
   const authority = bindRestrictedAuthority(root, token, undefined, COPIED_CORPUS_PROFILE);
   t.after(() => authority.close());
   const resolve = fs.realpathSync.native;
+  const alias = Buffer.concat([Buffer.from(vault.slice(0, -1)), Buffer.from([255])]);
+  assert.equal(alias.toString(), vault);
+  assert.notDeepEqual(alias, Buffer.from(vault));
   t.mock.method(fs.realpathSync, "native", (path, options) => {
-    if (path === root) return Buffer.concat([Buffer.from(root), Buffer.from([255])]);
+    if (path === vault) return alias;
     return resolve(path, options);
   });
   assert.throws(authority.checkCoordinates, /REVOKED/u);
   t.mock.restoreAll();
   assert.throws(authority.checkCoordinates, /REVOKED/u);
+});
+
+test("canonical coordinate rejects a lone surrogate before native resolution", (t) => {
+  const input = "/tmp/copy-\uD800";
+  assert.equal(input.isWellFormed(), false);
+  const mock = t.mock.method(fs.realpathSync, "native", (path) => Buffer.from(path));
+  assert.equal(canonicalCoordinate(input), false);
+  assert.equal(mock.mock.callCount(), 0);
 });
 
 test("copied coordinate checks reject a grant or catalogue on a different device", async (t) => {

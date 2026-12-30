@@ -31,12 +31,13 @@ informs the existing versioned manifest, batching and edit coalescing.
 No external code or assets imported. KMM remains separate.
 
 The supplied PREPROD observation measured 28.11 s warm to ready against
-5 s. The writer started at 0.521 s, was last observed at 27.333 s and
-retired at 27.595 s. Ready followed 0.515 s later. Query took 10.311 s.
+5 s. The writer was first observed active at 0.521 s, last observed active at
+27.333 s and first observed retired at 27.595 s. Ready followed observed
+retirement by 0.515 s. These samples do not timestamp transitions exactly.
+Query took 10.311 s.
 The writer sample recorded 1,182,304,747 rchar, 419,824 syscr,
 108,483,223 wchar and at least 113,168,384 write_bytes, with zero
-physical read bytes in that sample. Service CPU of 35.74 s includes the
-query. The 108 UI observations totalled 0.839 s round trip with maximum
+physical read bytes in that sample. Service CPU was 35.74 s; query duration was reported separately. The 108 UI observations totalled 0.839 s round trip with maximum
 0.025 s. Prior cold startup was 51.444 s against 10 s. These boundaries
 motivate writer investigation. They cannot attribute time to functions
 or predict installed savings.
@@ -181,9 +182,15 @@ It does not qualify selected refresh or the normal-note update budget.
 
 The new byte-distinct resolver fault test failed on the original code
 with a missing expected exception and passed with the native predicate.
-A separate physical ancestor substitution test kept the original subtree
-identity through a symlink and verified persistent revocation after
-restoration. The focused run passed 48/48, including grant races,
+The original vault-symlink test did not isolate canonical ancestor checks.
+The R2 test substitutes a parent above the real vault and confirms the
+vault and selected directory retain directory type, device and inode.
+The byte alias test uses literal U+FFFD versus a distinct invalid UTF-8
+byte with identical decoded spelling; the lone-surrogate test requires
+rejection before native resolution. Persistent revocation is preserved.
+R2 isolated mutation controls each failed as expected: remove the grant directory canonical predicate; use decoded string equality; remove the UTF-16 well-formedness guard. The unmodified candidate passed all three targeted tests (3/3). No new runtime change or benchmark rerun.
+
+The original focused run passed 48/48, including grant races,
 lease and checkpoint tampering, restored mtime, rollback, publication,
 recovery, peer invalidation and guarded ranking.
 
