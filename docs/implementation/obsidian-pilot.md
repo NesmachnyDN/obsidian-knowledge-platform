@@ -126,6 +126,15 @@ aggregate discovery, hashing, transaction, coverage and rebind timings
 through the first successful search. Compare against the proposed 10 s cold
 and 5 s warm targets.
 
+For #253, each coordinate check takes the device from the same directory
+stat that validates the owned root or private cache. The grant read still
+checks the private cache before and after reading, and the authority checks
+the final root identity. Each check starts fresh. On the synthetic mixed
+restart, root `lstatSync` calls fell from 5,398 to 3,620. Grant pathname
+checks (1,778), storage checks (870) and discovery commits (17) stayed
+constant. These counts measure metadata work in DEV. Startup latency
+through the first successful search requires separate PREPROD measurements.
+
 Ordinary Markdown discovery opens the granted directory and checks its device
 and inode before enumeration. It resolves each child through the open parent
 using Linux `/proc/self/fd` and refuses symbolic links. Extraction, selected

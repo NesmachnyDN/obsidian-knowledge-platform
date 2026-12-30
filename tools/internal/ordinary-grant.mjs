@@ -76,7 +76,7 @@ function directory(path, privateCache = false) {
     (privateCache && (stat.uid !== BigInt(process.getuid()) || (stat.mode & 0o777n) !== 0o700n))
   )
     throw Error("INVALID_DIRECTORY");
-  return identity(stat);
+  return stat;
 }
 
 function selectedDirectory(vault, subtree) {
@@ -94,10 +94,10 @@ function selection(root, vault, subtree) {
   return {
     vault,
     subtree,
-    vaultId: directory(vault),
-    sourceId: selectedDirectory(vault, subtree),
-    parentId: directory(dirname(root), true),
-    cacheId: directory(root, true),
+    vaultId: identity(directory(vault)),
+    sourceId: identity(selectedDirectory(vault, subtree)),
+    parentId: identity(directory(dirname(root), true)),
+    cacheId: identity(directory(root, true)),
   };
 }
 
@@ -123,9 +123,8 @@ export function readDeclaredGrantProfile(root) {
 function readBoundGrant(root, profile) {
   if (!ordinaryRoot(root)) throw Error("INVALID_CACHE");
   directory(dirname(root), true);
-  directory(root, true);
+  const { dev: device } = directory(root, true);
   const path = join(root, "grant.json");
-  const device = lstatSync(root, { bigint: true }).dev;
   const { bytes, stat } = readInventoryFile(path, device, 8192);
   if (stat.uid !== BigInt(process.getuid()) || (stat.mode & 0o777n) !== 0o600n)
     throw Error("INVALID_GRANT");

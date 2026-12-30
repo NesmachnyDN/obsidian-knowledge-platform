@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 import fs, { rmSync, statSync, writeFileSync } from "node:fs";
 import { openCopiedCorpusReader } from "../tools/internal/copied-corpus.mjs";
+import { COPIED_CORPUS_PROFILE } from "../core/source-coordinates.mjs";
+import { bindRestrictedAuthority } from "../tools/internal/named-pilot-authority.mjs";
 import { q } from "./support/markdown-pilot.mjs";
 import {
   context,
@@ -15,6 +17,85 @@ import {
   withDatabase,
   walkStatus,
 } from "./support/copied-corpus.mjs";
+
+function countCoordinates(t, root) {
+  const grant = join(root, "grant.json");
+  const lstat = fs.lstatSync;
+  const counts = { roots: 0, grants: 0 };
+  t.mock.method(fs, "lstatSync", (path, ...args) => {
+    if (path === root) counts.roots++;
+    if (path === grant) counts.grants++;
+    return lstat(path, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  return counts;
+}
+
+test("copied coordinate checks use validated root devices and revalidate on every call", async (t) => {
+  const { vault } = context(t);
+  const { root, token } = await markdownCopy(vault);
+  const authority = bindRestrictedAuthority(root, token, undefined, COPIED_CORPUS_PROFILE);
+  t.after(() => authority.close());
+  const counts = countCoordinates(t, root);
+  for (let call = 1; call <= 2; call++) {
+    authority.checkCoordinates();
+    assert.equal(counts.grants, 2 * call);
+    // Owned root, private cache before and after the grant, final root identity.
+    assert.equal(counts.roots, 4 * call);
+  }
+  rmSync(join(root, "grant.json"));
+  assert.throws(authority.checkCoordinates, /REVOKED/u);
+});
+
+test("copied coordinate checks reject a grant or catalogue on a different device", async (t) => {
+  const { vault } = context(t);
+  const { root, token } = await markdownCopy(vault);
+  const lstat = fs.lstatSync;
+  for (const name of ["grant.json", "identity.json"]) {
+    const authority = bindRestrictedAuthority(root, token, undefined, COPIED_CORPUS_PROFILE);
+    const differentDevice = join(root, name);
+    const mock = t.mock.method(fs, "lstatSync", (path, ...args) => {
+      const stat = lstat(path, ...args);
+      if (path === differentDevice) stat.dev += typeof stat.dev === "bigint" ? 1n : 1;
+      return stat;
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.throws(authority.checkCoordinates, /REVOKED/u);
+    } finally {
+      authority.close();
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    }
+  }
+});
+
+test("copied coordinate checks reject cache changes during grant admission", async (t) => {
+  const { vault } = context(t);
+  const { root, token } = await markdownCopy(vault);
+  const authority = bindRestrictedAuthority(root, token, undefined, COPIED_CORPUS_PROFILE);
+  const grant = join(root, "grant.json");
+  const lstat = fs.lstatSync;
+  t.mock.method(fs, "lstatSync", (path, ...args) => {
+    const stat = lstat(path, ...args);
+    if (path === grant) fs.chmodSync(root, 0o755);
+    return stat;
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(authority.checkCoordinates, /REVOKED/u);
+    assert.equal(statSync(root).mode & 0o777, 0o755);
+  } finally {
+    authority.close();
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    fs.chmodSync(root, 0o700);
+  }
+});
 
 test("warm mixed discovery bounds durable commits without re-extraction", async (t) => {
   const { root, notes, run, calls } = await corpus(t);
@@ -27,12 +108,29 @@ test("warm mixed discovery bounds durable commits without re-extraction", async 
       commits++;
     return exec.call(this, sql);
   });
+  const statfs = fs.statfsSync;
+  const counts = countCoordinates(t, root);
+  let headroom = 0;
+  t.mock.method(fs, "statfsSync", (...args) => {
+    headroom++;
+    return statfs(...args);
+  });
+  syncBuiltinESMExports();
   const start = performance.now();
   const cpu = process.cpuUsage();
-  const result = await run(first.token);
+  const result = await run(first.token).finally(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
   const { user, system } = process.cpuUsage(cpu);
   t.diagnostic(
-    JSON.stringify({ commits, wallMs: performance.now() - start, cpuMs: (user + system) / 1000 }),
+    JSON.stringify({
+      ...counts,
+      headroom,
+      commits,
+      wallMs: performance.now() - start,
+      cpuMs: (user + system) / 1000,
+    }),
   );
   assert.equal(result.changes.unchanged, 130);
   assert.deepEqual(calls, ["pdf", "docx"]);
