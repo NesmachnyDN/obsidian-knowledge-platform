@@ -318,6 +318,15 @@ select Adopt/Adapt/Reference/Reject/Defer and measure only the proposed
 increment. This section does not introduce new phase gates, change scope or
 authorize production use.
 
+## Incremental agent engineering efficiency
+
+[ENG-SCOPE-COST-01](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/248) coordinates with [the counterpart issue](https://github.com/NesmachnyDN/knowledge-metamodel/issues/50). Owner-approved 2026-12-29; not a new product phase or runtime dependency.
+
+1. Adopt the [minimal sufficient change policy](../development/SDD.md#minimal-sufficient-change) in existing engineering documentation and PR scope receipts.
+2. On eligible new tasks, pilot explicit non-goals, rollback and requirement/change/test/outcome trace with existing scoped role packets and independent review. Keep in-flight work and current priority unchanged.
+3. Establish measured baseline and assess existing receipt/dashboard coverage before incremental improvements, with unknown metrics disclosed. Compare equivalent accepted results; no speculative architecture simplification.
+4. Only after evidence, qualify necessary pipeline changes separately, using existing orchestration, tests and rollback; no new gate, service or persistent data store.
+
 ## Coordinated delivery with KMM
 
 Follow [the pinned KMM integration contract](../contracts/kmm-integration.md). P1 aligns source identity, revisions, original locators and evidence interfaces without a KMM runtime dependency. Before P2 semantic implementation, consume the actual minimal KMM P1/P2 package, qualify local structure/graph validation and supported Markdown mapping, and prove a bounded read-only compatibility/migration preview (IAC-03/04/05). KMM P4 qualification semantics precede OKP P4 evolution. Full migration apply/recovery remains P5. Do not defer integration to release or maintain a parallel normative schema.

@@ -4,6 +4,8 @@ Requirement IDs / roadmap slice:
 Issue / execution contract:
 Exact base SHA / candidate HEAD:
 Profile (ITERATION / PHASE_CLOSE / DOCS_ONLY):
+Requirement → intended change → check → accepted outcome (outcome after acceptance):
+Explicit non-goals / scope drift disposition / rollback:
 
 ## Architecture and reuse
 

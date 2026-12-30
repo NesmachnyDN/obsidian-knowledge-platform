@@ -2,6 +2,16 @@
 
 Authority: SPEC (CAP/AC) → architecture and accepted ADR → dependency-ordered ROADMAP → bounded issue/PR execution contract → implementation and tests → independent review → authorized merge.
 
+## Minimal sufficient change
+
+[Owner decision, 2026-12-29](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/248) applies prospectively to new dispatches.
+
+- **Simplicity First:** select the least complex design sufficient for accepted functional and nonfunctional requirements, safe maintenance and independent qualification. Reuse existing owners, libraries and standards. Justify additional layers, services, abstractions or representations by concrete requirements or measured evidence; do not refactor solely to reduce line count or agent cost.
+- **No Unrequested Features:** trace each changed behavior to an accepted requirement, task or necessary existing invariant. Explicitly record non-goals, reuse or rejected alternatives, measurable acceptance, relevant negative tests and recovery/rollback. Record optional improvements as backlog candidates rather than implementing them. Required security, integrity and quality checks are not optional features. Clarify actual ambiguity through the supervising architect rather than guessing.
+- **AI Cost Awareness:** use scoped role-specific immutable context packets with access to relevant source/contracts; never omit decisive evidence or independent full-diff review. Optimize lead time and observed usage per accepted result, not tokens alone. Do not select an unqualified cheaper route or weaken gates.
+- Use existing issues/PRs for requirement → change → check → accepted outcome trace; the author implements only the bounded contract, the independent reviewer verifies the full diff against it and flags scope or complexity drift under existing dimensions.
+- Existing approved low-risk scope may proceed autonomously. Escalate material changes to approved requirements, architecture, normative semantics, storage/public compatibility or risk boundaries to the owner; no new human gate for ordinary authorized changes. Existing Vault, spending, release and quality controls remain unchanged.
+
 ## Workflow
 
 1. Fetch develop, inspect exact base, worktree, competing changes, relevant issues/PRs and dependencies.
