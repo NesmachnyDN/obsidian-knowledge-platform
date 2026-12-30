@@ -31,7 +31,12 @@ import {
   MD_SCALE_DESCRIPTOR,
 } from "../../core/extraction-profile.mjs";
 import { exact } from "../../core/evidence-shape.mjs";
-import { digestInventoryFile, readInventoryFile, unchanged } from "../fixture-inventory.mjs";
+import {
+  canonicalCoordinate,
+  digestInventoryFile,
+  readInventoryFile,
+  unchanged,
+} from "../fixture-inventory.mjs";
 
 export function ordinaryRoot(root) {
   return (
@@ -72,7 +77,7 @@ function directory(path, privateCache = false) {
   const stat = lstatSync(path, { bigint: true });
   if (
     !stat.isDirectory() ||
-    realpathSync(path) !== path ||
+    !canonicalCoordinate(path) ||
     (privateCache && (stat.uid !== BigInt(process.getuid()) || (stat.mode & 0o777n) !== 0o700n))
   )
     throw Error("INVALID_DIRECTORY");
@@ -153,8 +158,7 @@ function readBoundGrant(root, profile) {
   };
 }
 
-// Linux resolves each child relative to its still-open parent. O_NOFOLLOW
-// applies to the single untrusted component, including on directory opens.
+// Resolve one untrusted component under the open parent with O_NOFOLLOW.
 function withDirectory(path, visit) {
   const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   try {
@@ -212,8 +216,7 @@ export function withOriginal(grant, directories, key, visit, directory = false) 
   });
 }
 
-// A single descriptor-bound walk serves the bounded legacy inventory and
-// the incremental practical observer. A visitor never owns a directory fd.
+// Both inventories share this walk. Visitors never own a directory fd.
 export function walkEntries(directory, relative, depth, visitor, signal) {
   if (depth > 32) throw Error("directory-depth-limit");
   const coordinates = visitor.coordinates ?? MARKDOWN_COORDINATES;
@@ -357,8 +360,7 @@ function observeMarkdownEntry(path, key, state) {
   }
 }
 
-// The ordinary owner uses the shared bounded descriptor reads and inventory
-// stamps for discovery, extraction, selected refresh, search and navigation.
+// Share bounded reads and stamps across maintenance, search and navigation.
 export function ordinaryInventory(grant, discover = false, snapshot) {
   const { directories = new Map(), files = new Map(), oversized = new Map() } = snapshot ?? {};
   const maxSourceBytes = profileLimit(grant.profile ?? MD_PROFILE);

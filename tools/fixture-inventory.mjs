@@ -28,6 +28,15 @@ import {
   readFixtureFile,
 } from "./internal/fixture-file.mjs";
 
+// Resolve afresh at every fence. Compare bytes so invalid UTF-8 in a link
+// target cannot alias a literal replacement character in the grant.
+export function canonicalCoordinate(path) {
+  return (
+    path.isWellFormed() &&
+    realpathSync.native(path, { encoding: "buffer" }).equals(Buffer.from(path))
+  );
+}
+
 export function fixtureProfile(extension, mixed = false) {
   if (typeof mixed !== "boolean") throw Error("invalid-fixture-mode");
   // Keep the flat fixture contract exact (not a general filename).

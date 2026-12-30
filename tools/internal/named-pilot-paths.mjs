@@ -1,8 +1,9 @@
 // Owned root and sidecar admission; shared by all named pilot operations.
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { validMarkdownPilotRoot } from "../fixture-child-protocol.mjs";
+import { canonicalCoordinate } from "../fixture-inventory.mjs";
 import { ordinaryRoot, readGrant } from "./ordinary-grant.mjs";
 import { COPIED_CORPUS_PROFILE } from "../../core/source-coordinates.mjs";
 import { MD_SCALE_PROFILE } from "../../core/extraction-profile.mjs";
@@ -19,7 +20,7 @@ function ownedStat(path, device, directory, optional = false) {
     stat.uid !== process.getuid() ||
     (stat.mode & 0o077) !== 0 ||
     (device !== undefined && stat.dev !== device) ||
-    realpathSync(path) !== path ||
+    !canonicalCoordinate(path) ||
     (directory ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1)
   )
     throw Error("invalid-pilot-coordinate");
