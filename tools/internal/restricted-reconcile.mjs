@@ -230,7 +230,9 @@ export async function reconcileRestricted(view, plan, observed, authority, signa
   const changes = { processed: 0, unchanged: 0, removed: 0, moved: 0 };
   retire(view, byPath, changes, signal, authority.root);
   await apply(view, byPath, observed.files, observed.read, authority.root, changes, signal);
+  byPath.progress?.flush?.();
   const coverage = summary(view, byPath, observed, signal);
+  byPath.progress?.flush?.();
   observed.verify();
   authority.verify();
   return {

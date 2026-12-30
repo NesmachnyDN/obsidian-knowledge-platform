@@ -112,10 +112,15 @@ the live grant, path, device, inode, mode, link count, size, nanosecond mtime
 and ctime. A matching lease-bound observation can skip a body read.
 The catalogue, extraction checks, coverage, final sweep and desktop rebind
 still govern search admission. Consecutive cached candidates share a commit
-in groups of at most 16. A rollback leaves their queue entries available.
+across up to four 16-row identity pages. A rollback leaves their queue
+entries available. Stamp verification and reconciliation also checkpoint
+at most four pages apart. Window expiry saves completed progress, including
+only whole coverage pages. A crash can replay the uncommitted group.
 
 The synthetic copied restart test measures reconciliation wall time, process
-CPU and discovery body bytes. Host qualification still needs cold and warm
+CPU and discovery body bytes. The mixed restart test counts discovery
+commits on 128 Markdown files and two binaries. The #253 R4 synthetic run
+reduced this count from 51 to 17. Host qualification still needs cold and warm
 launches and repeated native language restarts on existing PREPROD. Record
 aggregate discovery, hashing, transaction, coverage and rebind timings
 through the first successful search. Compare against the proposed 10 s cold

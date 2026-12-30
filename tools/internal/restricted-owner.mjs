@@ -449,6 +449,7 @@ function restrictedWorkerError(error, owner, token, paths, progress) {
       progress?.invalidate();
     throw error;
   }
+  progress?.flush();
   const next = owner ? owner.pausedToken() : token;
   if (paths) return reconciliationRequired();
   return { token: next, paused: true };
