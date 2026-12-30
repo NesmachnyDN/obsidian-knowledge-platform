@@ -125,6 +125,7 @@ tools/markdown-pilot.mjs
 tools/markdown-read-worker.mjs
 tools/native-mixed-maintenance-worker.mjs
 tools/native-mixed-worker-entry.sh
+tools/synthetic-plugin-fixture/search-interaction.cjs
 tools/synthetic-plugin-fixture/search-modal.cjs
 worker/docx_native.py
 worker/docx_package.py

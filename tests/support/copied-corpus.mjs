@@ -252,6 +252,7 @@ export async function expireDiscovery(t, run, token, boundary, limit, liveSweep 
   let now = 0;
   let checks = 0;
   const clock = t.mock.method(performance, "now", () => now);
+  const stop = typeof limit === "function" ? limit : (count) => count === limit;
   const stackLimit = Error.stackTraceLimit;
   if (
     /^(loadRestrictedCatalogRows|bindRestricted|checkedRestrictedOwner|verifyCatalogue|verifyPrior)/u.test(
@@ -264,11 +265,12 @@ export async function expireDiscovery(t, run, token, boundary, limit, liveSweep 
     t.mock.method(signal, "throwIfAborted", () => {
       const stack = new Error().stack;
       if (stack.includes(boundary) && (!liveSweep || liveSweepPhase(stack))) {
-        if (++checks === limit) now = RESTRICTED_WORK_WINDOW_MS;
+        if (stop(++checks)) now = RESTRICTED_WORK_WINDOW_MS;
       }
     });
     const result = await run(token, signal);
-    assert.equal(checks, limit);
+    if (typeof limit === "number") assert.equal(checks, limit);
+    else assert.equal(now, RESTRICTED_WORK_WINDOW_MS);
     assert.equal(result.paused, true);
     return result;
   } finally {

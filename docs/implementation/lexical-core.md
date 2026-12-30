@@ -404,6 +404,26 @@ UUID. If removal fails or the generation changed, re-observe instead of
 invalidating another generation. No automatic replay, real Vault access or
 native extraction qualification is implied.
 
+### Optional admitted index windows (#241)
+
+Practical verified reads accept `selection` with `kind` equal to `sources`,
+`fragments` or `source` (the latter requires `sourceId`), an offset from 0
+through 100000 and optional `count: true`. The counted projection returns
+`window` with kind, offset, total, exact, hasPrevious and hasNext. Total counts
+admitted indexed units after filtering. The 120000 ranked-row count bound
+includes duplicates and denied rows. A full page at the bound may have a lower
+bound total and unknown continuation. If the requested page is incomplete at
+that bound, the reader continues only the ranked work needed for the equivalent
+legacy page, not additional count-only work. Natural exhaustion with a short
+page produces an exact total and no continuation; inexact windows must consume
+the full requested page through hits and withheld units. SQLite can rank and sort more rows before yielding
+the first candidate. Returned hits and withheld units
+jointly consume the window. Only selected evidence is read and verified.
+Each offset is a fresh guarded query. Stable traversal requires an unchanged
+index and admission. Legacy top-K omits the window and has unknown continuation
+when full. The copied channel alone opts into 10 or 20 with counting, subject
+to the original encoded frame bound. Oversize replies fail closed.
+
 ### Mixed verified-candidate reads (#130)
 
 The read-only named view shares the existing Markdown candidate selection

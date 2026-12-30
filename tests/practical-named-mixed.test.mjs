@@ -208,12 +208,22 @@ test("named v8 owner publishes and resolves exact late lines, page and structura
   assert.throws(() => openPracticalNamedReader(f.root, authority.token), /REVOKED/);
   authority.close();
   const moved = openPracticalNamedReader(f.root);
+  t.after(moved.close);
   assert.equal(moved.resolve(evidenceReference(page)).original.path, "renamed.pdf");
   unlinkSync(doc);
   assert.equal(moved.search(q("REPEAT-DOCX-142"), "verified").withheld, 3);
-  moved.close();
   assert.equal((await refresh()).changes.removed, 1);
   assert.equal(conversions, 2);
+
+  // A peer can corrupt an unrelated binary row after the reader bound its proof.
+  const peer = new DatabaseSync(f.db);
+  try {
+    peer.exec("UPDATE evidence SET locator=locator||char(0) WHERE unit='p1l1'");
+    assert.throws(() => moved.search(q("changed"), "verified"));
+    assert.throws(() => openPracticalNamedReader(f.root));
+  } finally {
+    peer.close();
+  }
 });
 
 test("named v8 frontmatter and unchanged-original disclosure agree on physical lines", async (t) => {

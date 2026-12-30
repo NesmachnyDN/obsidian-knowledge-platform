@@ -102,6 +102,30 @@ publication, so batching never retains a group of large extracted notes or
 changes publication and recovery semantics. Do not copy a cache between
 vaults; create an explicit grant in a fresh private cache.
 
+### Copied startup (#253)
+
+The copied writer retains verified digest observations in the existing private
+SQLite discovery memo after successful reconciliation. The restricted copied corpus contract describes this bounded retention.
+The same transaction prunes absent paths and clears the walk, validation
+cursor and scheduling hints. Every new walk enumerates membership and checks
+the live grant, path, device, inode, mode, link count, size, nanosecond mtime
+and ctime. A matching lease-bound observation can skip a body read.
+The catalogue, extraction checks, coverage, final sweep and desktop rebind
+still govern search admission. Consecutive cached candidates share a commit
+across up to four 16-row identity pages. A rollback leaves their queue
+entries available. Stamp verification and reconciliation also checkpoint
+at most four pages apart. Window expiry saves completed progress, including
+only whole coverage pages. A crash can replay the uncommitted group.
+
+The synthetic copied restart test measures reconciliation wall time, process
+CPU and discovery body bytes. The mixed restart test counts discovery
+commits on 128 Markdown files and two binaries. The #253 R4 synthetic run
+reduced this count from 51 to 17. Host qualification still needs cold and warm
+launches and repeated native language restarts on existing PREPROD. Record
+aggregate discovery, hashing, transaction, coverage and rebind timings
+through the first successful search. Compare against the proposed 10 s cold
+and 5 s warm targets.
+
 Ordinary Markdown discovery opens the granted directory and checks its device
 and inode before enumeration. It resolves each child through the open parent
 using Linux `/proc/self/fd` and refuses symbolic links. Extraction, selected
@@ -1265,6 +1289,44 @@ compactness, theme, collapsed sidebar, keyboard, coexistence and resource
 behavior require separate authorized isolated Obsidian UI qualification.
 This slice does not change
 P1 close criteria or admit the mixed/native product route.
+
+### Copied search and index sidebars (#205)
+
+A restored left search leaf uses the existing copied registration to mount
+the query and Properties controls when search is admitted. Explicit commands
+and the ribbon reveal the leaf and focus the input. Restoring the form runs
+no query or reconciliation. During maintenance the operational owner withdraws
+the old results and the leaf shows the reason search is unavailable. When
+admission returns, the same leaf mounts a fresh form without replaying the
+query. A connection failure can be retried through the search command.
+
+The operational right leaf presents index status, coverage and maintenance
+controls. The managed pilot described above retains its Search OKP action.
+Synthetic lifecycle tests exercise the shared modal and owner notifications.
+Native restart, reinstall and language relaunch still require host evidence.
+
+### Copied operational recovery (#247)
+
+The right status leaf shows the failed stage and whether a retry is available.
+Only a timeout before dispatch with confirmed child exit and clean subgroup
+retirement offers **Retry reconciliation**. The owner checks admission and
+the current receipt, mapping, catalogue and empty writer group before offering
+the action and again on use. A visible change cannot start a retry. The single
+retry allowance resets after completed reconciliation and verified reader
+rebind. Search stays fenced through an incomplete retry.
+
+Receipt publication precedes reader startup. The status distinguishes the
+initial receipt pin, initial snapshot, reader startup, receipt recheck,
+mapping and grant verification, registration and final reader admission.
+If cleanup fails or pilot access is later revoked, the status retains the
+first terminal stage and shows the additional condition separately.
+
+For a blocked retry, record the accepted package revision, phase sequence,
+fixed reason and retirement outcome locally. Check admission, resource limits,
+SQLite and receipt state as applicable. Confirm retirement before reopening
+Obsidian through the existing admission route. Exclude paths, tokens and raw
+errors from shared evidence. A failed stage alone cannot establish the
+underlying runtime cause.
 
 ## Compact result excerpts (#128)
 

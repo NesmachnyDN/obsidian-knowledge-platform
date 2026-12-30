@@ -238,8 +238,35 @@ function validMatchCounts(counts, hits) {
   );
 }
 
+function validWindowBounds(offset, total) {
+  return (
+    Number.isSafeInteger(offset) &&
+    offset >= 0 &&
+    offset <= 100_000 &&
+    Number.isSafeInteger(total) &&
+    total >= offset &&
+    total <= 120_000
+  );
+}
+
+function validWindow(window, result, limit) {
+  if (!exact(window, ["kind", "offset", "total", "exact", "hasPrevious", "hasNext"])) return false;
+  const { kind, offset, total, exact: complete, hasPrevious, hasNext } = window;
+  const consumed = result.hits.length + result.withheld;
+  return (
+    ["sources", "source", "fragments"].includes(kind) &&
+    validWindowBounds(offset, total) &&
+    typeof complete === "boolean" &&
+    hasPrevious === offset > 0 &&
+    consumed === Math.min(limit, total - offset) &&
+    (complete || consumed === limit) &&
+    (offset === 0 || consumed > 0) &&
+    hasNext === (total > offset + limit ? true : complete ? false : null)
+  );
+}
+
 function validCopiedSearchReply(message, op, id, scope, limit, validate) {
-  const { originalStamps, matchCounts, ...result } = message.result ?? {};
+  const { originalStamps, matchCounts, window, ...result } = message.result ?? {};
   if (
     !Array.isArray(result.hits) ||
     !Array.isArray(originalStamps) ||
@@ -249,7 +276,8 @@ function validCopiedSearchReply(message, op, id, scope, limit, validate) {
     return false;
   return (
     validate({ ...message, result }, op, id, scope, limit) &&
-    (matchCounts === undefined || validMatchCounts(matchCounts, result.hits))
+    (matchCounts === undefined || validMatchCounts(matchCounts, result.hits)) &&
+    (window === undefined || validWindow(window, result, limit))
   );
 }
 

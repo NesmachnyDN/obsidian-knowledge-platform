@@ -134,21 +134,40 @@ function validSearchPredicate(value, allowSelection) {
   return value?.type === "auto" ? allowSelection && validAutoProperty(value) : predicate(value);
 }
 
-export function validSearch(input, allowSelection = false) {
+function validSearchShape(input, allowSelection) {
   return (
-    (exact(input, ["term", "predicate", "limit"]) ||
-      (allowSelection &&
-        exact(input, ["term", "predicate", "limit", "selection"]) &&
-        validSearchSelection(input.selection))) &&
-    typeof input.term === "string" &&
-    input.term.length > 0 &&
-    input.term.length <= 256 &&
-    input.term.trim().length > 0 &&
-    ![...input.term].some((char) => char.charCodeAt(0) < 32) &&
-    validSearchPredicate(input.predicate, allowSelection) &&
+    exact(input, ["term", "predicate", "limit"]) ||
+    (allowSelection &&
+      exact(input, ["term", "predicate", "limit", "selection"]) &&
+      validSearchSelection(input.selection))
+  );
+}
+
+function validSearchTerm(term) {
+  return (
+    typeof term === "string" &&
+    term.length > 0 &&
+    term.length <= 256 &&
+    term.trim().length > 0 &&
+    ![...term].some((char) => char.charCodeAt(0) < 32)
+  );
+}
+
+function validSearchLimit(input, allowSelection) {
+  return (
     Number.isSafeInteger(input.limit) &&
     input.limit >= 1 &&
-    input.limit <= MAX_RESULTS
+    (input.limit <= MAX_RESULTS ||
+      (allowSelection && input.selection?.count === true && [10, 20].includes(input.limit)))
+  );
+}
+
+export function validSearch(input, allowSelection = false) {
+  return (
+    validSearchShape(input, allowSelection) &&
+    validSearchTerm(input.term) &&
+    validSearchPredicate(input.predicate, allowSelection) &&
+    validSearchLimit(input, allowSelection)
   );
 }
 

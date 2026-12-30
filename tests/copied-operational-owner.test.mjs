@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { COPIED_CORPUS_PROFILE } from "../core/source-coordinates.mjs";
+import { RetiredEnrollmentTimeout } from "../tools/internal/markdown-maintenance-child.mjs";
 
 const require = createRequire(import.meta.url);
 const root = "/pilot/Architecture-Knowledge-Pilot";
@@ -23,9 +24,21 @@ function load(name, replacements) {
   return module.exports;
 }
 
+function initialState() {
+  return {
+    token: a,
+    stamp: "grant",
+    generation: 0,
+    commands: 0,
+    events: 0,
+    pins: 0,
+    snapshots: 0,
+  };
+}
+
 function fixture() {
   const calls = [];
-  const state = { token: a, stamp: "grant", generation: 0, commands: 0, events: 0 };
+  const state = initialState();
   const vault = {
     adapter: { getBasePath: () => root },
     configDir: ".obsidian",
@@ -42,6 +55,7 @@ function fixture() {
   };
   const receipt = {
     async pinReceipt() {
+      if (++state.pins === state.failPin) throw Error("private");
       return this.readReceipt();
     },
     async readReceipt() {
@@ -60,6 +74,7 @@ function fixture() {
   };
   const read = {
     copiedSnapshot() {
+      if (++state.snapshots === state.failSnapshot) throw Error("private");
       return {
         proof: { root: "fixed", token: state.token, observed: state.token },
         grant: { stamp: state.stamp },
@@ -69,6 +84,7 @@ function fixture() {
       assert.equal(visible, root);
       const id = ++state.generation;
       calls.push(`bind:${id}`);
+      if (state.failBind) throw Error("private");
       const token = state.token;
       await state.binding?.promise;
       state.onBind?.();
@@ -87,6 +103,7 @@ function fixture() {
           close() {
             closed = true;
             calls.push(`close:${id}`);
+            if (state.failClose) throw Error("private");
           },
         },
       };
@@ -95,11 +112,12 @@ function fixture() {
   const registration = require("../plugin/synthetic/observed-registration.cjs");
   const pilot = {
     registerCopiedReadPilot(...args) {
+      if (state.failRegistration) throw Error("private");
       return registration.registerCopiedReadPilot(
         (Modal, host, visible, start, operations, binary, status, options) => {
           const id = state.generation;
           let revoked = false;
-          const admitted = () => !revoked;
+          const admitted = () => !revoked && !state.failAdmission;
           const actions = registration.registerOwnedActions(host, {
             maintenance: operations,
             mixed: true,
@@ -143,6 +161,8 @@ function fixture() {
         await state.window?.promise;
         if (state.workerFailure) throw Error("private");
         state.writer = false;
+        if (state.enrollmentTimeout) throw new RetiredEnrollmentTimeout("TIMEOUT");
+        if (state.failedReply) return { error: "MAINTENANCE_FAILED" };
         return { token: state.nextToken ?? b, result: state.result ?? complete };
       },
     },
@@ -359,13 +379,75 @@ test("visible changes coalesce, including a rename out of scope, with bounded fo
   assert.equal(owner.notify("modify", "a.md"), undefined);
 });
 
-for (const failure of ["publishFailure", "workerFailure", "invalid"]) {
+test("one explicit retry revalidates the checkpoint and restores search only after rebind", async () => {
+  const h = fixture();
+  const owner = await h.createReconciled();
+  const hits = [];
+  const search = () => owner.searchIn((id) => hits.push(id));
+  h.state.enrollmentTimeout = true;
+  await assert.rejects(owner.start(), /INDEX_UNAVAILABLE/u);
+  assert.deepEqual(
+    { ...owner.snapshot() },
+    { phase: "retryable", aggregate: null, reason: "enrollment" },
+  );
+  await owner.notify("modify", "note.md");
+  await assert.rejects(owner.start(), /INDEX_UNAVAILABLE/u);
+  await search();
+  assert.deepEqual(hits, []);
+  assert.deepEqual(h.calls, ["revoke:1", "close:1", "window"]);
+  h.state.enrollmentTimeout = false;
+  h.state.entered = Promise.withResolvers();
+  h.state.window = Promise.withResolvers();
+  const retry = owner.resume();
+  assert.equal(owner.resume(), retry);
+  await h.state.entered.promise;
+  await search();
+  assert.deepEqual(hits, []);
+  h.state.window.resolve();
+  assert.equal((await retry).phase, "reconciled");
+  await search();
+  assert.deepEqual(hits, [2]);
+  assert.deepEqual(h.calls.slice(3), ["window", "publish", "bind:2"]);
+  assert.equal((await owner.start()).phase, "reconciled");
+  await search();
+  assert.deepEqual(hits, [2, 3]);
+  await owner.dispose();
+});
+
+for (const failure of ["repeated timeout", "changed receipt", "revoked vault"]) {
+  test(`recovery blocks on ${failure}`, async () => {
+    const h = fixture();
+    const owner = await h.create();
+    h.state.enrollmentTimeout = true;
+    await assert.rejects(owner.resume(), /INDEX_UNAVAILABLE/u);
+    assert.equal(owner.snapshot().phase, "retryable");
+    if (failure === "changed receipt") h.state.token = b;
+    if (failure === "revoked vault") h.vault.configDir = "other";
+    await assert.rejects(owner.resume(), /INDEX_UNAVAILABLE/u);
+    assert.equal(owner.snapshot().phase, "unavailable");
+    assert.equal(owner.checkAdmission(), false);
+    await assert.rejects(owner.resume(), /INDEX_UNAVAILABLE/u);
+    assert.deepEqual(h.calls, failure === "repeated timeout" ? ["window", "window"] : ["window"]);
+    await owner.dispose();
+  });
+}
+
+for (const failure of ["publishFailure", "workerFailure", "invalid", "failedReply"]) {
   test(`${failure} prevents rebind and retains failure on unload`, async () => {
     const h = fixture();
     const owner = await h.createReconciled();
     h.state[failure] = true;
     await assert.rejects(owner.start(), /INDEX_UNAVAILABLE/u);
     assert.equal(owner.snapshot().phase, "unavailable");
+    assert.equal(
+      owner.snapshot().reason,
+      {
+        publishFailure: "publication",
+        workerFailure: "worker",
+        invalid: "receipt",
+        failedReply: "reply",
+      }[failure],
+    );
     assert.equal(owner.checkAdmission(), false);
     assert.equal(h.state.generation, 1);
     await assert.rejects(owner.resume(), /INDEX_UNAVAILABLE/u);
@@ -378,6 +460,33 @@ for (const failure of ["publishFailure", "workerFailure", "invalid"]) {
   });
 }
 
+test("partial reader cleanup and later admission loss preserve the first failure", async () => {
+  const h = fixture();
+  const owner = await h.create();
+  h.state.failClose = true;
+  h.state.failPin = 2;
+  await assert.rejects(owner.resume(), /INDEX_RETIREMENT_UNVERIFIED/u);
+  const failure = {
+    phase: "unavailable",
+    aggregate: null,
+    reason: "readerRepin",
+    retirementUnverified: true,
+  };
+  assert.deepEqual({ ...owner.snapshot() }, failure);
+  h.vault.configDir = "revoked";
+  assert.equal(owner.checkAdmission(), false);
+  assert.deepEqual({ ...owner.snapshot() }, { ...failure, admissionLost: true });
+  h.vault.configDir = ".obsidian";
+  assert.deepEqual({ ...owner.snapshot() }, { ...failure, admissionLost: true });
+  assert.equal(owner.checkAdmission(), false);
+  await owner.searchIn(() => assert.fail("stale disclosure"));
+  await assert.rejects(owner.start(), /INDEX_UNAVAILABLE/u);
+  await assert.rejects(owner.resume(), /INDEX_UNAVAILABLE/u);
+  assert.deepEqual(h.calls, ["window", "publish", "bind:1", "close:1"]);
+  await assert.rejects(owner.dispose(), /INDEX_RETIREMENT_UNVERIFIED/u);
+  await assert.rejects(h.create(), /REVOKED/u);
+});
+
 test("a rejected reader retirement prevents the writer and retains the reservation", async () => {
   const h = fixture();
   const owner = await h.createReconciled();
@@ -385,6 +494,7 @@ test("a rejected reader retirement prevents the writer and retains the reservati
   const running = owner.start();
   h.state.retirement.reject(Error("private"));
   await assert.rejects(running, /INDEX_RETIREMENT_UNVERIFIED/u);
+  assert.equal(owner.snapshot().reason, "readerRetirement");
   await assert.rejects(owner.dispose(), /INDEX_RETIREMENT_UNVERIFIED/u);
   assert.ok(!h.calls.includes("window"));
   await assert.rejects(h.create(), /REVOKED/u);
@@ -410,8 +520,37 @@ test("grant replacement during bind closes the partial reader", async () => {
   await assert.rejects(owner.resume(), /INDEX_UNAVAILABLE/u);
   assert.equal(owner.checkAdmission(), false);
   assert.deepEqual(h.calls, ["window", "publish", "bind:1", "close:1"]);
+  assert.equal(owner.snapshot().reason, "readerVerification");
   await owner.dispose();
 });
+
+for (const [reason, fault, cleanup] of [
+  ["readerPin", { failPin: 1 }],
+  ["readerSnapshot", { failSnapshot: 1 }],
+  ["readerBind", { failBind: true }],
+  ["readerRepin", { failPin: 2 }, ["close:1"]],
+  ["readerVerification", { failSnapshot: 2 }, ["close:1"]],
+  ["readerRegistration", { failRegistration: true }, ["close:1"]],
+  ["readerAdmission", { failAdmission: true }, ["revoke:1", "close:1"]],
+]) {
+  test(`finalization identifies ${reason} and retires any acquired reader`, async () => {
+    const h = fixture();
+    const owner = await h.create();
+    Object.assign(h.state, fault);
+    await assert.rejects(owner.resume(), /INDEX_UNAVAILABLE/u);
+    assert.deepEqual({ ...owner.snapshot() }, { phase: "unavailable", aggregate: null, reason });
+    assert.equal(owner.checkAdmission(), false);
+    await assert.rejects(owner.start(), /INDEX_UNAVAILABLE/u);
+    await assert.rejects(owner.resume(), /INDEX_UNAVAILABLE/u);
+    assert.deepEqual(h.calls, [
+      "window",
+      "publish",
+      ...(h.state.generation ? ["bind:1"] : []),
+      ...(cleanup ?? []),
+    ]);
+    await owner.dispose();
+  });
+}
 
 test("unload during a window waits for publication and skips restoration", async () => {
   const h = fixture();

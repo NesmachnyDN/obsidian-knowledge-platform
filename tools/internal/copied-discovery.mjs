@@ -14,6 +14,9 @@ import {
 } from "./ordinary-grant.mjs";
 import { decodeStat, encodeStat } from "./restricted-discovery.mjs";
 
+// Bound replay independently of the smaller admission and identity pages.
+const checkpointPages = 4;
+const checkpointRows = checkpointPages * MAX_MARKDOWN_BATCH;
 const invalid = () => Error("invalid-discovery-checkpoint");
 class DiscoveryPressure extends Error {}
 
@@ -182,7 +185,7 @@ function enumerate(store, grant, directories, row, state, signal) {
   withOriginal(grant, directories, key, visit, true);
 }
 
-function observeFile(store, grant, directories, row, state, memo, prior) {
+function observeFile(store, grant, directories, row, state, memo, observed) {
   const key = row.path_key;
   withOriginal(grant, directories, key, (path, device) => {
     const result = observeOriginal(grant, path, key, device, memo);
@@ -190,10 +193,8 @@ function observeFile(store, grant, directories, row, state, memo, prior) {
     unchanged(result.stat, lstatSync(path, { bigint: true }));
     store.remove(row);
     if (result.kind === "observed") {
-      const id = prior.idFor(key);
-      state.changed ||= !id;
       state.count++;
-      store.add("observed", key, row.stamp, result.revision, id ?? randomUUID());
+      observed.push({ key, stamp: row.stamp, revision: result.revision });
     } else {
       state.excluded++;
       if (result.kind === "oversized") state.oversized++;
@@ -229,16 +230,15 @@ function verifyPages(store, grant, directories, state, checkpoint) {
         checkpoint();
         verifyStamp(grant, directories, row);
         state.cursor = row.path_key;
-        if (++pending === MAX_MARKDOWN_BATCH) {
+        if (++pending === checkpointRows) {
           store.batch(() => store.save(state));
           pending = 0;
         }
       }
       state.phase = phases[phases.indexOf(kind) + 1] ?? "ready";
       state.cursor = "";
-      store.batch(() => store.save(state));
-      pending = 0;
     }
+    store.batch(() => store.save(state));
   } catch (error) {
     if (pending && error instanceof RestrictedWorkWindowExpired)
       store.batch(() => store.save(state));
@@ -266,7 +266,17 @@ function boundedUnit(store, unit, work) {
 // against the same physical index snapshot and the same sealed walk.
 function reconciliationProgress(store, state, indexSnapshot) {
   let snapshot;
+  let pending = 0;
+  function flush() {
+    if (!pending) return;
+    store.batch(() => store.save(state));
+    pending = 0;
+  }
+  function pageComplete() {
+    if (++pending === checkpointPages) flush();
+  }
   return {
+    flush,
     retired: state.retired,
     applied: state.applied,
     applicationExpiry(id, revision) {
@@ -286,7 +296,7 @@ function reconciliationProgress(store, state, indexSnapshot) {
       state[phase] = cursor;
       if (phase === "applied") delete state.applicationStall;
       state.coverage = null;
-      store.batch(() => store.save(state));
+      pageComplete();
     },
     coverage() {
       snapshot = indexSnapshot();
@@ -297,8 +307,9 @@ function reconciliationProgress(store, state, indexSnapshot) {
     },
     saveCoverage(summary) {
       if (!snapshot) return;
-      state.coverage = { ...summary, snapshot };
-      store.batch(() => store.save(state));
+      // The next page mutates the counters before its cursor is safe to save.
+      state.coverage = { ...structuredClone(summary), snapshot };
+      pageComplete();
     },
   };
 }
@@ -354,6 +365,7 @@ function finish(store, grant, snapshot, state, prior, checkpoint, indexSnapshot)
     byPath: {
       ...byPath,
       get: changed ? byPath.get : prior.idFor,
+      idsForPage: changed ? undefined : prior.idsForPage,
       progress: reconciliationProgress(store, state, indexSnapshot),
     },
     publish(work, recoveryToken) {
@@ -406,7 +418,25 @@ export function discoverCopied(grant, prior, token, memo, checkpoint, signal, in
     while ((row = store.next("file"))) {
       checkpoint();
       store.batch(() => {
-        observeFile(store, grant, directories, row, state, memo, prior);
+        // Keep individual commits for new hashes. A bounded group of
+        // cached candidates can roll back together without losing body work.
+        for (let page = 0; page < checkpointPages && row; page++) {
+          const observed = [];
+          for (let count = 1; ; count++) {
+            observeFile(store, grant, directories, row, state, memo, observed);
+            row = store.next("file");
+            if (row && !memo.lookup(row.path_key, decodeStat(row.stamp))) row = null;
+            if (!row || count === MAX_MARKDOWN_BATCH) break;
+            checkpoint();
+          }
+          // Resolve identities in bounded pages inside the same walk transaction.
+          const ids = prior.idsForPage(observed.map(({ key }) => key));
+          observed.forEach(({ key, stamp, revision }, i) => {
+            state.changed ||= !ids[i];
+            store.add("observed", key, stamp, revision, ids[i] ?? randomUUID());
+          });
+          if (row) checkpoint();
+        }
         store.save(state);
       });
     }

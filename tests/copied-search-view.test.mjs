@@ -47,13 +47,14 @@ function sidebarHosts(plugin, CaptureModal) {
   return { h, right, events, SearchItemView };
 }
 
-test("right index controls survive verified search retirement and rebind on the left", async (t) => {
+function operationalSidebars(t) {
   const f = fixture(t);
   const { plugin, commands, CaptureModal } = f.host;
   const { h, right, events, SearchItemView } = sidebarHosts(plugin, CaptureModal);
   const subscribers = new Set();
   let phase = "idle";
   let reader = f.register(undefined, { callbacks: false });
+  const replacements = [];
   const owner = {
     snapshot: () => ({ phase, aggregate: null }),
     subscribe(callback) {
@@ -68,6 +69,7 @@ test("right index controls survive verified search retirement and rebind on the 
       for (const callback of subscribers) callback();
       await retired;
       const next = fixture(t, "New verified note");
+      replacements.push(t.mock.method(next.session, "search"));
       reader = next.register(undefined, { callbacks: false });
       phase = "reconciled";
       for (const callback of subscribers) callback();
@@ -77,17 +79,14 @@ test("right index controls survive verified search retirement and rebind on the 
     },
     dispose: () => reader.dispose(),
   };
+  const queries = t.mock.method(f.session, "search");
+  const starts = t.mock.method(owner, "start");
   const registerOwner = t.mock.fn(() => owner);
   const desktop = registerCopiedDesktopSearch(SearchItemView, plugin, registerOwner, true);
   t.after(desktop.dispose);
-  assert.equal(right.items.length, 1);
-  assert.equal(right.created, 0);
-  assert.equal(h.created, 0);
-  right.item.listeners.get("click")();
-  await turn();
-  assert.equal(right.created, 1);
-  assert.equal(h.created, 0);
-  assert.match(right.item.textContent, /Index ready to start/u);
+  const setPhase = (next) => {
+    phase = next;
+  };
   const command = (id) => commands.find((item) => item.id === id);
   const ids = commands.map(({ id }) => id);
   assert.deepEqual(ids, [
@@ -105,9 +104,9 @@ test("right index controls survive verified search retirement and rebind on the 
   assert.equal(startCommand(true), true);
   assert.equal(pauseCommand(false), false);
   assert.equal(resumeCommand(true), true);
-  phase = "pausing";
+  setPhase("pausing");
   const cancel = t.mock.fn(async () => {
-    phase = "indexing";
+    setPhase("indexing");
   });
   owner.resume = cancel;
   assert.equal(resumeCommand(true), true);
@@ -116,17 +115,90 @@ test("right index controls survive verified search retirement and rebind on the 
   assert.equal(resumeCommand(false), true);
   assert.equal(cancel.mock.callCount(), 1);
   assert.equal(pauseCommand(true), true);
-  phase = "finalizing";
+  setPhase("finalizing");
   assert.equal(resumeCommand(true), false);
   assert.equal(resumeCommand(false), false);
   assert.equal(cancel.mock.callCount(), 1);
-  phase = "idle";
+  setPhase("retryable");
+  assert.equal(startCommand(true), false);
+  assert.equal(pauseCommand(true), false);
+  assert.equal(resumeCommand(true), true);
+  setPhase("idle");
+  return {
+    f,
+    plugin,
+    commands,
+    ids,
+    open,
+    legacy,
+    startCommand,
+    pauseCommand,
+    resumeCommand,
+    h,
+    right,
+    events,
+    subscribers,
+    owner,
+    queries,
+    starts,
+    replacements,
+    registerOwner,
+    desktop,
+    setPhase,
+  };
+}
+
+test("right index controls survive verified search retirement and rebind on the left", async (t) => {
+  const {
+    f,
+    plugin,
+    commands,
+    ids,
+    open,
+    legacy,
+    startCommand,
+    pauseCommand,
+    resumeCommand,
+    h,
+    right,
+    events,
+    subscribers,
+    owner,
+    queries,
+    starts,
+    replacements,
+    registerOwner,
+    desktop,
+    setPhase,
+  } = operationalSidebars(t);
+  assert.equal(right.items.length, 1);
+  assert.equal(right.created, 0);
+  assert.equal(h.created, 0);
+  right.item.listeners.get("click")();
+  await turn();
+  assert.equal(right.created, 1);
+  assert.equal(h.created, 0);
+  assert.match(right.item.textContent, /Index ready to start/u);
+
+  const leaf = plugin.app.workspace.getLeftLeaf(false);
+  await leaf.setViewState({ type: VIEW_TYPE, active: false });
+  await turn();
+  const restored = h.panel.surface;
+  assert.ok(restored?.input && restored.filter.key);
+  assert.ok(!restored.input.focused);
+  assert.doesNotMatch(h.panel.contentEl.textContent, /Open OKP Search/u);
+  assert.equal(f.starts(), 1);
+  assert.equal(queries.mock.callCount(), 0);
+  assert.equal(starts.mock.callCount(), 0);
   await legacy();
+  assert.equal(h.panel.surface, restored);
+  assert.equal(f.starts(), 1);
+  assert.equal(restored.input.focused, true);
   const search = h.panel.contentEl;
   assert.equal(h.panel.indexControls, undefined);
   assert.doesNotMatch(search.textContent, /Index status|Start reconciliation|Pause after window/u);
-  assert.equal(subscribers.size, 1);
-  const group = right.panel.contentEl.children[2];
+  assert.equal(subscribers.size, 2);
+  const group = right.panel.contentEl.children[1];
   const [progress, actions] = group.children;
   assert.equal(progress.tag, "progress");
   const [start, pause, resume] = actions.children;
@@ -141,40 +213,51 @@ test("right index controls survive verified search retirement and rebind on the 
   const running = start.handlers.click();
   assert.equal(progress.hidden, false);
   assert.equal(pause.disabled, false);
+  assert.equal(h.panel.surface, undefined);
+  assert.deepEqual(surface.hits, []);
+  assert.doesNotMatch(search.textContent, /Exact copied note|Open OKP Search/u);
+  assert.match(search.textContent, /temporarily paused/u);
   await running;
   assert.equal(surface.closed, true);
   assert.doesNotMatch(search.textContent, /Exact copied note/u);
   assert.equal(progress.hidden, true);
   assert.match(right.item.textContent, /Coverage unavailable/u);
   assert.doesNotMatch(search.textContent, /Reconciled|Index status/u);
+  await turn();
+  assert.ok(h.panel.surface?.filter.key);
+  assert.ok(!h.panel.surface.input.focused);
+  assert.equal(h.panel.surface.results.children.length, 0);
+  assert.equal(queries.mock.callCount(), 1);
+  assert.equal(replacements[0].mock.callCount(), 0);
+  assert.equal(starts.mock.callCount(), 1);
   await open();
   assert.notEqual(h.panel.surface, surface);
   assert.equal(h.panel.surface.contentEl, search);
-  assert.equal(right.panel.contentEl.children[2].children[1].children[0], start);
+  assert.equal(right.panel.contentEl.children[1].children[1].children[0], start);
   await legacy();
   assert.equal(commands.length, ids.length);
   assert.equal(events.size, 4);
   const paused = Promise.withResolvers();
   const resumed = Promise.withResolvers();
   owner.pause = async () => {
-    phase = "paused";
+    setPhase("paused");
     paused.resolve();
   };
   owner.resume = async () => {
-    phase = "reconciled";
+    setPhase("reconciled");
     resumed.resolve();
   };
-  const starting = t.mock.method(owner, "start");
   assert.equal(startCommand(false), true);
-  assert.equal(starting.mock.callCount(), 1);
+  assert.equal(starts.mock.callCount(), 2);
   assert.equal(startCommand(false), false);
   assert.equal(pauseCommand(false), true);
   await paused.promise;
   assert.equal(resumeCommand(false), true);
   await resumed.promise;
-  await starting.mock.calls[0].result;
+  await starts.mock.calls[1].result;
   await events.get("modify")({ path: "Note.md" });
-  assert.equal(h.panel.surface, undefined);
+  await turn();
+  assert.ok(h.panel.surface?.input);
   assert.equal(h.panel.indexControls, undefined);
   assert.equal(registerOwner.mock.callCount(), 1);
   const retained = start.handlers.click;
@@ -191,7 +274,7 @@ test("right index controls survive verified search retirement and rebind on the 
   await legacy();
   await open();
   assert.equal(h.panel, undefined);
-  assert.equal(starting.mock.callCount(), 2);
+  assert.equal(starts.mock.callCount(), 3);
 });
 
 test("operational entry waits for layout and registers one command set through unload", async () => {
@@ -285,7 +368,7 @@ test("operational entry waits for layout and registers one command set through u
   assert.deepEqual(calls, ["start", "dispose"]);
 });
 
-function harness(t) {
+function harness(t, failFirst = false) {
   const h = statusHost(VIEW_TYPE);
   const { plugin } = h;
   const commands = [];
@@ -313,6 +396,7 @@ function harness(t) {
     checkAdmission: () => true,
     async searchIn(Surface) {
       starts++;
+      if (failFirst && starts === 1) throw Error("private detail");
       surface = new (class extends Surface {
         input = {
           focus() {
@@ -530,4 +614,177 @@ test("unload during native leaf creation fences delayed activation and detaches 
   assert.equal(counts().starts, 0);
   assert.equal(counts().disposed, 1);
   assert.equal(h.plugin.app.workspace.getLeavesOfType(VIEW_TYPE).length, 0);
+});
+
+function delayedSearch(t) {
+  const f = fixture(t);
+  const { plugin, commands, CaptureModal } = f.host;
+  plugin.okpLocale = "ru";
+  const { h, SearchItemView } = sidebarHosts(plugin, CaptureModal);
+  const listeners = new Set();
+  let phase = "paused";
+  const change = (next) => {
+    phase = next;
+    for (const listener of listeners) listener();
+  };
+  const gates = Array.from({ length: 3 }, () => Promise.withResolvers());
+  const owner = {
+    snapshot: () => ({ phase, dirty: phase === "paused" }),
+    start: t.mock.fn(),
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    checkAdmission: () => phase === "reconciled",
+    searchIn: t.mock.fn(async (Surface) => {
+      const gate = gates.shift();
+      await gate.promise;
+      new (class extends Surface {
+        input = { focus: t.mock.fn() };
+        search = t.mock.fn();
+        onOpen() {
+          this.contentEl.createEl("p", { text: "mounted" });
+        }
+        onClose() {
+          this.contentEl.empty();
+        }
+      })().open();
+    }),
+    dispose() {},
+  };
+  const desktop = registerCopiedDesktopSearch(SearchItemView, plugin, () => owner, true);
+  t.after(desktop.dispose);
+  return { plugin, commands, h, listeners, change, gates, owner };
+}
+
+for (const interruption of ["retirement", "close and reopen"]) {
+  async function replaceConnection(view, change) {
+    if (interruption === "retirement") {
+      change("indexing");
+      assert.match(view.contentEl.textContent, /поиск временно приостановлен/u);
+      change("reconciled");
+    } else {
+      await view.onClose();
+      await view.onOpen();
+    }
+  }
+
+  for (const outcome of ["rejected", "resolved"]) {
+    test(`${outcome} reveal preserves the pending replacement after ${interruption}`, async (t) => {
+      const { plugin, commands, h, change, gates, owner } = delayedSearch(t);
+      const [old, replacement] = gates;
+      const open = commands.find(({ id }) => id === "open-okp-search").callback;
+      const leaf = plugin.app.workspace.getLeftLeaf(false);
+      await leaf.setViewState({ type: VIEW_TYPE, active: false });
+      change("reconciled");
+      old.resolve();
+      await turn();
+      const view = h.panel;
+      assert.ok(view.surface);
+      const reveal = Promise.withResolvers();
+      h.beforeReveal = () => reveal.promise;
+      const activation = open();
+      await turn();
+      assert.equal(h.revealed, 1);
+      await replaceConnection(view, change);
+      assert.equal(owner.searchIn.mock.callCount(), 2);
+      assert.equal(view.surface, undefined);
+      const connecting = view.contentEl.textContent;
+      if (outcome === "rejected") reveal.reject(Error("Reveal failed"));
+      else reveal.resolve();
+      await turn();
+      assert.equal(view.contentEl.textContent, connecting);
+      replacement.resolve();
+      await activation;
+      await turn();
+      const surface = view.surface;
+      assert.equal(view.contentEl.textContent, "mounted");
+      assert.equal(surface.input.focus.mock.callCount(), 0);
+      assert.equal(surface.search.mock.callCount(), 0);
+      assert.equal(owner.start.mock.callCount(), 0);
+      h.beforeReveal = async () => {};
+      await open();
+      assert.equal(surface.input.focus.mock.callCount(), 1);
+      assert.equal(owner.searchIn.mock.callCount(), 2);
+    });
+  }
+
+  test(`stale activation leaves the replacement unfocused after ${interruption}`, async (t) => {
+    const { plugin, commands, h, change, gates, owner } = delayedSearch(t);
+    const [old, replacement] = gates;
+    const open = commands.find(({ id }) => id === "open-okp-search").callback;
+    const leaf = plugin.app.workspace.getLeftLeaf(false);
+    await leaf.setViewState({ type: VIEW_TYPE, active: false });
+    change("reconciled");
+    const activation = open();
+    await turn();
+    const view = h.panel;
+    assert.equal(owner.searchIn.mock.callCount(), 1);
+    assert.equal(view.surface, undefined);
+    await replaceConnection(view, change);
+    assert.equal(owner.searchIn.mock.callCount(), 2);
+    replacement.resolve();
+    await turn();
+    const surface = view.surface;
+    assert.equal(surface.input.focus.mock.callCount(), 0);
+    old.resolve();
+    await activation;
+    assert.equal(view.surface, surface);
+    assert.equal(surface.input.focus.mock.callCount(), 0);
+    assert.equal(surface.search.mock.callCount(), 0);
+    assert.equal(owner.start.mock.callCount(), 0);
+    await open();
+    assert.equal(surface.input.focus.mock.callCount(), 1);
+    assert.equal(owner.searchIn.mock.callCount(), 2);
+  });
+}
+
+test("restored Russian leaf waits for admission and fences late mounts across retirement and close", async (t) => {
+  const { plugin, commands, h, listeners, change, gates, owner } = delayedSearch(t);
+  const leaf = plugin.app.workspace.getLeftLeaf(false);
+  await leaf.setViewState({ type: VIEW_TYPE, active: false });
+  assert.match(h.panel.contentEl.textContent, /Требуется сверка/u);
+  assert.equal(owner.searchIn.mock.callCount(), 0);
+  const [old, ready, closed] = gates;
+  change("reconciled");
+  await turn();
+  change("indexing");
+  change("reconciled");
+  const reveal = Promise.withResolvers();
+  h.beforeReveal = () => reveal.promise;
+  const activation = commands[0].callback();
+  await turn();
+  assert.equal(h.revealed, 1);
+  assert.equal(owner.searchIn.mock.callCount(), 2);
+  ready.resolve();
+  await turn();
+  const surface = h.panel.surface;
+  assert.equal(surface.input.focus.mock.callCount(), 0);
+  reveal.resolve();
+  await activation;
+  assert.equal(h.panel.surface, surface);
+  old.resolve();
+  await turn();
+  assert.equal(h.panel.contentEl.textContent, "mounted");
+  assert.equal(h.panel.surface.input.focus.mock.callCount(), 1);
+  change("indexing");
+  change("reconciled");
+  await turn();
+  leaf.detach();
+  closed.resolve();
+  await turn();
+  assert.equal(leaf.view.surface, undefined);
+  assert.equal(leaf.view.contentEl.textContent, "");
+  assert.equal(listeners.size, 1);
+});
+
+test("admitted startup error is localized and waits for explicit retry", async (t) => {
+  const { h, commands, counts } = harness(t, true);
+  await commands[0].callback();
+  assert.match(h.panel.contentEl.children[0].textContent, /Search connection failed/u);
+  assert.doesNotMatch(h.panel.contentEl.children[0].textContent, /private detail/u);
+  assert.equal(counts().starts, 1);
+  await commands[0].callback();
+  assert.equal(counts().starts, 2);
+  assert.equal(counts().focus, 1);
 });

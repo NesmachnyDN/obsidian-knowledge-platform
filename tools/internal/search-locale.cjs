@@ -2,13 +2,13 @@
 const RU = Object.freeze({
   "OKP Search": "Поиск OKP",
   "Open OKP Search": "Открыть поиск OKP",
-  "Open OKP Search to start a verified search.":
-    "Откройте поиск OKP для поиска по проверенным данным.",
   "Search session closed. Open OKP Search to retry.":
     "Сеанс поиска завершён. Откройте поиск OKP ещё раз.",
   "Connecting to the verified search index…": "Подключение к проверенному индексу…",
   "Search unavailable or another search window is active.":
     "Поиск недоступен или уже открыто другое окно поиска.",
+  "Search connection failed. Open OKP Search to retry.":
+    "Не удалось подключиться к поиску. Откройте поиск OKP ещё раз.",
   "Search unavailable.": "Поиск недоступен.",
   "Search OKP copied corpus (read-only)": "Поиск OKP по копии хранилища (только чтение)",
   "Start OKP index reconciliation": "Начать сверку индекса OKP",
@@ -27,8 +27,34 @@ const RU = Object.freeze({
   "Reconciled · coverage incomplete": "Сверка завершена · покрытие неполное",
   Paused: "На паузе",
   Reconciled: "Сверка завершена",
-  "Index unavailable · check admission or maintenance failure":
-    "Индекс недоступен · проверьте доступ или состояние обработки",
+  "Index unavailable · retry blocked": "Индекс недоступен · повтор заблокирован",
+  "Worker start timed out · retry reconciliation once":
+    "Истекло время запуска обработчика · повторите сверку один раз",
+  "Retry reconciliation": "Повторить сверку",
+  "Check pilot access and runtime": "Проверьте доступ к пилоту и среду выполнения",
+  "Check index receipt and catalogue": "Проверьте квитанцию индекса и каталог",
+  "Receipt publication failed": "Не удалось сохранить квитанцию",
+  "Reader retirement unverified": "Остановка чтения не подтверждена",
+  "Worker retirement unverified": "Остановка обработчика не подтверждена",
+  "Check worker exit, resource limits and SQLite":
+    "Проверьте завершение обработчика, лимиты ресурсов и SQLite",
+  "Worker exited without a verified result": "Обработчик завершился без проверенного результата",
+  "Writer already reserved": "Запись уже зарезервирована",
+  "Worker timed out": "Истекло время работы обработчика",
+  "Invalid or failed worker reply": "Ошибка или неверный ответ обработчика",
+  "Reader verification failed": "Не удалось проверить подключение для чтения",
+  "Initial reader receipt pin failed": "Не удалось закрепить исходную квитанцию чтения",
+  "Initial reader snapshot failed": "Не удалось получить исходный снимок для чтения",
+  "Reader startup failed": "Не удалось запустить чтение",
+  "Reader receipt recheck failed": "Не удалось повторно проверить квитанцию чтения",
+  "Reader mapping or grant verification failed":
+    "Не удалось проверить сопоставление или права чтения",
+  "Reader registration failed": "Не удалось зарегистрировать чтение",
+  "Final reader admission failed": "Не удалось подтвердить итоговый допуск к чтению",
+  "Pilot access revoked": "Доступ к пилоту отозван",
+  "Worker start timed out": "Истекло время запуска обработчика",
+  "Check diagnostics and confirm retirement before reopening Obsidian":
+    "Проверьте диагностику и убедитесь в остановке процессов перед перезапуском Obsidian",
   "Index controls": "Управление индексом",
   "Index reconciliation in progress": "Выполняется сверка индекса",
   "Index status": "Состояние индекса",
@@ -106,6 +132,18 @@ const RU = Object.freeze({
   "Find matches in document": "Найти совпадения в документе",
   "By documents": "По документам",
   "All fragments": "Все фрагменты",
+  Documents: "Документы",
+  Fragments: "Фрагменты",
+  "Result mode": "Режим поиска",
+  "Results per page": "Результатов на странице",
+  "In this document": "В этом документе",
+  "Total unknown": "Общее число неизвестно",
+  "More results unknown": "Наличие следующих результатов неизвестно",
+  "Page limit reached": "Достигнут предел страниц",
+  "Indexed candidates": "Кандидаты в индексе",
+  "Verified on page": "Проверено на странице",
+  "Copied index · coverage may be partial · freshness unverified · withheld on page: ":
+    "Индекс копии · покрытие может быть неполным · актуальность не подтверждена · не показано на странице: ",
   Previous: "Назад",
   Next: "Далее",
   "Search Markdown, PDF and DOCX": "Поиск Markdown, PDF и DOCX",
@@ -124,6 +162,8 @@ const RU = Object.freeze({
   "Enter a value that matches the property type.":
     "Введите значение, соответствующее типу свойства.",
   "Searching…": "Поиск…",
+  "Page too large. Search again to show 5 results per page.":
+    "Страница слишком велика. Повторите поиск, чтобы показать по 5 результатов на странице.",
   "Result exceeds bounded delivery. Refine the query.":
     "Результат превышает допустимый объём. Уточните запрос.",
   "Opening…": "Открытие…",
@@ -181,6 +221,21 @@ function matchCountLabel(locale, count, complete) {
   return (complete ? "" : "≥") + count + " " + text;
 }
 
+function indexedStatus(locale, window) {
+  const documents = window.kind === "sources";
+  const count = window.total;
+  const forms =
+    searchLocale(locale) === "ru"
+      ? documents
+        ? ["документ", "документа", "документов"]
+        : ["фрагмент", "фрагмента", "фрагментов"]
+      : documents
+        ? ["document", "documents"]
+        : ["fragment", "fragments"];
+  const prefix = searchLocale(locale) === "ru" ? "В индексе найдено " : "Found in index: ";
+  return prefix + (window.exact ? "" : "≥") + count + " " + plural(locale, count, forms);
+}
+
 function resultStatus(locale, count, documents) {
   if (searchLocale(locale) !== "ru") {
     const label = documents ? "verified document" : "verified fragment";
@@ -218,4 +273,11 @@ function searchFailure(locale, code, automatic, mixed) {
   );
 }
 
-module.exports = { searchLocale, translate, matchCountLabel, resultStatus, searchFailure };
+module.exports = {
+  searchLocale,
+  translate,
+  matchCountLabel,
+  indexedStatus,
+  resultStatus,
+  searchFailure,
+};

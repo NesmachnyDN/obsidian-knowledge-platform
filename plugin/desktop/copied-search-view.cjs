@@ -3,7 +3,7 @@
 const { searchLocale, translate } = require("../../tools/internal/search-locale.cjs");
 const VIEW_TYPE = "okp-search";
 
-function makeSearchView(ItemView, { isDisposed, activate, locale }) {
+function makeSearchView(ItemView, { isDisposed, connect, locale }) {
   const tr = (label) => translate(locale, label);
   return class SearchView extends ItemView {
     getViewType() {
@@ -16,25 +16,28 @@ function makeSearchView(ItemView, { isDisposed, activate, locale }) {
       return "search";
     }
     async onOpen() {
-      if (isDisposed() || this.closing) return;
+      if (isDisposed() || this.searchEl) return;
+      this.openLifetime = {};
+      this.connectionGeneration = {};
       this.searchEl = this.contentEl;
-      this.idle();
+      this.unsubscribe = connect(this);
     }
     async onClose() {
-      this.closing = true;
+      this.unsubscribe?.();
+      this.unsubscribe = undefined;
+      this.openLifetime = undefined;
+      this.attempt = undefined;
+      this.searchEl = undefined;
       try {
         this.surface?.close();
       } finally {
         this.contentEl.empty();
       }
     }
-    idle(message = "Open OKP Search to start a verified search.") {
-      if (isDisposed() || this.closing) return;
+    idle(message) {
+      if (isDisposed() || !this.searchEl) return;
       this.searchEl.empty();
       this.searchEl.createEl("p", { text: tr(message), attr: { role: "status" } });
-      this.searchEl
-        .createEl("button", { text: tr("Open OKP Search"), attr: { type: "button" } })
-        .addEventListener("click", activate);
     }
   };
 }
@@ -49,7 +52,7 @@ function registerOperationalCommands(plugin, owner, activate, isDisposed, locale
   for (const [action, name, phases] of [
     ["start", "Start OKP index reconciliation", ["idle", "reconciled"]],
     ["pause", "Pause OKP indexing after the current window", ["indexing"]],
-    ["resume", "Resume OKP index reconciliation", ["idle", "paused", "pausing"]],
+    ["resume", "Resume OKP index reconciliation", ["idle", "paused", "pausing", "retryable"]],
   ]) {
     plugin.addCommand({
       id: `${action}-okp-index`,
@@ -74,7 +77,12 @@ function surfaceFor(view, current, locale) {
     contentEl = view.searchEl;
     setTitle() {}
     open() {
-      if (!current(view) || view.surface) throw Error("REVOKED");
+      if (!current(view) || view.surface) {
+        // The retiring modal must release its session without clearing a newer form.
+        this.contentEl = { empty() {} };
+        this.onClose();
+        return;
+      }
       view.surface = this;
       this.contentEl.empty();
       try {
@@ -87,6 +95,7 @@ function surfaceFor(view, current, locale) {
     close() {
       if (view.surface !== this) return;
       view.surface = undefined;
+      view.connectionGeneration = {};
       try {
         this.onClose();
       } finally {
@@ -94,6 +103,76 @@ function surfaceFor(view, current, locale) {
       }
     }
   };
+}
+
+function createViewConnection(registration, operational, current, admittedView, locale) {
+  function unavailable(view) {
+    if (!current(view)) return;
+    view.connectionGeneration = {};
+    view.attempt = undefined;
+    view.surface?.close();
+    let message = "Search unavailable.";
+    if (operational) {
+      const { phase, dirty } = registration.snapshot();
+      if (["indexing", "pausing", "finalizing"].includes(phase))
+        message = "Reconciling · search temporarily paused";
+      else if (phase === "paused" && dirty)
+        message = "Reconciliation required · Resume to restore search";
+      else if (phase === "retryable")
+        message = "Worker start timed out · retry reconciliation once";
+    }
+    view.idle(message);
+  }
+
+  function connectionFailed(view) {
+    view.connectionGeneration = {};
+    view.attempt = undefined;
+    view.surface?.close();
+    view.idle("Search connection failed. Open OKP Search to retry.");
+  }
+
+  async function mount(view, attempt) {
+    const valid = () => current(view) && view.attempt === attempt;
+    try {
+      await registration.searchIn(surfaceFor(view, valid, locale));
+      if (!valid()) return;
+      if (!admittedView(view)) return unavailable(view);
+      if (!view.surface) {
+        view.connectionGeneration = {};
+        view.idle("Search unavailable or another search window is active.");
+      }
+      return view.surface;
+    } catch {
+      if (valid()) connectionFailed(view);
+    } finally {
+      if (view.attempt === attempt) view.attempt = undefined;
+    }
+  }
+
+  function connectView(view) {
+    if (!current(view)) return;
+    try {
+      if (!admittedView(view)) return unavailable(view);
+      if (view.surface) return view.surface;
+      if (view.attempt) return view.attempt.done;
+      view.idle("Connecting to the verified search index…");
+      const attempt = {};
+      view.attempt = attempt;
+      attempt.done = mount(view, attempt);
+      return attempt.done;
+    } catch {
+      connectionFailed(view);
+    }
+  }
+
+  function watchView(view, defer) {
+    const unsubscribe = registration.subscribe?.(() => connectView(view));
+    // A command creating a leaf connects after reveal and its admission recheck.
+    if (!defer) connectView(view);
+    return unsubscribe;
+  }
+
+  return { watchView, connectView, unavailable, connectionFailed };
 }
 
 function registerCopiedDesktopSearch(
@@ -108,7 +187,8 @@ function registerCopiedDesktopSearch(
   const tr = (label) => translate(locale, label);
   let stopChanges;
   const workspace = plugin.app.workspace;
-  let registration,
+  let connection,
+    registration,
     status,
     ribbon,
     pending,
@@ -118,13 +198,26 @@ function registerCopiedDesktopSearch(
 
   const SearchView = makeSearchView(ItemView, {
     isDisposed: () => disposed,
-    activate,
+    connect(view) {
+      const defer = opening && view.leaf === pending && !opening.target;
+      if (defer) opening.target = activationTarget(view);
+      return connection.watchView(view, defer);
+    },
     locale,
   });
 
   const owns = (leaf) => leaf.getViewState().type === VIEW_TYPE && leaf.view instanceof SearchView;
   const current = (view) =>
-    !disposed && !view.closing && owns(view.leaf) && view.leaf.view === view;
+    !disposed && !!view.searchEl && owns(view.leaf) && view.leaf.view === view;
+
+  function activationTarget(view) {
+    const { openLifetime, connectionGeneration } = view;
+    const sameLifetime = () => current(view) && view.openLifetime === openLifetime;
+    // Pending-to-mounted is the same connection; retirement invalidates it.
+    const sameConnection = () =>
+      sameLifetime() && view.connectionGeneration === connectionGeneration;
+    return { view, sameLifetime, sameConnection };
+  }
 
   async function findLeaf() {
     const candidates = workspace.getLeavesOfType(VIEW_TYPE);
@@ -147,54 +240,50 @@ function registerCopiedDesktopSearch(
   function admittedView(view) {
     return current(view) && admittedLeaf(view.leaf);
   }
-  async function connectView(view) {
-    if (!admittedView(view)) return;
-    if (!view.surface) {
-      view.idle("Connecting to the verified search index…");
-      await registration.searchIn(surfaceFor(view, current, locale));
-    }
-    if (!admittedView(view)) return;
-    if (view.surface) view.surface.input.focus();
-    else view.idle("Search unavailable or another search window is active.");
-  }
-  async function revealSearch(leaf) {
+  async function revealSearch(leaf, target) {
     // Recheck admission before reveal so retained hits are withdrawn synchronously.
     const admitted = admittedLeaf(leaf);
-    if (disposed || !leaf || !owns(leaf) || (!admitted && !operational)) return false;
-    if (!admitted && !leaf.view.surface) leaf.view.idle("Search unavailable.");
+    if (!target.sameLifetime()) return false;
+    if (!admitted) {
+      connection.unavailable(target.view);
+      if (!operational) return false;
+    }
+    let stillAdmitted;
     try {
       await workspace.revealLeaf(leaf);
-    } catch (error) {
-      admittedLeaf(leaf);
-      throw error;
+    } finally {
+      stillAdmitted = admittedLeaf(leaf);
+      if (!stillAdmitted && target.sameConnection()) connection.unavailable(target.view);
     }
-    if (!admittedLeaf(leaf)) {
-      if (!disposed && owns(leaf) && !leaf.view.surface) leaf.view.idle("Search unavailable.");
-      return false;
-    }
-    return true;
+    return stillAdmitted && target.sameConnection();
   }
   async function show() {
+    const leaf = await findLeaf();
+    if (!leaf) return;
+    const target = (opening.target ??= activationTarget(leaf.view));
+    if (!(await revealSearch(leaf, target))) return;
+    const { view } = target;
+    const surface = await connection.connectView(view);
+    if (!target.sameConnection()) return;
+    if (!admittedView(view)) {
+      if (surface === view.surface && !view.attempt) connection.unavailable(view);
+    } else if (target.sameConnection() && surface === view.surface) surface?.input.focus();
+  }
+
+  async function activate() {
     if (disposed || opening) return;
-    opening = true;
+    opening = {};
     try {
-      const leaf = await findLeaf();
-      if (!(await revealSearch(leaf))) return;
-      await connectView(leaf.view);
+      await show();
+    } catch {
+      const { target } = opening;
+      if (target?.sameConnection() && !target.view.surface)
+        connection.connectionFailed(target.view);
     } finally {
       if (disposed && pending && owns(pending)) pending.detach();
       pending = undefined;
-      opening = false;
+      opening = undefined;
     }
-  }
-
-  function activate() {
-    return show().catch(() => {
-      if (!disposed)
-        for (const leaf of workspace.getLeavesOfType(VIEW_TYPE)) {
-          if (owns(leaf) && !leaf.view.surface) leaf.view.idle("Search unavailable.");
-        }
-    });
   }
 
   function dispose() {
@@ -224,19 +313,14 @@ function registerCopiedDesktopSearch(
 
   try {
     registration = registerOwner();
+    connection = createViewConnection(registration, operational, current, admittedView, locale);
     if (controls && listen) stopChanges = controls.forwardVaultChanges(plugin, registration);
     plugin.registerView(VIEW_TYPE, (leaf) => new SearchView(leaf));
     plugin.addCommand({ id: "open-okp-search", name: tr("Open OKP Search"), callback: activate });
     if (controls) {
       registerOperationalCommands(plugin, registration, activate, () => disposed, locale);
       try {
-        status = controls.registerOperationalIndexStatus(
-          plugin,
-          ItemView,
-          registration,
-          activate,
-          locale,
-        );
+        status = controls.registerOperationalIndexStatus(plugin, ItemView, registration, locale);
       } catch {
         // Optional UI must not compromise the single owner or search registration.
         console.error("OKP index status unavailable");

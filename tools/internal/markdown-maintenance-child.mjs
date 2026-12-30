@@ -2,6 +2,10 @@ import { MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES } from "../fixture-child-protocol
 import { encodeFrame, frameReader } from "./fixture-stdio-frames.mjs";
 import { validMaintenanceReply } from "./markdown-maintenance-protocol.mjs";
 
+// Only issued after the exact child and its subgroup have retired, before
+// any request could reach the writer. A generic timeout carries no such proof.
+export class RetiredEnrollmentTimeout extends Error {}
+
 // Own exactly one already-spawned child. Settlement always follows stdio/process close,
 // including failures; an unretired process never releases the owner's writer slot.
 export function ownMaintenanceChild(
@@ -17,7 +21,10 @@ export function ownMaintenanceChild(
   const deadline = performance.now() + timeoutMs;
   const enrollmentDeadline = Math.min(deadline, performance.now() + 5000);
   let polling, retirement;
+  let dispatched = false;
+  let enrollmentStopped = false;
   function stop(code) {
+    if (code !== "TIMEOUT") enrollmentStopped = false;
     if (failure) return;
     failure = code;
     clearTimeout(polling);
@@ -27,7 +34,10 @@ export function ownMaintenanceChild(
     }
     // A failed spawn can expose a handle with no positive PID before its
     // asynchronous error/close. Never signal that handle (PID 0 is a group).
-    if (!closed && Number.isSafeInteger(child.pid) && child.pid > 0) child.kill("SIGKILL");
+    if (!closed && Number.isSafeInteger(child.pid) && child.pid > 0) {
+      const signalled = child.kill("SIGKILL");
+      enrollmentStopped = signalled === true && code === "TIMEOUT" && !!enrolled && !dispatched;
+    }
   }
   const timer = setTimeout(() => stop("TIMEOUT"), timeoutMs);
   const reader = frameReader(
@@ -66,7 +76,15 @@ export function ownMaintenanceChild(
     if (!reply || code !== 0 || signal) failure ??= "CHILD_EXIT";
     // Close can arrive before an overdue timer callback.
     if (performance.now() >= deadline) failure ??= "TIMEOUT";
-    if (failure) done.reject(Error(failure));
+    if (
+      failure === "TIMEOUT" &&
+      enrollmentStopped &&
+      received === 0 &&
+      child.cleanRetirement === true &&
+      signal === "SIGKILL"
+    )
+      done.reject(new RetiredEnrollmentTimeout("TIMEOUT"));
+    else if (failure) done.reject(Error(failure));
     else done.resolve(reply);
   });
   function dispatch() {
@@ -84,6 +102,7 @@ export function ownMaintenanceChild(
       if (performance.now() >= enrollmentDeadline) return stop("TIMEOUT");
     }
     try {
+      dispatched = true;
       child.stdin.end(encodeFrame(request, MAX_REQUEST_BYTES));
     } catch {
       stop("BAD_REQUEST");

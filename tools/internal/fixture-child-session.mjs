@@ -11,15 +11,24 @@ import {
 
 import { isPropertyCode } from "../../core/property-query.mjs";
 
+function matchesWindow(window, selection) {
+  if (!selection?.count) return window === undefined;
+  return window?.kind === selection.kind && window.offset === selection.offset;
+}
+
 function selectedReply(message, selection) {
   if (!message.ok) return true;
   const counts = message.result?.matchCounts;
+  const window = message.result?.window;
+  if (!matchesWindow(window, selection)) return false;
   if (!selection) return counts === undefined;
   const hits = message.result?.hits;
   if (!Array.isArray(hits)) return false;
   return selection.kind === "sources"
     ? Array.isArray(counts) && new Set(hits.map((hit) => hit.sourceId)).size === hits.length
-    : counts === undefined && hits.every((hit) => hit.sourceId === selection.sourceId);
+    : counts === undefined &&
+        (selection.kind === "fragments" ||
+          hits.every((hit) => hit.sourceId === selection.sourceId));
 }
 
 function validateSearchReply(message, request, validateReply, scope) {
@@ -193,7 +202,7 @@ export function bindOwnedFixtureChild(
       id,
       op,
       limit: input?.limit,
-      selection: input?.selection,
+      selection: input?.selection && { ...input.selection },
       automaticProperty: input?.predicate?.type === "auto",
       deadline: performance.now() + requestMs,
       timer: setTimeout(() => retire("TIMEOUT"), requestMs),

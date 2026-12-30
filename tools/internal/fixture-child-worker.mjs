@@ -71,7 +71,8 @@ export function bindTrustedReadWorker(
           ? view.search(term, predicate, limit, selection)
           : view.search(term, predicate, limit);
         const reply = { v: VERSION, id, ok: true, ...resultFields(result) };
-        if (!sizeWithin(reply, MAX_RESPONSE_BYTES)) throw Error("BAD_REQUEST");
+        if (!sizeWithin(reply, MAX_RESPONSE_BYTES))
+          throw Error(allowSelection ? "RESULT_LIMIT" : "BAD_REQUEST");
         markdownOriginal?.accept(result.hits);
         channel.send(reply);
       } catch (error) {

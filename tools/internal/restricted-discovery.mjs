@@ -458,6 +458,19 @@ function bindCheckpoint(db, sameFile, file, path, root, verify, binding, coordin
     close,
     retire() {
       flush();
+      if (validation) {
+        // Retire the copied walk and every resume hint. Only lease-bound
+        // observations for the completed membership survive a fresh walk.
+        batch(() => {
+          db.exec(`DELETE FROM observation WHERE path_key NOT IN
+            (SELECT path_key FROM walk WHERE kind='observed');
+            DELETE FROM walk;
+            DELETE FROM progress;
+            DELETE FROM validation;`);
+        });
+        close();
+        return;
+      }
       close();
       sameFile();
       for (const suffix of ["-wal", "-shm", "-journal"]) {

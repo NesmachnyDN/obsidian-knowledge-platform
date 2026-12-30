@@ -3,7 +3,7 @@ import { test } from "node:test";
 import controls from "../plugin/desktop/copied-index-controls.cjs";
 import { Modal } from "./support/modal-test-double.mjs";
 
-function harness(t) {
+function harness(t, locale = "en") {
   const root = new Modal().contentEl;
   const calls = [];
   let snapshot = { phase: "idle" };
@@ -33,7 +33,7 @@ function harness(t) {
     root,
     owner,
     () => true,
-    "en",
+    locale,
     () => {
       mounted.render(snapshot.phase);
     },
@@ -43,7 +43,7 @@ function harness(t) {
   const [start, pause, resume] = actions.children;
   root.contains = (button) => actions.children.includes(button);
   report("idle");
-  return { progress, start, pause, resume, calls, pending, report, mounted };
+  return { progress, start, pause, resume, calls, pending, report, mounted, owner };
 }
 
 test("native actions track window boundaries and exact phase enablement", async (t) => {
@@ -107,6 +107,28 @@ test("rejection hides private details and disables every action", async (t) => {
   assert.equal(h.progress.hidden, true);
   assert.ok([h.start, h.pause, h.resume].every((button) => button.disabled));
 });
+
+for (const locale of ["en", "ru"]) {
+  test(`only a verified recovery transition enables retry in ${locale}`, async (t) => {
+    const h = harness(t, locale);
+    const running = h.start.activate();
+    h.owner.snapshot = () => ({ phase: "retryable", reason: "enrollment" });
+    h.report("retryable");
+    h.pending.reject(Error("private path and token"));
+    await running;
+    assert.equal(h.progress.hidden, true);
+    assert.ok(h.start.disabled && h.pause.disabled && !h.resume.disabled);
+    assert.equal(
+      h.resume.textContent,
+      locale === "ru" ? "Повторить сверку" : "Retry reconciliation",
+    );
+    h.owner.resume = async () => h.report("indexing");
+    await h.resume.activate();
+    assert.ok(h.resume.disabled && !h.pause.disabled);
+    h.report("unavailable");
+    assert.ok(h.start.disabled && h.pause.disabled && h.resume.disabled);
+  });
+}
 
 test("cleanup removes listeners and fences retained callbacks and late settlements", async (t) => {
   const h = harness(t);

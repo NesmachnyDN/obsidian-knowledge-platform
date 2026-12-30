@@ -56,6 +56,18 @@ test("Russian match and document plurals preserve lower-bound disclosures", () =
   assert.match(resultStatus("ru", 5, false), /5 проверенных фрагментов/u);
   assert.match(resultStatus("ru", 0, true), /Корпус проверен не полностью/u);
   assert.equal(matchCountLabel("en", 1, true), "1 match");
+  assert.equal(
+    locale.indexedStatus("ru", { total: 12, exact: true, kind: "sources" }),
+    "В индексе найдено 12 документов",
+  );
+  assert.equal(
+    locale.indexedStatus("ru", { total: 22, exact: false, kind: "fragments" }),
+    "В индексе найдено ≥22 фрагмента",
+  );
+  assert.equal(
+    locale.indexedStatus("en", { total: 1, exact: true, kind: "sources" }),
+    "Found in index: 1 document",
+  );
 });
 
 test("display-only highlighting is exact, token-aware and never inserts HTML", () => {
@@ -269,6 +281,28 @@ test("actual shared copied modal uses locale for controls, verified results and 
   await drill.activate("Enter");
   assert.match(modal.status.textContent, /проверенный фрагмент/u);
   assert(modal.groupControls.children.some((child) => child.textContent === "По документам"));
+  for (const withheld of [0, 1]) {
+    f.session.search = async ({ selection }) => ({
+      ...(await originalSearch()),
+      hits: [],
+      originalStamps: [],
+      withheld,
+      window: {
+        kind: selection.kind,
+        offset: 0,
+        total: withheld,
+        exact: true,
+        hasPrevious: false,
+        hasNext: false,
+      },
+    });
+    await modal.search();
+    assert.equal(modal.hits.length, 0);
+    assert.match(
+      modal.coverage.textContent,
+      /Отсутствие результатов не означает отсутствие совпадений\./u,
+    );
+  }
   modal.invalidate();
   assert.match(modal.status.textContent, /Источники или доступ изменились/u);
   assert.equal(modal.results.children.length, 0);
@@ -314,12 +348,12 @@ test("Russian persistent view registers native command and ribbon labels, and co
   class RightItemView extends ItemView {
     contentEl = new Modal().contentEl;
   }
-  const status = registerOperationalIndexStatus(right.plugin, RightItemView, owner, () => {}, "ru");
+  const status = registerOperationalIndexStatus(right.plugin, RightItemView, owner, "ru");
   right.item.listeners.get("click")();
   await turn();
   assert.equal(right.created, 1);
   assert.match(right.panel.contentEl.textContent, /На паузе.*Требуется сверка/u);
-  const group = right.panel.contentEl.children[2];
+  const group = right.panel.contentEl.children[1];
   assert.equal(group.attr["aria-label"], "Управление индексом");
   const [start, pause, resume] = group.children[1].children;
   assert.deepEqual(

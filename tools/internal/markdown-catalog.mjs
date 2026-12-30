@@ -341,6 +341,17 @@ function bindIdentityRows(db, check, table, coordinates = SCALE_MARKDOWN_COORDIN
       return findPath(id);
     },
     filterPage: bindIdentityPageFilter(db, table, ready, coordinates.id),
+    idsForPage(keys) {
+      if (!Array.isArray(keys) || keys.length > MAX_MARKDOWN_BATCH)
+        throw Error("invalid-catalog-proof");
+      ready();
+      const ids = keys.map((key) => {
+        if (!coordinates.path(key)) throw Error("invalid-markdown-catalog");
+        return byPath.get(key)?.id;
+      });
+      ready();
+      return ids;
+    },
     idFor(pathKey) {
       ready();
       if (!coordinates.path(pathKey)) throw Error("invalid-markdown-catalog");
