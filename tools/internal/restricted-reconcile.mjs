@@ -65,11 +65,17 @@ function* pages(view, signal, after = "") {
   }
 }
 
+function pageIdentities(byPath, rows) {
+  const keys = rows.map(({ pathKey }) => pathKey);
+  return byPath.idsForPage ? byPath.idsForPage(keys) : keys.map((key) => byPath.get(key));
+}
+
 function retire(view, byPath, changes, signal, root) {
   const progress = byPath.progress;
   for (const rows of pages(view, signal, progress?.retired)) {
-    for (const row of rows) {
-      const obsolete = byPath.get(row.pathKey) !== row.id;
+    const ids = pageIdentities(byPath, rows);
+    for (const [i, row] of rows.entries()) {
+      const obsolete = ids[i] !== row.id;
       if (obsolete) {
         checkStorageHeadroom(root);
         const retired = recoverPending(view, row);
@@ -184,10 +190,10 @@ function summary(view, byPath, observed, signal) {
   const freshness =
     previous?.freshness ?? Object.fromEntries(CURRENT_FRESHNESS.map((key) => [key, 0]));
   let planned = previous?.planned ?? 0;
-  function verify(row) {
+  function verify(row, expectedId) {
     signal?.throwIfAborted();
     const { id, pathKey } = row;
-    if (byPath.get(pathKey) !== id) throw Error("refresh-not-ready");
+    if (expectedId !== id) throw Error("refresh-not-ready");
     const entry = target(id, pathKey, observed.files);
     const status = classify(entry, row);
     if (status.freshness !== "current") throw Error("refresh-not-ready");
@@ -198,10 +204,11 @@ function summary(view, byPath, observed, signal) {
   }
   if (progress) {
     for (const rows of pages(view, signal, previous?.cursor)) {
-      for (const row of rows) verify(row);
+      const ids = pageIdentities(byPath, rows);
+      for (const [i, row] of rows.entries()) verify(row, ids[i]);
       progress.saveCoverage({ cursor: rows.at(-1).id, planned, outcomes, freshness, byFormat });
     }
-  } else view.visitIndexed(verify);
+  } else view.visitIndexed((row) => verify(row, byPath.get(row.pathKey)));
   if (planned !== byPath.size) throw Error("refresh-not-ready");
   return {
     basis: PRACTICAL_COORDINATES.basis,
