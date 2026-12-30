@@ -33,11 +33,11 @@ output and installed runtime build were unavailable for independent comparison.
 | source                      | 4,905 rows, about 7.21 MB           | Keep indexed identity, path, revision, generation, scope, profile, outcome, byte count and JSON detail including Properties. The authoritative UUID catalogue survives rebuild. |
 | evidence                    | 986,059 rows, 251,109,376 bytes     | Keep original unit, locator and body. PDF 775,170, DOCX 28,040, Markdown 182,849. The table occupies about 70% of the file.                                                     |
 | evidence(source, unit)      | 58,556,416 bytes                    | Keep uniqueness, source lookup and FK cascade support. About 16% of the file.                                                                                                   |
-| lexical and FTS5 shadows    | About 38.437 MB                     | Keep derived postings and insert/delete synchronization. Repair from canonical evidence.                                                                                        |
+| lexical and FTS5 shadows    | 38,440,960 bytes (four shadows)     | Keep derived postings and insert/delete synchronization. Repair from canonical evidence.                                                                                        |
 | restricted-discovery.sqlite | 5,734,400 bytes, 4,905 observations | Keep separate restartable digest hints. No remaining walk, progress or validation state after retirement.                                                                       |
 | Lease store                 | 8,192 bytes                         | Keep separate grant coordination.                                                                                                                                               |
 
-The v8 tables use rowids. Evidence aliases its integer primary key to
+The ordinary v8 source, extraction_profile and evidence tables use rowids; lexical_config and lexical_idx are WITHOUT ROWID shadow tables. Evidence aliases its integer primary key to
 rowid. Source and unit are required text, with a cascading source FK.
 The shape CHECK requires either Markdown offsets and line or a binary
 locator with null offsets and line. Source profile references the registry.
@@ -46,8 +46,7 @@ and path searches. The source/unit key also supports exact unit selection
 and bounded source counts. These ordinary keys use ascending BINARY
 ordering by default. Profile and outcome each had three distinct values
 and scope one. These counts give no frequency distribution or evidence
-for adding an index. Per-key size, prefix skew, null fractions, statistics,
-page utilization and sidecar sizes remain unmeasured.
+for adding an index. Measured ordinary key allocations: source ID 233,472 bytes; unique path 946,176 bytes; source/unit 58,556,416 bytes; profile PK 4,096 bytes. Distinct evidence source prefixes: 4,456. Aggregate pages, payload and unused bytes are available: evidence 61,306 pages, 232,987,319 payload bytes and 10,265,340 unused bytes; source/unit index 14,296 pages, 48,345,584 payload bytes and 7,081,107 unused bytes. These are aggregate allocations/utilization indicators, not distributions of per-page fill or index write costs. Prefix skew, null fractions, planner statistics and sidecar sizes remain unmeasured.
 
 [Discovery](../../tools/internal/restricted-discovery.mjs) stores a strict
 WITHOUT ROWID observation keyed by path. Its stamp includes device, inode,
@@ -61,20 +60,16 @@ reported size and timings give no measured benefit for that change.
 
 ## Query decisions
 
-| Path                | Evidence and disposition                                                                                                                                                                                                                                                            |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Metadata validation | 64 sampled pages, 16,129 rows. Two reads took 24.804, 26.513, 23.879 ms. Fusion took 23.949, 26.903, 23.465 ms with equal values. Reject fusion.                                                                                                                                    |
-| Binary proof        | 24 representative sources, 47,723 rows, about 2,494,887 excerpt bytes. Existing ordered projection took 199.360, 191.976, 198.704 ms. Rowid-first took 205.198, 178.844, 174.488 ms. Full ordered fingerprints matched. The roughly 10% median reduction overlaps baseline timings. |
-| Properties          | JSON scan over source detail. Keep predicates pending measured selectivity and cost.                                                                                                                                                                                                |
-| FTS                 | MATCH joins evidence by rowid and source by ID. Sorting by BM25, source ID and unit preserves ties. Keep ranking. Neither the sort nor the JSON scan has measured causal attribution.                                                                                               |
+| Path                | Evidence and disposition                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Metadata validation | 64 sampled physical rowid windows, 16,129 rows. Three baseline repetitions (separate Markdown and binary predicates): 24.804, 26.513, 23.879 ms; fused predicate: 23.949, 26.903, 23.465 ms. Zero invalid baseline pages and zero disposition mismatches, not compared field values. Fused plan retains Markdown predecessor lookup. Page enumeration, binary JS validation and full integrity proof excluded. Reject fusion.                                                                                                                                                            |
+| Binary proof        | Profile quantile sample: 12 DOCX (3,444 rows, 313,430 bytes, 1–1,533 units) and 12 PDF (44,279 rows, 2,181,457 bytes, 2–27,351 units), total 47,723 rows and 2,494,887 body bytes. Existing ordered projection: 199.360, 191.976, 198.704 ms; rowid-first: 205.198, 178.844, 174.488 ms. Identical order and values across all 24 sources; no fingerprint algorithm is established. Median reduction 9.996% (198.704 to 178.844 ms); medians outside each other’s ranges, ranges overlap and candidate repetition 1 was slower. Targeted projection only, not full proof or host timing. |
+| Properties          | JSON scan over source detail. Keep predicates pending measured selectivity and cost.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| FTS                 | MATCH joins evidence by rowid and source by ID. Sorting by BM25, source ID and unit preserves ties. Keep ranking. Neither the sort nor the JSON scan has measured causal attribution.                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 The [proof](../../core/storage/practical-proof.mjs) first checks physical
 types and lengths in bounded rowid pages. The [reader](../../core/storage/scale-reads.mjs)
-then checks source totals before ordered retrieval. The existing query
-searches the source/unit index and sorts projected rows in a temporary
-B-tree. The candidate sorts rowids via the covering index, builds an IN
-list and looks up payloads by integer primary key. The outer ORDER BY
-remains explicit. Both plans below were observed on the synthetic fixture.
+then checks source totals before ordered retrieval. The authenticated PREPROD comparison 8225050978 reported the following plan pair: baseline — SEARCH evidence USING INDEX sqlite_autoindex_evidence_1 (source=?), USE TEMP B-TREE FOR ORDER BY; rowid-first — SEARCH evidence USING INTEGER PRIMARY KEY (rowid=?), LIST SUBQUERY 1, SEARCH evidence USING COVERING INDEX sqlite_autoindex_evidence_1 (source=?), USE TEMP B-TREE FOR ORDER BY. Both retain explicit ordering; the second has a covering inner search and PK outer retrieval. The original synthetic run independently emitted the same plans (record below).
 
 The decision threshold set before timing was a median reduction of at
 least 15%, exceeding the baseline range relative to its median, with no
@@ -105,7 +100,9 @@ An untimed ordered field comparison warms both queries. Alternate execution
 order. Wall time includes budget SQL, streaming, decoding, PDF unit checks
 and byte counting. The fixture uses contiguous rowids and uniform excerpts.
 It excludes admission, terminal verification, digest, peer commits and disk
-I/O. It cannot establish adversarial equivalence or installed performance.
+I/O. It cannot establish adversarial equivalence or installed performance. Unlike production proofRows, which uses descriptor.maxUnits + 1 and materializes small sources, this controlled projection comparison fixes a 2,001-row limit and always streams.
+
+Original synthetic run record (existing R1 author command item_44, event line 88, successful exit): command SHA-256 e2ff48a5bef0181d4a41d77caddbb62a1ecac0c27568d57682aaf0e1e1f8e3f8; authenticated event SHA-256 63b5baec227cad445635c4646a232e9a864b6fddb0e2b544780e9d99a268505e. The command implements the displayed script; formatting only differs. Author session Node version was logged as v22.24.0, paired SQLite version 3.54.1 verified on the identical pinned runtime binary during R2; the original benchmark stdout did not separately print the SQLite version. Author log records the reader SHA-256 values in the opening table; the coordinator recomputed them from exact accepted Git blobs and current identical candidate files (not the 40-digit Git blob IDs in the PREPROD aggregate). Original stdout (order of indices, then timings in ms): fixture SHA-256 56b9e64a2f2e53d8fa248006951b4ef2e7a48962cf97d213bab20f351c698ac4; temp_store 0; baseline and rowid-first plans as above; [0,1] 365.351, 340.190; [1,0] 339.533, 357.638; [0,1] 333.028, 353.674; [1,0] 339.208, 343.167. No timing rerun.
 
 ```js
 import { DatabaseSync } from "node:sqlite";
@@ -210,11 +207,7 @@ db.close();
 
 ## Open work
 
-#262 reported 27.295 s warm against 5 s and 51.444 s cold against 10 s,
-with matching queries at 11.319 and 10.614 s. Earlier binary/detail and
-Markdown metadata phases took 18.744 and 2.560 s on another base. Recent
-logical reads of about 1.18 GB and physical writes of 113 MB cannot assign
-those costs to this query.
+#262 source closure/post-CI 52762586890 PASS, but actual installed PREPROD timing remains HOLD (issue #253). Owner-authorized unchanged-startup targets remain 5 s warm, 10 s cold. Historical operational timing/I/O figures are omitted here because the supplied aggregate records do not bind them to comparable phase boundaries and exact bases. No installed speedup claimed.
 
 Prioritize current phase attribution across SQL, decoding, hashing,
 coverage, locks and IPC before another candidate. A future query change
