@@ -101,6 +101,17 @@ test("warm mixed discovery bounds durable commits without re-extraction", async 
   const { root, notes, run, calls } = await corpus(t);
   for (let i = 0; i < 128; i++) writeFileSync(join(notes, i + ".md"), "WARMTEST");
   const first = await run();
+  const statements = withDatabase(root, "restricted-discovery.sqlite", true, (db) =>
+    Object.getPrototypeOf(db.prepare("SELECT 1")),
+  );
+  const execute = statements.run;
+  let stateChanges = 0;
+  t.mock.method(statements, "run", function (...args) {
+    const result = execute.apply(this, args);
+    if (args[0] === "state" && args[1] === "" && this.sourceSQL.includes("walk"))
+      stateChanges += result.changes;
+    return result;
+  });
   const exec = DatabaseSync.prototype.exec;
   let commits = 0;
   t.mock.method(DatabaseSync.prototype, "exec", function (sql) {
@@ -128,6 +139,7 @@ test("warm mixed discovery bounds durable commits without re-extraction", async 
       ...counts,
       headroom,
       commits,
+      stateChanges,
       wallMs: performance.now() - start,
       cpuMs: (user + system) / 1000,
     }),
@@ -136,6 +148,7 @@ test("warm mixed discovery bounds durable commits without re-extraction", async 
   assert.deepEqual(calls, ["pdf", "docx"]);
   assert.equal(walkStatus(root).state, undefined);
   assert.ok(commits > 0 && commits <= 20, String(commits));
+  assert.ok(stateChanges > 0 && stateChanges <= commits, String(stateChanges));
   const paused = await expireDiscovery(t, run, result.token, "summary", 20);
   assert.equal(walkStatus(root).state.coverage.planned, 16);
   const resumed = await run(paused.token);
