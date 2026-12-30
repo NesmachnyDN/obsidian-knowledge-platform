@@ -139,8 +139,9 @@ class Element {
     assert.equal(this.listeners.get(name), fn);
     this.listeners.delete(name);
   }
-  createEl(tag, { text }) {
+  createEl(tag, { text, attr = {} }) {
     const child = new Element();
+    for (const [name, value] of Object.entries(attr)) child.setAttribute(name, value);
     Object.assign(child, { tag, text, parent: this });
     this.children.push(child);
     return child;
@@ -411,8 +412,15 @@ export function connectDesktop(t, root, pilot, mixed = false, statusAvailable = 
 export const panelText = (view) =>
   view.contentEl.children
     .flatMap((element) => element.children)
-    .filter((row) => row.tag === "p")
-    .map((row) => row.text)
+    .flatMap((row) => {
+      if (row.tag === "dl") {
+        return row.children.flatMap((term, i) =>
+          term.tag === "dt" ? [row.children[i + 1].text + " " + term.text] : [],
+        );
+      }
+      if (row.tag === "div" && row.attributes.get("role") === "heading") return [row.text + " ·"];
+      return row.tag === "p" ? [row.text] : [];
+    })
     .join(" ");
 
 export function surfaces(h) {

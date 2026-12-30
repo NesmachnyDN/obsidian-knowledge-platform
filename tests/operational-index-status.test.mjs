@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
-import { emptyCopiedFormatOutcomes } from "../core/coverage-contract.mjs";
+import { CURRENT_OUTCOMES, emptyCopiedFormatOutcomes } from "../core/coverage-contract.mjs";
 import statusApi from "../plugin/desktop/index-status.cjs";
+import { translate } from "../tools/internal/search-locale.cjs";
 import controls from "../plugin/desktop/copied-index-controls.cjs";
 import { ItemView, statusHost, panelText } from "./support/pilot-host-harness.mjs";
 
@@ -333,4 +334,94 @@ test("optional status registration failure unsubscribes, preserves unrelated vie
   assert.equal(h.item.listeners.size, 0);
   assert.equal(h.created, 0);
   assert.deepEqual(h.leaves, [foreign]);
+});
+
+test("overview pairs localized counts with distinct admitted and excluded labels", async (t) => {
+  for (const locale of ["en", "ru"]) {
+    const h = harness(t, locale);
+    h.item.listeners.get("click")();
+    await turn();
+    h.emit({
+      phase: "reconciled",
+      aggregate: {
+        status: "reconciled",
+        planned: 12345,
+        excluded: 4,
+        outcomes: { unsupported: 1, pending: 0, failed: -1 },
+        oversized: 2,
+        unsupported: 3,
+      },
+    });
+    const list = h.panel.metrics.children.find((child) => child.tag === "dl");
+    assert.ok(list);
+    const pairs = list.children.map(({ tag, text }) => [tag, text]);
+    const labels =
+      locale === "en"
+        ? ["catalogued", "excluded", "pending", "unsupported", "oversized", "unsupported files"]
+        : [
+            "в каталоге",
+            "исключено",
+            "ожидают",
+            "не поддерживаются",
+            "слишком больших",
+            "неподдерживаемых файлов",
+          ];
+    const values = [12345, 4, 0, 1, 2, 3].map((n) => n.toLocaleString(locale));
+    assert.deepEqual(
+      pairs,
+      labels.flatMap((label, i) => [
+        ["dt", label],
+        ["dd", values[i]],
+      ]),
+    );
+    for (const [i, label] of labels.entries()) {
+      assert.ok(h.item.title.includes(values[i] + " " + label));
+    }
+    h.emit({ phase: "paused" });
+    assert.ok(!h.panel.metrics.children.some((child) => child.tag === "dl"));
+  }
+});
+
+test("each format retains every outcome and its own localized total", async (t) => {
+  for (const locale of ["en", "ru"]) {
+    const h = harness(t, locale);
+    h.item.listeners.get("click")();
+    await turn();
+    const byFormat = emptyCopiedFormatOutcomes();
+    const outcomes = { ...byFormat.Markdown };
+    const formats = Object.keys(byFormat);
+    for (const [i, format] of formats.entries()) {
+      for (const [j, key] of CURRENT_OUTCOMES.entries()) {
+        const count = (i + 1) * 1000 + j;
+        byFormat[format][key] = count;
+        outcomes[key] += count;
+      }
+    }
+    const planned = Object.values(outcomes).reduce((sum, count) => sum + count, 0);
+    h.emit({
+      phase: "reconciled",
+      aggregate: { status: "reconciled", planned, outcomes, byFormat },
+    });
+    const children = h.panel.metrics.children;
+    assert.equal(children.filter((child) => child.tag === "dl").length, 4);
+    for (const format of formats) {
+      const index = children.findIndex((child) => child.text === format);
+      assert.ok(index >= 0);
+      const list = children[index + 1];
+      assert.equal(list.tag, "dl");
+      const counts = byFormat[format];
+      const catalogued = Object.values(counts).reduce((sum, count) => sum + count, 0);
+      const expected = Object.entries({ catalogued, ...counts }).flatMap(([key, count]) => [
+        translate(locale, key),
+        count.toLocaleString(locale),
+      ]);
+      assert.deepEqual(
+        list.children.map((child) => child.text),
+        expected,
+      );
+      assert.match(list.children[1].attributes.get("style"), /text-align:right/u);
+    }
+    h.emit({ phase: "unavailable" });
+    assert.ok(!h.panel.metrics.children.some((child) => child.tag === "dl"));
+  }
 });
