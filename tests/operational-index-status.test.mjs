@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
-import { emptyCopiedFormatOutcomes } from "../core/coverage-contract.mjs";
+import { CURRENT_OUTCOMES, emptyCopiedFormatOutcomes } from "../core/coverage-contract.mjs";
 import statusApi from "../plugin/desktop/index-status.cjs";
+import { translate } from "../tools/internal/search-locale.cjs";
 import controls from "../plugin/desktop/copied-index-controls.cjs";
 import { ItemView, statusHost, panelText } from "./support/pilot-host-harness.mjs";
 
@@ -333,4 +334,152 @@ test("optional status registration failure unsubscribes, preserves unrelated vie
   assert.equal(h.item.listeners.size, 0);
   assert.equal(h.created, 0);
   assert.deepEqual(h.leaves, [foreign]);
+});
+
+test("overview pairs localized counts with distinct admitted and excluded labels", async (t) => {
+  for (const locale of ["en", "ru"]) {
+    const h = harness(t, locale);
+    h.item.listeners.get("click")();
+    await turn();
+    h.emit({
+      phase: "reconciled",
+      aggregate: {
+        status: "reconciled",
+        planned: 12345,
+        excluded: 4,
+        outcomes: { unsupported: 1, pending: 0, failed: -1 },
+        oversized: 2,
+        unsupported: 3,
+      },
+    });
+    const list = h.panel.metrics.children.find((child) => child.tag === "dl");
+    assert.ok(list);
+    const pairs = list.children.map(({ tag, text }) => [tag, text]);
+    const labels =
+      locale === "en"
+        ? ["catalogued", "excluded", "pending", "unsupported", "oversized", "unsupported files"]
+        : [
+            "в каталоге",
+            "исключено",
+            "ожидают",
+            "не поддерживаются",
+            "слишком больших",
+            "неподдерживаемых файлов",
+          ];
+    const values = [12345, 4, 0, 1, 2, 3].map((n) => n.toLocaleString(locale));
+    assert.deepEqual(
+      pairs,
+      labels.flatMap((label, i) => [
+        ["dt", label],
+        ["dd", values[i]],
+      ]),
+    );
+    for (const [i, label] of labels.entries()) {
+      assert.ok(h.item.title.includes(values[i] + " " + label));
+    }
+    h.emit({ phase: "paused" });
+    assert.ok(!h.panel.metrics.children.some((child) => child.tag === "dl"));
+  }
+});
+
+test("each format retains every outcome and its own localized total", async (t) => {
+  for (const locale of ["en", "ru"]) {
+    const h = harness(t, locale);
+    h.item.listeners.get("click")();
+    await turn();
+    const byFormat = emptyCopiedFormatOutcomes();
+    const outcomes = { ...byFormat.Markdown };
+    const formats = Object.keys(byFormat);
+    for (const [i, format] of formats.entries()) {
+      for (const [j, key] of CURRENT_OUTCOMES.entries()) {
+        const count = (i + 1) * 1_000_000_000 + j;
+        byFormat[format][key] = count;
+        outcomes[key] += count;
+      }
+    }
+    const planned = Object.values(outcomes).reduce((sum, count) => sum + count, 0);
+    h.emit({
+      phase: "reconciled",
+      aggregate: { status: "reconciled", planned, outcomes, byFormat },
+    });
+    const children = h.panel.metrics.children;
+    assert.equal(children.filter((child) => child.tag === "dl").length, 4);
+    const expectedPairs = [
+      ["catalogued", "complete", "empty", "partial", "pending", "failed", "unsupported"].flatMap(
+        (key) => [
+          translate(locale, key),
+          (key === "catalogued" ? planned : outcomes[key]).toLocaleString(locale),
+        ],
+      ),
+    ];
+    for (const format of formats) {
+      const index = children.findIndex((child) => child.text === format);
+      assert.ok(index >= 0);
+      const list = children[index + 1];
+      assert.equal(list.tag, "dl");
+      const counts = byFormat[format];
+      const catalogued = Object.values(counts).reduce((sum, count) => sum + count, 0);
+      const expected = Object.entries({ catalogued, ...counts }).flatMap(([key, count]) => [
+        translate(locale, key),
+        count.toLocaleString(locale),
+      ]);
+      expectedPairs.push(expected);
+    }
+    const view = h.panel;
+    const metrics = view.metrics;
+    const actions = view.contentEl.children[1].children[1];
+    const button = actions.children[0];
+    button.focus();
+    function checkLayout(stacked) {
+      const lists = metrics.children.filter((child) => child.tag === "dl");
+      assert.equal(lists.length, expectedPairs.length);
+      for (const [i, list] of lists.entries()) {
+        const style = list.attributes.get("style");
+        assert.match(style, /display:grid;/u);
+        assert.equal(
+          style.match(/grid-template-columns:([^;]+)/u)[1],
+          stacked ? "minmax(0,1fr)" : "minmax(0,1fr) fit-content(55%)",
+        );
+        assert.deepEqual(
+          list.children.map(({ tag, text }) => [tag, text]),
+          expectedPairs[i].map((text, index) => [index % 2 ? "dd" : "dt", text]),
+        );
+        for (const child of list.children) {
+          if (child.tag === "dd") assert.match(child.attributes.get("style"), /text-align:right/u);
+        }
+      }
+      assert.equal(view.contentEl.children[1].children[1].children[0], button);
+      assert.equal(actions.activeElement, button);
+    }
+    checkLayout(true);
+    const observer = metrics.observer;
+    for (const width of [245, 280, 320, 321, 480, 280, 480]) {
+      observer.resize(width);
+      checkLayout(width <= 320);
+    }
+    h.emit({
+      phase: "reconciled",
+      dirty: true,
+      aggregate: { status: "reconciled", planned, outcomes, byFormat },
+    });
+    assert.equal(metrics.observer, observer);
+    checkLayout(false);
+    if (locale === "en") {
+      await view.onClose();
+      assert.equal(metrics.observer, undefined);
+      await view.onOpen();
+      view.metrics.observer.resize(480);
+      observer.resize(245);
+      for (const list of view.metrics.children.filter((child) => child.tag === "dl")) {
+        assert.match(list.attributes.get("style"), /fit-content\(55%\)/u);
+      }
+    }
+    const active = view.metrics.observer;
+    h.emit({ phase: "unavailable" });
+    assert.ok(!view.metrics.children.some((child) => child.tag === "dl"));
+    h.status.dispose();
+    assert.equal(active.target.observer, undefined);
+    active.resize(245);
+    assert.equal(view.metrics, undefined);
+  }
 });

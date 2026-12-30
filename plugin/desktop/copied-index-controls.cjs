@@ -1,4 +1,4 @@
-const { translate } = require("../../tools/internal/search-locale.cjs");
+const { translate, searchLocale } = require("../../tools/internal/search-locale.cjs");
 const {
   COPIED_FORMATS,
   CURRENT_OUTCOMES,
@@ -39,11 +39,11 @@ const REASONS = {
   enrollment: "Worker start timed out",
 };
 
-function coverage(aggregate, tr) {
-  if (aggregate?.status !== "reconciled") return "";
+function coverage(aggregate, row) {
   const counts = [];
+  if (aggregate?.status !== "reconciled") return counts;
   const add = (value, label) => {
-    if (Number.isSafeInteger(value) && value >= 0) counts.push(`${value} ${tr(label)}`);
+    if (Number.isSafeInteger(value) && value >= 0) counts.push(row(label, value));
   };
   add(aggregate.planned, "catalogued");
   add(aggregate.excluded, "excluded");
@@ -51,9 +51,7 @@ function coverage(aggregate, tr) {
     add(aggregate.outcomes?.[key], key);
   add(aggregate.oversized, "oversized");
   add(aggregate.unsupported, "unsupported files");
-  return counts.length
-    ? `${tr("Last reconciliation")} · ${counts.join(" · ")} · ${tr(aggregate.completeWithinPlan === true ? "Complete within plan" : "Coverage incomplete")}`
-    : tr("Coverage unavailable");
+  return counts;
 }
 
 const COMPACT = {
@@ -86,37 +84,52 @@ function operationalStatusPresentation(snapshot, locale) {
     compact = tr("Reconciliation required");
     lines.push(tr("Reconciliation required · Resume to restore search"));
   }
-  if (phase === "reconciled") {
-    const aggregate = snapshot.aggregate;
-    const details = coverage(aggregate, tr) || tr("Coverage unavailable");
-    lines.push(details);
-    if (details === tr("Coverage unavailable")) compact = details;
-    else if (aggregate.completeWithinPlan !== true)
-      compact = tr("Reconciled · coverage incomplete");
+  const numbers = new Intl.NumberFormat(searchLocale(locale));
+  const row = (label, value) => ({ label: tr(label), value: numbers.format(value) });
+  const aggregate = phase === "reconciled" ? snapshot.aggregate : undefined;
+  const rows = coverage(aggregate, row);
+  const overview = { heading: tr("Index status"), lines };
+  const sections = [overview];
+  if (rows.length) {
+    const outcome = tr(
+      aggregate.completeWithinPlan === true ? "Complete within plan" : "Coverage incomplete",
+    );
+    if (aggregate.completeWithinPlan !== true) compact = tr("Reconciled · coverage incomplete");
+    sections.push({ heading: tr("Last reconciliation"), lines: [outcome], rows });
   } else {
     lines.push(tr("Coverage unavailable"));
+    if (phase === "reconciled") compact = tr("Coverage unavailable");
   }
   lines.push(tr("Corpus freshness and completeness: unverified"));
-  const sections = [{ heading: tr("Index status"), lines }];
   if (phase === "reconciled") {
-    const { byFormat, outcomes } = snapshot.aggregate ?? {};
-    const formatLines = validCopiedFormatOutcomes(byFormat, outcomes)
-      ? COPIED_FORMATS.map((format) => {
-          const counts = byFormat[format];
-          const total = CURRENT_OUTCOMES.reduce((sum, outcome) => sum + counts[outcome], 0);
-          return (
-            format +
-            " · " +
-            [
-              `${total} ${tr("catalogued")}`,
-              ...CURRENT_OUTCOMES.map((outcome) => `${counts[outcome]} ${tr(outcome)}`),
-            ].join(" · ")
-          );
-        })
-      : [tr("Format coverage unavailable")];
-    sections.push({ heading: tr("Coverage by format"), lines: formatLines });
+    const { byFormat, outcomes } = aggregate ?? {};
+    const formats = { heading: tr("Coverage by format"), lines: [] };
+    sections.push(formats);
+    if (validCopiedFormatOutcomes(byFormat, outcomes)) {
+      for (const format of COPIED_FORMATS) {
+        const counts = byFormat[format];
+        const total = CURRENT_OUTCOMES.reduce((sum, outcome) => sum + counts[outcome], 0);
+        sections.push({
+          heading: format,
+          lines: [],
+          rows: [row("catalogued", total), ...CURRENT_OUTCOMES.map((key) => row(key, counts[key]))],
+        });
+      }
+    } else {
+      formats.lines.push(tr("Format coverage unavailable"));
+    }
   }
   return { phase, compact, sections };
+}
+
+function tooltip({ sections }, tr) {
+  const lines = [...sections[0].lines];
+  const overview = sections[1];
+  if (overview?.rows) {
+    const counts = overview.rows.map(({ label, value }) => value + " " + label);
+    lines.splice(-1, 0, [overview.heading, ...counts, ...overview.lines].join(" · "));
+  }
+  return [...lines, tr("Open OKP index details")].join(". ") + ".";
 }
 
 // The status bar and right leaf share one projection and one owner subscription.
@@ -138,8 +151,8 @@ function registerOperationalIndexStatus(plugin, ItemView, owner, locale) {
     normalize: (value) => value,
     compact: (value) => value.compact,
     sections: (value) => value.sections,
-    tooltip: (value) =>
-      value.sections[0].lines.join(". ") + ". " + tr("Open OKP index details") + ".",
+    structured: true,
+    tooltip: (value) => tooltip(value, tr),
     current,
     mountControls: (parent, ownsView) =>
       mountIndexControls(parent, owner, ownsView, locale, () => surface.update(current())),
@@ -161,7 +174,7 @@ function mountIndexControls(parent, owner, current, locale = "en", update) {
     attr: {
       "aria-label": tr("Index controls"),
       style:
-        "display:grid; gap:6px; margin-bottom:12px; padding:9px 10px; border:1px solid var(--background-modifier-border); border-radius:8px; background:var(--background-secondary); color:var(--text-normal); font-size:var(--font-ui-small);",
+        "display:grid; gap:var(--size-2-3); margin-top:var(--size-4-3); padding:var(--size-4-2); min-width:0; border:1px solid var(--background-modifier-border); border-radius:8px; background:var(--background-secondary); color:var(--text-normal); font-size:var(--font-ui-small);",
     },
   });
   const progress = group.createEl("progress", {
@@ -210,7 +223,8 @@ function mountIndexControls(parent, owner, current, locale = "en", update) {
       text: tr(text),
       attr: {
         type: "button",
-        style: "height:auto; padding:5px 8px; white-space:normal; font-size:var(--font-ui-small);",
+        style:
+          "height:auto; max-width:100%; overflow-wrap:anywhere; padding:var(--size-4-1) var(--size-4-2); white-space:normal; font-size:var(--font-ui-small);",
       },
     });
     const click = async () => {
