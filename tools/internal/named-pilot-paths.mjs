@@ -18,7 +18,7 @@ function ownedStat(path, device, directory, optional = false) {
   if (
     stat.uid !== process.getuid() ||
     (stat.mode & 0o077) !== 0 ||
-    stat.dev !== device ||
+    (device !== undefined && stat.dev !== device) ||
     realpathSync(path) !== path ||
     (directory ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1)
   )
@@ -34,8 +34,8 @@ export function pilotLocation(root, allowOrdinary = false) {
     (!validMarkdownPilotRoot(root) && !(allowOrdinary && ordinaryRoot(root)))
   )
     throw Error("invalid-pilot-root");
-  const device = lstatSync(root).dev;
-  ownedStat(root, device, true);
+  // The owned root establishes the device for every child and sidecar.
+  const { dev: device } = ownedStat(root, undefined, true);
   const grant = ordinaryRoot(root)
     ? readGrant(root, practical ? allowOrdinary : undefined)
     : undefined;
