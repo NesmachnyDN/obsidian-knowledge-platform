@@ -234,7 +234,7 @@ function ownerOperations(options, session) {
       if (session.retire) {
         const unchanged = unchangedCopiedPlan(view, discovery, signal, token);
         if (unchanged) {
-          discovery.observed.verify();
+          discovery.observed.verify(true);
           memo.verifyCatalogue(prior, "finish-pressure", checkpoint);
           checkpoint();
           session.guard.check();
@@ -455,6 +455,7 @@ export async function maintainRestrictedWorker(
   discoverCopied,
   repair = false,
   retire,
+  checkFrames,
 ) {
   const profile = restrictedWorkerProfile(coordinates, paths, adapters, discoverCopied, repair);
   if (retire && (paths || typeof retire !== "function")) throw Error("invalid-restricted-owner");
@@ -474,6 +475,7 @@ export async function maintainRestrictedWorker(
       discovery.unchanged ??
       (await reconcileRestricted(view, discovery, discovery.observed, discovery.authority, signal));
     signal?.throwIfAborted();
+    checkFrames?.();
     owner.retireDiscovery();
     signal?.throwIfAborted();
     return receipt;

@@ -147,26 +147,30 @@ async function bindCopiedRead(visible) {
       generation[0].dev,
     );
   }
+  // The physical pin remains checkable after disposal closes the reader.
+  function verifyPin() {
+    const current = snapshot();
+    unchanged(initial.proof.observed, current.proof.observed);
+    requireAccess(
+      current.proof.root === initial.proof.root &&
+        current.proof.token === initial.proof.token &&
+        current.grant.stamp === initial.grant.stamp,
+    );
+    checkMapping();
+    if (ticket) checkPortableWorker(ticket, initial.proof.root);
+    if (generation) {
+      const stamp = pilotIndexStamp(current.proof.root, COPIED_CORPUS_PROFILE);
+      if (stamp[2]) verifyIndexOpen(generation, stamp);
+      else verifyIndexStamp(generation, stamp);
+      requireAccess(!stamp[1] || stamp[1].size === 0n);
+      unchanged(lease, leaseStamp());
+    }
+  }
   function check() {
     try {
       requireAccess(!retired);
-      const current = snapshot();
-      unchanged(initial.proof.observed, current.proof.observed);
-      requireAccess(
-        current.proof.root === initial.proof.root &&
-          current.proof.token === initial.proof.token &&
-          current.grant.stamp === initial.grant.stamp,
-      );
-      checkMapping();
-      if (ticket) checkPortableWorker(ticket, initial.proof.root);
+      verifyPin();
       authority?.checkCoordinates();
-      if (generation) {
-        const stamp = pilotIndexStamp(current.proof.root, COPIED_CORPUS_PROFILE);
-        if (stamp[2]) verifyIndexOpen(generation, stamp);
-        else verifyIndexStamp(generation, stamp);
-        requireAccess(!stamp[1] || stamp[1].size === 0n);
-        unchanged(lease, leaseStamp());
-      }
     } catch {
       close();
       throw Error("REVOKED");
@@ -218,6 +222,7 @@ async function bindCopiedRead(visible) {
         generation ??= pilotIndexStamp(initial.proof.root, COPIED_CORPUS_PROFILE);
         lease ??= leaseStamp();
         check();
+        return verifyPin;
       },
       close,
     },

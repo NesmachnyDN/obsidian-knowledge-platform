@@ -23,11 +23,11 @@ const WORKER_FAILURES = new Map([
 async function reconcile(token, runWindow, requireAdmission, reader, diagnose, retire) {
   requireAdmission();
   diagnose("worker");
-  let reply,
-    authorized = false;
+  let reply, barrier;
   async function authorize() {
+    barrier = "requested";
     await retire();
-    authorized = true;
+    barrier = "granted";
   }
   try {
     reply = await runWindow(token, undefined, retire && authorize);
@@ -36,7 +36,9 @@ async function reconcile(token, runWindow, requireAdmission, reader, diagnose, r
       diagnose("enrollment");
       throw error;
     }
-    reader.markUncertain();
+    // The launcher reports this denial only after confirmed child close.
+    const denied = barrier === "requested" && reader.isRetired();
+    if (!denied || error?.message !== "MAINTENANCE_FAILED") reader.markUncertain();
     diagnose(WORKER_FAILURES.get(error?.message) ?? "worker");
     throw Error("MAINTENANCE_FAILED");
   }
@@ -44,7 +46,7 @@ async function reconcile(token, runWindow, requireAdmission, reader, diagnose, r
   if (
     !validMaintenanceReply(reply, { op: "reconcile", token }, true, COPIED_CORPUS_PROFILE) ||
     !reply.result ||
-    (retire && !authorized && !validReadOnlyReply(reply, token))
+    (retire && barrier !== "granted" && !validReadOnlyReply(reply, token))
   )
     throw Error("MAINTENANCE_FAILED");
   requireAdmission();
@@ -124,7 +126,8 @@ function canDisclose({ disposed, pending, dirty, phase, reader, admitted }) {
   }
 }
 
-function checkAdmission(admitted) {
+function checkAdmission(admitted, diagnose) {
+  diagnose("admission");
   if (admitted() !== true) throw Error("REVOKED");
 }
 
@@ -161,6 +164,7 @@ function createWindowRunner({
   diagnose,
   disposed,
   offerRetry,
+  pinWrite,
 }) {
   let retryToken;
   let retryUsed = false;
@@ -173,9 +177,11 @@ function createWindowRunner({
     requireAdmission();
     return token;
   }
-  async function runWindowChecked(token, retire) {
+  async function runWindowChecked(token, retire, discovering) {
+    const verify = pinWrite?.(token, discovering);
+    const authorize = retire && (() => retire(verify));
     try {
-      return await reconcile(token, runWindow, requireAdmission, reader, diagnose, retire);
+      return await reconcile(token, runWindow, requireAdmission, reader, diagnose, authorize);
     } catch (error) {
       if (!(error instanceof RetiredEnrollmentTimeout) || retryUsed || disposed()) throw error;
       // The launcher proved no request was sent. Withdraw any retained reader first.
@@ -215,11 +221,14 @@ async function runWindows({
   diagnose,
   requireAdmission,
 }) {
-  async function retire() {
+  async function retire(verify) {
     if (state.disposed) throw Error("REVOKED");
+    const retained = !verify || state.phase !== "discovering" || state.canDiscover();
     if (state.phase === "discovering") setPhase("indexing");
     diagnose("readerRetirement");
     await reader.retire();
+    if (!retained) throw Error("REVOKED");
+    await verify?.();
     if (state.disposed) throw Error("REVOKED");
     requireAdmission();
   }
@@ -232,12 +241,8 @@ async function runWindows({
     async (current) => {
       const discovering = state.phase === "discovering";
       if (!discovering && !reader.isRetired()) await retire();
-      // Desktop startup also uses the proved fast path, with search fenced
-      // until the first generation has been admitted.
-      const reply = await windows.run(
-        current,
-        state.operational || discovering ? retire : undefined,
-      );
+      const barrier = state.operational || discovering ? retire : undefined;
+      const reply = await windows.run(current, barrier, discovering);
       if (discovering && reply.result.status === "paused") {
         state.dirty = true;
         await retire();
@@ -248,9 +253,9 @@ async function runWindows({
   );
 }
 
-async function retainOrRestore({ reader, state, canDiscover, requireAdmission, diagnose }, token) {
+async function retainOrRestore({ reader, state, requireAdmission, diagnose }, token) {
   if (!reader.isRetired()) {
-    if (!canDiscover()) throw Error("REVOKED");
+    if (!state.canDiscover()) throw Error("REVOKED");
     return;
   }
   requireAdmission();
@@ -265,7 +270,6 @@ async function runPlan({
   reader,
   windows,
   handoff,
-  canDiscover,
   setPhase,
   snapshot,
   diagnose,
@@ -283,14 +287,10 @@ async function runPlan({
       setPhase("finalizing");
       await reader.retire();
     }
-    // A checkpoint can precede discovery of a new source. Only a completed
-    // plan can clear a pending change or the fence established at startup.
+    // Only a completed plan can clear a pending change or startup fence.
     const coveredRevision = coveredRevisionFor(result, observed, state.dirty, state.revision);
     if (coveredRevision === state.revision) {
-      await retainOrRestore(
-        { reader, state, canDiscover, requireAdmission, diagnose },
-        currentToken,
-      );
+      await retainOrRestore({ reader, state, requireAdmission, diagnose }, currentToken);
     }
     if (state.disposed) return snapshot();
     state.dirty = coveredRevision !== state.revision;
@@ -336,9 +336,9 @@ function statusSnapshot(state, reason) {
   };
 }
 
-function initialPhase(pending, state, reader, canDiscover) {
-  if (pending || state.dirty || reader.isRetired()) return "indexing";
-  return canDiscover() ? "discovering" : "indexing";
+function initialPhase(pending, state, reader) {
+  if (pending || !state.aggregate || state.dirty || reader.isRetired()) return "indexing";
+  return state.canDiscover() ? "discovering" : "indexing";
 }
 
 function createCopiedIndexCoordinator({
@@ -351,12 +351,14 @@ function createCopiedIndexCoordinator({
   report = () => {},
   requireReconciliation = false,
   canDiscover = () => false,
+  pinWrite,
 }) {
   const state = {
     phase: requireReconciliation ? "paused" : "idle",
     aggregate: null,
     disposed: false,
     operational: requireReconciliation,
+    canDiscover,
     dirty: requireReconciliation,
     revision: 0,
   };
@@ -366,10 +368,7 @@ function createCopiedIndexCoordinator({
   const diagnose = (stage) => {
     reason = stage;
   };
-  const requireAdmission = () => {
-    diagnose("admission");
-    checkAdmission(admitted);
-  };
+  const requireAdmission = () => checkAdmission(admitted, diagnose);
   const snapshot = () => statusSnapshot(state, reason);
   function emit() {
     try {
@@ -395,6 +394,7 @@ function createCopiedIndexCoordinator({
   const windows = createWindowRunner({
     readReceipt,
     runWindow,
+    pinWrite,
     requireAdmission,
     reader,
     diagnose,
@@ -414,7 +414,7 @@ function createCopiedIndexCoordinator({
       windows.consumeRetry();
     }
     pauseRequested = false;
-    state.phase = initialPhase(pending, state, reader, canDiscover);
+    state.phase = initialPhase(pending, state, reader);
     state.aggregate = null;
     pending ??= Promise.resolve()
       .then(() =>
@@ -423,7 +423,6 @@ function createCopiedIndexCoordinator({
           reader,
           windows,
           handoff,
-          canDiscover,
           setPhase,
           snapshot,
           diagnose,

@@ -32,7 +32,6 @@ import {
 } from "../tools/internal/markdown-maintenance-protocol.mjs";
 import { cacheRoot } from "../tools/internal/ordinary-grant.mjs";
 import { context, markdownCopy } from "./support/copied-corpus.mjs";
-
 const token = "a".repeat(64);
 const next = "b".repeat(64);
 const request = { op: "reconcile", token };

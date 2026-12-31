@@ -27,12 +27,19 @@ function start() {
   serveMaintenance(root, reconcile, true, true);
 }
 
-async function reconcile(root, request, retire) {
+async function reconcile(root, request, retire, checkFrames) {
   if (!validCopiedMaintenanceRequest(request)) return { error: "BAD_REQUEST" };
   requireCopiedNativeEnrollment("/pilot/Copy/Notes");
   const adapters = createCopiedNativeAdapters(root);
   armCopiedRotation(root, request.token);
-  const receipt = await maintainCopiedCorpus(root, request, adapters, undefined, retire);
+  const receipt = await maintainCopiedCorpus(
+    root,
+    request,
+    adapters,
+    undefined,
+    retire,
+    checkFrames,
+  );
   return copiedMaintenanceReply(receipt, request);
 }
 

@@ -17,10 +17,21 @@ export function serveMaintenance(root, execute, ordinary = false, discovery) {
     received = 0,
     finished = false,
     failed = false;
+  let reader;
+  function invalidTail() {
+    reader?.end();
+    return failed || input.readableLength > 0;
+  }
+  function checkFrames() {
+    if (invalidTail()) throw Error("BAD_REQUEST");
+  }
   function finish(reply) {
     if (finished) return;
     finished = true;
-    if (discovery) input.destroy();
+    if (discovery) {
+      if (invalidTail()) reply = { error: "BAD_REQUEST" };
+      input.destroy();
+    }
     output.end(encodeFrame(reply, MAX_RESPONSE_BYTES));
   }
   if (!supportedRuntime()) {
@@ -35,18 +46,19 @@ export function serveMaintenance(root, execute, ordinary = false, discovery) {
       try {
         if (retire) await Promise.resolve();
         if (failed) throw Error("BAD_REQUEST");
-        finish(await execute(root, request, retire));
+        finish(await execute(root, request, retire, retire && checkFrames));
       } catch {
         finish({ error: "MAINTENANCE_FAILED" });
       }
     }
     function requestWrite() {
+      checkFrames();
       if (failed || permission || approval || input.readableEnded) throw Error("BAD_REQUEST");
       permission = Promise.withResolvers();
       output.write(encodeFrame({ op: "write", token: request.token }, MAX_RESPONSE_BYTES));
       return permission.promise;
     }
-    const reader = frameReader(
+    reader = frameReader(
       MAX_REQUEST_BYTES,
       (value) => {
         if (request !== undefined) {

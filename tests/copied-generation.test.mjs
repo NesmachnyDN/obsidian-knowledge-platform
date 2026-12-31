@@ -1,3 +1,8 @@
+import { PassThrough } from "node:stream";
+import { serveMaintenance } from "../tools/internal/maintenance-worker-entry.mjs";
+import { encodeFrame } from "../tools/internal/fixture-stdio-frames.mjs";
+import { MAX_REQUEST_BYTES } from "../tools/fixture-child-protocol.mjs";
+import { copiedMaintenanceReply } from "../tools/internal/copied-maintenance-reply.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
@@ -15,6 +20,7 @@ import {
   expireDiscovery,
   measureWindow,
   withDatabase,
+  walkStatus,
 } from "./support/copied-corpus.mjs";
 
 test("generation discovery on the 1002-source mixed fixture retains search and processes only changes", async (t) => {
@@ -117,6 +123,80 @@ async function markdownGeneration(t) {
   const initial = await run(token);
   return { root, notes, run, initial };
 }
+
+function serveChild(child, root, execute) {
+  const input = Object.getOwnPropertyDescriptor(process, "stdin");
+  const output = Object.getOwnPropertyDescriptor(process, "stdout");
+  try {
+    Object.defineProperty(process, "stdin", { value: child.stdin, configurable: true });
+    Object.defineProperty(process, "stdout", { value: child.stdout, configurable: true });
+    serveMaintenance(root, execute, true, true);
+  } finally {
+    Object.defineProperty(process, "stdin", input);
+    Object.defineProperty(process, "stdout", output);
+  }
+}
+
+for (const eof of [false, true]) {
+  test(`worker rejects split trailing bytes before walk retirement, EOF=${eof}`, async (t) => {
+    const { root, initial } = await markdownGeneration(t);
+    const child = { stdin: new PassThrough(), stdout: new PassThrough() };
+    const adapters = { batchedPdfExtractor: assert.fail, docxExtractor: assert.fail };
+    const done = Promise.withResolvers();
+    serveChild(child, root, async (_, request, retire, checkFrames) => {
+      try {
+        await new Promise(setImmediate);
+        const result = await writeCopiedCorpus(
+          root,
+          request.token,
+          undefined,
+          restrictedWorkBudget(),
+          adapters,
+          discoverCopied,
+          false,
+          retire,
+          checkFrames,
+        );
+        return copiedMaintenanceReply(result, request);
+      } finally {
+        done.resolve();
+      }
+    });
+    const chunks = [];
+    child.stdout.on("data", (chunk) => chunks.push(chunk));
+    const first = encodeFrame({ op: "discover", token: initial.token }, MAX_REQUEST_BYTES);
+    const tail = encodeFrame({ op: "write", token: initial.token }, MAX_REQUEST_BYTES);
+    child.stdin.write(first.subarray(0, 3));
+    child.stdin.write(first.subarray(3));
+    child.stdin.write(tail.subarray(0, 2));
+    child.stdin.write(tail.subarray(2, 7));
+    if (eof) child.stdin.end();
+    await done.promise;
+    await new Promise(setImmediate);
+    assert.equal(walkStatus(root).state?.phase, "ready");
+    assert.deepEqual(JSON.parse(Buffer.concat(chunks).subarray(4)), { error: "BAD_REQUEST" });
+  });
+}
+
+test("unchanged generation reports pressure on consecutive live sweep expiries", async (t) => {
+  const { root, run, initial } = await markdownGeneration(t);
+  const retire = t.mock.fn(async () => {});
+  const expire = () =>
+    expireDiscovery(
+      t,
+      (token, signal) => run(token, signal, retire),
+      initial.token,
+      "boundedUnit",
+      2,
+      true,
+    );
+  await expire();
+  assert.equal(retire.mock.callCount(), 0);
+  assert.equal(walkStatus(root).state.pressure, "completion");
+  await assert.rejects(expire(), /discovery-window-pressure/u);
+  assert.equal(retire.mock.callCount(), 1);
+  assert.deepEqual((await run(initial.token, undefined, retire)).summary, initial.summary);
+});
 
 test("generation discovery rotates membership only after reader retirement", async (t) => {
   const { root, notes, run, initial } = await markdownGeneration(t);

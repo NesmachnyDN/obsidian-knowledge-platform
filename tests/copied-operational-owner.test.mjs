@@ -123,6 +123,7 @@ function fixture(withDiscovery = false) {
     },
   };
   const read = {
+    checkCopiedMapping: async () => () => {},
     copiedSnapshot() {
       if (++state.snapshots === state.failSnapshot) throw Error("private");
       return {
@@ -147,7 +148,7 @@ function fixture(withDiscovery = false) {
           profile: COPIED_CORPUS_PROFILE,
           sourceRoot: "/pilot/Copy/Notes",
           pinFile() {},
-          pinGeneration: state.withDiscovery ? () => {} : undefined,
+          pinGeneration: state.withDiscovery ? () => () => {} : undefined,
           check() {
             if (closed || token !== state.token) throw Error("REVOKED");
           },
@@ -253,7 +254,7 @@ test("desktop discovery serves a guarded query through the real copied registrat
         assert.equal(token, bound);
       },
       close() {},
-      pinGeneration() {},
+      pinGeneration: () => operations.check,
       pinFile() {
         return operations.check;
       },
@@ -316,6 +317,7 @@ test("desktop discovery serves a guarded query through the real copied registrat
   });
   const { createCopiedOperationalOwner } = load("copied-operational-owner", {
     "./copied-read.cjs": {
+      checkCopiedMapping: async () => () => {},
       copiedSnapshot: () => ({
         proof: { root: copy.root, token, observed: token },
         grant: { stamp: "grant" },
@@ -405,6 +407,7 @@ test("retire the exact reader before writing, pause at the boundary, rebind and 
   h.state.entered = Promise.withResolvers();
   h.state.window = Promise.withResolvers();
   h.state.result = { status: "paused" };
+  h.state.withDiscovery = true;
   const run = owner.start();
   assert.equal(owner.start(), run);
   assert.equal(owner.checkAdmission(), false);
@@ -423,7 +426,9 @@ test("retire the exact reader before writing, pause at the boundary, rebind and 
   assert.deepEqual(results, [2]);
   h.state.writer = undefined;
   h.state.result = complete;
-  assert.equal((await owner.resume()).phase, "reconciled");
+  const resumed = owner.resume();
+  assert.equal(owner.snapshot().phase, "indexing");
+  assert.equal((await resumed).phase, "reconciled");
   assert.equal(owner.checkAdmission(), true);
   assert.deepEqual(phases, [
     "indexing",
@@ -732,10 +737,10 @@ test("grant replacement during bind closes the partial reader", async () => {
 
 for (const [reason, fault, cleanup] of [
   ["readerPin", { failPin: 1 }],
-  ["readerSnapshot", { failSnapshot: 1 }],
+  ["readerSnapshot", { failSnapshot: 3 }],
   ["readerBind", { failBind: true }],
   ["readerRepin", { failPin: 2 }, ["close:1"]],
-  ["readerVerification", { failSnapshot: 2 }, ["close:1"]],
+  ["readerVerification", { failSnapshot: 4 }, ["close:1"]],
   ["readerRegistration", { failRegistration: true }, ["close:1"]],
   ["readerAdmission", { failAdmission: true }, ["revoke:1", "close:1"]],
 ]) {

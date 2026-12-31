@@ -1,4 +1,4 @@
-const { bindCopiedRead, copiedSnapshot } = require("./copied-read.cjs");
+const { bindCopiedRead, copiedSnapshot, checkCopiedMapping } = require("./copied-read.cjs");
 const { createCopiedOperationalReceipt } = require("./copied-operational-receipt.cjs");
 const { createCopiedIndexCoordinator } = require("./copied-index-coordinator.cjs");
 const { registerCopiedReadPilot } = require("../synthetic/observed-pilot.cjs");
@@ -21,6 +21,16 @@ function requireAccess(condition) {
   if (!condition) throw Error("REVOKED");
 }
 
+function verifyReceipt(accepted, expected) {
+  const current = copiedSnapshot();
+  unchanged(accepted.proof.observed, current.proof.observed);
+  requireAccess(
+    current.proof.root === accepted.proof.root &&
+      current.proof.token === expected &&
+      current.grant.stamp === accepted.grant.stamp,
+  );
+}
+
 async function bindReader({ expected, receipt, available, own, Modal, plugin, Notice, diagnose }) {
   requireAccess(available());
   diagnose("readerPin");
@@ -37,13 +47,7 @@ async function bindReader({ expected, receipt, available, own, Modal, plugin, No
   requireAccess((await receipt.pinReceipt()) === expected);
   requireAccess(available());
   diagnose("readerVerification");
-  const current = copiedSnapshot();
-  unchanged(accepted.proof.observed, current.proof.observed);
-  requireAccess(
-    current.proof.root === accepted.proof.root &&
-      current.proof.token === expected &&
-      current.grant.stamp === accepted.grant.stamp,
-  );
+  verifyReceipt(accepted, expected);
   bound.operations.check();
   diagnose("readerRegistration");
   try {
@@ -134,6 +138,21 @@ function canRetain(reader, revoke) {
     revoke();
     return false;
   }
+}
+
+function pinWrite(token, slot, discovering) {
+  const initial = copiedSnapshot();
+  requireAccess(initial.proof.token === token);
+  const verify = discovering ? slot.current().pinGeneration() : undefined;
+  if (discovering) requireAccess(typeof verify === "function");
+  // The active worker occupies the group. Recheck the presentation and
+  // original receipt without running the empty-group publication protocol.
+  return async () => {
+    const checkMapping = await checkCopiedMapping();
+    verifyReceipt(initial, token);
+    verify?.();
+    checkMapping();
+  };
 }
 
 async function createCopiedOperationalOwner(Modal, plugin, Notice) {
@@ -260,6 +279,7 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
     requireAccess(admitted());
     index = createCopiedIndexCoordinator({
       requireReconciliation: true,
+      pinWrite: (token, discovering) => pinWrite(token, slot, discovering),
       canDiscover: () =>
         canRetain(slot.current(), () => {
           failed = true;
