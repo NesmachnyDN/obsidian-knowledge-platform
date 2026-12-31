@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { context, markdownCopy, retainIndexWal } from "./support/copied-corpus.mjs";
+import { openCopiedCorpusReader } from "../tools/internal/copied-corpus.mjs";
+import { q } from "./support/markdown-pilot.mjs";
 import fs from "node:fs";
 import { EventEmitter } from "node:events";
 import { retireUnboundReader } from "../tools/internal/owned-reader-launch.mjs";
@@ -74,19 +78,27 @@ function stageRotation({ base, directory, catalog, record, state }, renamed) {
   }
 }
 
-function generationFiles(other, catalog) {
+function generationFiles(other, catalog, indexRoot) {
+  const paths = require("../tools/internal/named-pilot-paths.mjs");
+  const lease = require("../tools/internal/restricted-lease.mjs");
   return {
     "../../tools/internal/named-pilot-paths.mjs": {
-      ...require("../tools/internal/named-pilot-paths.mjs"),
-      pilotIndexStamp: () => [fs.lstatSync(other, { bigint: true }), null, null, null],
+      ...paths,
+      pilotIndexStamp: (_, profile) =>
+        indexRoot
+          ? paths.pilotIndexStamp(indexRoot, profile)
+          : [fs.lstatSync(other, { bigint: true }), null, null, null],
     },
     "../../tools/internal/restricted-lease.mjs": {
-      privateRestrictedMetadataFile: () => fs.lstatSync(catalog, { bigint: true }),
+      privateRestrictedMetadataFile: (_, device) =>
+        indexRoot
+          ? lease.privateRestrictedMetadataFile(join(indexRoot, "restricted-lease.sqlite"), device)
+          : fs.lstatSync(catalog, { bigint: true }),
     },
   };
 }
 
-function fixture(t) {
+function fixture(t, copy) {
   const base = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "okp-receipt-")));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   const directory = join(base, "control");
@@ -96,10 +108,10 @@ function fixture(t) {
   const record = join(directory, "rotation.json");
   fs.writeFileSync(catalog, '{"version":1,"sources":[]}\n', { mode: 0o600 });
   fs.mkdirSync(directory, { mode: 0o700 });
-  fs.writeFileSync(path, canonical(a), { mode: 0o600 });
+  fs.writeFileSync(path, canonical(copy?.token ?? a), { mode: 0o600 });
   fs.writeFileSync(other, "untouched", { mode: 0o600 });
   const state = {
-    token: a,
+    token: copy?.token ?? a,
     empty: true,
     grant: { vault, subtree: "Notes", sources: `${vault}/Notes`, stamp: "original" },
     syncs: [],
@@ -192,7 +204,7 @@ function fixture(t) {
     "node:fs/promises": {
       opendir: (name, options) => fs.promises.opendir(translate(name), options),
     },
-    ...generationFiles(other, catalog),
+    ...generationFiles(other, catalog, copy?.root),
     "../../tools/internal/portable-worker.mjs": {
       admitPortableWorker: async () => ({}),
       checkPortableWorker() {},
@@ -629,6 +641,45 @@ for (const name of ["receipt", "mapping", "index", "lease"]) {
     assert.equal(approved, false);
   });
 }
+
+test("fresh generation pin and counted search after copied WAL recovery", async (t) => {
+  const { vault, notes } = context(t);
+  fs.writeFileSync(join(notes, "a.md"), "RECOVERY");
+  const copy = await markdownCopy(vault);
+  const initial = await copy.run(copy.token);
+  const search = () => {
+    const reader = openCopiedCorpusReader(copy.root, initial.token);
+    try {
+      const query = { ...q("RECOVERY"), selection: { kind: "sources", offset: 0, count: true } };
+      return reader.search(query, "verified", true);
+    } finally {
+      reader.close();
+    }
+  };
+  const expected = search();
+  assert.equal(expected.window.total, 1);
+  const release = retainIndexWal(copy.root);
+  release();
+  const index = join(copy.root, "index.sqlite");
+  const idle = new DatabaseSync(index, { readOnly: true });
+  try {
+    idle.prepare("SELECT count(*) FROM source").get();
+    const result = await copy.run(initial.token);
+    assert.deepEqual(result.summary, initial.summary);
+    assert.equal(result.changes.unchanged, 1);
+  } finally {
+    idle.close();
+  }
+  const bytes = fs.statSync(index + "-wal", { throwIfNoEntry: false })?.size ?? 0;
+  t.diagnostic("WAL after retirement " + bytes);
+  const h = fixture(t, { root: copy.root, token: initial.token });
+  const bound = await h.bind();
+  t.after(bound.operations.close);
+  const verify = bound.operations.pinGeneration();
+  assert.equal(bytes, 0);
+  assert.deepEqual(search(), expected);
+  verify();
+});
 
 test("reader generation pin rejects replacement of the index or lease", async (t) => {
   for (const name of ["other", "identity.json"]) {

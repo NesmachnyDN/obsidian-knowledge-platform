@@ -198,6 +198,33 @@ revision. Each newly opened reader must pass its full guarded proof before
 any result. The ordinary per-source commits become visible to desktop
 search together at that boundary.
 
+### Writer handoff after reconciliation (#256, #253)
+
+A writable connection can close successfully while a read-only connection
+keeps SQLite from running its last-close checkpoint. A later read-only close
+can leave that WAL in place. The desktop generation pin requires an absent
+or empty WAL. A complete coverage summary alone cannot establish that condition.
+
+For a full copied reconciliation, the existing owner binds the main file and
+sidecars at open. After the retirement barrier and normal coverage checks,
+it verifies the lease, grant, catalogue, version, storage and file identities.
+For a nonempty WAL it requests one SQLite TRUNCATE checkpoint on the same
+connection with zero busy timeout. A retained discovery reader requires a
+clean WAL throughout and never triggers this operation. Busy, incomplete or
+unknown results prevent a reconciled reply. The writer verifies the physical
+WAL and rechecks the sealed files after closing the connection, still under
+the lease. SQLite may remove its own empty sidecars at close.
+
+The synthetic regression in `tests/copied-operational-receipt.test.mjs`
+holds an idle read-only connection over ordinary reconciliation, then checks
+the desktop pin and fresh counted search. `tests/copied-generation.test.mjs`
+and `tests/copied-corpus.test.mjs` cover busy snapshots, late replacement,
+interruption and replay. This uses the existing Apache-2.0 owner and
+Node 22.24.0 SQLite 3.54.1 (public domain). The checkpoint can write pending
+pages within the existing worker deadline. Synthetic evidence does not
+identify the installed connection history or qualify timing. Recovery and
+rollback follow ADR-0003 with the canonical index and originals preserved.
+
 ## Local native adapters
 
 For the [#188 owner decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/188#issuecomment-8133537273),
