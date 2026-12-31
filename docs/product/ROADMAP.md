@@ -239,6 +239,8 @@ lifecycle and the existing synthetic/strict audit contracts.
 
 [Owner priority](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8228367838) and [installed observations](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8228695720) guide the following sequence.
 
+[Actual #266 PREPROD](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8244391337) remains **HOST_TIMING_HOLD**. The [writer discovery and handoff screen](../implementation/discovery-handoff-256.md) found no material warm gain. Keep the existing writer and disclosure fences. Next, separately authorize phase measurements on the existing pilot from startup through the first verified counted query, including search availability during reconciliation.
+
 - **P1** — Qualify [fresh reader initialization](../implementation/reader-initialization-256.md) through the first verified counted query on the existing pilot. The synthetic dense PDF proof improved. Next, evaluate safe no-write discovery overlap using the [logical CQRS PoC](../implementation/cqrs-poc-256.md) and require separate ADR approval and exact acceptance before changing disclosure. Keep reader retirement, the publication barrier and full proof after peer changes. Use new evidence for writer work after the [coordinate measurements](../implementation/reconcile-performance-256.md). Target warm reconciliation within five seconds. A ten-second fallback requires evidence and a recorded decision.
 - **P2** — Evaluate targeted Properties indexes and FTS5 changes against measured plans, selectivity and write costs.
 - **P3** — Consider another engine only if causal measurements establish an engine bottleneck.
