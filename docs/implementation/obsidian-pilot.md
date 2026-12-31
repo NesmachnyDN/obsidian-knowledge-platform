@@ -1507,3 +1507,190 @@ Rollback starts by omitting the sink. For package rollback, confirm retirement
 and recover the current receipt under the existing procedures, then restore
 the complete previously admitted package through protected delivery. Keep
 the canonical index and originals. Never mix parent and child revisions.
+
+### Installed caller qualification (#256)
+
+The [owner continuation](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8256054751)
+and [author dispatch](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8256158863)
+cover CAP/AC-01, 02 and 08 on base `17fbe2b83f6a99d76c66f591b1e9e32e5cfd9c07`.
+Reuse the Apache-2.0 [artifact verifier](../../tools/local-plugin.mjs),
+[native admission](../../tools/internal/native-host.mjs), installed
+[owner](../../plugin/desktop/copied-operational-owner.cjs) and
+[event binding](../../plugin/desktop/copied-index-controls.cjs).
+The [caller](../../tests/support/copied-phase-qualification.mjs) stays in
+the trusted checkout outside the artifact. Its [focused checks](../../tests/copied-phase-qualification.test.mjs)
+exercise admission refusal, independent writer checks, drain ordering and
+event teardown with synthetic inputs. The #272 enrollment hold requires
+actual installed evidence. Ordinary TEST took 0.971 s for reconciliation
+and 2.964 s for launch. The #270 PREPROD comparison remains 17.793 s warm
+and 38.497 s cold.
+
+1. After independent exact review, required CI, protected delivery and
+   post-merge CI, start with the existing isolated TEST and synthetic input.
+   Pin the delivered commit, complete installed artifact, independent
+   integrity digest, runtime and host environment. Run the existing
+   `tools/local-plugin.mjs verify` against the installation before launching.
+   Keep the package immutable. The existing launchers lack the support
+   mount ([host preflight](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8256320924)).
+   Obtain explicit host approval for a single session-only addition to the
+   existing isolated launch arguments, `--ro-bind "$reviewed" /okp-qualification`.
+   Use an immutable, verified export of the delivered public tracked tree
+   at `reviewed`, including the caller and its relative imports from
+   `plugin`, `tools` and `core`. Check the exact tree against the reviewed
+   commit before launch. Exclude Git metadata, untracked files, private
+   data, links outside the tree and writable aliases. Require a single
+   read-only mount with no submounts in the renderer. Keep all existing
+   isolation, package and native mounts. No writable scratch substitute,
+   launcher edit or copy into the plugin. Retire the temporary mount with
+   the session. Without approved delivery, stop before invoking support.
+   Confirm the existing native scope, fixed mounts,
+   exclusive writer group, grant, receipt, canonical index and resource
+   limits. Require one renderer and one operator. Exclude concurrent
+   commands, edits, reloads, shutdown and other owners during the trial.
+2. In the ordinary installed session, complete reconciliation and verify
+   counted search and original navigation. Close the search surface and
+   wait for idle workers. This positive witness matters because the entry
+   can also settle retirement without a successful bind. In the same
+   renderer, first verify that the existing trusted local CLI can await
+   an async expression and resolve the host's own `require("obsidian")`
+   and the reviewed support module. Check the actual loaded OKP reference
+   against that renderer's app, Plugin class, manifest, adapter and OKP
+   retirement getter. The lookup must be a witnessed read-only inspection
+   on this exact host. For example, where the operator has observed
+   `app.plugins.getPlugin("okp-basic-search")` returning the active instance,
+   verify that lookup twice in a local CLI preflight before using it.
+   Never use the manager for lifecycle transitions. If the live reference,
+   host exports, awaited execution or ordinary restoration cannot be
+   established, stop before unloading. Substitute the independent installed
+   package digest for `digest` locally in both expressions.
+
+   [The builder](../../tools/local-plugin.mjs) writes `main.js` as the exact
+   [desktop entry](../../plugin/desktop/entry.cjs) followed by
+   `module.exports = module.exports.createDesktopPlugin(require("obsidian"));`.
+   The caller compares those bytes after full verification. It requires the
+   already loaded CommonJS main export to own the live instance's prototype
+   and unload method, and that module's `require("obsidian")` to return the
+   same API object as the CLI. The entry's `loadOperationalPayload` requires
+   the absolute installed owner and controls paths under `payload/plugin/desktop`.
+   For each, the caller checks the canonical filename, the unique loaded
+   child of that main, the identical module in the caller's read-only cache
+   lookup and the same exports through ordinary resolution. This ties
+   `createCopiedOperationalOwner` to the same module-local `reserved` flag.
+   If the host evaluates the entry in a separate wrapper, hides its module
+   graph, resolves a different API or fails any identity check, stop with
+   the ordinary owner intact. Never load a second main, inject a loader,
+   change cache entries or infer identity from filenames alone.
+
+   ```js
+   (async () => {
+     try {
+       const api = require("obsidian");
+       const active = app.plugins.getPlugin("okp-basic-search");
+       const support = require("/okp-qualification/tests/support/copied-phase-qualification.mjs");
+       if (typeof support.qualify !== "function" || typeof support.preflight !== "function")
+         return false;
+       if (active.app !== app || (await support.preflight(active, api, digest)) !== true)
+         return false;
+       return (
+         active === app.plugins.getPlugin("okp-basic-search") && active.retirement === undefined
+       );
+     } catch {
+       return false;
+     }
+   })();
+   ```
+
+3. Only after literal `true`, use one awaited local expression with the
+   same verified lookup.
+   Keep the result local until all acceptance checks pass. Use the host's
+   existing trusted invocation only. No global bindings or persistent
+   session state are needed.
+
+   ```js
+   (async () => {
+     try {
+       const api = require("obsidian");
+       const {
+         qualify,
+       } = require("/okp-qualification/tests/support/copied-phase-qualification.mjs");
+       const loaded = app.plugins.getPlugin("okp-basic-search");
+       if (loaded.app !== app || loaded !== app.plugins.getPlugin("okp-basic-search")) return false;
+       return JSON.stringify(await qualify(loaded, api, digest, true));
+     } catch (error) {
+       return error?.message === "QUALIFICATION_PREFLIGHT" ||
+         error?.message === "QUALIFICATION_RENDERER"
+         ? false
+         : null;
+     }
+   })();
+   ```
+
+   The caller rechecks the full package, renderer, fixed coordinates,
+   copied host and native admission. A local `false` means refusal before
+   unload. A `null`, timeout or missing result leaves retirement uncertain.
+   Stop in either case. Only the numeric vector can leave the local session
+   after all checks pass.
+
+   The ordinary entry binds through `bindOperationalEvents` without a sink.
+   Direct `onunload()` sets `#retired` synchronously, retains the `#owner`
+   promise as `retirement` and invokes the registered disposer through
+   `#retireOwner` once. The [search registration](../../plugin/desktop/copied-search-view.cjs)
+   sets `disposed` before cleanup. Commands, activation and current-view
+   checks fence old work. Its finally path disposes the wrapped owner even
+   if status cleanup fails. Verify the old surfaces have closed locally.
+   The instance remains loaded. A later host unload returns immediately
+   with the same receipt. It cannot dispose the diagnostic owner.
+
+   Both bindings use `forwardVaultChanges` before asynchronous admission.
+   The wrapper buffers a visible change during binding. Disposal first
+   clears `active` and calls `vault.offref` for modify, create, delete and
+   rename. A removal failure still drains the owner and rejects retirement.
+   Host `registerEvent` cleanup remains with normal UI unload. Require the
+   host's existing event API and ordinary restoration contract on this
+   installation, including safe cleanup of previously removed references.
+   Stop before direct unload if these are unproven. Exclude host unload
+   throughout the diagnostic interval.
+
+   The owner fences access, cancels the trial and clears listeners.
+   [Coordinator disposal](../../plugin/desktop/copied-index-coordinator.cjs)
+   waits for pending work and retires the reader. Only a successful drain
+   releases `reserved`. The caller requires the same fresh ordinary receipt
+   fulfilled with `undefined` before the single opt-in bind. The real Modal,
+   Notice and synchronous local sink select one plan. The caller explicitly
+   awaits diagnostic disposal with the same success requirement. Before
+   unload, after ordinary retirement and before vector release it obtains
+   fresh native admission and requires `group.empty() === true` separately,
+   following the [writer launcher](../../tools/internal/copied-maintenance-launcher.mjs).
+   Busy, missing, throwing or indeterminate evidence blocks the handoff.
+   Confirm the reader and modal have retired before restoration.
+
+4. With `true`, startup uses Resume and the next Start must enter discovery
+   with an admitted reader. Use the real search modal during the 15 s
+   preparation interval. Submit the same local query during discovery and
+   verify responsiveness, ordered verified candidates, counts, withheld
+   results and original navigation. Check the immediate counted result in
+   the 15 s inspection interval after reconciliation. With `false` in a
+   separately planned fresh session, measure Resume and check the first
+   verified counted result after readiness. The waits are outside the
+   measured plan. The modal uses the product reader and disclosure guards.
+   Check the normal sidebar and launch endpoints independently on the
+   ordinary route. If discovery ends before the active query, record the
+   missing witness and stop. A vector alone proves neither UI behavior nor
+   cold launch latency.
+5. After confirmed disposal, use the normal host UI to disable and
+   re-enable OKP in the same profile before exit. Verify fresh ordinary
+   activation, reconciliation, verified search and navigation, then
+   confirm retirement on normal shutdown. Preserve the package, receipt,
+   index and originals. On refusal, null, timeout, lost authority, pressure,
+   unexpected change, missing evidence or ambiguous retirement, discard
+   the vector and stop. Never retry or reload across uncertainty. Establish
+   retirement and recover the current receipt under the existing procedure
+   before ordinary restoration. Package rollback follows the procedure above.
+6. Only after TEST passes and under current PREPROD authority repeat the
+   matched observations on the existing copy, profile and canonical index.
+   Follow [ADR-0003](../adr/0003-generation-aware-reconciliation.md) for
+   cache conditions, strict audit, resources and separate warm, cold and
+   first-result endpoints. Keep all private observations local. Export only
+   the accepted 17 numbers in the order above. No paths, content, queries,
+   identifiers or timestamps. No PROD execution or optimization decision
+   follows from this caller.
