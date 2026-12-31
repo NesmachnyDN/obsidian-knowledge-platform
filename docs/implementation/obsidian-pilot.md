@@ -1405,7 +1405,7 @@ persistent measurement, dependency or authority.
 The trusted local caller can supply a synchronous, bounded in-memory sink
 as the fourth argument of `createCopiedOperationalOwner`. Use the first plan
 or pass `true` as the fifth argument to select the first plan after successful
-startup. The normal desktop entry supplies neither. No setting, event, request,
+startup. At #272 the normal desktop entry supplied neither. No setting, event, request,
 grant or corpus value selects measurement. The launcher sets
 `OKP_WRITER_PHASES=1` only for the selected admitted worker. The worker
 removes it before native adapter setup. The package and role checks, write
@@ -1509,6 +1509,9 @@ the complete previously admitted package through protected delivery. Keep
 the canonical index and originals. Never mix parent and child revisions.
 
 ### Installed caller qualification (#256)
+
+Historical #273 procedure. Use the [installed phase Notice](#installed-phase-notice-256)
+for the current decision.
 
 The [owner continuation](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8256054751)
 and [author dispatch](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8256158863)
@@ -1694,3 +1697,115 @@ and 38.497 s cold.
    the accepted 17 numbers in the order above. No paths, content, queries,
    identifiers or timestamps. No PROD execution or optimization decision
    follows from this caller.
+
+### Installed phase Notice (#256)
+
+The [owner decision of 31 December 2026](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8259308287)
+covers CAP/AC-01, 02 and 08 on base `6c553d187e4e7aa773b88d92988fcad70e1895a7`.
+The [#273 terminal record](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8257448447)
+reports ordinary TEST reconciliation at 0.963 s and launch at 2.928 s
+with counted search and navigation. The read-only mount worked. The
+awaited CLI could resolve neither `require("obsidian")` nor the support
+module. Those timings carry no phase attribution.
+
+The [installed entry](../../plugin/desktop/entry.cjs) reuses the Apache-2.0
+[copied owner](../../plugin/desktop/copied-operational-owner.cjs),
+[inline reply validation](../../tools/internal/copied-maintenance-reply.mjs)
+and existing Obsidian Notice. The owner measures one plan as described
+above. It preserves the same grant, receipt, worker, reader and event
+binding. The Notice contains only `OKP_PHASES_V1 ` followed by the compact
+JSON array of 17 integers in the #272 order. It expires after 60 seconds
+and unload requests immediate removal. Missing or invalid observations
+produce no Notice. UI failure leaves product settlement independent.
+The [focused tests](../../tests/copied-entry-phases.test.mjs) exercise
+the assembled entry, real owner, coordinator, status and search sidebar
+with synthetic host, receipt, worker and clock boundaries. They cannot
+establish installed visibility, native enrollment or latency.
+
+1. After independent exact review, required CI, protected delivery and
+   post-merge CI, use the existing isolated TEST profile and synthetic
+   copy. Pin the delivered commit, runtime and independent artifact digest.
+   Match `build.json` to that commit, compare installed `main.js` with the
+   delivered entry plus the builder suffix and verify the whole immutable
+   installation with `node tools/local-plugin.mjs verify "$installed" "$digest"`.
+   Check existing native mounts, scope, exclusive group, grant, receipt,
+   canonical index and resource limits. Confirm prior session retirement,
+   empty group and clean recovery before each launch. Use one operator and
+   renderer. Keep the #273 support checkout outside the session.
+2. Match the [ADR-0003](../adr/0003-generation-aware-reconciliation.md)
+   cache and launch conditions, including native language restart. Record
+   a default run with the flag absent. For each separate diagnostic launch
+   add just one transient environment assignment to the existing isolated
+   renderer launch arguments. Use `--setenv OKP_COPIED_PHASE_TRIAL startup`
+   for the first Resume or `--setenv OKP_COPIED_PHASE_TRIAL warm` for the
+   first subsequent Start after successful Resume. Keep both existing
+   copied mode flags at `1`. Omit the assignment for default operation.
+   Unknown values and other host modes leave measurement off. Never edit
+   the launcher, reload the plugin or switch selectors in a running session.
+3. Use ordinary UI controls. For cold startup time fresh launch through
+   readiness and separately through the first displayed verified counted
+   documents result. For warm, first verify readiness, counted search
+   and original navigation after Resume. Keep the form open, trigger
+   unchanged Start and submit the same query during discovery. Sample
+   visibility and input response throughout. Time from Start through
+   readiness and separately through the first displayed verified counted
+   result. Check immediate results after reconciliation. Compare ordered
+   hits, counts, withheld candidates, freshness and original navigation
+   with the default run. Record individual trials and phase transitions.
+   A missed discovery witness or changed outcome holds the trial.
+4. Inspect the active renderer's Notice text promptly using the existing
+   trusted local CLI. Confirm the ordinary Notice selector on this host.
+   This read-only expression returns only a bounded array or null.
+
+   ```js
+   (() => {
+     const marker = "OKP_PHASES_V1 ";
+     const matches = Array.from(
+       document.querySelectorAll(".notice"),
+       (el) => el.textContent,
+     ).filter((text) => text.startsWith(marker));
+     if (matches.length !== 1 || matches[0].length > marker.length + 171) return null;
+     const raw = matches[0].slice(marker.length);
+     try {
+       const v = JSON.parse(raw);
+       return Array.isArray(v) &&
+         v.length === 17 &&
+         v.every((n) => Number.isSafeInteger(n) && n >= 0 && n <= 240000000) &&
+         v[0] > 0 &&
+         v.slice(1, 9).reduce((sum, n) => sum + n, 0) <= v[9] &&
+         v[9] + v[10] + v[15] <= v[16] &&
+         v[12] + v[14] <= v[16] &&
+         JSON.stringify(v) === raw
+         ? v
+         : null;
+     } catch {
+       return null;
+     }
+   })();
+   ```
+
+   Expect null with the flag absent, before warm Start and after expiry.
+   Require exactly one valid vector for the selected successful plan.
+   Keep it provisional and local. Check default and invalid selectors,
+   cancellation, interruption, recovery and mutation on disposable TEST
+   fixtures under the existing procedures.
+
+5. Retire normally. Confirm reader and worker retirement, empty group,
+   event teardown and valid receipt. Discard the vector on failed or
+   ambiguous retirement, lost authority, pressure, missing evidence or
+   unexpected change. Stop and recover under the existing procedure
+   before another launch. Restore the default environment and verify
+   fresh ordinary search, navigation and absence of the marker. For
+   package rollback restore the complete previously admitted package
+   through protected delivery after retirement and receipt recovery.
+   Preserve originals and the canonical index.
+6. Only after actual TEST success repeat matched unchanged observations on
+   the existing PREPROD profile, copy, grant and canonical index. Apply
+   the [P1 trial and resource requirements](../contracts/p1-basic-search.md#proposed-resource-budgets-on-zenbook)
+   and [independent strict audit](../contracts/p1-basic-search.md#operational-verified-mixed-search-and-mandatory-strict-audit).
+   Report wall time, CPU, peak RSS, swap, storage, active input latency
+   and form availability. Keep private details local. Require warm ≤5 s
+   and cold ≤10 s readiness. Report first results separately. Account for
+   nested intervals and unassigned time. Select the next bounded correction
+   from measured bottlenecks under a separate decision. #253 and #256
+   remain open until actual acceptance.

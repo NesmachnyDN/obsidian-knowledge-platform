@@ -245,7 +245,14 @@ lifecycle and the existing synthetic/strict audit contracts.
 - **P2** — Evaluate targeted Properties indexes and FTS5 changes against measured plans, selectivity and write costs.
 - **P3** — Consider another engine only if causal measurements establish an engine bottleneck.
 
-#256 and #253 remain open. After independent review, protected merge and post-merge CI, separately authorize installation and acceptance on the existing PREPROD copy. Require unchanged startup ≤5 s warm / ≤10 s cold and available, responsive verified search during reconciliation with all authority and freshness checks.
+The [31 December 2026 decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8259308287)
+replaces the [#273 caller](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8257448447)
+with the [installed phase Notice](../implementation/obsidian-pilot.md#installed-phase-notice-256).
+After independent review, protected merge and post-merge CI, qualify actual
+TEST before existing PREPROD. Use measured costs to select a separate
+bounded correction. #256 and #253 remain open through actual acceptance.
+Require unchanged readiness ≤5 s warm / ≤10 s cold and responsive verified
+search during reconciliation with all authority and freshness checks.
 
 [#253](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/253) follows #243 and precedes #244, #246 and #133. Measure unchanged startup and native language restarts against #204, #193 and #247. Preserve live membership checks, reconciliation and search rebind. Require synthetic restart and mutation evidence and separate existing PREPROD acceptance.
 
