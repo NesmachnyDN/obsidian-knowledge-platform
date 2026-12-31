@@ -23,9 +23,9 @@ fixtures and lifecycle tests, Node 22.24.0 and public-domain SQLite 3.54.1.
 No donor code, dependency or storage change.
 
 [Installed #266](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8244391337)
-at `a929f75f1949b1c641dff08dfd44f53386183950` recorded 43.579 s warm
-and 46.055 s cold reconciliation, then 12.797 s and 17.103 s first verified
-queries. No form appeared in 258 warm active samples. Sampling brackets
+at `a929f75f1949b1c641dff08dfd44f53386183950` recorded 43.579 s warm reconciliation to ready,
+46.055 s cold launch to ready and 36.981 s cold reconciliation to ready. The
+first verified queries took 12.797 s and 17.103 s respectively. No form appeared in 258 warm active samples. Sampling brackets
 transitions. It cannot locate them exactly or establish query latency while
 the form is absent. The [#267 screen](discovery-handoff-256.md) found
 1425.80/1426.05 ms median wall despite 4095/3093 logical changes across
@@ -64,8 +64,10 @@ calls. Their phase costs cannot partition installed wall time. The
   attempts and completions in process. Unchanged work can have neither.
   Both writer and [reader](../../tools/internal/owned-reader-launch.mjs)
   ignore stderr. The [synthetic converter receipt](obsidian-pilot.md#bounded-native-launch-receipts-and-interrupted-ownership)
-  is restricted to public fixtures and can prevent dispatch. Reusing it
-  would change failure behavior and expose identifiers. Extra frames,
+  is restricted to public fixtures and can prevent dispatch. The existing
+  [converter](../../tools/internal/native-converter.mjs) writes a bounded
+  record with event, kind, revision, PID and monotonic time synchronously
+  before spawn. Reusing it would change failure behavior and expose identifiers. Extra frames,
   repurposed counts, receipt files and general log capture are unsuitable.
 - [Desktop bind](../../plugin/desktop/copied-read.cjs) verifies mapping,
   worker and authority, then returns a deferred start. Registration
