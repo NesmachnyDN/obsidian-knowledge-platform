@@ -11,7 +11,7 @@ import { validCopiedDiscovery, validWriteBarrier } from "./markdown-maintenance-
 // Ordinary requests require EOF. A copied discovery can begin read-only on
 // its first frame, but authorization requires an exact second frame and EOF.
 // The trusted caller fixes the executor before any frame is read.
-export function serveMaintenance(root, execute, ordinary = false, discovery) {
+export function serveMaintenance(root, execute, ordinary = false, discovery, project) {
   const { stdin: input, stdout: output } = process;
   let request,
     received = 0,
@@ -32,7 +32,8 @@ export function serveMaintenance(root, execute, ordinary = false, discovery) {
       if (invalidTail()) reply = { error: "BAD_REQUEST" };
       input.destroy();
     }
-    output.end(encodeFrame(reply, MAX_RESPONSE_BYTES));
+    const frame = encodeFrame(reply, MAX_RESPONSE_BYTES);
+    output.end(project ? project(frame, reply) : frame);
   }
   if (!supportedRuntime()) {
     finish({ error: "INCOMPATIBLE" });

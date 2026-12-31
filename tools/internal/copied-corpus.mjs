@@ -27,7 +27,7 @@ export async function prepareCopiedCorpus(vault, subtree) {
   }
 }
 
-export function maintainCopiedCorpus(root, request, adapters, signal, retire, checkFrames) {
+export function maintainCopiedCorpus(root, request, adapters, signal, retire, checkFrames, mark) {
   if (!validMaintenanceRequest(request, PRACTICAL_COORDINATES)) throw Error("BAD_REQUEST");
   if (!adapters) throw Error("unavailable-extraction-profile");
   checkCopiedNativeOwner(root, adapters);
@@ -42,6 +42,7 @@ export function maintainCopiedCorpus(root, request, adapters, signal, retire, ch
     false,
     retire,
     checkFrames,
+    mark,
   );
 }
 

@@ -340,6 +340,10 @@ function initialPhase(pending, state, reader) {
   if (pending || !state.aggregate || state.dirty || reader.isRetired()) return "indexing";
   return state.canDiscover() ? "discovering" : "indexing";
 }
+function measuredWindow(runWindow, measure) {
+  if (!measure) return runWindow;
+  return (token, signal, retire) => runWindow(token, signal, retire, measure());
+}
 
 function createCopiedIndexCoordinator({
   admitted,
@@ -347,6 +351,7 @@ function createCopiedIndexCoordinator({
   publishReceipt,
   retireReader,
   restoreReader,
+  measure,
   runWindow = reconcileCopiedWindow,
   report = () => {},
   requireReconciliation = false,
@@ -393,7 +398,7 @@ function createCopiedIndexCoordinator({
   );
   const windows = createWindowRunner({
     readReceipt,
-    runWindow,
+    runWindow: measuredWindow(runWindow, measure),
     pinWrite,
     requireAdmission,
     reader,

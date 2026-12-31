@@ -1,3 +1,5 @@
+import { COPIED_CORPUS_PROFILE } from "../../core/source-coordinates.mjs";
+import { phaseTime, validPhases } from "./copied-maintenance-reply.mjs";
 import { MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES } from "../fixture-child-protocol.mjs";
 import { encodeFrame, frameReader } from "./fixture-stdio-frames.mjs";
 import {
@@ -10,12 +12,55 @@ import {
 // any request could reach the writer. A generic timeout carries no such proof.
 export class RetiredEnrollmentTimeout extends Error {}
 
+function observeReply(ordinary, profile, enrolled, measure, timeoutMs) {
+  if (
+    ordinary !== true ||
+    profile !== COPIED_CORPUS_PROFILE ||
+    typeof enrolled !== "function" ||
+    typeof measure !== "function"
+  )
+    return;
+  let sent, validated, phases;
+  return {
+    dispatch() {
+      sent = phaseTime();
+    },
+    separate(message) {
+      if (message?.result && Object.hasOwn(message, "writerUsV1")) {
+        if (message.result.status !== "paused") phases = message.writerUsV1;
+        delete message.writerUsV1;
+      }
+    },
+    accepted() {
+      validated = phaseTime();
+    },
+    retired() {
+      if (!validPhases(phases, validated - sent)) return;
+      const closedAt = phaseTime();
+      if (!(closedAt >= validated && closedAt - sent <= timeoutMs * 1000)) return;
+      try {
+        measure([...phases, validated - sent, closedAt - validated]);
+      } catch {
+        // Diagnostics cannot prevent settlement.
+      }
+    },
+  };
+}
+
 // Own exactly one already-spawned child. Settlement always follows stdio/process close,
 // including failures; an unretired process never releases the owner's writer slot.
 export function ownMaintenanceChild(
   child,
   request,
-  { timeoutMs = 60_000, cancelled = false, ordinary = false, profile, enrolled, retire } = {},
+  {
+    timeoutMs = 60_000,
+    cancelled = false,
+    ordinary = false,
+    profile,
+    enrolled,
+    retire,
+    measure,
+  } = {},
 ) {
   const done = Promise.withResolvers();
   let failure,
@@ -45,6 +90,7 @@ export function ownMaintenanceChild(
   }
   const timer = setTimeout(() => stop("TIMEOUT"), timeoutMs);
   let barrier, approved;
+  const observation = observeReply(ordinary, profile, enrolled, measure, timeoutMs);
   async function authorize() {
     try {
       await retire();
@@ -56,6 +102,12 @@ export function ownMaintenanceChild(
       stop("MAINTENANCE_FAILED");
     }
   }
+  function accept(message) {
+    observation?.separate(message);
+    if (!validMaintenanceReply(message, request, ordinary, profile)) return false;
+    observation?.accepted();
+    return true;
+  }
   const reader = frameReader(
     MAX_RESPONSE_BYTES,
     (message) => {
@@ -65,8 +117,7 @@ export function ownMaintenanceChild(
         return;
       }
       if (barrier && !approved) return stop("BAD_RESPONSE");
-      if (reply || !validMaintenanceReply(message, request, ordinary, profile))
-        return stop("BAD_RESPONSE");
+      if (reply || !accept(message)) return stop("BAD_RESPONSE");
       if (retire && !approved && !message.error && !validReadOnlyReply(message, request.token))
         return stop("BAD_RESPONSE");
       reply = message;
@@ -109,7 +160,10 @@ export function ownMaintenanceChild(
     )
       done.reject(new RetiredEnrollmentTimeout("TIMEOUT"));
     else if (failure) done.reject(Error(failure));
-    else done.resolve(reply);
+    else {
+      observation?.retired();
+      done.resolve(reply);
+    }
   });
   function dispatch() {
     if (closed || failure) return;
@@ -127,6 +181,7 @@ export function ownMaintenanceChild(
     }
     try {
       dispatched = true;
+      observation?.dispatch();
       if (retire)
         child.stdin.write(encodeFrame({ op: "discover", token: request.token }, MAX_REQUEST_BYTES));
       else child.stdin.end(encodeFrame(request, MAX_REQUEST_BYTES));
