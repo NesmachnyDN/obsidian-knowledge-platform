@@ -131,6 +131,17 @@ test("dense PDF proof interrupts inside one source and retains only a verified p
   assert.deepEqual((await run(token)).summary, summary);
   unchanged();
   assert.deepEqual(calls, ["docx"]);
+
+  // Keep the byte count and SQLite type intact. Only fatal decoding of
+  // the last streamed unit can catch this damage before disclosure.
+  withDatabase(root, "index.sqlite", false, (db) => {
+    const corrupt = db.prepare(
+      "UPDATE evidence SET body=CAST(X'FF'||substr(body,2) AS TEXT) WHERE unit='p1l1024'",
+    );
+    assert.equal(corrupt.run().changes, 1);
+  });
+  assert.throws(() => openCopiedCorpusReader(root, token), TypeError);
+  await assert.rejects(run(token), TypeError);
 });
 test("dense evidence admission pauses between pages and reports repeated pressure", async (t) => {
   const { vault, notes } = context(t);

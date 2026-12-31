@@ -239,6 +239,19 @@ function bindTitleRanking(db) {
     ORDER BY titles.title_rank DESC,bm25(lexical),source.id,evidence.unit`);
 }
 
+function decodeEvidence(unit, locator, label, excerpt, start, end, line) {
+  if (!(excerpt instanceof Uint8Array)) throw Error("invalid-scale-evidence");
+  return {
+    id: exactText(unit, "invalid-scale-evidence"),
+    start,
+    end,
+    line,
+    excerpt,
+    locator: locator == null ? null : exactText(locator, "invalid-scale-evidence"),
+    label: label == null ? null : exactText(label, "invalid-scale-evidence"),
+  };
+}
+
 export function bindScaleReads(db, mixed = false) {
   const limits = mixed ? MIXED_SOURCE_LIMITS : SCALE_SOURCE_LIMITS;
   const bytesColumn = mixed ? "CASE WHEN typeof(bytes)='integer' THEN bytes END AS bytes" : "bytes";
@@ -288,8 +301,9 @@ export function bindScaleReads(db, mixed = false) {
       yield readSourceText(row, propertyLimits);
     }
   }
+  const binaryFields = `${boundedText("unit", DOCX_STORAGE_BYTES.unit)},${boundedText("locator", DOCX_STORAGE_BYTES.locator)},${boundedText("label", DOCX_STORAGE_BYTES.label)},CASE WHEN typeof(body)='text' AND octet_length(body)<=${DOCX_STORAGE_BYTES.body} THEN CAST(body AS BLOB) END AS excerpt`;
   const fields = mixed
-    ? `${boundedText("unit", DOCX_STORAGE_BYTES.unit)},start,end,line,${boundedText("locator", DOCX_STORAGE_BYTES.locator)},${boundedText("label", DOCX_STORAGE_BYTES.label)},CASE WHEN typeof(body)='text' AND octet_length(body)<=${DOCX_STORAGE_BYTES.body} THEN CAST(body AS BLOB) END AS excerpt`
+    ? `${binaryFields},start,end,line`
     : `${boundedText("unit", 6)},start,end,line,CASE WHEN locator IS NULL AND label IS NULL AND typeof(body)='text' AND octet_length(body)<=${MD_SCALE_DESCRIPTOR.maxBytes} AND octet_length(body)=end-start THEN CAST(body AS BLOB) END AS excerpt`;
   const all = db.prepare(`SELECT ${fields} FROM evidence WHERE source=? ORDER BY rowid LIMIT ?`);
   const selected = db.prepare(`SELECT ${fields} FROM evidence WHERE source=? AND unit=?`);
@@ -310,17 +324,9 @@ export function bindScaleReads(db, mixed = false) {
   );
   function evidence(row) {
     if (!row) return undefined;
-    const { unit, excerpt, start, end, line, locator, label } = row;
-    if (!(excerpt instanceof Uint8Array)) throw Error("invalid-scale-evidence");
-    return {
-      id: exactText(unit, "invalid-scale-evidence"),
-      start,
-      end,
-      line,
-      excerpt,
-      locator: locator == null ? null : exactText(locator, "invalid-scale-evidence"),
-      label: label == null ? null : exactText(label, "invalid-scale-evidence"),
-    };
+    if (Array.isArray(row)) return decodeEvidence(...row);
+    const { unit, locator, label, excerpt, start, end, line } = row;
+    return decodeEvidence(unit, locator, label, excerpt, start, end, line);
   }
   function checkedBudget(id, bytes, descriptor) {
     const count = budget.get(id, descriptor.maxUnits + 1);
@@ -338,13 +344,22 @@ export function bindScaleReads(db, mixed = false) {
     checkedBudget(id, bytes, descriptor);
     for (const row of all.iterate(id, descriptor.maxUnits + 1)) yield evidence(row);
   }
+  let proof;
   function proofRows(id, bytes, descriptor) {
+    // The binary metadata sweep already requires null Markdown coordinates.
+    // Keep the bounded byte projection and avoid named rows during full proof.
+    if (!proof) {
+      proof = db.prepare(
+        `SELECT ${binaryFields} FROM evidence WHERE source=? ORDER BY rowid LIMIT ?`,
+      );
+      proof.setReturnArrays(true);
+    }
     const count = checkedBudget(id, bytes, descriptor);
     // Materialize only small sources. Larger sources retain streaming bounds.
     const limit = descriptor.maxUnits + 1;
     return count.units <= 256 && count.bytes <= 1024 ** 2
-      ? all.all(id, limit)
-      : all.iterate(id, limit);
+      ? proof.all(id, limit)
+      : proof.iterate(id, limit);
   }
   return {
     one(id) {
