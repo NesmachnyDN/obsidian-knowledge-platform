@@ -79,6 +79,24 @@ export function validCopiedMaintenanceRequest(request) {
   return request?.op === "reconcile" && validMaintenanceRequest(request);
 }
 
+// A separate exact request leaves the original single-frame contract intact.
+export function validCopiedDiscovery(request) {
+  return exact(request, ["op", "token"]) && request.op === "discover" && validToken(request.token);
+}
+
+export function validWriteBarrier(frame, token) {
+  return exact(frame, ["op", "token"]) && frame.op === "write" && frame.token === token;
+}
+
+// The ordinary copied reply has already passed exact shape validation.
+export function validReadOnlyReply({ token, result }, expected) {
+  return (
+    token === expected &&
+    (result.status === "paused" ||
+      (result.changes.unchanged === result.planned && result.changes.removed === 0))
+  );
+}
+
 // Full ordinary-owner reconciliation has already computed these scoped counts.
 function countLimit(profile) {
   return profile === MD_SCALE_PROFILE || profile === COPIED_CORPUS_PROFILE

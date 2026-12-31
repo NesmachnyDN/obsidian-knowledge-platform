@@ -47,11 +47,19 @@ async function bindReader({ expected, receipt, available, own, Modal, plugin, No
   bound.operations.check();
   diagnose("readerRegistration");
   try {
-    own(
-      registerCopiedReadPilot(Modal, plugin, VISIBLE, bound.start, bound.operations, Notice, {
+    const registration = registerCopiedReadPilot(
+      Modal,
+      plugin,
+      VISIBLE,
+      bound.start,
+      bound.operations,
+      Notice,
+      {
         callbacks: false,
-      }),
+      },
     );
+    own({ ...registration, pinGeneration: bound.operations.pinGeneration });
+    bound.operations.pinGeneration?.();
   } catch (error) {
     if (error.retirement) own({ dispose: () => error.retirement });
     throw error;
@@ -116,6 +124,18 @@ function createReaderSlot() {
   };
 }
 
+function canRetain(reader, revoke) {
+  if (!reader?.pinGeneration) return false;
+  try {
+    requireAccess(reader.checkAdmission());
+    reader.pinGeneration();
+    return true;
+  } catch {
+    revoke();
+    return false;
+  }
+}
+
 async function createCopiedOperationalOwner(Modal, plugin, Notice) {
   requireAccess(!reserved);
   reserved = true;
@@ -144,8 +164,8 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
   }
 
   function report(status) {
-    // start() publishes indexing synchronously, before its first async step.
-    if (status.phase === "indexing" || status.phase === "unavailable") retireReader();
+    // Only the discovery phase may retain a reader across a maintenance window.
+    if (["indexing", "unavailable", "retryable"].includes(status.phase)) retireReader();
     notifySubscribers(listeners, snapshot);
   }
 
@@ -240,6 +260,10 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
     requireAccess(admitted());
     index = createCopiedIndexCoordinator({
       requireReconciliation: true,
+      canDiscover: () =>
+        canRetain(slot.current(), () => {
+          failed = true;
+        }),
       admitted,
       readReceipt: receipt.readReceipt,
       publishReceipt: receipt.publishReceipt,

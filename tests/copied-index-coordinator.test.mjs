@@ -66,6 +66,33 @@ function harness({ reply, publishFails = false, publication, restoration } = {})
   return { index, calls, first, gate, token: () => token, reader: () => reader };
 }
 
+test("discovery pause synchronously withdraws search through the safe window", async () => {
+  const started = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const index = createCopiedIndexCoordinator({
+    admitted: () => true,
+    canDiscover: () => true,
+    readReceipt: () => a,
+    publishReceipt: () => {},
+    retireReader: () => {},
+    restoreReader: () => assert.fail("paused generation"),
+    async runWindow() {
+      started.resolve();
+      await gate.promise;
+      return { token: a, result: { status: "paused" } };
+    },
+  });
+  const run = index.start();
+  await started.promise;
+  assert.equal(index.canSearch(), true);
+  assert.equal(index.pause(), run);
+  assert.equal(index.canSearch(), false);
+  gate.resolve();
+  assert.equal((await run).dirty, true);
+  assert.equal(index.canSearch(), false);
+  await index.dispose();
+});
+
 test("a clean pause before launch restores the admitted reader without a window", async () => {
   const h = harness();
   const operation = h.index.start();

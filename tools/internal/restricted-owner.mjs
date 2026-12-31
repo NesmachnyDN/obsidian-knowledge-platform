@@ -7,8 +7,6 @@ import {
   PRACTICAL_COORDINATES,
   SCALE_MARKDOWN_COORDINATES,
 } from "../../core/source-coordinates.mjs";
-import { persistentRestrictedOwner } from "../../core/fixture-lifecycle.mjs";
-import { readNamedView } from "../../core/named-sources.mjs";
 import { pilotIndexStamp, pilotPaths } from "./named-pilot-paths.mjs";
 import {
   bindRestrictedAuthority,
@@ -19,24 +17,22 @@ import { ordinaryInventory, visitRestrictedPracticalInventory } from "./ordinary
 import {
   loadRestrictedCatalogRows,
   prepareDesiredRows,
-  privateTempRoot,
   restrictedIdentities,
   saveRestrictedCatalog,
 } from "./markdown-catalog.mjs";
-import {
-  bindRequiredOriginalExtractors,
-  restrictedPublicationFence,
-  selectedReads,
-} from "./named-pilot-reconcile.mjs";
+import { restrictedPublicationFence } from "./named-pilot-reconcile.mjs";
 import { openRestrictedLease } from "./restricted-lease.mjs";
 import {
   bindWalPressure,
+  guardDiscovery,
+  openView,
   checkStorageHeadroom,
-  pageAllowance,
+  pageBudget,
   reconcileRestricted,
+  unchangedCopiedPlan,
   refreshOwnerSelection,
   restrictedWorkerProfile,
-  resumeRestrictedPage,
+  resumeKnown,
 } from "./restricted-reconcile.mjs";
 import {
   reconciliationRequired,
@@ -153,40 +149,6 @@ function observe(db, paths, prior, checkpoint, signal, memo) {
   };
 }
 
-function pageBudget(db, root, writing) {
-  privateTempRoot(root);
-  const available = checkStorageHeadroom(root);
-  db.exec("PRAGMA main.cache_size=-2048; PRAGMA temp_store=FILE");
-  if (writing) {
-    db.exec("PRAGMA wal_autocheckpoint=256; PRAGMA journal_size_limit=0");
-    const { page_count } = db.prepare("PRAGMA main.page_count").get();
-    const limit = pageAllowance(db, "main", available, BigInt(page_count));
-    if (db.prepare(`PRAGMA main.max_page_count=${limit}`).get().max_page_count !== limit)
-      throw Error("index-storage-pressure");
-  }
-  return pageAllowance(db, "temp", available);
-}
-
-async function resumeKnown({ paths, memo, token, proof, publish, view, signal }) {
-  let resumed = false;
-  let keys = memo.page(token);
-  while (keys.length) {
-    const selected = selectedReads(paths, PRACTICAL_COORDINATES);
-    const targets = new Map();
-    for (const key of keys) {
-      const id = proof.idFor(key);
-      if (id && selected.captureCached(key, memo)) targets.set(key, id);
-    }
-    if (targets.size) {
-      const authority = publish(selected);
-      await resumeRestrictedPage(view, targets, selected, authority, signal);
-    }
-    memo.advance(token, keys.at(-1));
-    resumed = true;
-    keys = memo.page(token);
-  }
-  return resumed;
-}
 function closeOwnerResources(view, memo, active, prior, lease) {
   try {
     view?.close();
@@ -268,6 +230,23 @@ function ownerOperations(options, session) {
           )
         : observe(connection, paths, proof, checkpoint, signal, memo);
       memo.flush();
+      session.progress = discovery.byPath.progress;
+      if (session.retire) {
+        const unchanged = unchangedCopiedPlan(view, discovery, signal, token);
+        if (unchanged) {
+          discovery.observed.verify();
+          memo.verifyCatalogue(prior, "finish-pressure", checkpoint);
+          checkpoint();
+          session.guard.check();
+          session.preparing = false;
+          return { unchanged };
+        }
+        session.guard.check();
+        await session.retire();
+        checkpoint();
+        session.guard.enableWrites();
+        session.retire = undefined;
+      }
       const authority = mixedWriter
         ? discovery.publish(() => publish(discovery.observed, discovery), recoveryToken)
         : publish(discovery.observed, discovery);
@@ -276,8 +255,15 @@ function ownerOperations(options, session) {
       return { ...discovery, authority };
     },
     close,
+    get progress() {
+      return session.progress;
+    },
     retireDiscovery() {
       memo?.retire();
+      if (session.retire) {
+        checkpoint();
+        session.guard.check();
+      }
     },
     pausedToken() {
       if (mixedWriter && session.published) return recoveryToken();
@@ -290,10 +276,27 @@ function ownerOperations(options, session) {
   };
 }
 
-function openOwner(root, token, signal, writing, selected, profile, adapters, discoverCopied) {
+function discoveryStamp(root, profile, retire) {
+  if (!retire) return;
+  const stamp = pilotIndexStamp(root, profile);
+  if (stamp[1]?.size) throw Error("evidence-unavailable");
+  return stamp;
+}
+
+function openOwner(
+  root,
+  token,
+  signal,
+  writing,
+  selected,
+  profile,
+  adapters,
+  discoverCopied,
+  retire,
+) {
   const coordinates =
     profile === COPIED_CORPUS_PROFILE ? PRACTICAL_COORDINATES : SCALE_MARKDOWN_COORDINATES;
-  const session = { preparing: false, resumed: false };
+  const session = { preparing: false, resumed: false, retire };
   if (!validToken(token)) throw Error("REVOKED");
   const mixedWriter = writing && profile === COPIED_CORPUS_PROFILE;
   let admitting = mixedWriter,
@@ -338,6 +341,8 @@ function openOwner(root, token, signal, writing, selected, profile, adapters, di
     const scan = mixedWriter ? checkpoint : undefined;
     session.active = bindRestrictedAuthority(root, token, undefined, profile, scan);
     prior = session.active;
+    const opening = discoveryStamp(root, profile, retire);
+
     const before = mixedWriter ? validationSnapshot(root, token) : null;
     const grant = bindRestrictedOwner(
       paths.db,
@@ -355,6 +360,7 @@ function openOwner(root, token, signal, writing, selected, profile, adapters, di
         );
         prior.checkFingerprint(loaded.observed);
         proof = loaded.proof;
+        session.guard = guardDiscovery(db, root, opening);
         if (!mixedWriter && writing && !selected) {
           memo = openDiscoveryCheckpoint(root, lease, checkIdentity, coordinates);
           connection = db;
@@ -372,33 +378,16 @@ function openOwner(root, token, signal, writing, selected, profile, adapters, di
         : undefined,
       scan,
     );
-    if (writing) {
-      view = persistentRestrictedOwner(
-        paths.db,
-        grant,
-        (keys) => {
-          checkpoint();
-          session.fence(keys);
-        },
-        checkIdentity,
-        adapters &&
-          bindRequiredOriginalExtractors(adapters, (key) => {
-            checkpoint();
-            return session.originals.original(key, coordinates.maxBytes(key));
-          }),
-      );
-    } else {
-      view = readNamedView(
-        paths.db,
-        "restricted",
-        PRACTICAL_COORDINATES,
-        undefined,
-        true,
-        undefined,
-        grant,
-      );
-    }
+    view = openView(paths.db, grant, {
+      writing,
+      checkpoint,
+      session,
+      adapters,
+      coordinates,
+      checkIdentity,
+    });
     verifyOpenedCatalogue(prior, memo, scan);
+    session.guard?.check();
     checkpoint();
     return ownerOperations(
       {
@@ -439,7 +428,8 @@ export function openRestrictedWorkerReader(root, token, profile = MD_SCALE_PROFI
   return { before, ...openOwner(root, token, undefined, false, undefined, profile) };
 }
 
-function restrictedWorkerError(error, owner, token, paths, progress) {
+function restrictedWorkerError(error, owner, token, paths) {
+  const progress = owner?.progress;
   if (!(error instanceof RestrictedWorkWindowExpired)) {
     if (
       error.code === "ENOENT" ||
@@ -464,22 +454,31 @@ export async function maintainRestrictedWorker(
   adapters,
   discoverCopied,
   repair = false,
+  retire,
 ) {
   const profile = restrictedWorkerProfile(coordinates, paths, adapters, discoverCopied, repair);
-  let owner, progress;
+  if (retire && (paths || typeof retire !== "function")) throw Error("invalid-restricted-owner");
+  let owner;
   try {
-    owner = openOwner(root, token, signal, true, paths, profile, adapters, discoverCopied);
+    // A writable SQLite connection may checkpoint a nonempty WAL on close.
+    // Drain first in that case, even if the later walk finds no changed sources.
+    if (retire && !validationSnapshot(root, token)) {
+      await retire();
+      retire = undefined;
+    }
+    owner = openOwner(root, token, signal, true, paths, profile, adapters, discoverCopied, retire);
     const { view } = owner;
     if (paths) return await refreshOwnerSelection(owner, paths, signal, repair);
-    const { observed, byPath, authority } = await owner.discover();
-    progress = byPath.progress;
-    const receipt = await reconcileRestricted(view, { byPath }, observed, authority, signal);
+    const discovery = await owner.discover();
+    const receipt =
+      discovery.unchanged ??
+      (await reconcileRestricted(view, discovery, discovery.observed, discovery.authority, signal));
     signal?.throwIfAborted();
     owner.retireDiscovery();
     signal?.throwIfAborted();
     return receipt;
   } catch (error) {
-    return restrictedWorkerError(error, owner, token, paths, progress);
+    return restrictedWorkerError(error, owner, token, paths);
   } finally {
     owner?.close();
   }

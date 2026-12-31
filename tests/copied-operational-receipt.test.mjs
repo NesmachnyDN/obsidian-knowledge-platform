@@ -72,6 +72,18 @@ function stageRotation({ base, directory, catalog, record, state }, renamed) {
   }
 }
 
+function generationFiles(other, catalog) {
+  return {
+    "../../tools/internal/named-pilot-paths.mjs": {
+      ...require("../tools/internal/named-pilot-paths.mjs"),
+      pilotIndexStamp: () => [fs.lstatSync(other, { bigint: true }), null, null, null],
+    },
+    "../../tools/internal/restricted-lease.mjs": {
+      privateRestrictedMetadataFile: () => fs.lstatSync(catalog, { bigint: true }),
+    },
+  };
+}
+
 function fixture(t) {
   const base = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "okp-receipt-")));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
@@ -178,6 +190,7 @@ function fixture(t) {
     "node:fs/promises": {
       opendir: (name, options) => fs.promises.opendir(translate(name), options),
     },
+    ...generationFiles(other, catalog),
     "../../tools/internal/portable-worker.mjs": {
       admitPortableWorker: async () => ({}),
       checkPortableWorker() {},
@@ -551,6 +564,19 @@ test("a missing exit receipt rejects instead of admitting a writer", async () =>
   const child = new EventEmitter();
   child.kill = () => false;
   await assert.rejects(retireUnboundReader(child, 5), /READER_RETIREMENT_UNVERIFIED/u);
+});
+
+test("reader generation pin rejects replacement of the index or lease", async (t) => {
+  for (const name of ["other", "identity.json"]) {
+    const h = fixture(t);
+    const reader = await h.bind();
+    reader.operations.pinGeneration();
+    const file = join(h.directory, "..", name);
+    fs.renameSync(file, file + ".old");
+    fs.copyFileSync(file + ".old", file);
+    assert.throws(reader.operations.check, revoked);
+    assert.throws(reader.operations.pinGeneration, revoked);
+  }
 });
 
 test("reader pin does not repeat the mapping or catalogue walk", async (t) => {

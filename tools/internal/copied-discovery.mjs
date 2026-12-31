@@ -449,8 +449,11 @@ export function discoverCopied(grant, prior, token, memo, checkpoint, signal, in
     checkMembership(store, state);
     if (!Number.isSafeInteger(state.count + state.excluded)) throw invalid();
     snapshot.oversized.size = state.oversized;
+    // A resumed sealed walk may already have committed application or
+    // coverage cursors. Use the original resumable path in that case.
+    const resumed = state.phase === "ready";
     verifyPages(store, grant, directories, state, checkpoint);
-    return finish(store, grant, snapshot, state, prior, checkpoint, indexSnapshot);
+    return { ...finish(store, grant, snapshot, state, prior, checkpoint, indexSnapshot), resumed };
   } catch (error) {
     if (!(error instanceof RestrictedWorkWindowExpired) && !(error instanceof DiscoveryPressure))
       store.batch(store.clear);

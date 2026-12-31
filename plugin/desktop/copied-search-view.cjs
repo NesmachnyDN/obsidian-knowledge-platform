@@ -51,7 +51,7 @@ function registerOperationalCommands(plugin, owner, activate, isDisposed, locale
   });
   for (const [action, name, phases] of [
     ["start", "Start OKP index reconciliation", ["idle", "reconciled"]],
-    ["pause", "Pause OKP indexing after the current window", ["indexing"]],
+    ["pause", "Pause OKP indexing after the current window", ["discovering", "indexing"]],
     ["resume", "Resume OKP index reconciliation", ["idle", "paused", "pausing", "retryable"]],
   ]) {
     plugin.addCommand({
