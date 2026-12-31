@@ -87,7 +87,40 @@ const nativeBinders = new Map([
   ["perf-storage-01", "bindPortableNativeMeasurementPilot"],
 ]);
 
-function loadOperationalPayload(payload, ItemView, env, Notice, ordinary) {
+function phaseNotice(payload, Notice, selector) {
+  if (selector !== "startup" && selector !== "warm") return;
+  const { phaseLimit, validPhases } = require(
+    join(payload, "tools/internal/copied-maintenance-reply.mjs"),
+  );
+  let notice,
+    closed = false;
+  function clear() {
+    closed = true;
+    try {
+      notice?.hide();
+    } catch {
+      // The finite Notice lifetime also bounds a failed UI cleanup.
+    }
+    notice = undefined;
+  }
+  function deliver(vector) {
+    if (closed || notice || !Array.isArray(vector) || vector.length !== 17) return;
+    const values = Array.from(vector);
+    if (
+      !values.every((n) => Number.isSafeInteger(n) && n >= 0 && n <= phaseLimit) ||
+      !values[0] ||
+      !validPhases(values.slice(1, 9), values[9]) ||
+      values[9] + values[10] + values[15] > values[16] ||
+      values[12] + values[14] > values[16]
+    )
+      return;
+    notice = new Notice("OKP_PHASES_V1 " + JSON.stringify(values), 60000);
+    if (closed) clear();
+  }
+  return { deliver, clear, afterStartup: selector === "warm" };
+}
+
+function loadOperationalPayload(payload, ItemView, env, Notice, ordinary, selector) {
   if (!ordinary || env.OKP_COPIED_OPERATIONAL !== "1" || env.OKP_COPIED_READ_ONLY !== "1")
     throw Error("HOST_NOT_ADMITTED");
   const { createCopiedOperationalOwner, visiblePath } = require(
@@ -99,11 +132,14 @@ function loadOperationalPayload(payload, ItemView, env, Notice, ordinary) {
   const { bindOperationalEvents } = require(
     join(payload, "plugin/desktop/copied-index-controls.cjs"),
   );
+  const trial = selector === env.OKP_COPIED_PHASE_TRIAL && phaseNotice(payload, Notice, selector);
   return {
+    clearDiagnostic: trial?.clear,
     bindOperational: (Modal, plugin) =>
       bindOperationalEvents(
         plugin,
-        () => createCopiedOperationalOwner(Modal, plugin, Notice),
+        () =>
+          createCopiedOperationalOwner(Modal, plugin, Notice, trial?.deliver, trial?.afterStartup),
         visiblePath,
       ),
     registerOperational: (plugin, owner) =>
@@ -124,7 +160,11 @@ function checkCopiedMode(vault, ordinary, env = process.env) {
     if (vault.adapter.getBasePath() !== "/pilot/Architecture-Knowledge-Pilot")
       throw Error("REVOKED");
   }
-  return { operational, copied: env.OKP_COPIED_READ_ONLY };
+  return {
+    operational,
+    copied: env.OKP_COPIED_READ_ONLY,
+    selector: env.OKP_COPIED_PHASE_TRIAL ?? null,
+  };
 }
 
 async function bindSelectedPayload(payload, operational, root, Modal, plugin, apiVersion) {
@@ -137,7 +177,14 @@ async function bindSelectedPayload(payload, operational, root, Modal, plugin, ap
   }
 }
 
-function loadPayload(directory, ItemView, env = process.env, Notice, ordinary = false) {
+function loadPayload(
+  directory,
+  ItemView,
+  env = process.env,
+  Notice,
+  ordinary = false,
+  selector = env.OKP_COPIED_PHASE_TRIAL,
+) {
   const flag = env.OKP_SYNTHETIC_NATIVE_MIXED;
   if (ordinary && flag !== undefined) throw Error("INVALID_SYNTHETIC_MODE");
   const binder = nativeBinders.get(flag);
@@ -147,7 +194,7 @@ function loadPayload(directory, ItemView, env = process.env, Notice, ordinary = 
   const mixed = flag !== undefined;
   const payload = ownedDirectory(join(directory, "payload"));
   if (env.OKP_COPIED_OPERATIONAL !== undefined)
-    return loadOperationalPayload(payload, ItemView, env, Notice, ordinary);
+    return loadOperationalPayload(payload, ItemView, env, Notice, ordinary, selector);
   if (env.OKP_COPIED_READ_ONLY !== undefined) {
     if (!ordinary || env.OKP_COPIED_READ_ONLY !== "1") throw Error("HOST_NOT_ADMITTED");
     const { bindCopiedRead } = require(join(payload, "plugin/desktop/copied-read.cjs"));
@@ -199,6 +246,7 @@ function createDesktopPlugin(
     #owner;
     #closing = false;
     #dispose;
+    #clearDiagnostic;
     #retirement;
     #waitingForLayout = false;
 
@@ -272,7 +320,7 @@ function createDesktopPlugin(
       await this.#activate(context);
     }
 
-    async #activate({ root, directory, ordinary, operational, copied }) {
+    async #activate({ root, directory, ordinary, operational, copied, selector }) {
       let pilot, register, payload;
       try {
         if (
@@ -280,11 +328,12 @@ function createDesktopPlugin(
           process.env.OKP_COPIED_READ_ONLY !== copied
         )
           throw Error("HOST_NOT_ADMITTED");
-        payload = load(directory, ItemView, undefined, Notice, ordinary);
+        payload = load(directory, ItemView, undefined, Notice, ordinary, selector);
         if (this.#retired) {
           this.#owner.resolve();
           return;
         }
+        this.#clearDiagnostic = payload.clearDiagnostic;
         ({ pilot, register } = await bindSelectedPayload(
           payload,
           operational,
@@ -321,6 +370,7 @@ function createDesktopPlugin(
     #retireOwner(close) {
       if (!this.#closing) {
         this.#closing = true;
+        if (!this.#retired) this.#clearDiagnostic?.();
         try {
           void Promise.resolve(close()).then(this.#owner.resolve, this.#owner.reject);
         } catch (error) {
@@ -335,6 +385,8 @@ function createDesktopPlugin(
       // Obsidian need not await onunload. Revoke callbacks synchronously and
       // retain the same receipt through pending or reentrant activation.
       this.#retired = true;
+      this.#clearDiagnostic?.();
+      this.#clearDiagnostic = undefined;
       this.#retirement = this.#owner?.promise ?? Promise.resolve();
       if (this.#waitingForLayout) {
         // The layout callback is one-shot and may arrive after unload. Fence

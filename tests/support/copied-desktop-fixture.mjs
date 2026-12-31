@@ -10,8 +10,13 @@ import { hostHarness } from "./pilot-host-harness.mjs";
 const visible = "/pilot/Architecture-Knowledge-Pilot";
 const source = "/pilot/Copy/Notes";
 
-export function fixture(t, text = "Exact copied note", name = "Note.md") {
-  const directory = mkdtempSync("/tmp/okp-copied-desktop-");
+export function fixture(
+  t,
+  text = "Exact copied note",
+  name = "Note.md",
+  prefix = "/tmp/okp-copied-desktop-",
+) {
+  const directory = mkdtempSync(prefix);
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   writeFileSync(join(directory, name), text);
   const host = hostHarness({ sources: directory });

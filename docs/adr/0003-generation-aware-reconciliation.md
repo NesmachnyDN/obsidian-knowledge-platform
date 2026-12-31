@@ -67,6 +67,17 @@ Keep the index and originals. Roll back via protected source delivery
 after confirmed retirement and receipt recovery. Do not mix worker and
 desktop versions or reopen a reader across an uncertain write.
 
+### Installed phase observation
+
+The [31 December 2026 owner decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8259308287)
+permits the existing copied owner to display its #272 phase vector once
+in an ordinary Obsidian Notice. The trusted local launch selects startup
+or the first plan after successful startup. This reuses the admitted
+writer reply and existing UI. The vector grants no authority and adds no
+diagnostic channel. The [installed procedure](../implementation/obsidian-pilot.md#installed-phase-notice-256)
+applies in DEV and TEST, then in existing PREPROD only after actual TEST
+success. All qualification requirements below apply.
+
 ## Qualification
 
 Use the [applied contract](../contracts/restricted-copied-corpus.md)
