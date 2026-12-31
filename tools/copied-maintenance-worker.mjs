@@ -6,9 +6,12 @@ import {
   requireCopiedNativeEnrollment,
 } from "./internal/native-host.mjs";
 import { validCopiedMaintenanceRequest } from "./internal/markdown-maintenance-protocol.mjs";
-import { copiedMaintenanceReply } from "./internal/copied-maintenance-reply.mjs";
+import { copiedMaintenanceReply, writerPhases } from "./internal/copied-maintenance-reply.mjs";
 import { armCopiedRotation } from "./internal/named-pilot-authority.mjs";
 import { createCopiedNativeAdapters, maintainCopiedCorpus } from "./internal/copied-corpus.mjs";
+
+const phases = process.env.OKP_WRITER_PHASES === "1" ? writerPhases() : undefined;
+delete process.env.OKP_WRITER_PHASES;
 
 function start() {
   const root = process.cwd();
@@ -24,14 +27,16 @@ function start() {
     throw Error("INCOMPATIBLE");
   checkCopiedMaintenanceScope(root);
   requireCopiedNativeEnrollment("/pilot/Copy/Notes");
-  serveMaintenance(root, reconcile, true, true);
+  serveMaintenance(root, reconcile, true, true, phases?.project);
 }
 
 async function reconcile(root, request, retire, checkFrames) {
   if (!validCopiedMaintenanceRequest(request)) return { error: "BAD_REQUEST" };
+  phases?.mark();
   requireCopiedNativeEnrollment("/pilot/Copy/Notes");
   const adapters = createCopiedNativeAdapters(root);
   armCopiedRotation(root, request.token);
+  phases?.mark();
   const receipt = await maintainCopiedCorpus(
     root,
     request,
@@ -39,6 +44,7 @@ async function reconcile(root, request, retire, checkFrames) {
     undefined,
     retire,
     checkFrames,
+    phases?.mark,
   );
   return copiedMaintenanceReply(receipt, request);
 }

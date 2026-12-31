@@ -230,6 +230,7 @@ function ownerOperations(options, session) {
           )
         : observe(connection, paths, proof, checkpoint, signal, memo);
       memo.flush();
+      session.mark?.();
       session.progress = discovery.byPath.progress;
       if (session.retire) {
         const unchanged = unchangedCopiedPlan(view, discovery, signal, token);
@@ -238,6 +239,7 @@ function ownerOperations(options, session) {
           memo.verifyCatalogue(prior, "finish-pressure", checkpoint);
           checkpoint();
           session.guard.check();
+          session.mark?.();
           session.preparing = false;
           return { unchanged };
         }
@@ -251,6 +253,7 @@ function ownerOperations(options, session) {
         ? discovery.publish(() => publish(discovery.observed, discovery), recoveryToken)
         : publish(discovery.observed, discovery);
       if (mixedWriter && discovery.changed) discovery.rotated(authority.token);
+      session.mark?.();
       session.preparing = false;
       return { ...discovery, authority };
     },
@@ -283,20 +286,11 @@ function discoveryStamp(root, profile, retire) {
   return stamp;
 }
 
-function openOwner(
-  root,
-  token,
-  signal,
-  writing,
-  selected,
-  profile,
-  adapters,
-  discoverCopied,
-  retire,
-) {
+function openOwner(root, token, signal, writing, selected, profile, options = {}) {
+  const { adapters, discoverCopied, retire, mark } = options;
   const coordinates =
     profile === COPIED_CORPUS_PROFILE ? PRACTICAL_COORDINATES : SCALE_MARKDOWN_COORDINATES;
-  const session = { preparing: false, resumed: false, retire };
+  const session = { preparing: false, resumed: false, retire, mark };
   if (!validToken(token)) throw Error("REVOKED");
   const mixedWriter = writing && profile === COPIED_CORPUS_PROFILE;
   let admitting = mixedWriter,
@@ -445,6 +439,25 @@ function restrictedWorkerError(error, owner, token, paths) {
   return { token: next, paused: true };
 }
 
+async function finishDiscovery(owner, signal, checkFrames, mark) {
+  const discovery = await owner.discover();
+  const receipt =
+    discovery.unchanged ??
+    (await reconcileRestricted(
+      owner.view,
+      discovery,
+      discovery.observed,
+      discovery.authority,
+      signal,
+    ));
+  signal?.throwIfAborted();
+  mark?.();
+  checkFrames?.();
+  owner.retireDiscovery();
+  signal?.throwIfAborted();
+  return receipt;
+}
+
 export async function maintainRestrictedWorker(
   coordinates,
   root,
@@ -456,6 +469,7 @@ export async function maintainRestrictedWorker(
   repair = false,
   retire,
   checkFrames,
+  mark,
 ) {
   const profile = restrictedWorkerProfile(coordinates, paths, adapters, discoverCopied, repair);
   if (retire && (paths || typeof retire !== "function")) throw Error("invalid-restricted-owner");
@@ -467,21 +481,19 @@ export async function maintainRestrictedWorker(
       await retire();
       retire = undefined;
     }
-    owner = openOwner(root, token, signal, true, paths, profile, adapters, discoverCopied, retire);
-    const { view } = owner;
+    owner = openOwner(root, token, signal, true, paths, profile, {
+      adapters,
+      discoverCopied,
+      retire,
+      mark,
+    });
+    mark?.();
     if (paths) return await refreshOwnerSelection(owner, paths, signal, repair);
-    const discovery = await owner.discover();
-    const receipt =
-      discovery.unchanged ??
-      (await reconcileRestricted(view, discovery, discovery.observed, discovery.authority, signal));
-    signal?.throwIfAborted();
-    checkFrames?.();
-    owner.retireDiscovery();
-    signal?.throwIfAborted();
-    return receipt;
+    return await finishDiscovery(owner, signal, checkFrames, mark);
   } catch (error) {
     return restrictedWorkerError(error, owner, token, paths);
   } finally {
     owner?.close();
+    mark?.();
   }
 }

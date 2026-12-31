@@ -4,6 +4,8 @@ const { createCopiedIndexCoordinator } = require("./copied-index-coordinator.cjs
 const { registerCopiedReadPilot } = require("../synthetic/observed-pilot.cjs");
 const { unchanged } = require("../../tools/fixture-inventory.mjs");
 
+const { phaseTime, phaseLimit } = require("../../tools/internal/copied-maintenance-reply.mjs");
+
 const VISIBLE = "/pilot/Architecture-Knowledge-Pilot";
 const EVENTS = new Set(["modify", "create", "delete", "rename"]);
 let reserved = false;
@@ -94,11 +96,12 @@ function admittedVault(plugin) {
 
 // The caller owns host admission and forwards vault events once. No host
 // callback belongs to an individual reader generation.
-function createReaderSlot() {
+function createReaderSlot(trial) {
   let reader, retiring;
   function retire() {
     if (retiring) return retiring;
     if (!reader) return Promise.resolve();
+    const finish = trial?.span(11);
     const owned = reader;
     reader = undefined;
     const settled = Promise.withResolvers();
@@ -107,6 +110,7 @@ function createReaderSlot() {
     try {
       Promise.resolve(owned.dispose()).then(
         () => {
+          finish?.();
           retiring = undefined;
           settled.resolve();
         },
@@ -155,20 +159,116 @@ function pinWrite(token, slot, discovering) {
   };
 }
 
-async function createCopiedOperationalOwner(Modal, plugin, Notice) {
+// One local sink for startup or the first plan with an admitted reader.
+// Nested reader retirement can overlap writer dispatch. Check each partition
+// independently against the enclosing trial.
+function createTrial(sink, afterStartup) {
+  if (typeof sink !== "function") return;
+  const values = Array(16).fill(0);
+  let start,
+    previous,
+    timer,
+    active = true,
+    windows = 0;
+  function cancel() {
+    active = false;
+    if (timer !== undefined) clearTimeout(timer);
+    sink = undefined;
+  }
+  function time() {
+    if (!active || afterStartup || start === undefined) return;
+    const now = phaseTime();
+    if (!(now >= previous && now - start < phaseLimit)) return cancel();
+    previous = now;
+    return now;
+  }
+  function add(index, us) {
+    values[index] += us;
+    if (!Number.isSafeInteger(values[index]) || values[index] > phaseLimit) cancel();
+  }
+  return {
+    cancel,
+    report(phase) {
+      if (phase === "reconciled" && afterStartup) {
+        afterStartup = false;
+        return;
+      }
+      if (phase === "reconciled") return this.complete();
+      if (["paused", "unavailable", "retryable"].includes(phase)) return cancel();
+      if (phase !== "indexing" && phase !== "discovering") return;
+      if (!active || afterStartup || start !== undefined) return;
+      previous = start = phaseTime();
+      if (start === undefined) return cancel();
+      timer = setTimeout(cancel, phaseLimit / 1000);
+      timer.unref?.();
+    },
+    span(index) {
+      const from = time();
+      if (from === undefined) return;
+      return () => {
+        const to = time();
+        if (to === undefined) return;
+        if (index !== 15) add(index, 1);
+        add(index === 15 ? index : index + 1, to - from);
+      };
+    },
+    window() {
+      if (time() === undefined) return;
+      windows++;
+      return (sample) => {
+        if (time() === undefined) return;
+        add(0, 1);
+        sample.forEach((us, i) => add(i + 1, us));
+      };
+    },
+    complete() {
+      const elapsed = time() - start;
+      const deliver = sink;
+      cancel();
+      if (
+        !deliver ||
+        !values[0] ||
+        values[0] !== windows ||
+        values[9] + values[10] + values[15] > elapsed ||
+        values[12] + values[14] > elapsed
+      )
+        return;
+      try {
+        deliver([...values, elapsed]);
+      } catch {
+        // A failed sink cannot interrupt status delivery.
+      }
+    },
+  };
+}
+
+function trialHooks(trial, receipt) {
+  if (!trial) return { publishReceipt: receipt.publishReceipt };
+  return {
+    measure: trial.window,
+    async publishReceipt(previous, next) {
+      const finish = trial.span(15);
+      await receipt.publishReceipt(previous, next);
+      finish?.();
+    },
+  };
+}
+
+async function createCopiedOperationalOwner(Modal, plugin, Notice, diagnostic, afterStartup) {
   requireAccess(!reserved);
   reserved = true;
   const listeners = new Set();
   let disposal, index, receipt;
-  const slot = createReaderSlot();
-  const retireReader = slot.retire;
-  let disposed = false;
-  let failed = false;
+  const trial = createTrial(diagnostic, afterStartup === true);
+  const slot = createReaderSlot(trial);
+  let disposed = false,
+    failed = false;
 
   const admitted = () => !failed && admittedVault(plugin);
 
   async function restoreReader(expected, diagnose) {
     requireAccess(!slot.busy());
+    const finish = trial?.span(13);
     await bindReader({
       expected,
       receipt,
@@ -180,11 +280,13 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
       Notice,
     });
     requireAccess(!disposed && admitted() && slot.current().checkAdmission());
+    finish?.();
   }
 
   function report(status) {
+    trial?.report(failed ? "unavailable" : status.phase);
     // Only the discovery phase may retain a reader across a maintenance window.
-    if (["indexing", "unavailable", "retryable"].includes(status.phase)) retireReader();
+    if (["indexing", "unavailable", "retryable"].includes(status.phase)) slot.retire();
     notifySubscribers(listeners, snapshot);
   }
 
@@ -192,7 +294,8 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
     if (disposed) return { phase: "unavailable", aggregate: null };
     if (!admitted()) {
       failed = true;
-      retireReader();
+      trial?.cancel();
+      slot.retire();
       const status = index.snapshot();
       if (status.phase === "unavailable" && status.reason)
         return status.reason === "admission" ? status : { ...status, admissionLost: true };
@@ -255,6 +358,7 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
   function dispose() {
     if (disposal) return disposal;
     disposed = true;
+    trial?.cancel();
     const settled = Promise.withResolvers();
     disposal = settled.promise;
     void disposal.catch(() => {});
@@ -286,8 +390,8 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
         }),
       admitted,
       readReceipt: receipt.readReceipt,
-      publishReceipt: receipt.publishReceipt,
-      retireReader,
+      ...trialHooks(trial, receipt),
+      retireReader: slot.retire,
       restoreReader,
       report,
     });
@@ -308,7 +412,7 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
   } catch {
     disposed = true;
     try {
-      await retireReader();
+      await slot.retire();
       reserved = false;
     } catch {
       throw Error("INDEX_RETIREMENT_UNVERIFIED");

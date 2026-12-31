@@ -1390,3 +1390,120 @@ cache size, or corpus coverage. Verification can update the size; a successful
 query retains it. Staleness, unavailable/invalid size, failure or revocation
 clears it. Public and mixed owners leave size unknown. No new stat, read, SQL,
 polling, storage or protocol operation is introduced.
+
+## One-shot copied writer attribution (#256)
+
+The [31 December 2026 decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8254983552)
+covers CAP/AC-01, 02 and 08 on base `a3552c10dbadf23f4ef34f69edce6a8334a7bd19`.
+The #270 pilot recorded 17.793 s warm and 38.497 s cold with active verified
+search. The #271 descriptor hold remains in force. Reuse the Apache-2.0
+copied owner, worker, bounded transport and fixtures under ADR-0003 and the
+[phase audit](phase-attribution-256.md). This decision permits an optional
+projection on the admitted writer reply only. No added descriptor, message,
+persistent measurement, dependency or authority.
+
+The trusted local caller can supply a synchronous, bounded in-memory sink
+as the fourth argument of `createCopiedOperationalOwner`. Use the first plan
+or pass `true` as the fifth argument to select the first plan after successful
+startup. The normal desktop entry supplies neither. No setting, event, request,
+grant or corpus value selects measurement. The launcher sets
+`OKP_WRITER_PHASES=1` only for the selected admitted worker. The worker
+removes it before native adapter setup. The package and role checks, write
+barrier, deadlines and subgroup retirement remain mandatory.
+
+Encode the canonical final frame first. The optional `writerUsV1` field
+contains eight nonnegative integer microsecond durations, bounded together
+by the 240 s writer limit. The opt-in parent removes only this key from
+a success candidate and applies the exact product validator. Unknown keys
+fail validation. A missing, malformed, incomplete, excessive or inconsistent
+sample is discarded. The sender falls back to the original bytes if the
+extension fails or exceeds the existing 65,536-byte payload limit.
+No diagnostic retry or additional write follows. The parent checks the
+child sum against dispatch through validated reply and accepts a sample
+only after successful close. Child time before dispatch can invalidate
+this comparison.
+
+The local sink receives one numeric vector. The order is
+
+- Window count, then eight cumulative child durations. Boundaries are
+  worker entry after imports, request acceptance, adapter setup and rotation
+  arming, owner admission, discovery and memo flush, publication or unchanged
+  proof, reconciliation, cleanup, and reply construction including ordinary
+  encoding. The publication interval can include waiting for retirement.
+- Total dispatch through validated reply and validated reply through close.
+- Actual reader retirement count and duration, then rebind count and duration
+  through final admission. An empty slot has no retirement. Retention has
+  no rebind. A shared drain is counted once.
+- Total durable receipt publication and enclosing plan duration from initial
+  indexing or discovery notification through reconciled notification.
+
+Use monotonic elapsed microseconds within each process. Do not sum nested
+intervals. Missing windows, clock faults, overflow, interrupted plans,
+failed admission, disposal or trial expiry suppress delivery. The 240 s
+trial bound applies independently of timer scheduling. A paused receipt
+suppresses projection and parent observation even after all eight marks.
+The missing window prevents cumulative delivery even when checkpoint
+publication and reconciliation succeed. Module loading,
+host launch, separate enrollment, reader child readiness, search and
+presentation internals remain unknown. The vector cannot establish readiness,
+freshness or a performance improvement.
+
+### Qualification and rollback
+
+The [#272 review](https://github.com/NesmachnyDN/obsidian-knowledge-platform/pull/272#issuecomment-8255322628)
+corrects the earlier pressure receipt. An ordinary reply in both modes
+requires zero samples even with the selector enabled. The discriminating
+DEV comparison used the same inline frame on both parents. Node 22.24.0
+released eight slots after reaching EMFILE immediately before each spawn.
+The normal launcher and retirement proxy used a Bash peer and synthetic
+admission and group state. The supplied read-only baseline lacks core.
+Both runs resolved those imports from the candidate checkout. The baseline
+launcher, child owner, protocol and retirement code ran directly from the
+accepted source. Native enrollment and installed packaging require separate
+verification.
+
+| Parent        | Ordinary                    | Inline enabled                               |
+| ------------- | --------------------------- | -------------------------------------------- |
+| Accepted base | Exact product, zero samples | BAD_RESPONSE, zero samples, assertion exit 1 |
+| R1 candidate  | Exact product, zero samples | Exact product, one checked sample, exit 0    |
+
+All four peers exited successfully with one enrollment and five empty
+group checks each. The R2 focused run covered the actual copied writer,
+reader, registration and modal with synthetic clocks and transport. A late
+work-window expiry after the reconciliation mark preserved the paused
+receipt, published it and the subsequent reconciled receipt, restored
+verified search and delivered zero samples. Retained discovery kept the
+first reader. Mutation withdrew it before writing and rebound the next
+generation. The tests check all 17 entries and enclosing bounds, including
+a two-window follow-up, and suppress delivery on failed retirement or unload.
+
+The supplied R1 host record for `4faa93267a70a2f80fadaa81e5f97e946e9eb1e4`
+identifies `okp-256-inline-phase-proof-20261231.py` with explicit
+`gpt-6.2-sol` high, catalog verification, fresh admitted capacity guard
+at 1798722878 and bwrap isolation. The host reports local `make quick`
+and hook PASS before publication intent. The dispatch record establishes
+the requested route. Server-resolved identity is unknown. The host owns
+the R2 quick receipt and exact revision verification.
+
+Three paired unchanged one-note windows on one synthetic copy took
+32.441/28.460, 32.736/31.669 and 44.206/28.987 ms off/on. Order alternated
+off/on, on/off, off/on. Canonical frames matched. The smallest of 100
+positive clock deltas was 68 ns. One event-loop turn before each window
+took 0.067–1.029 ms. This screen includes the writer and projection in
+process. Its variation and small sample preclude a latency conclusion.
+
+After independent exact review, required CI, protected delivery and post-merge
+CI, qualify the pinned package in existing TEST with the synthetic corpus.
+Verify selector isolation, pressure, unchanged and changed generations,
+retirement, cancellation, recovery and ordered verified results. Only under
+existing host authorization use the established PREPROD profile, copy and
+canonical index. Compare matched warm and cold endpoints separately, including
+active verified search and immediate counted results. Stop on lost authority,
+pressure, uncertain retirement or changed product outcomes. Select optimization
+from measured costs toward ≤5 s warm and ≤10 s cold. PROD requires separate
+authority.
+
+Rollback starts by omitting the sink. For package rollback, confirm retirement
+and recover the current receipt under the existing procedures, then restore
+the complete previously admitted package through protected delivery. Keep
+the canonical index and originals. Never mix parent and child revisions.
