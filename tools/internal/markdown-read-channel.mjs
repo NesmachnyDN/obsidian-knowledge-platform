@@ -31,7 +31,7 @@ import {
   isVerifiedSearchMode,
 } from "./current-fixture-reply.mjs";
 
-function bindPracticalReadChannel(channel, root, mode, expected, ownedOriginal, fixedWorker) {
+function bindPracticalReadChannel(channel, root, mode, expected, ownedOriginal, fixedWorker, mark) {
   if (!ownedOriginal || !validToken(expected)) throw Error("BAD_REQUEST");
   const restricted = mode === RESTRICTED_PRACTICAL_MODE;
   const copied = mode === COPIED_CORPUS_PROFILE;
@@ -41,6 +41,7 @@ function bindPracticalReadChannel(channel, root, mode, expected, ownedOriginal, 
     : restricted
       ? openRestrictedPracticalMarkdownReader(root, expected, fixedWorker)
       : openPracticalNamedReader(root, expected, searchEnvelope(mode));
+  mark?.("open");
   const semantics = isVerifiedSearchMode(mode) ? "verified" : "strict";
   return bindTrustedReadWorker(
     channel,
@@ -61,6 +62,7 @@ function bindPracticalReadChannel(channel, root, mode, expected, ownedOriginal, 
     (result) => ({ result }),
     bindPracticalOriginal(reader, restricted),
     copied,
+    mark,
   );
 }
 
@@ -71,11 +73,20 @@ export function bindMarkdownReadChannel(
   expected,
   ownedOriginal = false,
   fixedWorker = false,
+  mark,
 ) {
   let view, original;
   try {
     if (isPracticalSearchMode(mode))
-      return bindPracticalReadChannel(channel, root, mode, expected, ownedOriginal, fixedWorker);
+      return bindPracticalReadChannel(
+        channel,
+        root,
+        mode,
+        expected,
+        ownedOriginal,
+        fixedWorker,
+        mark,
+      );
     const mixed = isNamedMixedSearchMode(mode);
     if (!mixed) checkedMarkdownSearchMode(mode);
     const candidate = isCandidateMixedSearchMode(mode);

@@ -202,6 +202,7 @@ function guardedPilotSession(session, vaultRoot, context) {
   }
   return {
     ...session,
+    ...(copied && context.trial ? { trial: context.trial } : {}),
     ...(copied ? { pinFile: registration.guardCopiedPin(maintenance, context.readerFailed) } : {}),
     original: async (hit, current) => {
       const target = await read("original", hit, current);
@@ -381,6 +382,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
     quarantined = true;
   }
   const retireStartup = (session) => registration.retireStartup(session, retire, markQuarantined);
+  const trial = copied ? options?.trial : undefined;
   async function prepare(refreshOnly = false, Surface = Modal) {
     if (!canPrepare(opening, admitted, owned, active, refreshOnly)) return;
     const settled = Promise.withResolvers();
@@ -393,8 +395,11 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
       if (owned) await releaseClosedPilot(owned, active, release);
       const ready = current() && (copied || (await maintenance.flush(true, current)));
       const show = (session) => publish(session, Surface);
-      if (current() && ready && !refreshOnly)
+      if (current() && ready && !refreshOnly) {
+        trial?.begin("deferredStart");
         await openManaged(start, current, (session) => (owned = session), show, retireStartup);
+        trial?.end("deferredStart");
+      }
     } catch (error) {
       await registration.failPreparation(error, copied, status, markQuarantined, () => {
         if (!disposed) registration.invalidateCopied(maintenance, clearReceipt, opening, active);
@@ -423,6 +428,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
       registration.invalidateCopied(maintenance, clearReceipt, opening, active);
     };
     const guards = {
+      trial,
       maintenance,
       binary,
       admitted,
@@ -433,6 +439,7 @@ function registerOwnedPilot(Modal, plugin, vaultRoot, start, maintenance, binary
     };
     active = createOwnedSurface(Surface, app, session, vaultRoot, guards, release, quarantine);
     active.open();
+    trial?.begin("formToSubmit");
     if (copied && session.failed?.()) readerFailed();
   }
   function notify(event, path) {

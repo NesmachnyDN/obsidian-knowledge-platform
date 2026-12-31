@@ -204,6 +204,7 @@ function createObservedSearchModal(
     app,
     locale,
     copied,
+    trial: copied ? session.trial : undefined,
     mixed: copied || session.mixed === true,
     namedMixed: copied || isNamedMixedSearchMode(session.searchMode),
     verified: isVerifiedSearchMode(session.searchMode),
@@ -248,7 +249,9 @@ function createObservedSearchModal(
     },
     async search(current) {
       const query = this.query;
+      this.trial?.begin("readyWait");
       await session.ready;
+      this.trial?.end("readyWait");
       if (!current()) throw Error("REVOKED");
       return session.search(query, current);
     },

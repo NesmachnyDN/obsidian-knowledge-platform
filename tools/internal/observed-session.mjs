@@ -107,6 +107,58 @@ function allowedFilterError(asyncAuthority, request, error) {
   return asyncAuthority && request.predicate?.type === "auto" && isPropertyCode(error?.message);
 }
 
+function createSearch({
+  session,
+  binding,
+  asyncAuthority,
+  slot,
+  clear,
+  current,
+  verify,
+  verifyAsync,
+  trial,
+  retired,
+  accept,
+}) {
+  return async function search(query, admitted) {
+    if (retired()) throw Error("REVOKED");
+    const release = slot.reserve();
+    trial?.begin("precheck");
+    try {
+      const at = clear();
+      // The asynchronous authority boundary must not permit mutation of the
+      // request or late dispatch after an intervening cancel/revoke.
+      const request = asyncAuthority
+        ? snapshotSearch(query, binding.profile === COPIED_CORPUS_PROFILE)
+        : query;
+      if (asyncAuthority) {
+        await verifyAsync();
+        current(at, admitted);
+      } else verify();
+      trial?.step("precheck", "rpc");
+      let result, filterError;
+      try {
+        result = await session.search(request);
+      } catch (error) {
+        if (!allowedFilterError(asyncAuthority, request, error)) throw error;
+        filterError = error;
+      } finally {
+        trial?.step("rpc", "hitVerification");
+        if (asyncAuthority) await verifyAsync(result?.hits);
+        else verify();
+      }
+      current(at, admitted);
+      if (filterError) throw filterError;
+      trial?.end("hitVerification");
+
+      accept(result);
+      return result;
+    } finally {
+      release();
+    }
+  };
+}
+
 export function bindObservedSession(
   session,
   binding,
@@ -115,6 +167,7 @@ export function bindObservedSession(
   original,
   asyncOriginal = false,
   asyncAuthority = false,
+  trial,
 ) {
   let retired = false;
   let latest = [];
@@ -125,9 +178,10 @@ export function bindObservedSession(
     throw Error("INCOMPATIBLE");
   function clear() {
     latest = [];
-    generation++;
+    return ++generation;
   }
   function retire() {
+    trial?.invalidate();
     retired = true;
     clear();
   }
@@ -155,6 +209,21 @@ export function bindObservedSession(
     verify();
     checkHit(hit);
   }
+  const search = createSearch({
+    session,
+    binding,
+    asyncAuthority,
+    slot,
+    clear,
+    current,
+    verify,
+    verifyAsync,
+    trial,
+    retired: () => retired,
+    accept(result) {
+      if (original) latest = structuredClone(result.hits);
+    },
+  });
   return {
     ...session,
     exited,
@@ -215,43 +284,12 @@ export function bindObservedSession(
       return session.close();
     },
     cancel() {
+      trial?.invalidate();
       if (asyncOriginal) clear();
       const cancelled = session.cancel();
       if (cancelled) retire();
       return cancelled;
     },
-    async search(query, admitted) {
-      if (retired) throw Error("REVOKED");
-      const release = slot.reserve();
-      try {
-        clear();
-        const at = generation;
-        // The asynchronous authority boundary must not permit mutation of the
-        // request or late dispatch after an intervening cancel/revoke.
-        const request = asyncAuthority
-          ? snapshotSearch(query, binding.profile === COPIED_CORPUS_PROFILE)
-          : query;
-        if (asyncAuthority) {
-          await verifyAsync();
-          current(at, admitted);
-        } else verify();
-        let result, filterError;
-        try {
-          result = await session.search(request);
-        } catch (error) {
-          if (!allowedFilterError(asyncAuthority, request, error)) throw error;
-          filterError = error;
-        } finally {
-          if (asyncAuthority) await verifyAsync(result?.hits);
-          else verify();
-        }
-        current(at, admitted);
-        if (filterError) throw filterError;
-        if (original) latest = structuredClone(result.hits);
-        return result;
-      } finally {
-        release();
-      }
-    },
+    search,
   };
 }

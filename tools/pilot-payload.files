@@ -69,6 +69,7 @@ tools/internal/copied-maintenance-reply.mjs
 tools/internal/copied-rotation-proof.mjs
 tools/internal/copied-native-adapters.mjs
 tools/internal/copied-native-host.mjs
+tools/internal/copied-phases.mjs
 tools/internal/current-fixture-binding.mjs
 tools/internal/current-fixture-reply.mjs
 tools/internal/current-original.mjs

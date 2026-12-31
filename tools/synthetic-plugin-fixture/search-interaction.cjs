@@ -62,7 +62,8 @@ function restorePageFocus(modal, focus) {
   (button.disabled ? modal.pageControls.size : button).focus();
 }
 
-function finishSearch(modal, current, retryFocus, pageFocus) {
+function finishSearch(modal, current, retryFocus, pageFocus, trial) {
+  trial?.invalidate();
   modal.setBusy(false);
   if (!current()) return;
   if (retryFocus && !modal.submit.disabled) modal.submit.focus();
@@ -83,8 +84,22 @@ function renderPage(modal, response, snapshot) {
   if (modal.shown) modal.pageFields = snapshot;
 }
 
+function measureDisplay(trial, modal, current) {
+  if (!trial?.active() || !modal.shown) return;
+  try {
+    if (current()) trial.display();
+  } catch {
+    trial.fail();
+  }
+}
+
+function beginSubmit(trial) {
+  trial?.step("formToSubmit", "submit");
+}
+
 async function runSearch(modal, plugin, selection, focus, canDisclose) {
   if (modal.closed || modal.busy) return;
+  beginSubmit(plugin.trial);
   const snapshot = modal.fields();
   selection = selectionForDisplayedQuery(modal, plugin, selection, snapshot);
   selectMode(modal, plugin, selection);
@@ -105,8 +120,10 @@ async function runSearch(modal, plugin, selection, focus, canDisclose) {
   let pageFocus;
   try {
     const response = await plugin.search(current);
+    plugin.trial?.begin("display");
     if (!canDisclose(modal, plugin, current)) return;
     renderPage(modal, response, snapshot);
+    measureDisplay(plugin.trial, modal, current);
     pageFocus = focus;
   } catch (error) {
     if (current()) {
@@ -129,7 +146,7 @@ async function runSearch(modal, plugin, selection, focus, canDisclose) {
       );
     }
   } finally {
-    finishSearch(modal, current, retryFocus, pageFocus);
+    finishSearch(modal, current, retryFocus, pageFocus, plugin.trial);
   }
 }
 

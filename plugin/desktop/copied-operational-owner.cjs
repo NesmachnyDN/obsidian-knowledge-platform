@@ -1,3 +1,4 @@
+const { claimCopiedTrial } = require("../../tools/internal/copied-phases.mjs");
 const { bindCopiedRead, copiedSnapshot, checkCopiedMapping } = require("./copied-read.cjs");
 const { createCopiedOperationalReceipt } = require("./copied-operational-receipt.cjs");
 const { createCopiedIndexCoordinator } = require("./copied-index-coordinator.cjs");
@@ -31,7 +32,17 @@ function verifyReceipt(accepted, expected) {
   );
 }
 
-async function bindReader({ expected, receipt, available, own, Modal, plugin, Notice, diagnose }) {
+async function bindReader({
+  trial,
+  expected,
+  receipt,
+  available,
+  own,
+  Modal,
+  plugin,
+  Notice,
+  diagnose,
+}) {
   requireAccess(available());
   diagnose("readerPin");
   requireAccess((await receipt.pinReceipt()) === expected);
@@ -39,7 +50,7 @@ async function bindReader({ expected, receipt, available, own, Modal, plugin, No
   const accepted = copiedSnapshot();
   requireAccess(accepted.proof.token === expected && available());
   diagnose("readerBind");
-  const bound = await bindCopiedRead(VISIBLE);
+  const bound = await bindCopiedRead(VISIBLE, trial);
   // Own even a partial bind before the next await or registration attempt.
   own({ dispose: () => bound.operations.close() });
   requireAccess(available());
@@ -60,6 +71,7 @@ async function bindReader({ expected, receipt, available, own, Modal, plugin, No
       Notice,
       {
         callbacks: false,
+        trial,
       },
     );
     own({ ...registration, pinGeneration: bound.operations.pinGeneration });
@@ -94,11 +106,15 @@ function admittedVault(plugin) {
 
 // The caller owns host admission and forwards vault events once. No host
 // callback belongs to an individual reader generation.
-function createReaderSlot() {
+function createReaderSlot(trial) {
   let reader, retiring;
   function retire() {
     if (retiring) return retiring;
-    if (!reader) return Promise.resolve();
+    if (!reader) {
+      trial?.empty();
+      return Promise.resolve();
+    }
+    trial?.begin("readerRetirement");
     const owned = reader;
     reader = undefined;
     const settled = Promise.withResolvers();
@@ -107,6 +123,7 @@ function createReaderSlot() {
     try {
       Promise.resolve(owned.dispose()).then(
         () => {
+          trial?.end("readerRetirement");
           retiring = undefined;
           settled.resolve();
         },
@@ -155,35 +172,52 @@ function pinWrite(token, slot, discovering) {
   };
 }
 
+async function restoreReader(
+  { slot, trial, receipt, available, Modal, plugin, Notice },
+  expected,
+  diagnose,
+) {
+  requireAccess(!slot.busy());
+  trial?.begin("rebind");
+  let previous;
+  await bindReader({
+    trial,
+    expected,
+    receipt,
+    available,
+    own: slot.own,
+    diagnose(stage) {
+      diagnose(stage);
+      if (previous) trial?.end(previous);
+      previous = stage;
+      trial?.begin(stage);
+    },
+    Modal,
+    plugin,
+    Notice,
+  });
+  requireAccess(available() && slot.current().checkAdmission());
+  if (previous) trial?.end(previous);
+  trial?.end("rebind");
+}
+
 async function createCopiedOperationalOwner(Modal, plugin, Notice) {
   requireAccess(!reserved);
   reserved = true;
   const listeners = new Set();
   let disposal, index, receipt;
-  const slot = createReaderSlot();
+  const trial = claimCopiedTrial();
+  trial?.begin("activation");
+  const slot = createReaderSlot(trial);
   const retireReader = slot.retire;
   let disposed = false;
   let failed = false;
 
   const admitted = () => !failed && admittedVault(plugin);
 
-  async function restoreReader(expected, diagnose) {
-    requireAccess(!slot.busy());
-    await bindReader({
-      expected,
-      receipt,
-      available: () => !disposed && admitted(),
-      own: slot.own,
-      diagnose,
-      Modal,
-      plugin,
-      Notice,
-    });
-    requireAccess(!disposed && admitted() && slot.current().checkAdmission());
-  }
-
   function report(status) {
     // Only the discovery phase may retain a reader across a maintenance window.
+    if (status.phase === "unavailable" || status.phase === "retryable") trial?.fail();
     if (["indexing", "unavailable", "retryable"].includes(status.phase)) retireReader();
     notifySubscribers(listeners, snapshot);
   }
@@ -191,6 +225,7 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
   function snapshot() {
     if (disposed) return { phase: "unavailable", aggregate: null };
     if (!admitted()) {
+      trial?.fail();
       failed = true;
       retireReader();
       const status = index.snapshot();
@@ -217,6 +252,7 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
       return false;
     }
     if (reader.checkAdmission()) return true;
+    trial?.fail();
     failed = true;
     report(snapshot());
     return false;
@@ -247,6 +283,7 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
     }
     // A changed directory can invalidate the previous mapping. Retire that
     // generation before checking the new mapping through the strict receipt.
+    trial?.fail();
     const operation = index.changed();
     void operation.catch(() => {});
     return operation;
@@ -254,6 +291,7 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
 
   function dispose() {
     if (disposal) return disposal;
+    trial?.fail();
     disposed = true;
     const settled = Promise.withResolvers();
     disposal = settled.promise;
@@ -275,9 +313,12 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
     // The receipt authenticates the committed catalogue. Changes observed by
     // a previous owner or made while closed may still be absent from it.
     requireAccess(admitted());
+    trial?.begin("initialReceipt");
     await receipt.readReceipt();
+    trial?.end("initialReceipt");
     requireAccess(admitted());
     index = createCopiedIndexCoordinator({
+      trial,
       requireReconciliation: true,
       pinWrite: (token, discovering) => pinWrite(token, slot, discovering),
       canDiscover: () =>
@@ -288,9 +329,15 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
       readReceipt: receipt.readReceipt,
       publishReceipt: receipt.publishReceipt,
       retireReader,
-      restoreReader,
+      restoreReader: (expected, diagnose) =>
+        restoreReader(
+          { slot, trial, receipt, available: () => !disposed && admitted(), Modal, plugin, Notice },
+          expected,
+          diagnose,
+        ),
       report,
     });
+    trial?.end("activation");
     return Object.freeze({
       checkAdmission,
       searchIn,
@@ -306,6 +353,7 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
       notify,
     });
   } catch {
+    trial?.fail();
     disposed = true;
     try {
       await retireReader();

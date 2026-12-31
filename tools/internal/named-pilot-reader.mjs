@@ -99,11 +99,18 @@ export function startPortableRestrictedPracticalFixture(root, ticket, expected, 
   return startPortableNamedReader(root, ticket, expected, RESTRICTED_PRACTICAL_MODE, current);
 }
 
-export function startPortableCopiedCorpusReader(root, ticket, expected, current = () => true) {
-  return startPortableNamedReader(root, ticket, expected, COPIED_CORPUS_PROFILE, current);
+export function startPortableCopiedCorpusReader(
+  root,
+  ticket,
+  expected,
+  current = () => true,
+  trial,
+) {
+  return startPortableNamedReader(root, ticket, expected, COPIED_CORPUS_PROFILE, current, trial);
 }
 
-async function startPortableNamedReader(root, ticket, expected, mode, current) {
+async function startPortableNamedReader(root, ticket, expected, mode, current, trial) {
+  trial?.begin("readerParentProof");
   checkPortableWorker(ticket, root);
   if (!validToken(expected)) throw Error("BAD_REQUEST");
   const mixed = isNamedMixedSearchMode(mode);
@@ -129,16 +136,19 @@ async function startPortableNamedReader(root, ticket, expected, mode, current) {
     binding.close();
     throw error;
   }
+  trial?.end("readerParentProof");
   return launchNamedReader(
     root,
     mode,
     (root, mode, token) => {
-      if (restricted) return spawnPortableRestrictedPracticalReader(ticket, root, token, mode);
+      if (restricted)
+        return spawnPortableRestrictedPracticalReader(ticket, root, token, mode, trial);
       if (mixed) return spawnPortableNamedMixedReader(ticket, root, token, mode);
       return spawnPortableReader(ticket, root, mode, token);
     },
     binding,
     true,
+    trial,
   );
 }
 
@@ -159,7 +169,7 @@ function startNamedReader(root, mode, launch) {
   return launchNamedReader(root, mode, launch, binding);
 }
 
-function launchNamedReader(root, mode, launch, binding, asyncAuthority = false) {
+function launchNamedReader(root, mode, launch, binding, asyncAuthority = false, trial) {
   let child;
   try {
     child = launch(root, mode, binding.token);
@@ -169,7 +179,7 @@ function launchNamedReader(root, mode, launch, binding, asyncAuthority = false) 
         ? bindNamedMixedObservedChild(
             child,
             binding,
-            undefined,
+            trial && { trial },
             asyncAuthority,
             isVerifiedSearchMode(mode) ? "verified" : "strict",
             restricted

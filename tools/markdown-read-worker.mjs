@@ -16,8 +16,14 @@ import {
 
 import { MAX_ORIGINAL_REPLY_BYTES } from "./internal/markdown-original-protocol.mjs";
 
+import { workerPhases } from "./internal/copied-phases.mjs";
+
 // Fixed reader. Restricted practical routes require an exact verified grant.
 const [, , root, mode, argument] = process.argv;
+const mark =
+  mode === COPIED_CORPUS_PROFILE && argument === "desktop-stdin"
+    ? workerPhases("reader")
+    : undefined;
 let token = argument;
 let error = startupError();
 if (!error && mode === COPIED_CORPUS_PROFILE) {
@@ -42,7 +48,10 @@ const channel = fixturePipe(
   true,
 );
 if (error) channel.send(responseError(0, error), channel.disconnect);
-else bind(channel, root, mode, token, true, true);
+else {
+  mark?.("entry");
+  bind(channel, root, mode, token, true, true, mark);
+}
 
 function startupError() {
   if (!supportedRuntime()) return "INCOMPATIBLE";

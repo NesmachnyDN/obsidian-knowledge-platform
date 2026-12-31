@@ -133,7 +133,7 @@ function snapshot() {
 
 // Only the desktop loader supplies the visible vault. The receipt and canonical
 // coordinates have no caller-controlled alternatives.
-async function bindCopiedRead(visible) {
+async function bindCopiedRead(visible, trial) {
   let retired = false;
   let initial, ticket, checkMapping, authority, generation, lease;
   function close() {
@@ -178,14 +178,22 @@ async function bindCopiedRead(visible) {
   }
   try {
     requireAccess(visible === VISIBLE);
+    trial?.begin("bindSnapshot");
     initial = snapshot();
+    trial?.end("bindSnapshot");
+    trial?.begin("mapping");
     checkMapping = await mapping(SOURCE, VISIBLE);
+    trial?.end("mapping");
     check();
     const { root, token } = initial.proof;
+    trial?.begin("readerPortable");
     ticket = await admitPortableWorker(root, initial.grant.vault, "copied-desktop");
     check();
+    trial?.end("readerPortable");
+    trial?.begin("authority");
     authority = await bindRestrictedAuthorityAsync(root, token, COPIED_CORPUS_PROFILE);
     check();
+    trial?.end("authority");
   } catch {
     close();
     throw Error("REVOKED");
@@ -202,6 +210,7 @@ async function bindCopiedRead(visible) {
           ticket,
           initial.proof.token,
           current,
+          trial,
         );
       } catch (error) {
         close();

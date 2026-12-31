@@ -248,3 +248,125 @@ Keep the unchanged targets of ≤5 s warm and ≤10 s cold. A 10 s warm fallback
 requires measured evidence and a separately recorded owner decision.
 Responsive verified search during reconciliation remains an open acceptance
 condition. Source review and synthetic checks do not qualify PREPROD or PROD.
+
+## Owner decision and source candidate, 31 December 2026
+
+The [#256 decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8253238781)
+authorizes this diagnostic on base `a3552c10dbadf23f4ef34f69edce6a8334a7bd19`.
+The earlier hold and measurements above remain historical. The
+[#270 pilot](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8252251696)
+observed verified active search and 17.793 s warm / 38.497 s cold against
+5 / 10 s. The [profile](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8253104278)
+left installed phases unresolved. This change addresses attribution only.
+ADR-0003 still governs reader continuity and the write barrier.
+
+### Local trial
+
+Reuse the Apache-2.0 copied owner, fixed launchers, guarded sessions and
+synthetic fixtures. The [private module](../../tools/internal/copied-phases.mjs)
+uses Node 22.24.0 built-ins and the existing SQLite 3.54.1 public-domain
+runtime. No additional dependency or persistent output. The host retains
+one bounded in-memory aggregate. The desktop owner claims it once, before
+the initial receipt read. The trial expires after 240 seconds or at owner
+disposal. The host consumes the result once. A missing or invalid record,
+failed timing, lost admission, interrupted request or unfinished trial
+returns `unknown`.
+
+1. In DEV run `node --test --experimental-test-isolation=none tests/copied-phases.test.mjs`.
+   After exact independent review, required CI, protected delivery and
+   post-merge CI, obtain separate host authorization. Use the existing
+   TEST profile for regression and recovery on disposable synthetic inputs.
+   Verify the exact package, executable, mounts, grant, reader and writer
+   retirement and resource controls. Compare disabled and enabled frames,
+   ordered counted hits, withholding, original navigation and durable
+   receipts. Confirm a missing or blocked descriptor leaves the product
+   outcome intact. Require actual successful nonblocking delivery on the
+   admitted host before proceeding.
+2. With separate PREPROD authorization use the established isolated host,
+   same copy, grant, profile and canonical index. Verify unchanged membership,
+   stable authority, exclusive ownership and the same launch and cache
+   conditions. Keep the existing host's local measurements of launch or
+   restart, visible form, permitted input, scheduling, CPU, RSS, swap and
+   storage. Use the same immediate counted documents query and compare
+   ordered results locally. Keep warm, cold and language restart separate.
+   Stop on pressure, uncertain retirement or changed admission.
+3. For one explicitly authorized run, the trusted local owner in the
+   existing renderer loads the exact installed payload's
+   `tools/internal/copied-phases.mjs` before operational owner activation.
+   Keep the private closure `const take = armCopiedTrial()` in the same
+   module instance. Use the ordinary start or resume and search controls.
+   Call `take()` once after the first current result is displayed, before
+   disposal. Keep only the numeric aggregate in the approved local sink.
+   Use the existing host clock for any interval before arming. If the owner
+   cannot arm in that same instance, or delivery is unavailable, report
+   unknown. Do not inject a selector through the UI, worker environment,
+   product frames or copy. No diagnostic retry or alternate capture route.
+4. To disable, omit arming. To abandon a trial, consume the closure and
+   discard the result. For source rollback, confirm physical retirement and
+   receipt recovery, then restore the exact previous package together with
+   its workers through protected delivery. Keep the existing index, copy
+   and grant. Never mix package versions or reopen across an uncertain write.
+
+Only the copied maintenance worker and the desktop copied reader receive
+the extra private descriptor. The launcher sets an internal role marker in
+the fixed child environment. The worker consumes it before native launch.
+The worker checks socket type, close-on-exec and nonblocking flags on fd 3
+before one write. The parent accepts at most one exact record on that
+child's stream and destroys the stream on exit without waiting for EOF.
+An incomplete record is discarded even if the product succeeds. Product
+frames, authority, deadlines and physical retirement retain their existing
+validation and ownership.
+
+Eight little-endian unsigned 32-bit words contain elapsed microseconds.
+Writer slots are request, adapters, admission, discovery, publication,
+reconciliation, cleanup and reply. A paused window ends its interrupted
+phase at the pause decision and skips subsequent work up to cleanup.
+An unchanged retained generation skips catalogue publication. Zero denotes
+a known skipped interval or a duration below clock resolution. The writer
+sum is bounded by 240 seconds. Reader slots are entry, guarded open, ready
+send and first verified counted documents search through presentation.
+The remaining four words are zero. The first three words together and the
+search word separately are bounded by 30 seconds. Idle time between ready
+and request is excluded. An intervening operation invalidates the sample.
+
+The host reports elapsed microseconds and counts. `startup` runs from
+arming to current display. `plan` begins on the reconciliation trigger.
+`window` includes portable and group checks through validated settlement.
+`spawnToExit` can overlap `dispatchToReply` and `replyToClose`. The latter
+ends after subgroup confirmation. `durablePublication` covers the receipt
+handoff. Empty slot observations are counted separately from actual reader
+retirement. Rebind includes the receipt pins, snapshot, mapping, portable
+and authority checks, registration and final admission. The form mount
+through submit interval is separate from the child idle gap. The submit
+interval includes readiness wait, precheck, RPC, hit verification and
+display. Keep nested durations separate and report unassigned time explicitly.
+An absent optional host interval means it was unobserved. Never infer a
+zero from missing evidence or subtract timestamps across processes.
+
+### DEV evidence and limits
+
+The initial writer boundary assertion returned an empty list in place of
+the five expected marks. The focused diagnostic cases now pass with
+deterministic clocks and synthetic owner, channel and retirement doubles.
+The local sandbox reported an unsupported socket type for Node's extra
+descriptor. This exercises the unknown path. Successful record delivery
+in the lifecycle checks uses controlled sinks. Actual native delivery and
+installed overhead remain host qualification items.
+
+One warmed synthetic Markdown source, one counted result, 12 rounds with
+rotating order and identical results. Each observation opened the same
+guarded index, searched, presented and closed. Wall milliseconds below are
+minimum, median and maximum. The control used direct calls. Enabled marks
+used a local in-memory sink. This sample excludes child launch, OS delivery
+and renderer costs.
+
+| Mode     | Minimum | Median | Maximum |
+| -------- | ------: | -----: | ------: |
+| Direct   |   7.961 |  9.526 |  11.928 |
+| Disabled |   7.989 |  9.624 |  11.397 |
+| Enabled  |   8.472 |  9.092 |  11.270 |
+
+The smallest nonzero difference in 1,000 adjacent clock reads was 91 ns.
+One `setImmediate` per round measured 0.045 / 0.492 / 1.214 ms scheduling
+delay. The overlapping ranges supply no installed performance conclusion.
+The existing pilot targets and separate acceptance remain open.
