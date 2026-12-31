@@ -65,6 +65,7 @@ function spool({ db, binding, batch, checkpoint }) {
   }
   return {
     add,
+    db,
     get,
     rows,
     save,
@@ -187,8 +188,38 @@ function enumerate(store, grant, directories, row, state, signal) {
     unchanged(before, statSync(path, { bigint: true }));
     store.remove(row);
     store.add("directory", key, row.stamp);
+    return entries;
   }
-  withOriginal(grant, directories, key, visit, true);
+  return withOriginal(grant, directories, key, visit, true);
+}
+
+function enumerateBatch(store, grant, directories, row, state, checkpoint, signal) {
+  let expired;
+  store.batch(() => {
+    let entries = 0;
+    for (let count = 0; row && count < MAX_MARKDOWN_BATCH && entries < checkpointRows; count++) {
+      // Only a sealed directory can advance the shared counters. A large
+      // indivisible scan ends the group even if it exceeds the entry budget.
+      const next = { ...state, members: { ...state.members }, pressure: null };
+      store.db.exec("SAVEPOINT directory_unit");
+      try {
+        if (count) checkpoint();
+        entries += enumerate(store, grant, directories, row, next, signal);
+      } catch (error) {
+        if (!(error instanceof RestrictedWorkWindowExpired)) throw error;
+        store.db.exec("ROLLBACK TO directory_unit");
+        markPressure(state, "directory:" + row.path_key);
+        expired = error;
+        break;
+      }
+      store.db.exec("RELEASE directory_unit");
+      Object.assign(state, next);
+      store.checkpoint();
+      row = store.next("pending");
+    }
+    store.save(state);
+  });
+  if (expired) throw expired;
 }
 
 function observeFile(store, grant, directories, row, state, memo, observed) {
@@ -252,19 +283,20 @@ function verifyPages(store, grant, directories, state, checkpoint) {
   }
 }
 
-// Never turn a repeated interruption of an indivisible operation into an
-// endless sequence of identical pauses.
+function markPressure(state, unit, fastCompletion) {
+  if (state.pressure === unit) throw new DiscoveryPressure("discovery-window-pressure");
+  state.pressure = unit;
+  if (fastCompletion) state.fastCompletion = true;
+  else delete state.fastCompletion;
+}
+
 function boundedUnit(store, unit, work, fastCompletion = false) {
   try {
     return work();
   } catch (error) {
     if (!(error instanceof RestrictedWorkWindowExpired)) throw error;
-    // A rolled-back directory may have incremented exclusion counters.
     const committed = JSON.parse(store.get("state", "").stamp);
-    if (committed.pressure === unit) throw new DiscoveryPressure("discovery-window-pressure");
-    committed.pressure = unit;
-    if (fastCompletion) committed.fastCompletion = true;
-    else delete committed.fastCompletion;
+    markPressure(committed, unit, fastCompletion);
     store.batch(() => store.save(committed));
     throw error;
   }
@@ -423,13 +455,7 @@ export function discoverCopied(grant, prior, token, memo, checkpoint, signal, in
     let row;
     while ((row = store.next("pending"))) {
       checkpoint();
-      boundedUnit(store, "directory:" + row.path_key, () =>
-        store.batch(() => {
-          enumerate(store, grant, directories, row, state, signal);
-          state.pressure = null;
-          store.save(state);
-        }),
-      );
+      enumerateBatch(store, grant, directories, row, state, checkpoint, signal);
     }
     while ((row = store.next("file"))) {
       checkpoint();
