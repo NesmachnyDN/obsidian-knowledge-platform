@@ -1,4 +1,4 @@
-const { bindCopiedRead, copiedSnapshot } = require("./copied-read.cjs");
+const { bindCopiedRead, copiedSnapshot, checkCopiedMapping } = require("./copied-read.cjs");
 const { createCopiedOperationalReceipt } = require("./copied-operational-receipt.cjs");
 const { createCopiedIndexCoordinator } = require("./copied-index-coordinator.cjs");
 const { registerCopiedReadPilot } = require("../synthetic/observed-pilot.cjs");
@@ -21,6 +21,16 @@ function requireAccess(condition) {
   if (!condition) throw Error("REVOKED");
 }
 
+function verifyReceipt(accepted, expected) {
+  const current = copiedSnapshot();
+  unchanged(accepted.proof.observed, current.proof.observed);
+  requireAccess(
+    current.proof.root === accepted.proof.root &&
+      current.proof.token === expected &&
+      current.grant.stamp === accepted.grant.stamp,
+  );
+}
+
 async function bindReader({ expected, receipt, available, own, Modal, plugin, Notice, diagnose }) {
   requireAccess(available());
   diagnose("readerPin");
@@ -37,21 +47,23 @@ async function bindReader({ expected, receipt, available, own, Modal, plugin, No
   requireAccess((await receipt.pinReceipt()) === expected);
   requireAccess(available());
   diagnose("readerVerification");
-  const current = copiedSnapshot();
-  unchanged(accepted.proof.observed, current.proof.observed);
-  requireAccess(
-    current.proof.root === accepted.proof.root &&
-      current.proof.token === expected &&
-      current.grant.stamp === accepted.grant.stamp,
-  );
+  verifyReceipt(accepted, expected);
   bound.operations.check();
   diagnose("readerRegistration");
   try {
-    own(
-      registerCopiedReadPilot(Modal, plugin, VISIBLE, bound.start, bound.operations, Notice, {
+    const registration = registerCopiedReadPilot(
+      Modal,
+      plugin,
+      VISIBLE,
+      bound.start,
+      bound.operations,
+      Notice,
+      {
         callbacks: false,
-      }),
+      },
     );
+    own({ ...registration, pinGeneration: bound.operations.pinGeneration });
+    bound.operations.pinGeneration?.();
   } catch (error) {
     if (error.retirement) own({ dispose: () => error.retirement });
     throw error;
@@ -116,6 +128,33 @@ function createReaderSlot() {
   };
 }
 
+function canRetain(reader, revoke) {
+  if (!reader?.pinGeneration) return false;
+  try {
+    requireAccess(reader.checkAdmission());
+    reader.pinGeneration();
+    return true;
+  } catch {
+    revoke();
+    return false;
+  }
+}
+
+function pinWrite(token, slot, discovering) {
+  const initial = copiedSnapshot();
+  requireAccess(initial.proof.token === token);
+  const verify = discovering ? slot.current().pinGeneration() : undefined;
+  if (discovering) requireAccess(typeof verify === "function");
+  // The active worker occupies the group. Recheck the presentation and
+  // original receipt without running the empty-group publication protocol.
+  return async () => {
+    const checkMapping = await checkCopiedMapping();
+    verifyReceipt(initial, token);
+    verify?.();
+    checkMapping();
+  };
+}
+
 async function createCopiedOperationalOwner(Modal, plugin, Notice) {
   requireAccess(!reserved);
   reserved = true;
@@ -144,8 +183,8 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
   }
 
   function report(status) {
-    // start() publishes indexing synchronously, before its first async step.
-    if (status.phase === "indexing" || status.phase === "unavailable") retireReader();
+    // Only the discovery phase may retain a reader across a maintenance window.
+    if (["indexing", "unavailable", "retryable"].includes(status.phase)) retireReader();
     notifySubscribers(listeners, snapshot);
   }
 
@@ -240,6 +279,11 @@ async function createCopiedOperationalOwner(Modal, plugin, Notice) {
     requireAccess(admitted());
     index = createCopiedIndexCoordinator({
       requireReconciliation: true,
+      pinWrite: (token, discovering) => pinWrite(token, slot, discovering),
+      canDiscover: () =>
+        canRetain(slot.current(), () => {
+          failed = true;
+        }),
       admitted,
       readReceipt: receipt.readReceipt,
       publishReceipt: receipt.publishReceipt,

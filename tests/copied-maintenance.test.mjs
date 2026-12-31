@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { serveMaintenance } from "../tools/internal/maintenance-worker-entry.mjs";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,7 +32,6 @@ import {
 } from "../tools/internal/markdown-maintenance-protocol.mjs";
 import { cacheRoot } from "../tools/internal/ordinary-grant.mjs";
 import { context, markdownCopy } from "./support/copied-corpus.mjs";
-
 const token = "a".repeat(64);
 const next = "b".repeat(64);
 const request = { op: "reconcile", token };
@@ -478,6 +478,98 @@ test("fixed-scope parent admission rejects wrong membership and occupied writers
     assert.throws(() => admit(root), /^Error: NATIVE_HOST_NOT_ADMITTED$/u);
     await assert.rejects(run(token), /^Error: MAINTENANCE_FAILED$/u);
     assert.equal(launch.mock.callCount(), 0);
+  }
+});
+
+test("discovery transport requires the exact retirement barrier and waits for close", async (t) => {
+  const { vault } = context(t);
+  const { root } = await markdownCopy(vault);
+  for (const mode of ["unchanged", "change"]) {
+    const child = fakeChild(t);
+    const input = Object.getOwnPropertyDescriptor(process, "stdin");
+    const output = Object.getOwnPropertyDescriptor(process, "stdout");
+    try {
+      Object.defineProperty(process, "stdin", { value: child.stdin, configurable: true });
+      Object.defineProperty(process, "stdout", { value: child.stdout, configurable: true });
+      serveMaintenance(
+        root,
+        async (_, request, retire) => {
+          if (mode === "change") await retire();
+          return { token: request.token, result: { status: "paused" } };
+        },
+        true,
+        true,
+      );
+    } finally {
+      Object.defineProperty(process, "stdin", input);
+      Object.defineProperty(process, "stdout", output);
+    }
+    child.stdout.on("end", () => child.emit("close", 0));
+    const retire = t.mock.fn(async () => {});
+    const { done } = ownMaintenanceChild(child, request, {
+      ordinary: true,
+      profile: COPIED_CORPUS_PROFILE,
+      retire,
+      timeoutMs: 5000,
+    });
+    assert.deepEqual(await done, { token, result: { status: "paused" } });
+    assert.equal(retire.mock.callCount(), mode === "change" ? 1 : 0);
+  }
+});
+
+test("discovery rejects unsolicited mutation, duplicate barriers and cancellation before approval", async (t) => {
+  for (const fault of ["mutation", "duplicate", "cancel", "wrong token"]) {
+    const child = fakeChild(t);
+    const gate = Promise.withResolvers();
+    const retire = t.mock.fn(() => gate.promise);
+    const owned = ownMaintenanceChild(child, request, {
+      ordinary: true,
+      profile: COPIED_CORPUS_PROFILE,
+      retire,
+    });
+    const frame = (value) => child.stdout.write(encodeFrame(value, MAX_RESPONSE_BYTES));
+    const barrier = { op: "write", token };
+    if (fault === "mutation") frame(reconciled);
+    else if (fault === "wrong token") frame({ ...barrier, token: next });
+    else {
+      frame(barrier);
+      if (fault === "duplicate") frame(barrier);
+      else owned.cancel();
+    }
+    gate.resolve();
+    child.emit("close", 1);
+    await assert.rejects(owned.done, fault === "cancel" ? /CLOSED/u : /BAD_RESPONSE/u);
+    assert.equal(child.stdin.writableEnded, false);
+    assert.equal(retire.mock.callCount(), ["cancel", "duplicate"].includes(fault) ? 1 : 0);
+  }
+});
+
+test("discovery with a partial second frame never sends write approval", async (t) => {
+  const barrier = encodeFrame({ op: "write", token }, MAX_RESPONSE_BYTES);
+  for (const tail of [
+    barrier.subarray(0, 2),
+    barrier.subarray(0, -1),
+    Buffer.from([0, 0, 0, 2, 255]),
+  ]) {
+    const child = fakeChild(t);
+    const gate = Promise.withResolvers();
+    const retire = t.mock.fn(() => gate.promise);
+    const { done } = ownMaintenanceChild(child, request, {
+      ordinary: true,
+      profile: COPIED_CORPUS_PROFILE,
+      retire,
+    });
+    const discover = encodeFrame({ op: "discover", token }, MAX_REQUEST_BYTES);
+    assert.deepEqual(child.stdin.read(), discover);
+    child.stdout.write(Buffer.concat([barrier, tail]));
+    assert.equal(retire.mock.callCount(), 1);
+    gate.resolve();
+    await gate.promise;
+    const approval = child.stdin.read();
+    child.emit("close", 1);
+    await assert.rejects(done, /BAD_RESPONSE/u);
+    assert.equal(approval, null);
+    assert.equal(child.stdin.writableEnded, false);
   }
 });
 

@@ -157,6 +157,47 @@ process high-water RSS and cache file sizes at individual window boundaries
 and for the complete operation. They omit
 transient peak disk use and do not establish native worker resource costs.
 
+## Desktop generation boundary (#256, #253)
+
+[ADR-0003](../adr/0003-generation-aware-reconciliation.md) applies to the
+fixed operational desktop owner. An explicit reconciliation with a clean,
+admitted reader can enter `discovering`. Search remains limited to verified
+candidates and the status exposes no coverage. A cold or dirty owner must
+finish reconciliation before admitting a reader. Visible events withdraw
+the old registration immediately. Pause fences discovery and requests the
+existing safe window boundary. A paused or failed discovery cannot certify
+a generation. The hard deadline and subgroup retirement remain mandatory.
+
+The desktop dispatches one bounded `{op:"discover",token}` frame to the
+enrolled worker. The original `reconcile` request still requires EOF.
+The worker uses the same full admission, private lease, TEMP identity
+proof and sealed walk. It holds the canonical connection in query-only
+mode after TEMP loading. The existing private memo can advance. No catalogue,
+claim, evidence or FTS mutation is permitted. An existing nonempty WAL
+requires retirement before writable open. The receipt, grant, physical
+index, lease, version and original fences remain in force.
+
+A complete UUID/path bijection, matching profiles and revisions, and
+current outcomes allow a single coverage projection. This path ignores
+saved coverage prefixes. It verifies the final live tree and catalogue
+and returns the original token with every planned source unchanged.
+A resumed sealed walk uses the ordinary bounded reconciliation cursors
+after retirement. The parent validates the result and confirms retirement of the worker,
+durably verifies the receipt and rechecks the retained registration.
+No reader restart is necessary. A checkpoint carries no coverage.
+
+For a mutation the worker sends exactly one `{op:"write",token}` frame.
+Only after confirmed reader retirement and renewed admission may the parent
+return that exact frame and EOF. Missing, duplicate, malformed and stale
+authority fail closed. The worker rechecks the physical stamp, version,
+lease and work window before lifting query-only mode. Normal publication,
+rotation, recovery, changed-source application and complete coverage follow.
+A peer change cannot supply a trusted changed-source list. After a change,
+the parent completes durable publication and rebinds for the covered
+revision. Each newly opened reader must pass its full guarded proof before
+any result. The ordinary per-source commits become visible to desktop
+search together at that boundary.
+
 ## Local native adapters
 
 For the [#188 owner decision](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/188#issuecomment-8133537273),

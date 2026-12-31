@@ -14,6 +14,12 @@ const {
   PRACTICAL_COORDINATES,
 } = require("../../core/source-coordinates.mjs");
 const { cacheRoot, readGrant, withOriginal } = require("../../tools/internal/ordinary-grant.mjs");
+const {
+  pilotIndexStamp,
+  verifyIndexOpen,
+  verifyIndexStamp,
+} = require("../../tools/internal/named-pilot-paths.mjs");
+const { privateRestrictedMetadataFile } = require("../../tools/internal/restricted-lease.mjs");
 const { validToken } = require("../../tools/internal/markdown-maintenance-protocol.mjs");
 const { bindRestrictedAuthorityAsync } = require("../../tools/internal/named-pilot-authority.mjs");
 const {
@@ -129,24 +135,41 @@ function snapshot() {
 // coordinates have no caller-controlled alternatives.
 async function bindCopiedRead(visible) {
   let retired = false;
-  let initial, ticket, checkMapping, authority;
+  let initial, ticket, checkMapping, authority, generation, lease;
   function close() {
     if (retired) return;
     retired = true;
     authority?.close();
   }
+  function leaseStamp() {
+    return privateRestrictedMetadataFile(
+      join(initial.proof.root, "restricted-lease.sqlite"),
+      generation[0].dev,
+    );
+  }
+  // The physical pin remains checkable after disposal closes the reader.
+  function verifyPin() {
+    const current = snapshot();
+    unchanged(initial.proof.observed, current.proof.observed);
+    requireAccess(
+      current.proof.root === initial.proof.root &&
+        current.proof.token === initial.proof.token &&
+        current.grant.stamp === initial.grant.stamp,
+    );
+    checkMapping();
+    if (ticket) checkPortableWorker(ticket, initial.proof.root);
+    if (generation) {
+      const stamp = pilotIndexStamp(current.proof.root, COPIED_CORPUS_PROFILE);
+      if (stamp[2]) verifyIndexOpen(generation, stamp);
+      else verifyIndexStamp(generation, stamp);
+      requireAccess(!stamp[1] || stamp[1].size === 0n);
+      unchanged(lease, leaseStamp());
+    }
+  }
   function check() {
     try {
       requireAccess(!retired);
-      const current = snapshot();
-      unchanged(initial.proof.observed, current.proof.observed);
-      requireAccess(
-        current.proof.root === initial.proof.root &&
-          current.proof.token === initial.proof.token &&
-          current.grant.stamp === initial.grant.stamp,
-      );
-      checkMapping();
-      if (ticket) checkPortableWorker(ticket, initial.proof.root);
+      verifyPin();
       authority?.checkCoordinates();
     } catch {
       close();
@@ -194,6 +217,13 @@ async function bindCopiedRead(visible) {
       sourceRoot: SOURCE,
       check,
       pinFile,
+      pinGeneration() {
+        check();
+        generation ??= pilotIndexStamp(initial.proof.root, COPIED_CORPUS_PROFILE);
+        lease ??= leaseStamp();
+        check();
+        return verifyPin;
+      },
       close,
     },
   };

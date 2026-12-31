@@ -1,6 +1,10 @@
 import { MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES } from "../fixture-child-protocol.mjs";
 import { encodeFrame, frameReader } from "./fixture-stdio-frames.mjs";
-import { validMaintenanceReply } from "./markdown-maintenance-protocol.mjs";
+import {
+  validMaintenanceReply,
+  validWriteBarrier,
+  validReadOnlyReply,
+} from "./markdown-maintenance-protocol.mjs";
 
 // Only issued after the exact child and its subgroup have retired, before
 // any request could reach the writer. A generic timeout carries no such proof.
@@ -11,7 +15,7 @@ export class RetiredEnrollmentTimeout extends Error {}
 export function ownMaintenanceChild(
   child,
   request,
-  { timeoutMs = 60_000, cancelled = false, ordinary = false, profile, enrolled } = {},
+  { timeoutMs = 60_000, cancelled = false, ordinary = false, profile, enrolled, retire } = {},
 ) {
   const done = Promise.withResolvers();
   let failure,
@@ -40,10 +44,30 @@ export function ownMaintenanceChild(
     }
   }
   const timer = setTimeout(() => stop("TIMEOUT"), timeoutMs);
+  let barrier, approved;
+  async function authorize() {
+    try {
+      await retire();
+      if (failure || closed || reply || performance.now() >= deadline) return stop("TIMEOUT");
+      if (!reader.requireBoundary()) return;
+      approved = true;
+      child.stdin.end(encodeFrame({ op: "write", token: request.token }, MAX_REQUEST_BYTES));
+    } catch {
+      stop("MAINTENANCE_FAILED");
+    }
+  }
   const reader = frameReader(
     MAX_RESPONSE_BYTES,
     (message) => {
+      if (retire && !barrier && !reply && dispatched && validWriteBarrier(message, request.token)) {
+        barrier = true;
+        void authorize();
+        return;
+      }
+      if (barrier && !approved) return stop("BAD_RESPONSE");
       if (reply || !validMaintenanceReply(message, request, ordinary, profile))
+        return stop("BAD_RESPONSE");
+      if (retire && !approved && !message.error && !validReadOnlyReply(message, request.token))
         return stop("BAD_RESPONSE");
       reply = message;
       if (message.error) stop(message.error);
@@ -53,7 +77,7 @@ export function ownMaintenanceChild(
   child.stdout?.on("data", (chunk) => {
     received += chunk.length;
     if (performance.now() >= deadline) stop("TIMEOUT");
-    else if (received > MAX_RESPONSE_BYTES + 4) stop("BAD_RESPONSE");
+    else if (received > (retire ? 2 : 1) * (MAX_RESPONSE_BYTES + 4)) stop("BAD_RESPONSE");
     else reader.push(chunk);
   });
   if (enrolled) child.once("exit", () => clearTimeout(polling));
@@ -103,7 +127,9 @@ export function ownMaintenanceChild(
     }
     try {
       dispatched = true;
-      child.stdin.end(encodeFrame(request, MAX_REQUEST_BYTES));
+      if (retire)
+        child.stdin.write(encodeFrame({ op: "discover", token: request.token }, MAX_REQUEST_BYTES));
+      else child.stdin.end(encodeFrame(request, MAX_REQUEST_BYTES));
     } catch {
       stop("BAD_REQUEST");
     }

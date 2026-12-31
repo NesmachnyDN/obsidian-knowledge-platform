@@ -1,5 +1,15 @@
 import { reconciled as complete } from "./support/copied-operational-result.mjs";
 import assert from "node:assert/strict";
+import { hostHarness } from "./support/pilot-host-harness.mjs";
+import { context, preparePrivateCopy } from "./support/copied-corpus.mjs";
+import { join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { copiedMaintenanceReply } from "../tools/internal/copied-maintenance-reply.mjs";
+import { openCopiedCorpusReader } from "../tools/internal/copied-corpus.mjs";
+import { writeCopiedCorpus } from "../tools/internal/candidate-named-mixed.mjs";
+import { discoverCopied } from "../tools/internal/copied-discovery.mjs";
+import { restrictedWorkBudget } from "../tools/internal/markdown-maintenance-protocol.mjs";
+import { presentPractical } from "../tools/internal/practical-presentation.mjs";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { test } from "node:test";
@@ -36,9 +46,49 @@ function initialState() {
   };
 }
 
-function fixture() {
+function testCoordinator(state, calls) {
+  const protocol = require("../tools/internal/markdown-maintenance-protocol.mjs");
+  return load("copied-index-coordinator", {
+    // VM-created object literals have a different prototype from the real
+    // protocol module. Normalize only the harness realm boundary, not the
+    // production validator or the worker reply.
+    "../../tools/internal/markdown-maintenance-protocol.mjs": {
+      ...protocol,
+      validMaintenanceReply: (reply, request, ...args) =>
+        protocol.validMaintenanceReply(reply, structuredClone(request), ...args),
+    },
+    "../../tools/internal/copied-maintenance-launcher.mjs": {
+      async reconcileCopiedWindow(token, signal, retire) {
+        if (state.discovery) {
+          calls.push("discovery");
+          state.entered.resolve();
+          await state.discovery.promise;
+          if (state.unchanged)
+            return {
+              token,
+              result: { ...complete, changes: { ...complete.changes, processed: 0, unchanged: 1 } },
+            };
+        }
+        await retire();
+        assert.equal(token, state.token);
+        assert.notEqual(state.writer, true);
+        state.writer = true;
+        calls.push("window");
+        state.entered?.resolve();
+        await state.window?.promise;
+        if (state.workerFailure) throw Error("private");
+        state.writer = false;
+        if (state.enrollmentTimeout) throw new RetiredEnrollmentTimeout("TIMEOUT");
+        if (state.failedReply) return { error: "MAINTENANCE_FAILED" };
+        return { token: state.nextToken ?? b, result: state.result ?? complete };
+      },
+    },
+  });
+}
+
+function fixture(withDiscovery = false) {
   const calls = [];
-  const state = initialState();
+  const state = { ...initialState(), withDiscovery };
   const vault = {
     adapter: { getBasePath: () => root },
     configDir: ".obsidian",
@@ -73,6 +123,7 @@ function fixture() {
     },
   };
   const read = {
+    checkCopiedMapping: async () => () => {},
     copiedSnapshot() {
       if (++state.snapshots === state.failSnapshot) throw Error("private");
       return {
@@ -97,6 +148,7 @@ function fixture() {
           profile: COPIED_CORPUS_PROFILE,
           sourceRoot: "/pilot/Copy/Notes",
           pinFile() {},
+          pinGeneration: state.withDiscovery ? () => () => {} : undefined,
           check() {
             if (closed || token !== state.token) throw Error("REVOKED");
           },
@@ -141,32 +193,7 @@ function fixture() {
       );
     },
   };
-  const protocol = require("../tools/internal/markdown-maintenance-protocol.mjs");
-  const coordinator = load("copied-index-coordinator", {
-    // VM-created object literals have a different prototype from the real
-    // protocol module. Normalize only the harness realm boundary, not the
-    // production validator or the worker reply.
-    "../../tools/internal/markdown-maintenance-protocol.mjs": {
-      ...protocol,
-      validMaintenanceReply: (reply, request, ...args) =>
-        protocol.validMaintenanceReply(reply, structuredClone(request), ...args),
-    },
-    "../../tools/internal/copied-maintenance-launcher.mjs": {
-      async reconcileCopiedWindow(token) {
-        assert.equal(token, state.token);
-        assert.notEqual(state.writer, true);
-        state.writer = true;
-        calls.push("window");
-        state.entered?.resolve();
-        await state.window?.promise;
-        if (state.workerFailure) throw Error("private");
-        state.writer = false;
-        if (state.enrollmentTimeout) throw new RetiredEnrollmentTimeout("TIMEOUT");
-        if (state.failedReply) return { error: "MAINTENANCE_FAILED" };
-        return { token: state.nextToken ?? b, result: state.result ?? complete };
-      },
-    },
-  });
+  const coordinator = testCoordinator(state, calls);
   const { createCopiedOperationalOwner } = load("copied-operational-owner", {
     "./copied-read.cjs": read,
     "./copied-operational-receipt.cjs": { createCopiedOperationalReceipt: () => receipt },
@@ -186,6 +213,187 @@ function fixture() {
   return { calls, state, vault, create, createReconciled };
 }
 
+test("desktop discovery serves a guarded query through the real copied registration and modal", async (t) => {
+  const { vault, notes } = context(t);
+  const file = join(notes, "a.md");
+  writeFileSync(file, "FIRST");
+  writeFileSync(join(notes, "b.md"), "KEEP");
+  const copy = await preparePrivateCopy(vault);
+  const host = hostHarness({ sources: notes });
+  host.root = root;
+  host.plugin.app.vault.configDir = ".obsidian";
+  const adapters = { batchedPdfExtractor: assert.fail, docxExtractor: assert.fail };
+  let token = copy.token,
+    starts = 0;
+  const entered = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const publication = Promise.withResolvers();
+  const published = Promise.withResolvers();
+  const receipt = {
+    readReceipt: () => token,
+    pinReceipt: () => token,
+    async publishReceipt(old, next) {
+      assert.equal(old, token);
+      if (starts) {
+        published.resolve();
+        await publication.promise;
+      }
+      token = next;
+    },
+  };
+  const bind = async () => {
+    const exit = Promise.withResolvers();
+    const bound = token;
+    const sourceRoot = "/pilot/Copy/Notes";
+    const operations = {
+      vault: root,
+      scope: "restricted",
+      profile: COPIED_CORPUS_PROFILE,
+      sourceRoot,
+      check() {
+        assert.equal(token, bound);
+      },
+      close() {},
+      pinGeneration: () => operations.check,
+      pinFile() {
+        return operations.check;
+      },
+    };
+    return {
+      operations,
+      async start() {
+        starts++;
+        const reader = openCopiedCorpusReader(copy.root, bound);
+        return {
+          scope: "restricted",
+          profile: COPIED_CORPUS_PROFILE,
+          searchMode: COPIED_CORPUS_PROFILE,
+          sourceRoot,
+          ready: Promise.resolve(),
+          exited: exit.promise,
+          revoke() {
+            reader.close();
+            exit.resolve();
+          },
+          async search(query) {
+            return presentPractical(reader.search(query, "verified", true));
+          },
+        };
+      },
+    };
+  };
+  const coordinator = load("copied-index-coordinator", {
+    "../../tools/internal/markdown-maintenance-protocol.mjs": {
+      ...require("../tools/internal/markdown-maintenance-protocol.mjs"),
+      validMaintenanceReply: (reply, request, ...args) =>
+        require("../tools/internal/markdown-maintenance-protocol.mjs").validMaintenanceReply(
+          reply,
+          structuredClone(request),
+          ...args,
+        ),
+    },
+    "../../tools/internal/copied-maintenance-launcher.mjs": {
+      async reconcileCopiedWindow(current, signal, retire) {
+        const result = await writeCopiedCorpus(
+          copy.root,
+          current,
+          undefined,
+          restrictedWorkBudget(signal),
+          adapters,
+          discoverCopied,
+          false,
+          retire &&
+            (async () => {
+              if (starts) {
+                entered.resolve();
+                await gate.promise;
+              }
+              await retire();
+            }),
+        );
+        return copiedMaintenanceReply(result, { op: "reconcile", token: current });
+      },
+    },
+  });
+  const { createCopiedOperationalOwner } = load("copied-operational-owner", {
+    "./copied-read.cjs": {
+      checkCopiedMapping: async () => () => {},
+      copiedSnapshot: () => ({
+        proof: { root: copy.root, token, observed: token },
+        grant: { stamp: "grant" },
+      }),
+      bindCopiedRead: bind,
+    },
+    "./copied-operational-receipt.cjs": { createCopiedOperationalReceipt: () => receipt },
+    "./copied-index-coordinator.cjs": coordinator,
+    "../../tools/fixture-inventory.mjs": { unchanged: assert.equal },
+  });
+  const owner = await createCopiedOperationalOwner(host.CaptureModal, host.plugin, host.Notice);
+  t.after(async () => {
+    gate.resolve();
+    publication.resolve();
+    await owner.dispose();
+  });
+  await owner.resume();
+  await owner.searchIn(host.CaptureModal);
+  const modal = host.modal;
+  writeFileSync(file, "SECOND");
+  const run = owner.start();
+  await Promise.race([entered.promise, run]);
+  assert.equal(owner.snapshot().phase, "discovering");
+  modal.input.value = "KEEP";
+  await modal.search();
+  assert.equal(modal.hits[0].sourcePath, "b.md");
+  assert.match(modal.coverage.textContent, /unverified/u);
+  modal.input.value = "FIRST";
+  await modal.search();
+  assert.deepEqual(modal.hits, []);
+  gate.resolve();
+  await Promise.race([published.promise, run]);
+  assert.equal(modal.closed, true);
+  assert.equal(owner.checkAdmission(), false);
+  publication.resolve();
+  await run;
+  await owner.searchIn(host.CaptureModal);
+  host.modal.input.value = "SECOND";
+  await host.modal.search();
+  assert.equal(host.modal.hits[0].sourcePath, "a.md");
+  assert.equal(starts, 2);
+});
+
+test("desktop discovery retains verified search until the first write", async () => {
+  const h = fixture(true);
+  const owner = await h.createReconciled();
+  const hits = [];
+  const search = () => owner.searchIn((id) => hits.push(id));
+  h.state.unchanged = true;
+  async function discover() {
+    h.state.entered = Promise.withResolvers();
+    h.state.discovery = Promise.withResolvers();
+    const run = owner.start();
+    await h.state.entered.promise;
+    assert.equal(owner.snapshot().phase, "discovering");
+    assert.equal(owner.snapshot().aggregate, null);
+    await search();
+    h.state.discovery.resolve();
+    return { run };
+  }
+  const first = await discover();
+  assert.equal((await first.run).phase, "reconciled");
+  assert.deepEqual(h.calls, ["discovery", "publish"]);
+  h.state.unchanged = false;
+  h.state.retirement = Promise.withResolvers();
+  const second = await discover();
+  await new Promise(setImmediate);
+  assert.deepEqual(hits, [1, 1]);
+  assert.equal(owner.checkAdmission(), false);
+  assert.equal(h.calls.at(-1), "revoke:1");
+  h.state.retirement.resolve();
+  await second.run;
+  assert.deepEqual(h.calls.slice(3), ["revoke:1", "close:1", "window", "publish", "bind:2"]);
+  await owner.dispose();
+});
+
 test("retire the exact reader before writing, pause at the boundary, rebind and resume", async () => {
   const h = fixture();
   const owner = await h.createReconciled();
@@ -199,6 +407,7 @@ test("retire the exact reader before writing, pause at the boundary, rebind and 
   h.state.entered = Promise.withResolvers();
   h.state.window = Promise.withResolvers();
   h.state.result = { status: "paused" };
+  h.state.withDiscovery = true;
   const run = owner.start();
   assert.equal(owner.start(), run);
   assert.equal(owner.checkAdmission(), false);
@@ -217,7 +426,9 @@ test("retire the exact reader before writing, pause at the boundary, rebind and 
   assert.deepEqual(results, [2]);
   h.state.writer = undefined;
   h.state.result = complete;
-  assert.equal((await owner.resume()).phase, "reconciled");
+  const resumed = owner.resume();
+  assert.equal(owner.snapshot().phase, "indexing");
+  assert.equal((await resumed).phase, "reconciled");
   assert.equal(owner.checkAdmission(), true);
   assert.deepEqual(phases, [
     "indexing",
@@ -526,10 +737,10 @@ test("grant replacement during bind closes the partial reader", async () => {
 
 for (const [reason, fault, cleanup] of [
   ["readerPin", { failPin: 1 }],
-  ["readerSnapshot", { failSnapshot: 1 }],
+  ["readerSnapshot", { failSnapshot: 3 }],
   ["readerBind", { failBind: true }],
   ["readerRepin", { failPin: 2 }, ["close:1"]],
-  ["readerVerification", { failSnapshot: 2 }, ["close:1"]],
+  ["readerVerification", { failSnapshot: 4 }, ["close:1"]],
   ["readerRegistration", { failRegistration: true }, ["close:1"]],
   ["readerAdmission", { failAdmission: true }, ["revoke:1", "close:1"]],
 ]) {

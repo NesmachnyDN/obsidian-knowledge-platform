@@ -254,7 +254,7 @@ function verifyPages(store, grant, directories, state, checkpoint) {
 
 // Never turn a repeated interruption of an indivisible operation into an
 // endless sequence of identical pauses.
-function boundedUnit(store, unit, work) {
+function boundedUnit(store, unit, work, fastCompletion = false) {
   try {
     return work();
   } catch (error) {
@@ -263,6 +263,8 @@ function boundedUnit(store, unit, work) {
     const committed = JSON.parse(store.get("state", "").stamp);
     if (committed.pressure === unit) throw new DiscoveryPressure("discovery-window-pressure");
     committed.pressure = unit;
+    if (fastCompletion) committed.fastCompletion = true;
+    else delete committed.fastCompletion;
     store.batch(() => store.save(committed));
     throw error;
   }
@@ -358,8 +360,16 @@ function finish(store, grant, snapshot, state, prior, checkpoint, indexSnapshot)
   return {
     changed,
     desired,
-    // Publication already owns the pressure handler for this sweep.
-    verifyPrior: verify,
+    verifyPrior() {
+      // A fast-path completion expiry has no saved coverage. Its first
+      // retry sweeps the same live tree during publication.
+      if (!changed && state.pressure === "completion" && state.fastCompletion) {
+        boundedUnit(store, "completion", verify);
+        state.pressure = null;
+        delete state.fastCompletion;
+        store.batch(() => store.save(state));
+      } else verify();
+    },
     // Completion starts only after retirement, application and coverage. The
     // sealed walk and matching token let a retry proceed to the final sweep.
     completionRetry:
@@ -396,7 +406,7 @@ function finish(store, grant, snapshot, state, prior, checkpoint, indexSnapshot)
     },
     observed: {
       ...observed,
-      verify: () => boundedUnit(store, "completion", verify),
+      verify: (fastCompletion) => boundedUnit(store, "completion", verify, fastCompletion),
       excluded: state.excluded,
       unsupported: state.unsupported,
     },
@@ -449,8 +459,11 @@ export function discoverCopied(grant, prior, token, memo, checkpoint, signal, in
     checkMembership(store, state);
     if (!Number.isSafeInteger(state.count + state.excluded)) throw invalid();
     snapshot.oversized.size = state.oversized;
+    // A resumed sealed walk may already have committed application or
+    // coverage cursors. Use the original resumable path in that case.
+    const resumed = state.phase === "ready";
     verifyPages(store, grant, directories, state, checkpoint);
-    return finish(store, grant, snapshot, state, prior, checkpoint, indexSnapshot);
+    return { ...finish(store, grant, snapshot, state, prior, checkpoint, indexSnapshot), resumed };
   } catch (error) {
     if (!(error instanceof RestrictedWorkWindowExpired) && !(error instanceof DiscoveryPressure))
       store.batch(store.clear);

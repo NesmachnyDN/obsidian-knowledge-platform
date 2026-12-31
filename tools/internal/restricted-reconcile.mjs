@@ -1,3 +1,5 @@
+import { pilotIndexStamp, verifyIndexOpen, verifyIndexStamp } from "./named-pilot-paths.mjs";
+import { privateTempRoot } from "./markdown-catalog.mjs";
 import { lstatSync, statfsSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -22,7 +24,14 @@ import {
   validPaths,
   RestrictedWorkWindowExpired,
 } from "./markdown-maintenance-protocol.mjs";
-import { captureSelectedFiles, selectedReads, stagePending } from "./named-pilot-reconcile.mjs";
+import { persistentRestrictedOwner } from "../../core/fixture-lifecycle.mjs";
+import { readNamedView } from "../../core/named-sources.mjs";
+import {
+  captureSelectedFiles,
+  selectedReads,
+  stagePending,
+  bindRequiredOriginalExtractors,
+} from "./named-pilot-reconcile.mjs";
 
 // Keep a reserve for SQLite/WAL growth and claim cleanup. This is a pressure
 // check, not a reservation against concurrent filesystem users.
@@ -45,6 +54,70 @@ export function bindWalPressure(root, available) {
   }
   check();
   return check;
+}
+
+// The only writes before this point are TEMP identity rows and private
+// checkpoints. Keep the same proved connection through the retirement barrier.
+export function guardDiscovery(db, root, opening) {
+  if (!opening) return;
+  db.exec("PRAGMA query_only=ON");
+  const current = () => pilotIndexStamp(root, COPIED_CORPUS_PROFILE);
+  const stamp = current();
+  verifyIndexOpen(opening, stamp);
+  if (stamp[1]?.size !== 0n) throw Error("evidence-unavailable");
+  const check = () => verifyIndexStamp(stamp, current());
+  return {
+    check,
+    enableWrites() {
+      check();
+      db.exec("PRAGMA query_only=OFF");
+    },
+  };
+}
+
+export function openView(
+  path,
+  grant,
+  { writing, checkpoint, session, adapters, coordinates, checkIdentity },
+) {
+  if (!writing)
+    return readNamedView(
+      path,
+      "restricted",
+      PRACTICAL_COORDINATES,
+      undefined,
+      true,
+      undefined,
+      grant,
+    );
+  return persistentRestrictedOwner(
+    path,
+    grant,
+    (keys) => {
+      checkpoint();
+      session.fence(keys);
+    },
+    checkIdentity,
+    adapters &&
+      bindRequiredOriginalExtractors(adapters, (key) => {
+        checkpoint();
+        return session.originals.original(key, coordinates.maxBytes(key));
+      }),
+  );
+}
+
+export function pageBudget(db, root, writing) {
+  privateTempRoot(root);
+  const available = checkStorageHeadroom(root);
+  db.exec("PRAGMA main.cache_size=-2048; PRAGMA temp_store=FILE");
+  if (writing) {
+    db.exec("PRAGMA wal_autocheckpoint=256; PRAGMA journal_size_limit=0");
+    const { page_count } = db.prepare("PRAGMA main.page_count").get();
+    const limit = pageAllowance(db, "main", available, BigInt(page_count));
+    if (db.prepare(`PRAGMA main.max_page_count=${limit}`).get().max_page_count !== limit)
+      throw Error("index-storage-pressure");
+  }
+  return pageAllowance(db, "temp", available);
 }
 
 export function pageAllowance(db, schema, available, existing = 0n) {
@@ -158,7 +231,8 @@ async function apply(view, byPath, files, read, root, changes, signal) {
   }
 }
 
-function formatCoverage(progress) {
+function formatCoverage(progress, planning) {
+  if (planning) return { byFormat: emptyCopiedFormatOutcomes() };
   // An old copied coverage cursor has no format breakdown. Replay only this
   // existing metadata verification pass, preserving applied/retired cursors.
   const saved = progress?.coverage();
@@ -182,9 +256,10 @@ function addFormatOutcome(byFormat, profile, outcome) {
   byFormat[format][outcome]++;
 }
 
-function summary(view, byPath, observed, signal) {
+function summary(view, byPath, observed, signal, planning = false) {
   const progress = byPath.progress;
-  const { previous, byFormat } = formatCoverage(progress);
+  const { previous, byFormat } = formatCoverage(progress, planning);
+
   const outcomes =
     previous?.outcomes ?? Object.fromEntries(CURRENT_OUTCOMES.map((key) => [key, 0]));
   const freshness =
@@ -193,10 +268,10 @@ function summary(view, byPath, observed, signal) {
   function verify(row, expectedId) {
     signal?.throwIfAborted();
     const { id, pathKey } = row;
-    if (expectedId !== id) throw Error("refresh-not-ready");
+    if (expectedId !== id) return mismatch(planning);
     const entry = target(id, pathKey, observed.files);
     const status = classify(entry, row);
-    if (status.freshness !== "current") throw Error("refresh-not-ready");
+    if (status.freshness !== "current") return mismatch(planning);
     addFormatOutcome(byFormat, entry.profile, status.outcome);
     outcomes[status.outcome]++;
     freshness[status.freshness]++;
@@ -205,11 +280,23 @@ function summary(view, byPath, observed, signal) {
   if (progress) {
     for (const rows of pages(view, signal, previous?.cursor)) {
       const ids = pageIdentities(byPath, rows);
-      for (const [i, row] of rows.entries()) verify(row, ids[i]);
-      progress.saveCoverage({ cursor: rows.at(-1).id, planned, outcomes, freshness, byFormat });
+      for (const [i, row] of rows.entries()) {
+        if (verify(row, ids[i]) === false) return;
+      }
+      if (!planning)
+        progress.saveCoverage({ cursor: rows.at(-1).id, planned, outcomes, freshness, byFormat });
     }
   } else view.visitIndexed((row) => verify(row, byPath.get(row.pathKey)));
-  if (planned !== byPath.size) throw Error("refresh-not-ready");
+  if (planned !== byPath.size) return mismatch(planning);
+  return coverageSummary(observed, planned, outcomes, freshness, byFormat);
+}
+
+function mismatch(planning) {
+  if (!planning) throw Error("refresh-not-ready");
+  return false;
+}
+
+function coverageSummary(observed, planned, outcomes, freshness, byFormat) {
   return {
     basis: PRACTICAL_COORDINATES.basis,
     planned,
@@ -222,6 +309,22 @@ function summary(view, byPath, observed, signal) {
       !observed.unsupported &&
       !observed.oversized.size &&
       completeWithinPlan(planned, 0, outcomes, freshness),
+  };
+}
+
+// The sealed walk supplies exact revisions. Only a complete, current bijection
+// can bypass retirement, staging and the second metadata pass.
+export function unchangedCopiedPlan(view, discovery, signal, token) {
+  if (discovery.changed || discovery.resumed) return;
+  const { observed, byPath } = discovery;
+  const coverage = summary(view, byPath, observed, signal, true);
+  if (!coverage) return;
+  return {
+    token,
+    summary: coverage,
+    changes: { processed: 0, unchanged: coverage.planned, removed: 0, moved: 0 },
+    oversized: observed.oversized.size,
+    unsupported: observed.unsupported,
   };
 }
 
@@ -246,7 +349,27 @@ export async function reconcileRestricted(view, plan, observed, authority, signa
 
 // A retry may advance existing identities independently of the full walk.
 // No removals, new identities, or coverage claims are allowed here.
-export async function resumeRestrictedPage(view, targets, selected, authority, signal) {
+export async function resumeKnown({ paths, memo, token, proof, publish, view, signal }) {
+  let resumed = false;
+  let keys = memo.page(token);
+  while (keys.length) {
+    const selected = selectedReads(paths, PRACTICAL_COORDINATES);
+    const targets = new Map();
+    for (const key of keys) {
+      const id = proof.idFor(key);
+      if (id && selected.captureCached(key, memo)) targets.set(key, id);
+    }
+    if (targets.size) {
+      const authority = publish(selected);
+      await resumeRestrictedPage(view, targets, selected, authority, signal);
+    }
+    memo.advance(token, keys.at(-1));
+    resumed = true;
+    keys = memo.page(token);
+  }
+  return resumed;
+}
+async function resumeRestrictedPage(view, targets, selected, authority, signal) {
   const changes = { processed: 0, unchanged: 0 };
   await apply(view, targets, selected.files, selected.read, authority.root, changes, signal);
   selected.verify();

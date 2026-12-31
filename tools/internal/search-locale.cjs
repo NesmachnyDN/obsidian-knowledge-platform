@@ -16,6 +16,8 @@ const RU = Object.freeze({
     "Приостановить индексирование OKP после текущего этапа",
   "Resume OKP index reconciliation": "Возобновить сверку индекса OKP",
   "Ready to start or resume": "Готов к запуску или возобновлению",
+  "Checking originals · verified candidates only":
+    "Проверка оригиналов · только проверенные результаты",
   "Reconciling · search temporarily paused": "Сверка · поиск временно приостановлен",
   "Pausing after the current window": "Пауза после текущего этапа",
   "Pause requested · finishing current window": "Пауза запрошена · завершается текущий этап",

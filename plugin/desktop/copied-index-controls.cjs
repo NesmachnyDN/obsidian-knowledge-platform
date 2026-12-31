@@ -7,6 +7,7 @@ const {
 
 const LABELS = {
   idle: "Ready to start or resume",
+  discovering: "Checking originals · verified candidates only",
   indexing: "Reconciling · search temporarily paused",
   pausing: "Pause requested · finishing current window",
   finalizing: "Finalizing index · saving verified state",
@@ -56,6 +57,7 @@ function coverage(aggregate, row) {
 
 const COMPACT = {
   idle: "Index ready to start",
+  discovering: "Reconciling",
   indexing: "Reconciling",
   pausing: "Pause requested",
   finalizing: "Finalizing",
@@ -192,7 +194,10 @@ function mountIndexControls(parent, owner, current, locale = "en", update) {
 
   function render(phase) {
     if (disposed) return;
-    if (failed && ["retryable", "indexing", "finalizing", "reconciled"].includes(phase)) {
+    if (
+      failed &&
+      ["retryable", "discovering", "indexing", "finalizing", "reconciled"].includes(phase)
+    ) {
       try {
         failed = owner.snapshot().phase !== phase;
       } catch {
@@ -200,12 +205,12 @@ function mountIndexControls(parent, owner, current, locale = "en", update) {
       }
     }
     if (failed || !Object.hasOwn(LABELS, phase)) phase = "unavailable";
-    progress.hidden = !["indexing", "pausing", "finalizing"].includes(phase);
+    progress.hidden = !["discovering", "indexing", "pausing", "finalizing"].includes(phase);
     buttons.get("start").textContent = tr(
       phase === "idle" ? "Start / resume reconciliation" : "Start reconciliation",
     );
     buttons.get("start").disabled = phase !== "idle" && phase !== "reconciled";
-    buttons.get("pause").disabled = phase !== "indexing";
+    buttons.get("pause").disabled = !["discovering", "indexing"].includes(phase);
     const resumeLabel = {
       pausing: "Cancel pause request",
       retryable: "Retry reconciliation",

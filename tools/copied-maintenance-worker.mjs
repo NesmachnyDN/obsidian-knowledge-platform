@@ -24,15 +24,22 @@ function start() {
     throw Error("INCOMPATIBLE");
   checkCopiedMaintenanceScope(root);
   requireCopiedNativeEnrollment("/pilot/Copy/Notes");
-  serveMaintenance(root, reconcile, true);
+  serveMaintenance(root, reconcile, true, true);
 }
 
-async function reconcile(root, request) {
+async function reconcile(root, request, retire, checkFrames) {
   if (!validCopiedMaintenanceRequest(request)) return { error: "BAD_REQUEST" };
   requireCopiedNativeEnrollment("/pilot/Copy/Notes");
   const adapters = createCopiedNativeAdapters(root);
   armCopiedRotation(root, request.token);
-  const receipt = await maintainCopiedCorpus(root, request, adapters);
+  const receipt = await maintainCopiedCorpus(
+    root,
+    request,
+    adapters,
+    undefined,
+    retire,
+    checkFrames,
+  );
   return copiedMaintenanceReply(receipt, request);
 }
 

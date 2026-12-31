@@ -66,6 +66,73 @@ function harness({ reply, publishFails = false, publication, restoration } = {})
   return { index, calls, first, gate, token: () => token, reader: () => reader };
 }
 
+test("discovery pause synchronously withdraws search through the safe window", async () => {
+  let initial = true;
+  const started = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const index = createCopiedIndexCoordinator({
+    admitted: () => true,
+    canDiscover: () => true,
+    readReceipt: () => a,
+    publishReceipt: () => {},
+    retireReader: () => {},
+    restoreReader: () => assert.equal(initial, true),
+    async runWindow() {
+      if (initial) return { token: a, result: reconciled };
+      started.resolve();
+      await gate.promise;
+      return { token: a, result: { status: "paused" } };
+    },
+  });
+  await index.start();
+  initial = false;
+  const run = index.start();
+  await started.promise;
+  assert.equal(index.canSearch(), true);
+  assert.equal(index.pause(), run);
+  assert.equal(index.canSearch(), false);
+  gate.resolve();
+  assert.equal((await run).dirty, true);
+  assert.equal(index.canSearch(), false);
+  await index.dispose();
+});
+
+test("repeated clean checkpoints cannot authorize discovery on resume", async () => {
+  let pinned = false;
+  const index = createCopiedIndexCoordinator({
+    requireReconciliation: true,
+    admitted: () => true,
+    readReceipt: () => a,
+    canDiscover: () => pinned,
+    retireReader() {
+      pinned = false;
+    },
+    restoreReader() {
+      pinned = true;
+    },
+    publishReceipt() {},
+    async runWindow(token, signal, retire) {
+      await retire();
+      if (initial) return { token, result: reconciled };
+      index.pause();
+      return { token, result: { status: "paused" } };
+    },
+  });
+  let initial = true;
+  await index.resume();
+  initial = false;
+  pinned = false;
+  assert.equal((await index.start()).phase, "paused");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.equal(pinned, true);
+    const resumed = index.resume();
+    assert.equal(index.snapshot().phase, "indexing");
+    assert.equal(index.canSearch(), false);
+    assert.equal((await resumed).phase, "paused");
+  }
+  await index.dispose();
+});
+
 test("a clean pause before launch restores the admitted reader without a window", async () => {
   const h = harness();
   const operation = h.index.start();

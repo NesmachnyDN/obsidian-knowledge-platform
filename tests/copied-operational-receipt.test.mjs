@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import observed from "../plugin/synthetic/observed-pilot.cjs";
 import { fixture as desktopFixture } from "./support/copied-desktop-fixture.mjs";
 import coordinator from "../plugin/desktop/copied-index-coordinator.cjs";
+import { reconciled } from "./support/copied-operational-result.mjs";
 
 const require = createRequire(import.meta.url);
 const a = "a".repeat(64);
@@ -32,6 +33,7 @@ function load(name, replacements) {
   const module = { exports: {} };
   runInNewContext(fs.readFileSync(path, "utf8"), {
     module,
+    structuredClone,
     require: (id) => (Object.hasOwn(replacements, id) ? replacements[id] : local(id)),
     Buffer,
     TextDecoder,
@@ -70,6 +72,18 @@ function stageRotation({ base, directory, catalog, record, state }, renamed) {
     fs.renameSync(temporary, catalog);
     state.token = b;
   }
+}
+
+function generationFiles(other, catalog) {
+  return {
+    "../../tools/internal/named-pilot-paths.mjs": {
+      ...require("../tools/internal/named-pilot-paths.mjs"),
+      pilotIndexStamp: () => [fs.lstatSync(other, { bigint: true }), null, null, null],
+    },
+    "../../tools/internal/restricted-lease.mjs": {
+      privateRestrictedMetadataFile: () => fs.lstatSync(catalog, { bigint: true }),
+    },
+  };
 }
 
 function fixture(t) {
@@ -178,6 +192,7 @@ function fixture(t) {
     "node:fs/promises": {
       opendir: (name, options) => fs.promises.opendir(translate(name), options),
     },
+    ...generationFiles(other, catalog),
     "../../tools/internal/portable-worker.mjs": {
       admitPortableWorker: async () => ({}),
       checkPortableWorker() {},
@@ -206,6 +221,9 @@ function fixture(t) {
   });
   return {
     ...createCopiedOperationalReceipt(),
+    read,
+    visible,
+    mapping,
     reopen: createCopiedOperationalReceipt,
     stage,
     record,
@@ -551,6 +569,78 @@ test("a missing exit receipt rejects instead of admitting a writer", async () =>
   const child = new EventEmitter();
   child.kill = () => false;
   await assert.rejects(retireUnboundReader(child, 5), /READER_RETIREMENT_UNVERIFIED/u);
+});
+
+for (const name of ["receipt", "mapping", "index", "lease"]) {
+  test(`write barrier rejects changed ${name} without an intervening search`, async (t) => {
+    const h = fixture(t);
+    const protocol = require("../tools/internal/markdown-maintenance-protocol.mjs");
+    let approved = false;
+    const replace = () => {
+      const path = { receipt: h.path, mapping: h.mapping, index: h.other, lease: h.catalog }[name];
+      fs.renameSync(path, path + ".old");
+      if (name === "mapping") fs.mkdirSync(path);
+      else fs.copyFileSync(path + ".old", path);
+    };
+    const index = load("copied-index-coordinator", {
+      "../../tools/internal/markdown-maintenance-protocol.mjs": {
+        ...protocol,
+        validMaintenanceReply: (reply, request, ...args) =>
+          protocol.validMaintenanceReply(reply, structuredClone(request), ...args),
+      },
+      "../../tools/internal/copied-maintenance-launcher.mjs": {
+        async reconcileCopiedWindow(token, signal, retire) {
+          if (h.active && name === "receipt") replace();
+          await retire().catch(() => {
+            throw Error("MAINTENANCE_FAILED");
+          });
+          if (h.active) approved = true;
+          return { token, result: reconciled };
+        },
+      },
+    });
+    const { createCopiedOperationalOwner } = load("copied-operational-owner", {
+      "./copied-read.cjs": h.read,
+      "./copied-index-coordinator.cjs": index,
+      "./copied-operational-receipt.cjs": { createCopiedOperationalReceipt: () => h },
+      "../synthetic/observed-pilot.cjs": {
+        registerCopiedReadPilot(Modal, plugin, visible, start, operations) {
+          return {
+            checkAdmission() {
+              operations.check();
+              return true;
+            },
+            async dispose() {
+              operations.close();
+              if (name !== "receipt") replace();
+            },
+          };
+        },
+      },
+    });
+    const plugin = {
+      app: { vault: { configDir: ".obsidian", adapter: { getBasePath: () => h.visible } } },
+    };
+    const owner = await createCopiedOperationalOwner(class {}, plugin);
+    t.after(owner.dispose);
+    await owner.resume();
+    h.active = true;
+    await assert.rejects(owner.start(), /INDEX_UNAVAILABLE/u);
+    assert.equal(approved, false);
+  });
+}
+
+test("reader generation pin rejects replacement of the index or lease", async (t) => {
+  for (const name of ["other", "identity.json"]) {
+    const h = fixture(t);
+    const reader = await h.bind();
+    reader.operations.pinGeneration();
+    const file = join(h.directory, "..", name);
+    fs.renameSync(file, file + ".old");
+    fs.copyFileSync(file + ".old", file);
+    assert.throws(reader.operations.check, revoked);
+    assert.throws(reader.operations.pinGeneration, revoked);
+  }
 });
 
 test("reader pin does not repeat the mapping or catalogue walk", async (t) => {

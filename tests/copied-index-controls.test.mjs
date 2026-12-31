@@ -50,6 +50,7 @@ test("native actions track window boundaries and exact phase enablement", async 
   const h = harness(t);
   for (const [phase, enabled] of [
     ["idle", ["start"]],
+    ["discovering", ["pause"]],
     ["indexing", ["pause"]],
     ["pausing", ["resume"]],
     ["finalizing", []],
@@ -61,7 +62,10 @@ test("native actions track window boundaries and exact phase enablement", async 
     h.report(phase);
     for (const action of ["start", "pause", "resume"])
       assert.equal(h[action].disabled, !enabled.includes(action), `${phase} ${action}`);
-    assert.equal(h.progress.hidden, !["indexing", "pausing", "finalizing"].includes(phase));
+    assert.equal(
+      h.progress.hidden,
+      !["discovering", "indexing", "pausing", "finalizing"].includes(phase),
+    );
   }
   h.report("idle");
   assert.equal(h.progress.tag, "progress");

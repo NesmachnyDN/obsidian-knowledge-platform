@@ -56,10 +56,11 @@ function launch(root, ticket) {
 }
 
 // Trusted local owner only. One invocation owns one window and its exact child.
-export async function reconcileCopiedWindow(token, signal) {
+export async function reconcileCopiedWindow(token, signal, retire) {
   const request = { op: "reconcile", token };
   if (
     !validCopiedMaintenanceRequest(request) ||
+    (retire !== undefined && typeof retire !== "function") ||
     (signal !== undefined && !(signal instanceof AbortSignal))
   )
     throw Error("BAD_REQUEST");
@@ -83,14 +84,15 @@ export async function reconcileCopiedWindow(token, signal) {
     // Only launch can release a reservation after a spawn attempt.
     throw Error("MAINTENANCE_FAILED");
   }
-  return await awaitWindow(proxy, request, signal);
+  return await awaitWindow(proxy, request, signal, retire);
 }
 
-async function awaitWindow(proxy, request, signal) {
+async function awaitWindow(proxy, request, signal, retire) {
   const owned = ownMaintenanceChild(proxy, request, {
     timeoutMs: RESTRICTED_HARD_DEADLINE_MS,
     cancelled: signal?.aborted,
     enrolled: proxy.enrolled,
+    retire,
     ordinary: true,
     profile: COPIED_CORPUS_PROFILE,
   });
