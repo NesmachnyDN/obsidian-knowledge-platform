@@ -205,6 +205,50 @@ for (const pair of [
 db.close();
 ```
 
+## Directory commits for #256 and #253
+
+[31 December 2026 author scope](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8251136741)
+under ADR-0003 and CAP/AC-01, 02 and 08. The supplied, host-verified base
+is `8a5ad4018d488a3eb98177a341fce3a3a62547a0`. The isolated Codex
+author session used Node 22.24.0 and disposable synthetic inputs. The
+supervising dispatch owns model, effort and included capacity verification.
+The [#269 pilot evidence](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/256#issuecomment-8250944188)
+remains separate.
+
+The existing Apache-2.0 discovery spool and copied-corpus fixtures reuse
+the public-domain SQLite transaction and savepoint support in Node.
+The private walk commits up to 16 directories together. It stops starting
+new scans once it reaches 64 raw entries, including exclusions. The last
+indivisible scan can cross that threshold. A hard interruption can replay
+one group, with at most 15 completed directories and 63 entries preceding
+the last scan. On cooperative expiry the savepoint discards the partial
+directory and its provisional counters. The transaction persists the sealed
+prefix and exact stalled path together. Repeated expiry on that path reports
+`discovery-window-pressure`. The existing admission and live verification
+checks still govern publication and disclosure.
+
+The warm regression in `tests/copied-corpus-restart.test.mjs` counted
+successful private SQLite commits containing directory completion rows.
+The fixture contained 128 sibling directories with one Markdown file each
+plus the root. Both runs preserved the initial token, coverage, paths,
+UUIDs, revisions and generations across unchanged reconciliation.
+
+| Synthetic run                     | Sealed directories | Directory commits | All private commits |
+| --------------------------------- | -----------------: | ----------------: | ------------------: |
+| Accepted source, threshold failed |                129 |               129 |                 144 |
+| Candidate, threshold passed       |                129 |                 9 |                  24 |
+
+The reduction was 93.0% for directory commits against a 50% minimum.
+The root committed alone, followed by eight groups of 16. The separate
+130-source mixed fixture recorded 17 private commits and 16 state changes
+without re-extraction. The 23 focused checks passed, including raw entry
+accounting, partial rollback, repeated expiry, simulated interruption before
+commit, restart, mutations, revocation and stale evidence withholding.
+The interruption test injects an exception at the SQLite commit boundary.
+These counts measure transaction frequency. Physical bytes and installed
+latency require separate evidence. Recovery uses the existing private walk
+and lease. Source rollback follows ADR-0003 after confirmed retirement.
+
 ## Open work
 
 #262 source closure/post-CI 52762586890 PASS, but actual installed PREPROD timing remains HOLD (issue #253). Owner-authorized unchanged-startup targets remain 5 s warm, 10 s cold. Historical operational timing/I/O figures are omitted here because the supplied aggregate records do not bind them to comparable phase boundaries and exact bases. No installed speedup claimed.

@@ -8,6 +8,7 @@ import { canonicalCoordinate } from "../tools/fixture-inventory.mjs";
 import { openCopiedCorpusReader } from "../tools/internal/copied-corpus.mjs";
 import { COPIED_CORPUS_PROFILE } from "../core/source-coordinates.mjs";
 import { bindRestrictedAuthority } from "../tools/internal/named-pilot-authority.mjs";
+import { RestrictedWorkWindowExpired } from "../tools/internal/markdown-maintenance-protocol.mjs";
 import { q } from "./support/markdown-pilot.mjs";
 import {
   context,
@@ -161,28 +162,196 @@ test("copied coordinate checks reject cache changes during grant admission", asy
   }
 });
 
+function countSpoolWrites(t, root) {
+  const spool = join(root, "restricted-discovery.sqlite");
+  const statements = withDatabase(root, "index.sqlite", true, (db) =>
+    Object.getPrototypeOf(db.prepare("SELECT 1")),
+  );
+  const execute = statements.run;
+  const exec = DatabaseSync.prototype.exec;
+  const counts = { groups: [], commits: 0, stateChanges: 0 };
+  let sealed = 0;
+  t.mock.method(statements, "run", function (...args) {
+    const result = execute.apply(this, args);
+    if (this.sourceSQL.startsWith("INSERT INTO walk")) {
+      if (args[0] === "state") counts.stateChanges += result.changes;
+      if (args[0] === "directory") sealed += result.changes;
+    }
+    return result;
+  });
+  t.mock.method(DatabaseSync.prototype, "exec", function (sql) {
+    const result = exec.call(this, sql);
+    if (sql === "COMMIT" && this.location() === spool) {
+      counts.commits++;
+      if (sealed) counts.groups.push(sealed);
+      sealed = 0;
+    }
+    return result;
+  });
+  return counts;
+}
+
+test("warm directory-rich discovery halves durable directory commits", async (t) => {
+  const { vault, notes } = context(t);
+  const keys = Array.from({ length: 128 }, (_, i) => {
+    const name = "d" + (100 + i);
+    fs.mkdirSync(join(notes, name));
+    writeFileSync(join(notes, name, "note.md"), "DIRECTORY " + i);
+    return name + "/note.md";
+  });
+  const { root, run, token } = await markdownCopy(vault);
+  const first = await run(token);
+  const sources = () =>
+    withDatabase(root, "index.sqlite", true, (db) =>
+      db.prepare("SELECT path_key,id,rev,generation FROM source ORDER BY path_key").all(),
+    );
+  const before = sources();
+  assert.deepEqual(
+    before.map(({ path_key }) => path_key),
+    keys,
+  );
+  const counts = countSpoolWrites(t, root);
+  const warm = await run(first.token).finally(() => t.mock.restoreAll());
+  const { groups, commits } = counts;
+  const directories = groups.reduce((sum, size) => sum + size, 0);
+  t.diagnostic(JSON.stringify({ directories, directoryCommits: groups.length, commits, groups }));
+  assert.equal(warm.token, first.token);
+  assert.equal(warm.changes.unchanged, keys.length);
+  assert.deepEqual(warm.summary, first.summary);
+  assert.deepEqual(sources(), before);
+  assert.equal(directories, keys.length + 1);
+  assert.ok(groups.length * 2 <= directories, "one durable commit per directory");
+  assert.deepEqual(groups, [1, ...Array(8).fill(16)]);
+});
+
+test("directory work includes hidden entries and stops at the raw entry budget", async (t) => {
+  const { vault, notes } = context(t);
+  for (const name of ["a", "b", "c"]) {
+    fs.mkdirSync(join(notes, name));
+    for (let i = 0; i < 32; i++) writeFileSync(join(notes, name, "." + i), "hidden");
+  }
+  writeFileSync(join(notes, "note.md"), "VISIBLE");
+  const { root, run, token } = await markdownCopy(vault);
+  const counts = countSpoolWrites(t, root);
+  const result = await run(token).finally(() => t.mock.restoreAll());
+  assert.deepEqual(counts.groups, [3, 1]);
+  assert.equal(result.summary.planned, 1);
+  assert.equal(result.summary.excluded, 96);
+});
+
+test("directory expiry seals the prefix and rolls back only the stalled directory", async (t) => {
+  const { vault, notes } = context(t);
+  for (const name of ["a", "b", "c"]) {
+    fs.mkdirSync(join(notes, name));
+    writeFileSync(join(notes, name, "note.md"), name);
+  }
+  const { root, run, token } = await markdownCopy(vault);
+  const opened = [];
+  const open = fs.opendirSync;
+  t.mock.method(fs, "opendirSync", (path, options) => {
+    opened.push(fs.realpathSync(path));
+    return open(path, options);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  // Root takes four checks, a takes two. Expire after b has queued its file.
+  await expireDiscovery(t, run, token, "walkEntries", 8);
+  const walk = walkStatus(root);
+  assert.deepEqual(walk.directories, ["", "a"]);
+  assert.deepEqual(walk.state.members, { directories: 4, files: 1 });
+  assert.equal(walk.state.pressure, "directory:b");
+  withDatabase(root, "restricted-discovery.sqlite", true, (db) => {
+    const queued = db.prepare("SELECT path_key FROM walk WHERE kind=? ORDER BY path_key");
+    assert.deepEqual(
+      queued.all("file").map(({ path_key }) => path_key),
+      ["a/note.md"],
+    );
+    assert.deepEqual(
+      queued.all("pending").map(({ path_key }) => path_key),
+      ["b", "c"],
+    );
+  });
+  await assert.rejects(
+    expireDiscovery(t, run, token, "walkEntries", 2),
+    /discovery-window-pressure/u,
+  );
+  assert.deepEqual(walkStatus(root), walk);
+  const result = await run(token);
+  assert.equal(result.summary.planned, 3);
+  assert.equal(result.summary.completeWithinPlan, true);
+  assert.deepEqual(opened, [notes, ...["a", "b", "b", "b", "c"].map((name) => join(notes, name))]);
+});
+
+test("interrupted directory commit replays only the uncommitted group", async (t) => {
+  const { vault, notes } = context(t);
+  const names = Array.from({ length: 18 }, (_, i) => "d" + (10 + i));
+  for (const name of names) fs.mkdirSync(join(notes, name));
+  writeFileSync(join(notes, names.at(-1), "note.md"), "REPLAY");
+  const { root, run, token } = await markdownCopy(vault);
+  const exec = DatabaseSync.prototype.exec;
+  let units = 0;
+  t.mock.method(DatabaseSync.prototype, "exec", function (sql) {
+    if (this.location() === join(root, "restricted-discovery.sqlite")) {
+      if (sql === "SAVEPOINT directory_unit") units++;
+      if (sql === "COMMIT" && units === names.length + 1)
+        throw new RestrictedWorkWindowExpired("maintenance-window-expired");
+    }
+    return exec.call(this, sql);
+  });
+  const paused = await run(token).finally(() => t.mock.restoreAll());
+  assert.deepEqual(paused, { token, paused: true });
+  const walk = walkStatus(root);
+  assert.deepEqual(walk.directories, ["", ...names.slice(0, 15)]);
+  assert.deepEqual(walk.state.members, { directories: 19, files: 0 });
+  const result = await run(token);
+  assert.equal(result.summary.planned, 1);
+  assert.equal(result.summary.completeWithinPlan, true);
+});
+
+for (const change of ["membership", "revocation"]) {
+  test("directory batch fails closed on " + change, async (t) => {
+    const { vault, notes } = context(t);
+    fs.mkdirSync(join(notes, "a"));
+    fs.mkdirSync(join(notes, "b"));
+    writeFileSync(join(notes, "a", "note.md"), "ORIGINAL");
+    const { root, run, token } = await markdownCopy(vault);
+    const catalogue = join(root, "identity.json");
+    const before = fs.readFileSync(catalogue);
+    const open = fs.opendirSync;
+    t.mock.method(fs, "opendirSync", (path, options) => {
+      if (fs.realpathSync(path) === join(notes, "b")) {
+        if (change === "membership") writeFileSync(join(notes, "a", "new.md"), "NEW");
+        else rmSync(join(root, "grant.json"));
+      }
+      return open(path, options);
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(
+        run(token),
+        change === "membership" ? /fixture-inventory-changed/u : /REVOKED/u,
+      );
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual(fs.readFileSync(catalogue), before);
+    const walk = walkStatus(root);
+    assert.deepEqual(walk.directories, []);
+    assert.deepEqual(walk.observed, []);
+    if (change === "membership") assert.equal(walk.state, undefined);
+    else assert.deepEqual(walk.state.members, { directories: 1, files: 0 });
+  });
+}
+
 test("warm mixed discovery bounds durable commits without re-extraction", async (t) => {
   const { root, notes, run, calls } = await corpus(t);
   for (let i = 0; i < 128; i++) writeFileSync(join(notes, i + ".md"), "WARMTEST");
   const first = await run();
-  const statements = withDatabase(root, "restricted-discovery.sqlite", true, (db) =>
-    Object.getPrototypeOf(db.prepare("SELECT 1")),
-  );
-  const execute = statements.run;
-  let stateChanges = 0;
-  t.mock.method(statements, "run", function (...args) {
-    const result = execute.apply(this, args);
-    if (args[0] === "state" && args[1] === "" && this.sourceSQL.includes("walk"))
-      stateChanges += result.changes;
-    return result;
-  });
-  const exec = DatabaseSync.prototype.exec;
-  let commits = 0;
-  t.mock.method(DatabaseSync.prototype, "exec", function (sql) {
-    if (sql === "COMMIT" && this.location() === join(root, "restricted-discovery.sqlite"))
-      commits++;
-    return exec.call(this, sql);
-  });
+  const writes = countSpoolWrites(t, root);
   const statfs = fs.statfsSync;
   const counts = countCoordinates(t, root);
   let headroom = 0;
@@ -198,6 +367,7 @@ test("warm mixed discovery bounds durable commits without re-extraction", async 
     syncBuiltinESMExports();
   });
   const { user, system } = process.cpuUsage(cpu);
+  const { commits, stateChanges } = writes;
   t.diagnostic(
     JSON.stringify({
       ...counts,
