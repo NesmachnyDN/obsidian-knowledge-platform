@@ -9,6 +9,7 @@ import { RESTRICTED_PRACTICAL_MODE, restrictedReadProfile } from "./mixed-pilot-
 import { COPIED_CORPUS_PROFILE } from "../../core/source-coordinates.mjs";
 import { validToken } from "./markdown-maintenance-protocol.mjs";
 import { admitExecutable } from "./portable-executable.mjs";
+import { observePhases } from "./copied-phases.mjs";
 import { spawnOwnedWorker } from "./owned-reader-launch.mjs";
 
 const NODE = fileURLToPath(new URL("../../runtime/node", import.meta.url));
@@ -53,19 +54,21 @@ export function spawnPortableRestrictedPracticalReader(
   root,
   token,
   mode = RESTRICTED_PRACTICAL_MODE,
+  trial,
 ) {
   if (!ordinaryRoot(root) || !restrictedReadProfile(mode)) throw Error("BAD_REQUEST");
-  return spawnFixedReader(ticket, root, mode, token);
+  return spawnFixedReader(ticket, root, mode, token, trial);
 }
 
-function spawnFixedReader(ticket, root, mode, token) {
+function spawnFixedReader(ticket, root, mode, token, trial) {
   const executable = checkPortableWorker(ticket, root);
   if (!validToken(token)) throw Error("BAD_REQUEST");
   const restricted = restrictedReadProfile(mode);
   if (ordinaryRoot(root) && mode !== "verified" && !restricted) throw Error("BAD_REQUEST");
   const desktop = admitted.get(ticket).route === "copied-desktop";
   if (desktop && mode !== COPIED_CORPUS_PROFILE) throw Error("BAD_REQUEST");
-  if (mode === COPIED_CORPUS_PROFILE) return spawnCopiedReader(executable, root, token, desktop);
+  if (mode === COPIED_CORPUS_PROFILE)
+    return spawnCopiedReader(executable, root, token, desktop, desktop ? trial : undefined);
   const marker =
     mode === RESTRICTED_PRACTICAL_MODE ? "ordinary-practical-markdown" : (restricted ?? "ordinary");
   return spawnOwnedWorker(
@@ -79,13 +82,22 @@ function spawnFixedReader(ticket, root, mode, token) {
 
 // Prefix the existing private stdin stream with exactly 64 ASCII bytes.
 // The worker consumes this prefix before installing the framed request reader.
-function spawnCopiedReader(executable, root, token, desktop) {
+function spawnCopiedReader(executable, root, token, desktop, trial) {
   if (!ordinaryRoot(root) || !validToken(token)) throw Error("BAD_REQUEST");
   const args = [COPIED_CORPUS_PROFILE, desktop ? "desktop-stdin" : "stdin"];
-  const child = spawnOwnedWorker(executable, READER, root, args, {
-    TMPDIR: root,
-    SQLITE_TMPDIR: root,
-  });
+  trial?.begin("readerSpawnToReady");
+  const child = spawnOwnedWorker(
+    executable,
+    READER,
+    root,
+    args,
+    {
+      TMPDIR: root,
+      SQLITE_TMPDIR: root,
+    },
+    trial,
+  );
+  observePhases(child, trial, "reader");
   child.stdin.write(token, "ascii", (error) => {
     if (error) child.kill("SIGKILL");
   });

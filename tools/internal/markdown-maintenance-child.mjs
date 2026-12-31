@@ -15,7 +15,15 @@ export class RetiredEnrollmentTimeout extends Error {}
 export function ownMaintenanceChild(
   child,
   request,
-  { timeoutMs = 60_000, cancelled = false, ordinary = false, profile, enrolled, retire } = {},
+  {
+    timeoutMs = 60_000,
+    cancelled = false,
+    ordinary = false,
+    profile,
+    enrolled,
+    retire,
+    trial,
+  } = {},
 ) {
   const done = Promise.withResolvers();
   let failure,
@@ -30,6 +38,7 @@ export function ownMaintenanceChild(
   function stop(code) {
     if (code !== "TIMEOUT") enrollmentStopped = false;
     if (failure) return;
+    trial?.invalidate();
     failure = code;
     clearTimeout(polling);
     if (enrolled && !closed) {
@@ -56,6 +65,10 @@ export function ownMaintenanceChild(
       stop("MAINTENANCE_FAILED");
     }
   }
+  function acceptReply(message) {
+    trial?.step("dispatchToReply", "replyToClose");
+    reply = message;
+  }
   const reader = frameReader(
     MAX_RESPONSE_BYTES,
     (message) => {
@@ -69,7 +82,7 @@ export function ownMaintenanceChild(
         return stop("BAD_RESPONSE");
       if (retire && !approved && !message.error && !validReadOnlyReply(message, request.token))
         return stop("BAD_RESPONSE");
-      reply = message;
+      acceptReply(message);
       if (message.error) stop(message.error);
     },
     () => stop("BAD_RESPONSE"),
@@ -91,6 +104,10 @@ export function ownMaintenanceChild(
       done.reject(error);
     }
   });
+  function finishMeasurement(error) {
+    if (error) trial?.invalidate();
+    else trial?.end("replyToClose");
+  }
   child.once("close", (code, signal) => {
     closed = true;
     clearTimeout(timer);
@@ -100,6 +117,7 @@ export function ownMaintenanceChild(
     if (!reply || code !== 0 || signal) failure ??= "CHILD_EXIT";
     // Close can arrive before an overdue timer callback.
     if (performance.now() >= deadline) failure ??= "TIMEOUT";
+    finishMeasurement(failure);
     if (
       failure === "TIMEOUT" &&
       enrollmentStopped &&
@@ -126,6 +144,8 @@ export function ownMaintenanceChild(
       if (performance.now() >= enrollmentDeadline) return stop("TIMEOUT");
     }
     try {
+      trial?.end("spawnToDispatch");
+      trial?.begin("dispatchToReply");
       dispatched = true;
       if (retire)
         child.stdin.write(encodeFrame({ op: "discover", token: request.token }, MAX_REQUEST_BYTES));

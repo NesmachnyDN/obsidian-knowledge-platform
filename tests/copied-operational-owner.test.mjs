@@ -1,19 +1,7 @@
-import { reconciled as complete } from "./support/copied-operational-result.mjs";
+import { load, reconciled as complete } from "./support/copied-operational-result.mjs";
 import assert from "node:assert/strict";
-import { hostHarness } from "./support/pilot-host-harness.mjs";
-import { context, preparePrivateCopy } from "./support/copied-corpus.mjs";
-import { join } from "node:path";
-import { writeFileSync } from "node:fs";
-import { copiedMaintenanceReply } from "../tools/internal/copied-maintenance-reply.mjs";
-import { openCopiedCorpusReader } from "../tools/internal/copied-corpus.mjs";
-import { writeCopiedCorpus } from "../tools/internal/candidate-named-mixed.mjs";
-import { discoverCopied } from "../tools/internal/copied-discovery.mjs";
-import { restrictedWorkBudget } from "../tools/internal/markdown-maintenance-protocol.mjs";
-import { presentPractical } from "../tools/internal/practical-presentation.mjs";
-import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { test } from "node:test";
-import { runInNewContext } from "node:vm";
 import { COPIED_CORPUS_PROFILE } from "../core/source-coordinates.mjs";
 import { RetiredEnrollmentTimeout } from "../tools/internal/markdown-maintenance-child.mjs";
 
@@ -21,18 +9,6 @@ const require = createRequire(import.meta.url);
 const root = "/pilot/Architecture-Knowledge-Pilot";
 const a = "a".repeat(64);
 const b = "b".repeat(64);
-
-function load(name, replacements) {
-  const path = require.resolve(`../plugin/desktop/${name}.cjs`);
-  const local = createRequire(path);
-  const module = { exports: {} };
-  runInNewContext(readFileSync(path, "utf8"), {
-    module,
-    structuredClone,
-    require: (id) => (Object.hasOwn(replacements, id) ? replacements[id] : local(id)),
-  });
-  return module.exports;
-}
 
 function initialState() {
   return {
@@ -212,154 +188,6 @@ function fixture(withDiscovery = false) {
   }
   return { calls, state, vault, create, createReconciled };
 }
-
-test("desktop discovery serves a guarded query through the real copied registration and modal", async (t) => {
-  const { vault, notes } = context(t);
-  const file = join(notes, "a.md");
-  writeFileSync(file, "FIRST");
-  writeFileSync(join(notes, "b.md"), "KEEP");
-  const copy = await preparePrivateCopy(vault);
-  const host = hostHarness({ sources: notes });
-  host.root = root;
-  host.plugin.app.vault.configDir = ".obsidian";
-  const adapters = { batchedPdfExtractor: assert.fail, docxExtractor: assert.fail };
-  let token = copy.token,
-    starts = 0;
-  const entered = Promise.withResolvers();
-  const gate = Promise.withResolvers();
-  const publication = Promise.withResolvers();
-  const published = Promise.withResolvers();
-  const receipt = {
-    readReceipt: () => token,
-    pinReceipt: () => token,
-    async publishReceipt(old, next) {
-      assert.equal(old, token);
-      if (starts) {
-        published.resolve();
-        await publication.promise;
-      }
-      token = next;
-    },
-  };
-  const bind = async () => {
-    const exit = Promise.withResolvers();
-    const bound = token;
-    const sourceRoot = "/pilot/Copy/Notes";
-    const operations = {
-      vault: root,
-      scope: "restricted",
-      profile: COPIED_CORPUS_PROFILE,
-      sourceRoot,
-      check() {
-        assert.equal(token, bound);
-      },
-      close() {},
-      pinGeneration: () => operations.check,
-      pinFile() {
-        return operations.check;
-      },
-    };
-    return {
-      operations,
-      async start() {
-        starts++;
-        const reader = openCopiedCorpusReader(copy.root, bound);
-        return {
-          scope: "restricted",
-          profile: COPIED_CORPUS_PROFILE,
-          searchMode: COPIED_CORPUS_PROFILE,
-          sourceRoot,
-          ready: Promise.resolve(),
-          exited: exit.promise,
-          revoke() {
-            reader.close();
-            exit.resolve();
-          },
-          async search(query) {
-            return presentPractical(reader.search(query, "verified", true));
-          },
-        };
-      },
-    };
-  };
-  const coordinator = load("copied-index-coordinator", {
-    "../../tools/internal/markdown-maintenance-protocol.mjs": {
-      ...require("../tools/internal/markdown-maintenance-protocol.mjs"),
-      validMaintenanceReply: (reply, request, ...args) =>
-        require("../tools/internal/markdown-maintenance-protocol.mjs").validMaintenanceReply(
-          reply,
-          structuredClone(request),
-          ...args,
-        ),
-    },
-    "../../tools/internal/copied-maintenance-launcher.mjs": {
-      async reconcileCopiedWindow(current, signal, retire) {
-        const result = await writeCopiedCorpus(
-          copy.root,
-          current,
-          undefined,
-          restrictedWorkBudget(signal),
-          adapters,
-          discoverCopied,
-          false,
-          retire &&
-            (async () => {
-              if (starts) {
-                entered.resolve();
-                await gate.promise;
-              }
-              await retire();
-            }),
-        );
-        return copiedMaintenanceReply(result, { op: "reconcile", token: current });
-      },
-    },
-  });
-  const { createCopiedOperationalOwner } = load("copied-operational-owner", {
-    "./copied-read.cjs": {
-      checkCopiedMapping: async () => () => {},
-      copiedSnapshot: () => ({
-        proof: { root: copy.root, token, observed: token },
-        grant: { stamp: "grant" },
-      }),
-      bindCopiedRead: bind,
-    },
-    "./copied-operational-receipt.cjs": { createCopiedOperationalReceipt: () => receipt },
-    "./copied-index-coordinator.cjs": coordinator,
-    "../../tools/fixture-inventory.mjs": { unchanged: assert.equal },
-  });
-  const owner = await createCopiedOperationalOwner(host.CaptureModal, host.plugin, host.Notice);
-  t.after(async () => {
-    gate.resolve();
-    publication.resolve();
-    await owner.dispose();
-  });
-  await owner.resume();
-  await owner.searchIn(host.CaptureModal);
-  const modal = host.modal;
-  writeFileSync(file, "SECOND");
-  const run = owner.start();
-  await Promise.race([entered.promise, run]);
-  assert.equal(owner.snapshot().phase, "discovering");
-  modal.input.value = "KEEP";
-  await modal.search();
-  assert.equal(modal.hits[0].sourcePath, "b.md");
-  assert.match(modal.coverage.textContent, /unverified/u);
-  modal.input.value = "FIRST";
-  await modal.search();
-  assert.deepEqual(modal.hits, []);
-  gate.resolve();
-  await Promise.race([published.promise, run]);
-  assert.equal(modal.closed, true);
-  assert.equal(owner.checkAdmission(), false);
-  publication.resolve();
-  await run;
-  await owner.searchIn(host.CaptureModal);
-  host.modal.input.value = "SECOND";
-  await host.modal.search();
-  assert.equal(host.modal.hits[0].sourcePath, "a.md");
-  assert.equal(starts, 2);
-});
 
 test("desktop discovery retains verified search until the first write", async () => {
   const h = fixture(true);

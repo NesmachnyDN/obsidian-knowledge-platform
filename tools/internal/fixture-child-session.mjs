@@ -92,11 +92,25 @@ function retirementOutcome() {
   };
 }
 
+function pendingRequest(promise, id, op, input, requestMs, onTimeout) {
+  return {
+    ...promise,
+    id,
+    op,
+    limit: input?.limit,
+    selection: input?.selection && { ...input.selection },
+    automaticProperty: input?.predicate?.type === "auto",
+    deadline: performance.now() + requestMs,
+    timer: setTimeout(onTimeout, requestMs),
+  };
+}
+
 // Separate binding enables deterministic tests using only synthetic owned transports.
 export function bindOwnedFixtureChild(
   child,
   scope,
   {
+    trial,
     readyMs = 2500,
     requestMs = 1000,
     graceMs = 250,
@@ -129,6 +143,7 @@ export function bindOwnedFixtureChild(
 
   function retire(code, unexpected = true) {
     if (phase === "closed") return;
+    if (trial?.active()) trial.fail();
     outcome.record(unexpected);
     phase = "closed";
     clearTimeout(readyTimer);
@@ -139,15 +154,6 @@ export function bindOwnedFixtureChild(
       inflight = undefined;
     }
     stopChild();
-  }
-
-  function acceptReadiness(message) {
-    if (performance.now() >= readyDeadline) return retire("TIMEOUT");
-    const error = readinessError(message, expectedRuntime);
-    if (error) return retire(error);
-    clearTimeout(readyTimer);
-    phase = "ready";
-    output.resolve();
   }
 
   function receive(message) {
@@ -183,6 +189,16 @@ export function bindOwnedFixtureChild(
       request.resolve(request.op === "original" ? originalPayload(message) : resultOf(message));
   }
 
+  function acceptReadiness(message) {
+    if (performance.now() >= readyDeadline) return retire("TIMEOUT");
+    const error = readinessError(message, expectedRuntime);
+    if (error) return retire(error);
+    clearTimeout(readyTimer);
+    trial?.end("readerSpawnToReady");
+    phase = "ready";
+    output.resolve();
+  }
+
   function request(op, input) {
     if (phase === "closed") return Promise.reject(failure("CLOSED"));
     if (phase !== "ready") return Promise.reject(failure("NOT_READY"));
@@ -197,16 +213,7 @@ export function bindOwnedFixtureChild(
       return Promise.reject(failure("BAD_REQUEST"));
     id = next;
     const promise = Promise.withResolvers();
-    inflight = {
-      ...promise,
-      id,
-      op,
-      limit: input?.limit,
-      selection: input?.selection && { ...input.selection },
-      automaticProperty: input?.predicate?.type === "auto",
-      deadline: performance.now() + requestMs,
-      timer: setTimeout(() => retire("TIMEOUT"), requestMs),
-    };
+    inflight = pendingRequest(promise, id, op, input, requestMs, () => retire("TIMEOUT"));
     try {
       child.send(message, (error) => {
         if (error) retire("CHILD_EXIT");

@@ -1,17 +1,26 @@
 // Shared fixed worker transport. The standalone wrapper retains its own runtime.
+import { phaseLaunch } from "./copied-phases.mjs";
 import { spawn } from "node:child_process";
 
 export function spawnOwnedReader(worker, root, args) {
   return spawnOwnedWorker(process.execPath, worker, root, args);
 }
 
-export function spawnOwnedWorker(executable, worker, root, args, env = { LANG: "C.UTF-8" }) {
-  return spawn(executable, [worker, root, ...args], {
-    env,
-    cwd: root,
-    stdio: ["pipe", "pipe", "ignore"],
-    shell: false,
-  });
+export function spawnOwnedWorker(executable, worker, root, args, env = { LANG: "C.UTF-8" }, trial) {
+  return spawn(
+    executable,
+    [worker, root, ...args],
+    phaseLaunch(
+      {
+        env,
+        cwd: root,
+        stdio: ["pipe", "pipe", "ignore"],
+        shell: false,
+      },
+      trial,
+      "reader",
+    ),
+  );
 }
 
 // A launch/bind failure is not proof that the owned child has stopped.

@@ -131,7 +131,8 @@ function checkAdmission(admitted, diagnose) {
   if (admitted() !== true) throw Error("REVOKED");
 }
 
-function createWindowHandoff(publishReceipt, shouldContinue, setPhase, discovering) {
+function createWindowHandoff(publishReceipt, shouldContinue, setPhase, discovering, hooks) {
+  const { trial, diagnose } = hooks;
   let publishing = false;
 
   async function publish(token, reply) {
@@ -140,7 +141,10 @@ function createWindowHandoff(publishReceipt, shouldContinue, setPhase, discoveri
     try {
       if (!discovering() && (!shouldContinue() || reply.result.status === "reconciled"))
         setPhase("finalizing");
+      diagnose("publication");
+      trial?.begin("durablePublication");
       await publishReceipt(token, reply.token);
+      trial?.end("durablePublication");
     } finally {
       publishing = false;
     }
@@ -165,7 +169,11 @@ function createWindowRunner({
   disposed,
   offerRetry,
   pinWrite,
+  trial,
 }) {
+  const run = trial
+    ? (token, signal, retire) => runWindow(token, signal, retire, trial)
+    : runWindow;
   let retryToken;
   let retryUsed = false;
   async function verifiedReceipt(expected) {
@@ -181,7 +189,7 @@ function createWindowRunner({
     const verify = pinWrite?.(token, discovering);
     const authorize = retire && (() => retire(verify));
     try {
-      return await reconcile(token, runWindow, requireAdmission, reader, diagnose, authorize);
+      return await reconcile(token, run, requireAdmission, reader, diagnose, authorize);
     } catch (error) {
       if (!(error instanceof RetiredEnrollmentTimeout) || retryUsed || disposed()) throw error;
       // The launcher proved no request was sent. Withdraw any retained reader first.
@@ -232,8 +240,11 @@ async function runWindows({
     if (state.disposed) throw Error("REVOKED");
     requireAdmission();
   }
+  state.trial?.begin("drain");
   if (state.phase !== "discovering") await retire();
+  state.trial?.step("drain", "receiptVerification");
   const token = await windows.read();
+  state.trial?.end("receiptVerification");
   return reconcilePlan(
     token,
     () => state.revision,
@@ -352,6 +363,7 @@ function createCopiedIndexCoordinator({
   requireReconciliation = false,
   canDiscover = () => false,
   pinWrite,
+  trial,
 }) {
   const state = {
     phase: requireReconciliation ? "paused" : "idle",
@@ -361,6 +373,7 @@ function createCopiedIndexCoordinator({
     canDiscover,
     dirty: requireReconciliation,
     revision: 0,
+    trial,
   };
   let pending, retirement, reason;
   let pauseRequested = false;
@@ -383,17 +396,16 @@ function createCopiedIndexCoordinator({
     emit();
   }
   const handoff = createWindowHandoff(
-    (previous, next) => {
-      diagnose("publication");
-      return publishReceipt(previous, next);
-    },
+    publishReceipt,
     () => !pauseRequested && !state.disposed,
     setPhase,
     () => state.phase === "discovering",
+    { trial, diagnose },
   );
   const windows = createWindowRunner({
     readReceipt,
     runWindow,
+    trial,
     pinWrite,
     requireAdmission,
     reader,
@@ -404,6 +416,7 @@ function createCopiedIndexCoordinator({
       state.phase = "retryable";
     },
   });
+  const plan = { state, reader, windows, handoff, setPhase, snapshot, diagnose, requireAdmission };
   function start(resuming = false) {
     if (state.disposed || state.phase === "unavailable")
       return Promise.reject(Error("INDEX_UNAVAILABLE"));
@@ -413,24 +426,15 @@ function createCopiedIndexCoordinator({
       if (!resuming) return Promise.reject(Error("INDEX_UNAVAILABLE"));
       windows.consumeRetry();
     }
+    if (!pending) trial?.begin("plan");
     pauseRequested = false;
     state.phase = initialPhase(pending, state, reader);
     state.aggregate = null;
     pending ??= Promise.resolve()
-      .then(() =>
-        runPlan({
-          state,
-          reader,
-          windows,
-          handoff,
-          setPhase,
-          snapshot,
-          diagnose,
-          requireAdmission,
-        }),
-      )
+      .then(() => runPlan(plan))
       .finally(() => {
         pending = undefined;
+        trial?.end("plan");
         emit();
       });
     emit();
@@ -479,9 +483,6 @@ function createCopiedIndexCoordinator({
     emit();
     return retirement;
   }
-  function canSearch() {
-    return canDisclose({ ...state, pending, reader, admitted });
-  }
   return {
     start: () => start(),
     pause,
@@ -489,7 +490,7 @@ function createCopiedIndexCoordinator({
     changed,
     dispose,
     snapshot,
-    canSearch,
+    canSearch: () => canDisclose({ ...state, pending, reader, admitted }),
   };
 }
 module.exports = { createCopiedIndexCoordinator };

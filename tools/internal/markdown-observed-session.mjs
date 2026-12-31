@@ -110,6 +110,7 @@ export function bindNamedMixedObservedChild(
       ),
       true,
       asyncAuthority,
+      restricted === COPIED_CORPUS_PROFILE ? options?.trial : undefined,
     ),
     ...(restricted ? { profile: restricted } : { mixed: true }),
     searchMode,

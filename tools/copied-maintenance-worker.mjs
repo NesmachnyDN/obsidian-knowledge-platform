@@ -10,6 +10,9 @@ import { copiedMaintenanceReply } from "./internal/copied-maintenance-reply.mjs"
 import { armCopiedRotation } from "./internal/named-pilot-authority.mjs";
 import { createCopiedNativeAdapters, maintainCopiedCorpus } from "./internal/copied-corpus.mjs";
 
+import { workerPhases } from "./internal/copied-phases.mjs";
+const mark = workerPhases("writer");
+
 function start() {
   const root = process.cwd();
   const node = fileURLToPath(new URL("../runtime/node", import.meta.url));
@@ -29,9 +32,11 @@ function start() {
 
 async function reconcile(root, request, retire, checkFrames) {
   if (!validCopiedMaintenanceRequest(request)) return { error: "BAD_REQUEST" };
+  mark?.("request");
   requireCopiedNativeEnrollment("/pilot/Copy/Notes");
   const adapters = createCopiedNativeAdapters(root);
   armCopiedRotation(root, request.token);
+  mark?.("adapters");
   const receipt = await maintainCopiedCorpus(
     root,
     request,
@@ -39,8 +44,11 @@ async function reconcile(root, request, retire, checkFrames) {
     undefined,
     retire,
     checkFrames,
+    mark,
   );
-  return copiedMaintenanceReply(receipt, request);
+  const reply = copiedMaintenanceReply(receipt, request);
+  mark?.("reply");
+  return reply;
 }
 
 try {

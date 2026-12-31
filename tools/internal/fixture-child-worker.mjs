@@ -38,6 +38,17 @@ function workerError(message, error, allowSelection) {
   return propertyError || error?.message === "RESULT_LIMIT" ? error.message : "BAD_REQUEST";
 }
 
+function firstCounted(mark, id, selection) {
+  if (
+    mark &&
+    id === 1 &&
+    selection?.count === true &&
+    selection.kind === "sources" &&
+    selection.offset === 0
+  )
+    return mark;
+}
+
 export function bindTrustedReadWorker(
   channel,
   runtime,
@@ -46,6 +57,7 @@ export function bindTrustedReadWorker(
   resultFields,
   markdownOriginal,
   allowSelection = false,
+  mark,
 ) {
   try {
     let view = suppliedView;
@@ -67,9 +79,12 @@ export function bindTrustedReadWorker(
           return;
         }
         const { term, predicate, limit, selection } = message.input;
+        const measured = firstCounted(mark, id, selection);
+        measured?.("submit");
         const result = allowSelection
           ? view.search(term, predicate, limit, selection)
           : view.search(term, predicate, limit);
+        measured?.("search");
         const reply = { v: VERSION, id, ok: true, ...resultFields(result) };
         if (!sizeWithin(reply, MAX_RESPONSE_BYTES))
           throw Error(allowSelection ? "RESULT_LIMIT" : "BAD_REQUEST");
@@ -88,6 +103,7 @@ export function bindTrustedReadWorker(
         !(validRequest(message, allowSelection) || markdownOriginal?.validRequest(message)) ||
         id <= last
       ) {
+        mark = undefined;
         channel.send(responseError(id, "BAD_REQUEST"));
         return;
       }
@@ -100,8 +116,10 @@ export function bindTrustedReadWorker(
         return;
       }
       respond(message, id);
+      mark = undefined;
     });
     channel.send({ v: VERSION, id: 0, ok: true, ready: true, ...runtime });
+    mark?.("ready");
   } catch {
     suppliedView?.close();
     channel.send(responseError(0, "BAD_REQUEST"), () => channel.disconnect());
