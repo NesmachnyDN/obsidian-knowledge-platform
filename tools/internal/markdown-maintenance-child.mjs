@@ -49,6 +49,7 @@ export function ownMaintenanceChild(
     try {
       await retire();
       if (failure || closed || reply || performance.now() >= deadline) return stop("TIMEOUT");
+      if (!reader.requireBoundary()) return;
       approved = true;
       child.stdin.end(encodeFrame({ op: "write", token: request.token }, MAX_REQUEST_BYTES));
     } catch {

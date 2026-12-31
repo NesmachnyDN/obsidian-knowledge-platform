@@ -50,13 +50,12 @@ export function frameReader(maxBytes, receive, fault) {
     }
   }
 
-  return {
-    push,
-    end() {
-      if (headerUsed || payload) fail();
-    },
-    fail,
-  };
+  function requireBoundary() {
+    if (headerUsed || payload) fail();
+    return !failed;
+  }
+
+  return { push, requireBoundary, end: requireBoundary, fail };
 }
 
 export function encodeFrame(message, maxBytes) {

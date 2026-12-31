@@ -544,6 +544,35 @@ test("discovery rejects unsolicited mutation, duplicate barriers and cancellatio
   }
 });
 
+test("discovery with a partial second frame never sends write approval", async (t) => {
+  const barrier = encodeFrame({ op: "write", token }, MAX_RESPONSE_BYTES);
+  for (const tail of [
+    barrier.subarray(0, 2),
+    barrier.subarray(0, -1),
+    Buffer.from([0, 0, 0, 2, 255]),
+  ]) {
+    const child = fakeChild(t);
+    const gate = Promise.withResolvers();
+    const retire = t.mock.fn(() => gate.promise);
+    const { done } = ownMaintenanceChild(child, request, {
+      ordinary: true,
+      profile: COPIED_CORPUS_PROFILE,
+      retire,
+    });
+    const discover = encodeFrame({ op: "discover", token }, MAX_REQUEST_BYTES);
+    assert.deepEqual(child.stdin.read(), discover);
+    child.stdout.write(Buffer.concat([barrier, tail]));
+    assert.equal(retire.mock.callCount(), 1);
+    gate.resolve();
+    await gate.promise;
+    const approval = child.stdin.read();
+    child.emit("close", 1);
+    await assert.rejects(done, /BAD_RESPONSE/u);
+    assert.equal(approval, null);
+    assert.equal(child.stdin.writableEnded, false);
+  }
+});
+
 test("the exact enrolled child alone receives the request", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { run, children, files, release } = await launcherFixture(t);
