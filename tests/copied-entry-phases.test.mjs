@@ -123,6 +123,7 @@ function installed(t, selector, mode = {}) {
     apiVersion: "1.16.2",
   };
   const prefix = root + "/.obsidian/plugins/okp-basic-search/payload/";
+  const timers = new Map();
   const Plugin = load(
     "entry",
     {
@@ -133,7 +134,16 @@ function installed(t, selector, mode = {}) {
       },
       ...Object.fromEntries(Object.entries(payload).map(([id, value]) => [prefix + id, value])),
     },
-    { process: { env, type: "renderer", platform: "linux", arch: "x64", getuid: () => 1 } },
+    {
+      process: { env, type: "renderer", platform: "linux", arch: "x64", getuid: () => 1 },
+      setTimeout(callback, delay) {
+        timers.set(callback, delay);
+        return callback;
+      },
+      clearTimeout(callback) {
+        timers.delete(callback);
+      },
+    },
     '\nmodule.exports = module.exports.createDesktopPlugin(require("obsidian"));\n',
   );
   const plugin = Object.assign(new Plugin(), host.plugin, {
@@ -161,11 +171,12 @@ function installed(t, selector, mode = {}) {
   async function dispose() {
     state.gate?.resolve();
     plugin.onunload();
+    assert.equal(timers.size, 0);
     await plugin.retirement;
     assert.equal(host.handlers.size, 0);
   }
   t.after(dispose);
-  return { plugin, host, state, command, plan, dispose, f, search, env };
+  return { plugin, host, state, command, plan, dispose, f, search, env, timers };
 }
 
 test("the launch selector cannot enroll ordinary Markdown or bypass copied admission", async (t) => {
@@ -201,7 +212,7 @@ test("a selector introduced while waiting for layout stays off", async (t) => {
 
 for (const selector of [undefined, "", "WARM", "startup ", "unknown", "startup", "warm"]) {
   test("installed copied entry selects one plan for " + JSON.stringify(selector), async (t) => {
-    const { plugin, host, state, plan, dispose } = installed(t, selector);
+    const { plugin, host, state, plan, dispose, timers } = installed(t, selector);
     await plugin.onload();
     assert.equal(host.handlers.size, 4);
     assert.equal(host.commands.length, 5);
@@ -222,14 +233,44 @@ for (const selector of [undefined, "", "WARM", "startup ", "unknown", "startup",
       selector === "warm" ? [marker + JSON.stringify(warm)] : selector === "startup" ? [cold] : [],
     );
     assert.ok(host.notices.every((notice) => notice.duration === 60000));
+    assert.deepEqual(
+      [...timers.values()],
+      host.notices.map(() => 60000),
+    );
     await dispose();
     assert.ok(host.notices.every((notice) => notice.hidden));
   });
 }
 
+test("the entry expires a persistent Notice once and rejects later deliveries", async (t) => {
+  const { plugin, host, state, plan, timers, dispose } = installed(t, "startup");
+  await plugin.onload();
+  await plan("resume");
+  const [notice] = host.notices;
+  assert.equal(notice.hidden, false);
+  let hides = 0;
+  notice.hide = () => {
+    hides++;
+    notice.hidden = true;
+  };
+  assert.deepEqual([...timers.values()], [60000]);
+  const [expire] = timers.keys();
+  expire();
+  assert.equal(notice.hidden, true);
+  assert.equal(timers.size, 0);
+  state.sink(warm);
+  await plan("start");
+  await dispose();
+  assert.equal(host.notices.length, 1);
+  assert.equal(hides, 1);
+});
+
 for (const selector of [undefined, "startup", "warm"]) {
   test("ordinary search and navigation with " + (selector ?? "default"), async (t) => {
-    const { plugin, host, plan, command, f, dispose, search, state } = installed(t, selector);
+    const { plugin, host, plan, command, f, dispose, search, state, timers } = installed(
+      t,
+      selector,
+    );
     if (selector === "startup")
       host.Notice.beforeShow = () => {
         throw Error("private");
@@ -259,7 +300,12 @@ for (const selector of [undefined, "startup", "warm"]) {
       await turn();
       assert.equal(state.owner.snapshot().phase, "reconciled");
       assert.equal(host.notices[0].text, marker + JSON.stringify(warm));
+      const [expire] = timers.keys();
+      expire();
     } else assert.deepEqual(host.notices, []);
+    state.sink?.(startup);
+    assert.equal(host.notices.length, selector === "warm" ? 1 : 0);
+    assert.equal(timers.size, 0);
     await dispose();
     assert.equal(f.revoked(), 1);
     assert.equal(search.panel, undefined);
@@ -267,13 +313,14 @@ for (const selector of [undefined, "startup", "warm"]) {
 }
 
 test("unload during Notice creation clears the surface and retires the owner", async (t) => {
-  const { plugin, host, command, state } = installed(t, "startup");
+  const { plugin, host, command, state, timers } = installed(t, "startup");
   await plugin.onload();
   host.Notice.afterShow = () => plugin.onunload();
   command("resume-okp-index").checkCallback(false);
   await turn();
   await plugin.retirement;
   assert.equal(host.notices[0].hidden, true);
+  assert.equal(timers.size, 0);
   assert.equal(state.owners, 1);
   assert.equal(host.handlers.size, 0);
 });

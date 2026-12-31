@@ -92,19 +92,25 @@ function phaseNotice(payload, Notice, selector) {
   const { phaseLimit, validPhases } = require(
     join(payload, "tools/internal/copied-maintenance-reply.mjs"),
   );
+  const duration = 60000;
   let notice,
+    timer,
+    consumed = false,
     closed = false;
   function clear() {
     closed = true;
-    try {
-      notice?.hide();
-    } catch {
-      // The finite Notice lifetime also bounds a failed UI cleanup.
-    }
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    const current = notice;
     notice = undefined;
+    try {
+      current?.hide();
+    } catch {
+      // UI cleanup must not interrupt owner retirement.
+    }
   }
   function deliver(vector) {
-    if (closed || notice || !Array.isArray(vector) || vector.length !== 17) return;
+    if (closed || consumed || !Array.isArray(vector) || vector.length !== 17) return;
     const values = Array.from(vector);
     if (
       !values.every((n) => Number.isSafeInteger(n) && n >= 0 && n <= phaseLimit) ||
@@ -114,8 +120,15 @@ function phaseNotice(payload, Notice, selector) {
       values[12] + values[14] > values[16]
     )
       return;
-    notice = new Notice("OKP_PHASES_V1 " + JSON.stringify(values), 60000);
-    if (closed) clear();
+    consumed = true;
+    try {
+      notice = new Notice("OKP_PHASES_V1 " + JSON.stringify(values), duration);
+      // Unload can run inside the constructor, before the handle is available.
+      if (closed) clear();
+      else timer = setTimeout(clear, duration);
+    } catch {
+      clear();
+    }
   }
   return { deliver, clear, afterStartup: selector === "warm" };
 }
