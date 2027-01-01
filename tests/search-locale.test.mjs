@@ -54,7 +54,10 @@ test("Russian match and document plurals preserve lower-bound disclosures", () =
   }
   assert.match(resultStatus("ru", 2, true), /2 проверенных документа/u);
   assert.match(resultStatus("ru", 5, false), /5 проверенных фрагментов/u);
-  assert.match(resultStatus("ru", 0, true), /Корпус проверен не полностью/u);
+  assert.equal(resultStatus("ru", 0, true), "На этой странице нет проверенных документов.");
+  assert.equal(resultStatus("en", 0, false), "No verified fragments on this page.");
+  assert.equal(resultStatus("en", 2, false), "2 verified fragments (up to 5)");
+  assert.equal(resultStatus("ru", 1, false), "1 проверенный фрагмент (до 5)");
   assert.equal(matchCountLabel("en", 1, true), "1 match");
   assert.equal(
     locale.indexedStatus("ru", { total: 12, exact: true, kind: "sources" }),
@@ -190,6 +193,93 @@ test("partial DOCX handoff preserves the full delivered window and structural ad
   }
 });
 
+test("legacy copied results disclose verified counts and incomplete coverage in both locales", async (t) => {
+  for (const language of ["en", "ru"]) {
+    const f = fixture(t);
+    f.host.plugin.okpLocale = language;
+    const original = f.session.search;
+    await f.register().search();
+    const { modal } = f.host;
+    modal.input.value = "copied";
+    await modal.search();
+    const ru = language === "ru";
+    const coverage = ru
+      ? "Не показано: 1 · Актуальность и полнота не подтверждены. Могут отсутствовать файлы или фрагменты."
+      : "Withheld: 1 · Freshness and completeness unverified. Files or fragments may be missing.";
+    assert.equal(modal.status.attr.role, "status");
+    assert.equal(modal.coverage.attr.role, "status");
+    assert.equal(
+      modal.status.textContent,
+      ru ? "1 проверенный документ (до 5)" : "1 verified document (up to 5)",
+    );
+    assert.equal(modal.coverage.textContent, coverage);
+    f.session.search = async () => ({ ...(await original()), hits: [], originalStamps: [] });
+    await modal.search();
+    assert.equal(
+      modal.status.textContent,
+      ru ? "На этой странице нет проверенных документов." : "No verified documents on this page.",
+    );
+    assert.equal(
+      modal.coverage.textContent,
+      coverage +
+        (ru
+          ? " Отсутствие результатов не означает отсутствие совпадений."
+          : " Empty results are not exhaustive."),
+    );
+  }
+});
+
+test("windowed copied result coverage preserves exact and lower-bound localized counts", async (t) => {
+  for (const language of ["en", "ru"]) {
+    const f = fixture(t);
+    f.host.plugin.okpLocale = language;
+    const sourceId = "00000000-0000-4000-8000-000000000001";
+    const original = f.session.search;
+    let exact = true;
+    f.session.search = async ({ selection }) => {
+      const reply = await original();
+      reply.hits[0].sourceId = sourceId;
+      return {
+        ...reply,
+        withheld: 4,
+        window: {
+          kind: selection.kind,
+          offset: 0,
+          total: exact ? 7 : 5,
+          exact,
+          hasPrevious: false,
+          hasNext: exact ? true : null,
+        },
+        matchCounts: [{ sourceId, count: 1, complete: true }],
+      };
+    };
+    await f.register().search();
+    const { modal } = f.host;
+    modal.input.value = "copied";
+    const ru = language === "ru";
+    for (exact of [true, false]) {
+      await modal.search();
+      assert.equal(modal.hits.length, 1);
+      assert.equal(
+        modal.status.textContent,
+        exact
+          ? ru
+            ? "В индексе найдено 7 документов"
+            : "Found in index: 7 documents"
+          : ru
+            ? "В индексе найдено ≥5 документов"
+            : "Found in index: ≥5 documents",
+      );
+      assert.equal(
+        modal.coverage.textContent,
+        ru
+          ? "Только проверенные результаты · Не показано на странице: 4 · Актуальность и полнота не подтверждены. Могут отсутствовать файлы или фрагменты."
+          : "Verified results only · Withheld on page: 4 · Freshness and completeness unverified. Files or fragments may be missing.",
+      );
+    }
+  }
+});
+
 test("copied modal omits the selector and permits localized error recovery and reset", async (t) => {
   for (const language of ["en", "ru"]) {
     const f = fixture(t);
@@ -269,7 +359,10 @@ test("actual shared copied modal uses locale for controls, verified results and 
   modal.input.value = "слово";
   await modal.search();
   assert.match(modal.status.textContent, /1 проверенный документ/u);
-  assert.match(modal.coverage.textContent, /Не показано: 1/u);
+  assert.equal(
+    modal.coverage.textContent,
+    "Не показано: 1 · Актуальность и полнота не подтверждены. Могут отсутствовать файлы или фрагменты.",
+  );
   const row = modal.results.children[0];
   const button = row.children[0];
   assert.equal(button.children[0].textContent, "Слово.md");
@@ -298,9 +391,9 @@ test("actual shared copied modal uses locale for controls, verified results and 
     });
     await modal.search();
     assert.equal(modal.hits.length, 0);
-    assert.match(
+    assert.equal(
       modal.coverage.textContent,
-      /Отсутствие результатов не означает отсутствие совпадений\./u,
+      `Только проверенные результаты · Не показано на странице: ${withheld} · Актуальность и полнота не подтверждены. Могут отсутствовать файлы или фрагменты. Отсутствие результатов не означает отсутствие совпадений.`,
     );
   }
   modal.invalidate();

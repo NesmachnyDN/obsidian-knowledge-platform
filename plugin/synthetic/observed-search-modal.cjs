@@ -221,22 +221,21 @@ function createObservedSearchModal(
           response.withheld < 0
         )
           throw Error("MISMATCH");
-        if (copied && response.window)
+        if (copied) {
+          const label = response.window
+            ? tr("Verified results only · Withheld on page: ")
+            : tr("Withheld: ");
           return (
-            tr(
-              "Copied index · coverage may be partial · freshness unverified · withheld on page: ",
-            ) +
+            label +
             response.withheld +
-            (response.hits.length ? "" : tr(". Empty results are not exhaustive."))
+            tr(" · Freshness and completeness unverified. Files or fragments may be missing.") +
+            (response.hits.length ? "" : tr(" Empty results are not exhaustive."))
           );
+        }
         return (
-          (copied
-            ? tr(
-                "Copied corpus. Unsupported, oversized or partially extracted content may be missing. ",
-              )
-            : session.scope === "restricted"
-              ? "Selected subtree only. Unsupported files and partial notes may be missing. "
-              : "") +
+          (session.scope === "restricted"
+            ? "Selected subtree only. Unsupported files and partial notes may be missing. "
+            : "") +
           tr(
             "Verified candidates only — corpus freshness and completeness unverified. Withheld: ",
           ) +
