@@ -68,7 +68,7 @@ module.exports = class IsolatedSyntheticWitness extends Plugin {
     assert.deepEqual(modal.hits, []);
     assert.equal(
       modal.contentEl.querySelector('[role="status"]').textContent,
-      "Enter a valid property key, type and value, or leave the filter empty.",
+      "Fill in the property key and value and select a type, or clear the filter.",
     );
   }
 

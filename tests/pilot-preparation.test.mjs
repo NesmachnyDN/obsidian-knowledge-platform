@@ -415,7 +415,10 @@ for (const [mode, workerMode] of [
     const { modal, session } = markdownModal(t, mode, workerMode);
     await modal.search();
     assert.deepEqual(modal.hits, []);
-    assert.equal(modal.status.textContent, "Search unavailable.");
+    assert.equal(
+      modal.status.textContent,
+      "This search could not be completed. Contact your administrator for help.",
+    );
     assert.equal(modal.coverage.textContent, "");
     await session.exited;
     modal.close();
@@ -431,7 +434,10 @@ test("verified Markdown delivery is retired on catalogue replacement", async (t)
   });
   await modal.search();
   assert.deepEqual(modal.hits, []);
-  assert.equal(modal.status.textContent, "Search unavailable.");
+  assert.equal(
+    modal.status.textContent,
+    "This search could not be completed. Contact your administrator for help.",
+  );
   await session.exited;
   modal.close();
 });

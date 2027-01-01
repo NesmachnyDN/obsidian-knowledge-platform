@@ -56,7 +56,10 @@ test("blank, control and oversized terms are refused; empty result is explicit",
   ]) {
     modal.input.value = term;
     await modal.search();
-    assert.match(modal.status.textContent, /valid search term/u);
+    assert.equal(
+      modal.status.textContent,
+      "Enter 1–256 characters, including at least one non-whitespace character. Avoid control characters.",
+    );
   }
   assert.deepEqual(calls, []);
   modal.input.value = "absent";
@@ -114,7 +117,10 @@ test("search and stale or revoked navigation errors are redacted; old results ca
   });
   failed.modal.input.value = "marker";
   await failed.modal.search();
-  assert.equal(failed.modal.status.textContent, "Search unavailable.");
+  assert.equal(
+    failed.modal.status.textContent,
+    "This search could not be completed. Contact your administrator for help.",
+  );
   for (const code of ["MISMATCH", "REVOKED"]) {
     const { modal, calls } = setup(undefined, async () => {
       throw Error(code);
@@ -408,7 +414,10 @@ test("incomplete and invalid property filters never submit or disclose their val
     modal.filter.type.value = type;
     modal.filter.value.value = value;
     await modal.search();
-    assert.match(modal.status.textContent, /^Enter a valid property/u);
+    assert.equal(
+      modal.status.textContent,
+      "Fill in the property key and value and select a type, or clear the filter.",
+    );
     assert.deepEqual(modal.results.children, []);
   }
   assert.deepEqual(calls, []);
@@ -611,7 +620,10 @@ test("observed input edit or failed search clears coverage; successful selection
   await modal.search();
   reject = true;
   await modal.search();
-  assert.equal(modal.status.textContent, "Search unavailable.");
+  assert.equal(
+    modal.status.textContent,
+    "This search could not be completed. Contact your administrator for help.",
+  );
   assert.equal(modal.coverage.textContent, "");
   reject = false;
   await modal.search();

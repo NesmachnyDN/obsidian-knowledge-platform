@@ -435,7 +435,10 @@ test("oversized copied page restores enabled retry focus and ignores stale error
   assert.equal(modal.pageSize, 5);
   assert.equal(modal.submit.disabled, false);
   assert.equal(focusCount, 1);
-  assert.match(modal.status.textContent, /Page too large/u);
+  assert.equal(
+    modal.status.textContent,
+    "The page was too large. Search again with 5 results per page.",
+  );
   await modal.search({ kind: "source", sourceId, offset: 0 });
   assert.equal(calls.at(-1), 5);
   const stale = await reject();

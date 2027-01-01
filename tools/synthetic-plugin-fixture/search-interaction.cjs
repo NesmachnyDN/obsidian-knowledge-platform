@@ -38,7 +38,9 @@ function checkedQuery(modal, plugin, selection, snapshot) {
   const tr = (label) => translate(modal.locale, label);
   const term = snapshot[0];
   if (!validSearch({ term, predicate: null, limit: 5 }) || /\p{Cc}/u.test(term)) {
-    modal.status.textContent = tr("Enter a valid search term (1–256 characters).");
+    modal.status.textContent = tr(
+      "Enter 1–256 characters, including at least one non-whitespace character. Avoid control characters.",
+    );
     return null;
   }
   const query = {
@@ -50,8 +52,8 @@ function checkedQuery(modal, plugin, selection, snapshot) {
   if (validSearch(query, Boolean(plugin.copied))) return query;
   modal.status.textContent = tr(
     plugin.copied
-      ? "Enter a valid property key and value, or leave both empty."
-      : "Enter a valid property key, type and value, or leave the filter empty.",
+      ? "Fill in both the property key and value, or clear the filter."
+      : "Fill in the property key and value and select a type, or clear the filter.",
   );
   return null;
 }
@@ -116,7 +118,7 @@ async function runSearch(modal, plugin, selection, focus, canDisclose) {
         modal.pageSize = 5;
         modal.status.textContent = translate(
           modal.locale,
-          "Page too large. Search again to show 5 results per page.",
+          "The page was too large. Search again with 5 results per page.",
         );
         retryFocus = true;
         return;
