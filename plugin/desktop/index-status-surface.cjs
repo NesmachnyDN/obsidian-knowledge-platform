@@ -51,7 +51,10 @@ function renderStructuredPanel(view, sections) {
   view.metricLists = [];
   const style =
     "font-size:var(--font-ui-small); line-height:var(--line-height-tight); overflow-wrap:anywhere;";
-  parent.setAttribute("style", style + "color:var(--text-normal); min-width:0;");
+  parent.setAttribute(
+    "style",
+    style + "color:var(--text-normal); min-width:0; flex:1 1 auto; min-height:0; overflow-y:auto;",
+  );
   for (const { heading, lines, rows } of sections) {
     parent.createEl("div", {
       text: heading,
@@ -88,28 +91,38 @@ function renderStructuredPanel(view, sections) {
   }
 }
 
+function mountStatusPanel(view, disposed, search, refresh, current, presentation) {
+  stopObservingMetrics(view);
+  view.indexControls?.dispose();
+  view.indexControls = undefined;
+  view.contentEl.empty();
+  view.searchButton =
+    !disposed && search
+      ? renderActionButton(view, "searchButton", presentation.searchLabel, search, current)
+      : undefined;
+  view.refreshButton =
+    !disposed && refresh
+      ? renderActionButton(view, "refreshButton", "Refresh Markdown index", refresh, current)
+      : undefined;
+  const parent =
+    !disposed && presentation.mountControls
+      ? view.contentEl.createEl("div", {
+          attr: {
+            style:
+              "display:flex; flex-direction:column; height:100%; min-height:0; min-width:0; overflow:hidden;",
+          },
+        })
+      : view.contentEl;
+  if (!disposed) view.indexControls = presentation.mountControls?.(parent, current);
+  view.metrics = parent.createEl("div", { text: "" });
+  if (!disposed && presentation.structured) observeMetrics(view, current);
+}
+
 function renderStatusPanel(view, value, disposed, search, refresh, current, presentation) {
   // Keep the mounted action outside the changing observations so native
   // keyboard focus is not lost when a lifecycle or query snapshot changes.
-  if (disposed || !view.metrics) {
-    stopObservingMetrics(view);
-    view.indexControls?.dispose();
-    view.indexControls = undefined;
-    view.contentEl.empty();
-    view.searchButton =
-      !disposed && search
-        ? renderActionButton(view, "searchButton", presentation.searchLabel, search, current)
-        : undefined;
-    view.refreshButton =
-      !disposed && refresh
-        ? renderActionButton(view, "refreshButton", "Refresh Markdown index", refresh, current)
-        : undefined;
-    view.metrics = view.contentEl.createEl("div", { text: "" });
-    if (!disposed) {
-      if (presentation.structured) observeMetrics(view, current);
-      view.indexControls = presentation.mountControls?.(view.contentEl, current);
-    }
-  }
+  if (disposed || !view.metrics)
+    mountStatusPanel(view, disposed, search, refresh, current, presentation);
   view.indexControls?.render(value.phase);
   view.metrics.empty();
   const sections = presentation.sections(value);

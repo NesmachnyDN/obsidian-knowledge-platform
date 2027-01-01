@@ -198,7 +198,7 @@ test("right index controls survive verified search retirement and rebind on the 
   assert.equal(h.panel.indexControls, undefined);
   assert.doesNotMatch(search.textContent, /Index status|Start reconciliation|Pause after window/u);
   assert.equal(subscribers.size, 2);
-  const group = right.panel.contentEl.children[1];
+  const group = right.panel.contentEl.children[0].children[0];
   const [progress, actions] = group.children;
   assert.equal(progress.tag, "progress");
   const [start, pause, resume] = actions.children;
@@ -233,7 +233,7 @@ test("right index controls survive verified search retirement and rebind on the 
   await open();
   assert.notEqual(h.panel.surface, surface);
   assert.equal(h.panel.surface.contentEl, search);
-  assert.equal(right.panel.contentEl.children[1].children[1].children[0], start);
+  assert.equal(right.panel.contentEl.children[0].children[0].children[1].children[0], start);
   await legacy();
   assert.equal(commands.length, ids.length);
   assert.equal(events.size, 4);
