@@ -6,6 +6,7 @@ import presentation from "../tools/internal/search-presentation.cjs";
 import entry from "../plugin/desktop/entry.cjs";
 import observedModal from "../plugin/synthetic/observed-search-modal.cjs";
 import { DOCX_SCALE_PROFILE } from "../core/docx-scale-evidence.mjs";
+import { BATCHED_PDF_PROFILE } from "../core/extraction-profile.mjs";
 import { presentPractical } from "../tools/internal/practical-presentation.mjs";
 import { Modal } from "./support/modal-test-double.mjs";
 import { fixture } from "./support/copied-desktop-fixture.mjs";
@@ -204,8 +205,8 @@ test("legacy copied results disclose verified counts and incomplete coverage in 
     await modal.search();
     const ru = language === "ru";
     const coverage = ru
-      ? "Не показано: 1 · Актуальность и полнота не подтверждены. Могут отсутствовать файлы или фрагменты."
-      : "Withheld: 1 · Freshness and completeness unverified. Files or fragments may be missing.";
+      ? "Только проверенные результаты · Не показано: 1 · Актуальность и полнота не подтверждены. Могут отсутствовать файлы или фрагменты."
+      : "Verified results only · Withheld: 1 · Freshness and completeness unverified. Files or fragments may be missing.";
     assert.equal(modal.status.attr.role, "status");
     assert.equal(modal.coverage.attr.role, "status");
     assert.equal(
@@ -228,6 +229,78 @@ test("legacy copied results disclose verified counts and incomplete coverage in 
     );
   }
 });
+
+for (const language of ["en", "ru"]) {
+  test(`persistent legacy coverage survives accepted PDF handoff (${language})`, async (t) => {
+    const { host, session, operations } = fixture(t, "copied", "Note.pdf");
+    const search = session.search;
+    session.search = async () => {
+      const reply = await search();
+      const { hits } = presentPractical({
+        hits: [
+          {
+            sourceId: "00000000-0000-4000-8000-000000000001",
+            sourcePath: "Note.pdf",
+            revision: "a".repeat(64),
+            profile: BATCHED_PDF_PROFILE,
+            id: "p1l1",
+            locator: {
+              kind: "pdf-page",
+              page: 1,
+              line: 1,
+              startWord: 0,
+              endWord: 1,
+              box: [1, 1, 10, 10],
+            },
+            excerpt: "copied",
+            matchSpan: [0, 6],
+          },
+        ],
+      });
+      return { ...reply, hits };
+    };
+    session.pinFile = operations.pinFile;
+    class Surface extends host.CaptureModal {
+      persistent = true;
+    }
+    const modal = observedModal.createObservedSearchModal(
+      Surface,
+      host.plugin.app,
+      session,
+      async () => ({ kind: "native-pdf-handoff", status: "accepted" }),
+      () => {},
+      undefined,
+      () => true,
+      language,
+    );
+    modal.open();
+    t.after(() => modal.close());
+    modal.input.value = "copied";
+    await modal.search();
+    const ru = language === "ru";
+    assert.equal(
+      modal.status.textContent,
+      ru ? "1 проверенный документ (до 5)" : "1 verified document (up to 5)",
+    );
+    const [hit] = modal.hits;
+    await modal.results.children[0].children[0].activate("Enter");
+    assert.equal(
+      modal.status.textContent,
+      ru
+        ? "Запрос открытия PDF принят. Отображение не подтверждено."
+        : "PDF opening request accepted. Display unverified.",
+    );
+    assert.equal(modal.closed, false);
+    assert.deepEqual(modal.hits, [hit]);
+    assert.match(modal.results.textContent, /Note\.pdf/u);
+    assert.equal(
+      modal.coverage.textContent,
+      ru
+        ? "Только проверенные результаты · Не показано: 1 · Актуальность и полнота не подтверждены. Могут отсутствовать файлы или фрагменты."
+        : "Verified results only · Withheld: 1 · Freshness and completeness unverified. Files or fragments may be missing.",
+    );
+  });
+}
 
 test("windowed copied result coverage preserves exact and lower-bound localized counts", async (t) => {
   for (const language of ["en", "ru"]) {
@@ -361,7 +434,7 @@ test("actual shared copied modal uses locale for controls, verified results and 
   assert.match(modal.status.textContent, /1 проверенный документ/u);
   assert.equal(
     modal.coverage.textContent,
-    "Не показано: 1 · Актуальность и полнота не подтверждены. Могут отсутствовать файлы или фрагменты.",
+    "Только проверенные результаты · Не показано: 1 · Актуальность и полнота не подтверждены. Могут отсутствовать файлы или фрагменты.",
   );
   const row = modal.results.children[0];
   const button = row.children[0];

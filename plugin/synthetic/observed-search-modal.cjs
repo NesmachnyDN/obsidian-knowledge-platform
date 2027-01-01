@@ -224,7 +224,7 @@ function createObservedSearchModal(
         if (copied) {
           const label = response.window
             ? tr("Verified results only · Withheld on page: ")
-            : tr("Withheld: ");
+            : tr("Verified results only · Withheld: ");
           return (
             label +
             response.withheld +

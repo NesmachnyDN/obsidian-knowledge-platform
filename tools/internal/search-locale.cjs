@@ -148,7 +148,7 @@ const RU = Object.freeze({
   "Verified on page": "Проверено на странице",
   "Verified results only · Withheld on page: ":
     "Только проверенные результаты · Не показано на странице: ",
-  "Withheld: ": "Не показано: ",
+  "Verified results only · Withheld: ": "Только проверенные результаты · Не показано: ",
   " · Freshness and completeness unverified. Files or fragments may be missing.":
     " · Актуальность и полнота не подтверждены. Могут отсутствовать файлы или фрагменты.",
   " Empty results are not exhaustive.":
