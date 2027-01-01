@@ -7,7 +7,8 @@ const {
 
 const LABELS = {
   idle: "Search is unavailable. Start or resume reconciliation to check the index",
-  discovering: "Checking files. Search may be unavailable during the check",
+  discovering:
+    "Checking files. Search may be unavailable during the check. Only verified results are shown",
   indexing: "Reconciling · search temporarily paused",
   pausing: "Pause requested · finishing the current step",
   finalizing: "Search is paused. Wait for the index to finish saving",
@@ -84,8 +85,16 @@ function appendReconciledDetails(sections, aggregate, hasCoverage, tr, row) {
   const { lines } = sections[0];
   lines.push(tr("Search may be unavailable. Only verified results are shown"));
   lines.push(tr("Recent changes may be missing from results"));
+  lines.push(tr("Select Start reconciliation to check for changes"));
   if (!hasCoverage || aggregate.completeWithinPlan !== true) {
     lines.push(tr("Some files or parts of files may be missing from results"));
+  }
+  if (aggregate?.outcomes?.partial > 0 || aggregate?.outcomes?.failed > 0) {
+    lines.push(
+      tr(
+        "If text extraction is incomplete, repeating reconciliation may not help. Contact your administrator for help",
+      ),
+    );
   }
   const { byFormat, outcomes } = aggregate ?? {};
   const formats = { heading: tr("Coverage by format"), lines: [] };

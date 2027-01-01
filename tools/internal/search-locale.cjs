@@ -39,8 +39,8 @@ const RU = Object.freeze({
   "Search is unavailable. Retry reconciliation once": "Поиск недоступен. Повторите сверку один раз",
   "Search is unavailable. Start or resume reconciliation to check the index":
     "Поиск недоступен. Начните или возобновите сверку, чтобы проверить индекс",
-  "Checking files. Search may be unavailable during the check":
-    "Проверка файлов. Во время проверки поиск может быть недоступен",
+  "Checking files. Search may be unavailable during the check. Only verified results are shown":
+    "Проверка файлов. Во время проверки поиск может быть недоступен. Показываются только проверенные результаты",
   "Pause requested · finishing the current step": "Пауза запрошена · завершается текущий этап",
   "Search is paused. You can cancel the pause request":
     "Поиск приостановлен. Можно отменить запрос на паузу",
@@ -53,6 +53,10 @@ const RU = Object.freeze({
   "Search may be unavailable. Only verified results are shown":
     "Поиск может быть недоступен. Показываются только проверенные результаты",
   "Recent changes may be missing from results": "Последние изменения могут не попасть в результаты",
+  "Select Start reconciliation to check for changes":
+    "Чтобы проверить изменения, нажмите «Начать сверку»",
+  "If text extraction is incomplete, repeating reconciliation may not help. Contact your administrator for help":
+    "Если текст извлечён не полностью, повторная сверка может не помочь. Обратитесь за помощью к администратору",
   "Some files or parts of files may be missing from results":
     "В результатах могут отсутствовать некоторые файлы или их фрагменты",
   "Index controls": "Управление индексом",

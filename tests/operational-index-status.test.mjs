@@ -1,11 +1,27 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
-import { CURRENT_OUTCOMES, emptyCopiedFormatOutcomes } from "../core/coverage-contract.mjs";
+import {
+  CURRENT_OUTCOMES,
+  completeWithinPlan,
+  emptyCopiedFormatOutcomes,
+} from "../core/coverage-contract.mjs";
 import statusApi from "../plugin/desktop/index-status.cjs";
 import { translate } from "../tools/internal/search-locale.cjs";
 import controls from "../plugin/desktop/copied-index-controls.cjs";
 import { ItemView, statusHost, panelText } from "./support/pilot-host-harness.mjs";
+
+function reconciledCoverage(planned, counts) {
+  const outcomes = { complete: 0, empty: 0, ...counts };
+  const freshness = { current: planned };
+  return {
+    status: "reconciled",
+    planned,
+    outcomes,
+    freshness,
+    completeWithinPlan: completeWithinPlan(planned, 0, outcomes, freshness),
+  };
+}
 
 const { VIEW_TYPE } = statusApi;
 const { registerOperationalIndexStatus } = controls;
@@ -95,10 +111,10 @@ test("operational status is a compact localized projection of only canonical ava
   assert.equal(item.renders, renders);
   h.emit({
     phase: "reconciled",
-    aggregate: { status: "reconciled", planned: 0, completeWithinPlan: true },
+    aggregate: reconciledCoverage(1, { complete: 1 }),
   });
   assert.equal(item.textContent, "OKP: Reconciled");
-  assert.match(item.title, /Recent changes may be missing.*0 catalogued.*Complete within plan/u);
+  assert.match(item.title, /Recent changes may be missing.*1 catalogued.*Complete within plan/u);
   h.breakSnapshot();
   h.emit({ phase: "reconciled" });
   assert.equal(item.textContent, "OKP: Search unavailable");
@@ -304,6 +320,13 @@ for (const locale of ["en", "ru"]) {
       "Пауза после этапа",
     );
     check(
+      { phase: "discovering" },
+      "Only verified results are shown",
+      "Показываются только проверенные результаты",
+      "Pause after window",
+      "Пауза после этапа",
+    );
+    check(
       { phase: "indexing" },
       "search temporarily paused",
       "поиск временно приостановлен",
@@ -340,17 +363,34 @@ for (const locale of ["en", "ru"]) {
 
   test(`reconciled coverage and search limitations in ${locale}`, async (t) => {
     const { check, item, panel, ru } = await openOperationalStatus(t, locale);
-    for (const [aggregate, en, russian] of [
-      [undefined, "Coverage unavailable", "Покрытие недоступно"],
+    for (const [aggregate, en, russian, compact, compactRu] of [
       [
-        { status: "reconciled", planned: 0, completeWithinPlan: true },
-        "0 catalogued",
-        "0 в каталоге",
+        undefined,
+        "Coverage unavailable",
+        "Покрытие недоступно",
+        "Coverage unavailable",
+        "Покрытие недоступно",
       ],
       [
-        { status: "reconciled", planned: 3, outcomes: { partial: 1, failed: 1 } },
+        reconciledCoverage(0, {}),
+        "0 catalogued",
+        "0 в каталоге",
+        "Reconciled · coverage incomplete",
+        "Сверка завершена · покрытие неполное",
+      ],
+      [
+        reconciledCoverage(1, { complete: 1 }),
+        "1 catalogued",
+        "1 в каталоге",
+        "Reconciled",
+        "Сверка завершена",
+      ],
+      [
+        reconciledCoverage(3, { complete: 1, partial: 1, failed: 1 }),
         "1 partial",
         "1 частичных",
+        "Reconciled · coverage incomplete",
+        "Сверка завершена · покрытие неполное",
       ],
     ]) {
       check(
@@ -367,19 +407,36 @@ for (const locale of ["en", "ru"]) {
         "Start reconciliation",
         "Начать сверку",
       );
+      assert.equal(item.textContent, "OKP: " + (ru ? compactRu : compact));
       const missing = ru
         ? "В результатах могут отсутствовать некоторые файлы или их фрагменты"
         : "Some files or parts of files may be missing from results";
-      for (const surface of [item.title, panelText(panel)]) {
+      for (const surface of [item.title, panelText(panel), item.attributes.get("aria-label")]) {
         assert.equal(surface.includes(missing), aggregate?.completeWithinPlan !== true);
       }
       check(
         { phase: "reconciled", aggregate },
-        "Recent changes may be missing",
+        "Recent changes may be missing from results",
         "Последние изменения могут не попасть в результаты",
         "Start reconciliation",
         "Начать сверку",
       );
+      check(
+        { phase: "reconciled", aggregate },
+        "Select Start reconciliation to check for changes",
+        "Чтобы проверить изменения, нажмите «Начать сверку»",
+        "Start reconciliation",
+        "Начать сверку",
+      );
+      if (aggregate?.outcomes.partial) {
+        check(
+          { phase: "reconciled", aggregate },
+          "If text extraction is incomplete, repeating reconciliation may not help. Contact your administrator for help",
+          "Если текст извлечён не полностью, повторная сверка может не помочь. Обратитесь за помощью к администратору",
+          "Start reconciliation",
+          "Начать сверку",
+        );
+      }
     }
   });
 }
