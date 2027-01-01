@@ -113,6 +113,7 @@ function operationalStatusPresentation(snapshot, locale) {
         const total = CURRENT_OUTCOMES.reduce((sum, outcome) => sum + counts[outcome], 0);
         sections.push({
           heading: format,
+          format,
           lines: [],
           rows: [row("catalogued", total), ...CURRENT_OUTCOMES.map((key) => row(key, counts[key]))],
         });

@@ -140,6 +140,7 @@ class Element {
   };
   focus() {
     this.parent.activeElement = this;
+    this.ownerDocument.activeElement = this;
   }
   children = [];
   listeners = new Map();
@@ -164,6 +165,8 @@ class Element {
   }
   createEl(tag, { text, attr = {} }) {
     const child = new Element();
+    child.ownerDocument = this.ownerDocument;
+    if (tag === "details") child.open = false;
     for (const [name, value] of Object.entries(attr)) child.setAttribute(name, value);
     Object.assign(child, { tag, text, parent: this });
     this.children.push(child);
@@ -435,6 +438,10 @@ export function connectDesktop(t, root, pilot, mixed = false, statusAvailable = 
 export const panelText = (view) =>
   (view.metrics?.children ?? view.contentEl.children.flatMap((element) => element.children))
     .flatMap((row) => {
+      if (row.tag === "details") {
+        const [summary] = row.children;
+        return [summary.text + " ·", ...summary.children.map((child) => child.text)];
+      }
       if (row.tag === "dl") {
         return row.children.flatMap((term, i) =>
           term.tag === "dt" ? [row.children[i + 1].text + " " + term.text] : [],

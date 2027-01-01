@@ -408,7 +408,9 @@ test("each format retains every outcome and its own localized total", async (t) 
       aggregate: { status: "reconciled", planned, outcomes, byFormat },
     });
     const children = h.panel.metrics.children;
-    assert.equal(children.filter((child) => child.tag === "dl").length, 4);
+    const groups = () => children.filter((child) => child.tag === "details");
+    assert.equal(children.filter((child) => child.tag === "dl").length, 1);
+    assert.equal(groups().length, formats.length);
     const expectedPairs = [
       ["catalogued", "complete", "empty", "partial", "pending", "failed", "unsupported"].flatMap(
         (key) => [
@@ -418,9 +420,10 @@ test("each format retains every outcome and its own localized total", async (t) 
       ),
     ];
     for (const format of formats) {
-      const index = children.findIndex((child) => child.text === format);
-      assert.ok(index >= 0);
-      const list = children[index + 1];
+      const group = groups().find((child) => child.children[0].text === format);
+      assert.equal(group.open, false);
+      const [summary, list] = group.children;
+      assert.equal(summary.tag, "summary");
       assert.equal(list.tag, "dl");
       const counts = byFormat[format];
       const catalogued = Object.values(counts).reduce((sum, count) => sum + count, 0);
@@ -428,6 +431,7 @@ test("each format retains every outcome and its own localized total", async (t) 
         translate(locale, key),
         count.toLocaleString(locale),
       ]);
+      assert.equal(summary.children[0].text, expected[1] + " " + expected[0]);
       expectedPairs.push(expected);
     }
     const view = h.panel;
@@ -436,7 +440,10 @@ test("each format retains every outcome and its own localized total", async (t) 
     const button = actions.children[0];
     button.focus();
     function checkLayout(stacked) {
-      const lists = metrics.children.filter((child) => child.tag === "dl");
+      const lists = metrics.children.flatMap((child) => {
+        if (child.tag === "details") return [child.children[1]];
+        return child.tag === "dl" ? [child] : [];
+      });
       assert.equal(lists.length, expectedPairs.length);
       for (const [i, list] of lists.entries()) {
         const style = list.attributes.get("style");
@@ -456,6 +463,13 @@ test("each format retains every outcome and its own localized total", async (t) 
       assert.equal(view.contentEl.children[0].children[0].children[1].children[0], button);
       assert.equal(actions.activeElement, button);
     }
+    groups()[0].open = true;
+    groups()[1].open = true;
+    groups()[0].open = false;
+    assert.deepEqual(
+      groups().map((group) => group.open),
+      [false, true, false],
+    );
     checkLayout(true);
     const observer = metrics.observer;
     for (const width of [245, 280, 320, 321, 480, 280, 480]) {
@@ -469,10 +483,28 @@ test("each format retains every outcome and its own localized total", async (t) 
     });
     assert.equal(metrics.observer, observer);
     checkLayout(false);
+    const refreshed = metrics.children.filter((child) => child.tag === "details");
+    assert.deepEqual(
+      refreshed.map((group) => group.open),
+      [false, true, false],
+    );
+    refreshed[1].children[0].focus();
+    h.emit({
+      phase: "reconciled",
+      aggregate: { status: "reconciled", planned, outcomes, byFormat },
+    });
+    const updated = metrics.children.filter((child) => child.tag === "details");
+    assert.equal(metrics.ownerDocument.activeElement, updated[1].children[0]);
+    assert.equal(updated[1].open, true);
     if (locale === "en") {
       await view.onClose();
       assert.equal(metrics.observer, undefined);
       await view.onOpen();
+      assert.ok(
+        view.metrics.children
+          .filter((child) => child.tag === "details")
+          .every((group) => !group.open),
+      );
       view.metrics.observer.resize(480);
       observer.resize(245);
       for (const list of view.metrics.children.filter((child) => child.tag === "dl")) {
@@ -482,6 +514,7 @@ test("each format retains every outcome and its own localized total", async (t) 
     const active = view.metrics.observer;
     h.emit({ phase: "unavailable" });
     assert.ok(!view.metrics.children.some((child) => child.tag === "dl"));
+    assert.ok(!view.metrics.children.some((child) => child.tag === "details"));
     h.status.dispose();
     assert.equal(active.target.observer, undefined);
     active.resize(245);
