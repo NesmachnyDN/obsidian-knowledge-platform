@@ -428,17 +428,22 @@ for (const locale of ["en", "ru"]) {
         "Start reconciliation",
         "Начать сверку",
       );
-      if (aggregate?.outcomes.partial) {
-        check(
-          { phase: "reconciled", aggregate },
-          "If text extraction is incomplete, repeating reconciliation may not help. Contact your administrator for help",
-          "Если текст извлечён не полностью, повторная сверка может не помочь. Обратитесь за помощью к администратору",
-          "Start reconciliation",
-          "Начать сверку",
-        );
-      }
     }
   });
+
+  for (const outcome of ["partial", "failed"]) {
+    test(`reconciled extraction guidance for ${outcome} only in ${locale}`, async (t) => {
+      const { check } = await openOperationalStatus(t, locale);
+      const aggregate = reconciledCoverage(1, { [outcome]: 1 });
+      check(
+        { phase: "reconciled", aggregate },
+        "If text extraction is incomplete, repeating reconciliation may not help. Contact your administrator for help",
+        "Если текст извлечён не полностью, повторная сверка может не помочь. Обратитесь за помощью к администратору",
+        "Start reconciliation",
+        "Начать сверку",
+      );
+    });
+  }
 }
 
 test("right controls retain focus targets and retire on close, replacement and disposal", async (t) => {
