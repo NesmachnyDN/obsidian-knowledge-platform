@@ -99,7 +99,7 @@ function surfaceFor(view, current, locale) {
       try {
         this.onClose();
       } finally {
-        view.idle("Search session closed. Open OKP Search to retry.");
+        view.idle("Search session closed. Open OKP Search to start a new session.");
       }
     }
   };
@@ -114,12 +114,37 @@ function createViewConnection(registration, operational, current, admittedView, 
     let message = "Search unavailable.";
     if (operational) {
       const { phase, dirty } = registration.snapshot();
-      if (["indexing", "pausing", "finalizing"].includes(phase))
-        message = "Reconciling · search temporarily paused";
-      else if (phase === "paused" && dirty)
-        message = "Reconciliation required · Resume to restore search";
-      else if (phase === "retryable")
-        message = "Worker start timed out · retry reconciliation once";
+      switch (phase) {
+        case "idle":
+          message = "Search is unavailable. Start or resume reconciliation to check the index";
+          break;
+        case "discovering":
+          message = "Search is paused while files are being checked.";
+          break;
+        case "indexing":
+          message = "Reconciling · search temporarily paused";
+          break;
+        case "pausing":
+          message = "Search is paused. You can cancel the pause request";
+          break;
+        case "finalizing":
+          message = "Search is paused. Wait for the index to finish saving";
+          break;
+        case "paused":
+          message = dirty
+            ? "Search is unavailable. Resume to check the index"
+            : "Search is unavailable. Resume reconciliation";
+          break;
+        case "retryable":
+          message = "Search is unavailable. Retry reconciliation once";
+          break;
+        case "unavailable":
+          message =
+            "OKP search is unavailable. Retry is unavailable. Contact your administrator for help";
+          break;
+        default:
+          message = "Search is unavailable. Contact your administrator for help.";
+      }
     }
     view.idle(message);
   }
@@ -139,7 +164,7 @@ function createViewConnection(registration, operational, current, admittedView, 
       if (!admittedView(view)) return unavailable(view);
       if (!view.surface) {
         view.connectionGeneration = {};
-        view.idle("Search unavailable or another search window is active.");
+        view.idle("Search unavailable.");
       }
       return view.surface;
     } catch {
@@ -155,7 +180,7 @@ function createViewConnection(registration, operational, current, admittedView, 
       if (!admittedView(view)) return unavailable(view);
       if (view.surface) return view.surface;
       if (view.attempt) return view.attempt.done;
-      view.idle("Connecting to the verified search index…");
+      view.idle("Preparing OKP Search…");
       const attempt = {};
       view.attempt = attempt;
       attempt.done = mount(view, attempt);
