@@ -421,7 +421,9 @@ for (const [cause, op] of [
       assert.deepEqual(surfaces(h), unavailableSurfaces());
       assert.equal(
         host.modal.status.textContent,
-        original ? "Result unavailable. Search again." : "Search unavailable.",
+        original
+          ? "Result unavailable. Search again."
+          : "This search could not be completed. Contact your administrator for help.",
       );
       if (!original) assert.equal(host.modal.coverage.textContent, "");
       assert(peer.session.failed());

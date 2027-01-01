@@ -8,6 +8,7 @@ import observedModal from "../plugin/synthetic/observed-search-modal.cjs";
 import { DOCX_SCALE_PROFILE } from "../core/docx-scale-evidence.mjs";
 import { BATCHED_PDF_PROFILE } from "../core/extraction-profile.mjs";
 import { presentPractical } from "../tools/internal/practical-presentation.mjs";
+import { setup } from "./support/search-modal-setup.mjs";
 import { Modal } from "./support/modal-test-double.mjs";
 import { fixture } from "./support/copied-desktop-fixture.mjs";
 import { ItemView, statusHost } from "./support/pilot-host-harness.mjs";
@@ -448,22 +449,28 @@ test("copied modal omits the selector and permits localized error recovery and r
     assert.equal(modal.hits.length, 0);
     await modal.search();
     assert.equal(sent.length, 1);
+    assert.equal(
+      modal.status.textContent,
+      language === "ru"
+        ? "Заполните оба поля свойства — ключ и значение — или очистите фильтр."
+        : "Fill in both the property key and value, or clear the filter.",
+    );
     modal.filter.value.value = "18";
     for (const [code, en, ru] of [
       [
         "UNKNOWN_PROPERTY",
-        "No indexed value found for this property.",
-        "Для этого свойства нет значений в индексе.",
+        "No values found for this key in the index. Change the key or clear the filter.",
+        "В индексе нет значений для этого ключа. Измените ключ или очистите фильтр.",
       ],
       [
         "AMBIGUOUS_PROPERTY",
-        "This property has conflicting types. Choose another key.",
-        "У этого свойства разные типы. Выберите другой ключ.",
+        "This key has values of different types. Choose another key or clear the filter.",
+        "У этого ключа есть значения разных типов. Выберите другой ключ или очистите фильтр.",
       ],
       [
         "INVALID_PROPERTY_VALUE",
-        "Enter a value that matches the property type.",
-        "Введите значение, соответствующее типу свойства.",
+        "Change the value to match the property type or clear the filter.",
+        "Укажите значение, соответствующее типу свойства, или очистите фильтр.",
       ],
     ]) {
       failure = code;
@@ -471,7 +478,15 @@ test("copied modal omits the selector and permits localized error recovery and r
       assert.equal(modal.status.textContent, language === "ru" ? ru : en);
       assert.equal(modal.results.children.length, 0);
       assert.equal(modal.filter.value.disabled, false);
+      modal.filter.reset.activate();
+      failure = undefined;
+      await modal.search();
+      assert.equal(sent.at(-1), null);
+      assert.equal(modal.hits.length, 1);
+      modal.filter.key.value = "status";
+      modal.filter.value.value = "18";
     }
+    await modal.search();
     assert.deepEqual(sent.at(-1), { key: "status", type: "auto", value: "18" });
     failure = undefined;
     await modal.search();
@@ -658,3 +673,94 @@ for (const language of ["en", "ru"]) {
     );
   });
 }
+
+test("localized submission guidance and recovery through the shared modal", async () => {
+  for (const locale of ["en", "ru"]) {
+    const ru = locale === "ru";
+    let failure;
+    const { modal, calls } = setup(
+      async () => {
+        if (failure) throw Error(failure);
+        return [];
+      },
+      undefined,
+      { locale, mixed: true },
+    );
+    for (const term of ["  ", "a".repeat(257), "a\u0085b"]) {
+      modal.input.value = term;
+      await modal.search();
+      assert.equal(
+        modal.status.textContent,
+        ru
+          ? "Введите от 1 до 256 символов, включая хотя бы один непробельный. Не используйте управляющие символы."
+          : "Enter 1–256 characters, including at least one non-whitespace character. Avoid control characters.",
+      );
+    }
+    modal.input.value = "marker";
+    modal.filter.key.value = "status";
+    await modal.search();
+    assert.equal(
+      modal.status.textContent,
+      ru
+        ? "Укажите ключ и значение свойства, выберите тип или очистите фильтр."
+        : "Fill in the property key and value and select a type, or clear the filter.",
+    );
+    assert.deepEqual(calls, []);
+    modal.filter.type.value = "string";
+    modal.filter.value.value = "open";
+    await modal.search();
+    assert.deepEqual(calls, [
+      [
+        "search",
+        { term: "marker", predicate: { key: "status", type: "string", value: "open" }, limit: 5 },
+      ],
+    ]);
+    for (const code of ["RESULT_LIMIT", "DENIED", "private diagnostic", "UNKNOWN_PROPERTY"]) {
+      failure = code;
+      await modal.search();
+      assert.equal(
+        modal.status.textContent,
+        code === "RESULT_LIMIT"
+          ? ru
+            ? "Результаты слишком объёмные для показа. Попробуйте уточнить запрос."
+            : "The results were too large to show. Try a more specific query."
+          : ru
+            ? "Не удалось завершить поиск. Обратитесь за помощью к администратору."
+            : "This search could not be completed. Contact your administrator for help.",
+      );
+      assert.equal(modal.results.children.length, 0);
+    }
+    assert.equal(calls.length, 5);
+    modal.close();
+  }
+});
+
+test("copied search reports the next page size and waits for submission", async (t) => {
+  for (const language of ["en", "ru"]) {
+    const ru = language === "ru";
+    const f = fixture(t);
+    f.host.plugin.okpLocale = language;
+    const original = f.session.search;
+    const limits = [];
+    f.session.search = async (query) => {
+      limits.push(query.limit);
+      if (query.limit > 5) throw Error("RESULT_LIMIT");
+      return original();
+    };
+    await f.register().search();
+    const { modal } = f.host;
+    modal.input.value = "copied";
+    modal.pageSize = 10;
+    await modal.search();
+    assert.equal(
+      modal.status.textContent,
+      ru
+        ? "Страница слишком велика. Повторите поиск — теперь по 5 результатов на странице."
+        : "The page was too large. Search again with 5 results per page.",
+    );
+    assert.deepEqual(limits, [10]);
+    await modal.search();
+    assert.deepEqual(limits, [10, 5]);
+    assert.equal(modal.hits.length, 1);
+  }
+});

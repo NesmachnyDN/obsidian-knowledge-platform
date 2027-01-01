@@ -346,7 +346,7 @@ test("mixed exact envelope boundary, oversized single/aggregate results and reco
         assert.deepEqual(modal.hits, []);
         assert.equal(
           modal.status.textContent,
-          "Result exceeds bounded delivery. Refine the query.",
+          "The results were too large to show. Try a more specific query.",
         );
         modal.close();
       }

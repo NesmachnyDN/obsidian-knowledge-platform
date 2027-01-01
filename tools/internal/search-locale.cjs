@@ -12,6 +12,8 @@ const RU = Object.freeze({
   "Search is unavailable. Resume reconciliation": "Поиск недоступен. Возобновите сверку",
   "Search is unavailable. Contact your administrator for help.":
     "Поиск недоступен. Обратитесь за помощью к администратору.",
+  "This search could not be completed. Contact your administrator for help.":
+    "Не удалось завершить поиск. Обратитесь за помощью к администратору.",
   "Search unavailable.": "Поиск недоступен.",
   "Search OKP copied corpus (read-only)": "Поиск OKP по копии хранилища (только чтение)",
   "Start OKP index reconciliation": "Начать сверку индекса OKP",
@@ -163,21 +165,23 @@ const RU = Object.freeze({
   "Verified candidates only. Corpus freshness and completeness unverified.":
     "Только проверенные результаты. Актуальность и полнота всего корпуса не подтверждены.",
   "Sources or access changed. Search again.": "Источники или доступ изменились. Повторите поиск.",
-  "Enter a valid search term (1–256 characters).": "Введите допустимый запрос (1–256 символов).",
-  "Enter a valid property key, type and value, or leave the filter empty.":
-    "Укажите допустимые ключ, тип и значение свойства или оставьте фильтр пустым.",
-  "Enter a valid property key and value, or leave both empty.":
-    "Укажите допустимые ключ и значение свойства или оставьте оба поля пустыми.",
-  "No indexed value found for this property.": "Для этого свойства нет значений в индексе.",
-  "This property has conflicting types. Choose another key.":
-    "У этого свойства разные типы. Выберите другой ключ.",
-  "Enter a value that matches the property type.":
-    "Введите значение, соответствующее типу свойства.",
+  "Enter 1–256 characters, including at least one non-whitespace character. Avoid control characters.":
+    "Введите от 1 до 256 символов, включая хотя бы один непробельный. Не используйте управляющие символы.",
+  "Fill in the property key and value and select a type, or clear the filter.":
+    "Укажите ключ и значение свойства, выберите тип или очистите фильтр.",
+  "Fill in both the property key and value, or clear the filter.":
+    "Заполните оба поля свойства — ключ и значение — или очистите фильтр.",
+  "No values found for this key in the index. Change the key or clear the filter.":
+    "В индексе нет значений для этого ключа. Измените ключ или очистите фильтр.",
+  "This key has values of different types. Choose another key or clear the filter.":
+    "У этого ключа есть значения разных типов. Выберите другой ключ или очистите фильтр.",
+  "Change the value to match the property type or clear the filter.":
+    "Укажите значение, соответствующее типу свойства, или очистите фильтр.",
   "Searching…": "Поиск…",
-  "Page too large. Search again to show 5 results per page.":
-    "Страница слишком велика. Повторите поиск, чтобы показать по 5 результатов на странице.",
-  "Result exceeds bounded delivery. Refine the query.":
-    "Результат превышает допустимый объём. Уточните запрос.",
+  "The page was too large. Search again with 5 results per page.":
+    "Страница слишком велика. Повторите поиск — теперь по 5 результатов на странице.",
+  "The results were too large to show. Try a more specific query.":
+    "Результаты слишком объёмные для показа. Попробуйте уточнить запрос.",
   "Opening…": "Открытие…",
   "Result unavailable. Search again.": "Результат недоступен. Повторите поиск.",
   "Select a result.": "Выберите результат.",
@@ -269,9 +273,15 @@ function resultStatus(locale, count, documents) {
 }
 
 const propertyMessages = new Map([
-  ["UNKNOWN_PROPERTY", "No indexed value found for this property."],
-  ["AMBIGUOUS_PROPERTY", "This property has conflicting types. Choose another key."],
-  ["INVALID_PROPERTY_VALUE", "Enter a value that matches the property type."],
+  [
+    "UNKNOWN_PROPERTY",
+    "No values found for this key in the index. Change the key or clear the filter.",
+  ],
+  [
+    "AMBIGUOUS_PROPERTY",
+    "This key has values of different types. Choose another key or clear the filter.",
+  ],
+  ["INVALID_PROPERTY_VALUE", "Change the value to match the property type or clear the filter."],
 ]);
 
 function searchFailure(locale, code, automatic, mixed) {
@@ -280,8 +290,8 @@ function searchFailure(locale, code, automatic, mixed) {
     locale,
     message ||
       (mixed && code === "RESULT_LIMIT"
-        ? "Result exceeds bounded delivery. Refine the query."
-        : "Search unavailable."),
+        ? "The results were too large to show. Try a more specific query."
+        : "This search could not be completed. Contact your administrator for help."),
   );
 }
 

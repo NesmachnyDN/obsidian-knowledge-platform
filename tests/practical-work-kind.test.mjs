@@ -167,7 +167,7 @@ for (const [name, extension, excerpt, genuine, rejectedKinds] of cases) {
           valid: false,
           rows: 0,
           rendered: 0,
-          status: "Search unavailable.",
+          status: "This search could not be completed. Contact your administrator for help.",
           failed: true,
         })),
       );
