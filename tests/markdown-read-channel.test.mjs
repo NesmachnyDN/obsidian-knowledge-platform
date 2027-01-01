@@ -326,7 +326,10 @@ test("oversized counted pages clear copied results and retry at five on the same
   const size = modal.pageControls.size;
   size.value = "20";
   await size.handlers.change();
-  assert.match(modal.status.textContent, /Search again to show 5 results per page/u);
+  assert.equal(
+    modal.status.textContent,
+    "The page was too large. Search again with 5 results per page.",
+  );
   assert.deepEqual(modal.hits, []);
   assert.equal(modal.results.children.length, 0);
   assert.equal(modal.coverage.textContent, "");
