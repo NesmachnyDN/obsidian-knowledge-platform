@@ -320,7 +320,7 @@ test("mixed desktop DOCX retains exact passage in a dismissible receipt after mo
   assert.equal(notice.hidden, false);
   assert.equal(
     notice.text,
-    "DOCX opening request accepted. Compatible viewer required; display unverified.\n" +
+    "Obsidian accepted the DOCX request. Display unconfirmed. A compatible viewer is required.\n" +
       docxPath +
       ": word/document.xml [0.3]\n" +
       hit.excerpt,
@@ -350,7 +350,10 @@ test("DOCX cell handoff reports pending request and exact structural range, obse
   await pending;
   const [notice] = host.notices;
   assert(host.modal.closed);
-  assert.match(notice.text, /^DOCX opening requested\./u);
+  assert.match(
+    notice.text,
+    /^DOCX request sent\. Display unconfirmed\. A compatible viewer is required\./u,
+  );
   assert(notice.text.includes("word/document.xml [0.3.0.2.1] cell [0,1,2,4)"));
   assert(notice.text.endsWith(hit.excerpt));
   late.reject(Error("missing viewer"));
@@ -371,7 +374,10 @@ test("DOCX receipt fallback preserves the accepted request and clears stale acti
   await host.modal.select(hit);
   assert.equal(host.modal.closed, false);
   assert.deepEqual(host.modal.hits, []);
-  assert.match(host.modal.status.textContent, /^DOCX opening request accepted\./u);
+  assert.match(
+    host.modal.status.textContent,
+    /^Obsidian accepted the DOCX request\. Display unconfirmed\. A compatible viewer is required\./u,
+  );
   assert(host.modal.status.textContent.endsWith(hit.excerpt));
   assert.equal(native.calls.filter(([kind]) => kind === "open").length, 1);
 });

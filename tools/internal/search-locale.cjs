@@ -182,19 +182,27 @@ const RU = Object.freeze({
     "Нет проверенных результатов. Корпус проверен не полностью.",
   "No current matches.": "Нет актуальных совпадений.",
   "No results.": "Нет результатов.",
-  "DOCX opening request failed. Check that a compatible viewer is available. Search again.":
-    "Не удалось открыть DOCX. Проверьте наличие совместимого просмотрщика и повторите поиск.",
-  "DOCX opening request accepted.": "Запрос открытия DOCX принят.",
-  "DOCX opening requested.": "Запрошено открытие DOCX.",
-  " Compatible viewer required; display unverified.\n":
-    " Требуется совместимый просмотрщик; отображение не подтверждено.\n",
-  "PDF opening request failed. Search again.": "Не удалось открыть PDF. Повторите поиск.",
-  "PDF opening request accepted. Display unverified.":
-    "Запрос открытия PDF принят. Отображение не подтверждено.",
-  "PDF opening requested. Display unverified.":
-    "Запрошено открытие PDF. Отображение не подтверждено.",
-  "Original opened. Markdown selection verified.": "Оригинал открыт. Выделение Markdown проверено.",
-  "Opening request completed.": "Запрос открытия выполнен.",
+  "DOCX opening request failed. Check for a compatible viewer and search again.":
+    "Не удалось запросить открытие DOCX. Проверьте наличие совместимого просмотрщика и повторите поиск.",
+  "Obsidian accepted the DOCX request. Display unconfirmed.":
+    "Obsidian принял запрос на открытие DOCX. Показ не подтверждён.",
+  "DOCX request sent. Display unconfirmed.":
+    "Запрос на открытие DOCX отправлен. Показ не подтверждён.",
+  " A compatible viewer is required.\n": " Нужен совместимый просмотрщик.\n",
+  "PDF opening request failed. Search again.":
+    "Не удалось запросить открытие PDF. Повторите поиск.",
+  "Obsidian accepted the PDF request. Display unconfirmed.":
+    "Obsidian принял запрос на открытие PDF. Показ не подтверждён.",
+  "PDF request sent. Display unconfirmed.":
+    "Запрос на открытие PDF отправлен. Показ не подтверждён.",
+  "Markdown opened. Match selected.": "Markdown открыт. Совпадение выделено.",
+  "Opening request finished. Display unconfirmed.":
+    "Запрос на открытие завершён. Показ не подтверждён.",
+  "Match excerpt": "Фрагмент с совпадением",
+  "Start of text (match too long)": "Начало текста (совпадение слишком длинное)",
+  "Start of text (resource limit prevented locating the match)":
+    "Начало текста (из-за ограничения ресурсов не удалось найти место совпадения)",
+  "Start of text (match location unknown)": "Начало текста (место совпадения неизвестно)",
   "Verified candidates only — corpus freshness and completeness unverified. Withheld: ":
     "Только проверенные результаты — актуальность и полнота корпуса не подтверждены. Не показано: ",
   ". Empty results are not exhaustive.":

@@ -134,7 +134,10 @@ test("managed DOCX neutralizes an invalidated receipt despite failed hide, retri
   assert.equal(old.text, "");
   await m.select(2);
   assert.equal(m.h.notices.length, 1);
-  assert.match(m.h.modal.status.textContent, /^DOCX opening request accepted\./u);
+  assert.match(
+    m.h.modal.status.textContent,
+    /^Obsidian accepted the DOCX request\. Display unconfirmed\. A compatible viewer is required\./u,
+  );
   assert.match(m.h.modal.status.textContent, /B\/Same\.docx: word\/document\.xml \[0\.3\]/u);
   assert.deepEqual(m.h.modal.hits, []);
   assert.equal(old.text, "");
@@ -343,7 +346,10 @@ test("managed DOCX partial publication uses the same cleanup and reports unresol
       m.h.Notice.afterShow = (notice) => faultNotice(notice, fallback, true);
       await m.select(1);
       const [old] = m.h.notices;
-      assert.match(m.h.modal.status.textContent, /^DOCX opening request accepted\./u);
+      assert.match(
+        m.h.modal.status.textContent,
+        /^Obsidian accepted the DOCX request\. Display unconfirmed\. A compatible viewer is required\./u,
+      );
       assert.deepEqual(m.h.modal.hits, []);
       if (fallback) assert.equal(old.text, "");
       else assert.match(old.text, /A\/Same\.docx/u);
@@ -408,7 +414,10 @@ test("managed DOCX publication failure clears partial evidence before falling ba
   const [notice] = m.h.notices;
   assert(notice.hidden);
   assert.equal(notice.text, "");
-  assert.match(m.h.modal.status.textContent, /^DOCX opening request accepted\./u);
+  assert.match(
+    m.h.modal.status.textContent,
+    /^Obsidian accepted the DOCX request\. Display unconfirmed\. A compatible viewer is required\./u,
+  );
   assert.match(m.h.modal.status.textContent, /A\/Same\.docx: word\/document\.xml \[0\.3\]/u);
   assert.deepEqual(m.calls, [[a, "", true]]);
 });

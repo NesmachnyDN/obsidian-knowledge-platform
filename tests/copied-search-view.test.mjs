@@ -551,8 +551,8 @@ for (const entry of ["command", "ribbon", "operational command", "operational ri
 }
 
 for (const [status, message] of [
-  ["requested", "PDF opening requested. Display unverified."],
-  ["accepted", "PDF opening request accepted. Display unverified."],
+  ["requested", "PDF request sent. Display unconfirmed."],
+  ["accepted", "Obsidian accepted the PDF request. Display unconfirmed."],
 ]) {
   test(`copied PDF ${status} keeps sidebar results and closes the legacy modal`, async (t) => {
     for (const persistent of [true, false]) {

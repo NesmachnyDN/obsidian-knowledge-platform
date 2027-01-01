@@ -2,11 +2,36 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DOCX_PROFILE } from "../core/extraction-profile.mjs";
 import { createSearchModal } from "../tools/synthetic-plugin-fixture/search-modal.cjs";
+import { displayedExcerpt } from "../tools/internal/search-presentation.cjs";
 import { Modal } from "./support/modal-test-double.mjs";
 import { sourceDigest } from "../core/source-primitives.mjs";
 
 import { setup } from "./support/search-modal-setup.mjs";
 import { VIEWPORT, assertRowFits, measureWrapped, wrapCount } from "./support/synthetic-layout.mjs";
+
+test("receipt labels share the exact row window and separators", () => {
+  for (const [locale, row, receipt, units] of [
+    ["en", "FTS match", "Match excerpt", " of 5 UTF-16 units"],
+    ["ru", "Совпадение", "Фрагмент с совпадением", " из 5 единиц UTF-16"],
+  ]) {
+    for (const [offset, length, interval] of [
+      [0, 2, ""],
+      [3, 5, " [3, 5)" + units],
+    ]) {
+      const hit = { excerpt: "😀", preview: { kind: "fts-match", offset, length } };
+      for (const [label, custom] of [
+        [row, undefined],
+        [receipt, "Match excerpt"],
+      ]) {
+        assert.deepEqual(displayedExcerpt(hit, locale, custom), {
+          excerpt: "😀",
+          disclosure: label + interval + (interval ? ": " : " — "),
+          trailing: label + interval + " — ",
+        });
+      }
+    }
+  }
+});
 
 test("long DOCX cell result keeps navigation first, toggles exact full text, and retains hit identity", async () => {
   const hit = {
@@ -106,9 +131,9 @@ test("observed DOCX handoff retains the full cell reference in the Notice and fa
     assert.deepEqual(opened, [{ selected: hit, current: true, aborted: false }]);
     assert.equal(opened[0].selected, hit);
     const text =
-      "DOCX opening request accepted. Compatible viewer required; display unverified.\n" +
+      "Obsidian accepted the DOCX request. Display unconfirmed. A compatible viewer is required.\n" +
       address +
-      "\nFTS match [3, 364) of 400 UTF-16 units: " +
+      "\nMatch excerpt [3, 364) of 400 UTF-16 units: " +
       excerpt;
     assert.deepEqual(receipts, [{ text, current: true }]);
     assert.equal(modal.closed, presented);
@@ -121,6 +146,65 @@ test("observed DOCX handoff retains the full cell reference in the Notice and fa
       await button.handlers.click();
       assert.equal(toggle.attr["aria-expanded"], "false");
       assert.equal(opened.length, 1);
+      modal.close();
+    }
+  }
+});
+
+test("DOCX notice explains why the excerpt starts at the beginning", async () => {
+  for (const [kind, english, russian] of [
+    [
+      "span-too-wide",
+      "Start of text (match too long)",
+      "Начало текста (совпадение слишком длинное)",
+    ],
+    [
+      "span-resource-limit",
+      "Start of text (resource limit prevented locating the match)",
+      "Начало текста (из-за ограничения ресурсов не удалось найти место совпадения)",
+    ],
+    [
+      "span-unavailable",
+      "Start of text (match location unknown)",
+      "Начало текста (место совпадения неизвестно)",
+    ],
+  ]) {
+    for (const locale of ["en", "ru"]) {
+      const hit = {
+        profile: DOCX_PROFILE,
+        sourcePath: "Note.docx",
+        locator: { part: "word/document.xml", path: [0, 1] },
+        excerpt: "text",
+        preview: { kind, offset: 0, length: 600 },
+      };
+      const plugin = {
+        locale,
+        app: {},
+        mixed: true,
+        namedMixed: true,
+        coverageText: () => "Synthetic coverage",
+        search: async () => ({ hits: [hit] }),
+        open: async () => ({ kind: "native-docx-handoff", status: "requested" }),
+        presentDocx: () => false,
+        async stopFixture() {},
+      };
+      const modal = createSearchModal(Modal, plugin, () => {}, true);
+      modal.open();
+      modal.input.value = "text";
+      await modal.search();
+      await modal.results.children[0].children[0].handlers.click();
+      assert.equal(
+        modal.status.textContent,
+        locale === "ru"
+          ? "Запрос на открытие DOCX отправлен. Показ не подтверждён. Нужен совместимый просмотрщик.\n" +
+              "Note.docx: word/document.xml [0.1]\n" +
+              russian +
+              " [0, 4) из 600 единиц UTF-16: text"
+          : "DOCX request sent. Display unconfirmed. A compatible viewer is required.\n" +
+              "Note.docx: word/document.xml [0.1]\n" +
+              english +
+              " [0, 4) of 600 UTF-16 units: text",
+      );
       modal.close();
     }
   }

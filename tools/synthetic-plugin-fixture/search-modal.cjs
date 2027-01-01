@@ -50,10 +50,14 @@ function clippedExcerpt(text) {
   return { text: prefix.join("") + "…", clipped: true };
 }
 
-// One legacy final line, same wording for complete and partial windows. The
-// DOCX handoff receipt appends the full delivered excerpt after this prefix.
-function legacyExcerpt(hit, locale) {
-  const { disclosure, excerpt } = displayedExcerpt(hit, locale);
+function docxExcerpt(hit, locale) {
+  const label = {
+    "fts-match": "Match excerpt",
+    "span-too-wide": "Start of text (match too long)",
+    "span-resource-limit": "Start of text (resource limit prevented locating the match)",
+    "span-unavailable": "Start of text (match location unknown)",
+  }[hit.preview?.kind];
+  const { disclosure, excerpt } = displayedExcerpt(hit, locale, label);
   return disclosure + excerpt;
 }
 
@@ -117,21 +121,21 @@ function completeDocxHandoff(modal, outcome, hit, present, current) {
     clearNavigationPage(modal);
     modal.status.textContent = translate(
       modal.locale,
-      "DOCX opening request failed. Check that a compatible viewer is available. Search again.",
+      "DOCX opening request failed. Check for a compatible viewer and search again.",
     );
     return;
   }
   if (outcome.status !== "requested" && outcome.status !== "accepted") throw Error("MISMATCH");
   const status =
     outcome.status === "accepted"
-      ? translate(modal.locale, "DOCX opening request accepted.")
-      : translate(modal.locale, "DOCX opening requested.");
+      ? translate(modal.locale, "Obsidian accepted the DOCX request. Display unconfirmed.")
+      : translate(modal.locale, "DOCX request sent. Display unconfirmed.");
   const text =
     status +
-    translate(modal.locale, " Compatible viewer required; display unverified.\n") +
+    translate(modal.locale, " A compatible viewer is required.\n") +
     mixedLocation(hit, true, modal.locale) +
     "\n" +
-    legacyExcerpt(hit, modal.locale);
+    docxExcerpt(hit, modal.locale);
   const presented = present(text, current);
   if (!current()) return;
   if (presented) finishNavigation(modal, status);
@@ -155,8 +159,8 @@ function completePdfHandoff(modal, outcome) {
     finishNavigation(
       modal,
       outcome.status === "accepted"
-        ? translate(modal.locale, "PDF opening request accepted. Display unverified.")
-        : translate(modal.locale, "PDF opening requested. Display unverified."),
+        ? translate(modal.locale, "Obsidian accepted the PDF request. Display unconfirmed.")
+        : translate(modal.locale, "PDF request sent. Display unconfirmed."),
     );
   } else throw Error("MISMATCH");
 }
@@ -179,12 +183,12 @@ function completeNavigation(modal, outcome, observed, hit, presentDocx, current)
     // Closing normally restores the selection saved when the modal opened.
     // Preserve only the successfully verified Markdown selection.
     modal.shouldRestoreSelection = false;
+    finishNavigation(modal, translate(modal.locale, "Markdown opened. Match selected."));
+  } else if (outcome === undefined)
     finishNavigation(
       modal,
-      translate(modal.locale, "Original opened. Markdown selection verified."),
+      translate(modal.locale, "Opening request finished. Display unconfirmed."),
     );
-  } else if (outcome === undefined)
-    finishNavigation(modal, translate(modal.locale, "Opening request completed."));
   else throw Error("MISMATCH");
 }
 
