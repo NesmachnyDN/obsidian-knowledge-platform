@@ -433,8 +433,7 @@ export function connectDesktop(t, root, pilot, mixed = false, statusAvailable = 
 }
 
 export const panelText = (view) =>
-  view.contentEl.children
-    .flatMap((element) => element.children)
+  (view.metrics?.children ?? view.contentEl.children.flatMap((element) => element.children))
     .flatMap((row) => {
       if (row.tag === "dl") {
         return row.children.flatMap((term, i) =>

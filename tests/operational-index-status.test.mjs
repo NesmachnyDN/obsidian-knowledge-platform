@@ -125,17 +125,17 @@ test("right diagnostics show reconciled per-format outcomes in both locales, nev
     const text = () => panelText(h.panel);
     assert.doesNotMatch(text(), /Open OKP Search|Открыть поиск OKP/u);
     assert.ok(
-      h.panel.contentEl.children[0].children.some(
+      h.panel.metrics.children.some(
         (element) =>
           element.textContent === (locale === "en" ? "Coverage by format" : "Покрытие по форматам"),
       ),
     );
-    const metrics = h.panel.contentEl.children[0];
+    const metrics = h.panel.metrics;
     const labels = metrics.children.map((row) => row.textContent);
     assert.equal(labels.filter((label) => label === labels[0]).length, 1);
     assert.equal(labels.filter((label) => label === labels[3]).length, 1);
     assert.equal(labels.filter((label) => label === labels[4]).length, 1);
-    assert.equal(h.panel.contentEl.children[1].children.length, 2);
+    assert.equal(h.panel.contentEl.children[0].children[0].children.length, 2);
     assert.match(text(), locale === "en" ? /Markdown · 2 catalogued/u : /Markdown · 2 в каталоге/u);
     assert.match(text(), locale === "en" ? /DOCX · 0 catalogued/u : /DOCX · 0 в каталоге/u);
     assert.doesNotMatch(h.item.title, /DOCX/u);
@@ -166,9 +166,9 @@ test("right leaf is explicit, deferred and singular; status and panel share even
   assert.equal(h.revealed, 1);
   assert.equal(h.panel.getDisplayText(), "Индекс OKP");
   assert.equal(h.item.textContent, "OKP: Ожидает запуска");
-  assert.equal(h.panel.contentEl.children[0].children[0].textContent, "Состояние индекса");
+  assert.equal(h.panel.metrics.children[0].textContent, "Состояние индекса");
   assert.doesNotMatch(panelText(h.panel), /Открыть поиск OKP/u);
-  const [progress, actions] = h.panel.contentEl.children[1].children;
+  const [progress, actions] = h.panel.contentEl.children[0].children[0].children;
   const [start, pause, resume] = actions.children;
   h.emit({ phase: "paused", dirty: true });
   assert.match(panelText(h.panel), /На паузе.*Требуется сверка/u);
@@ -185,7 +185,7 @@ test("right leaf is explicit, deferred and singular; status and panel share even
   });
   assert.equal(h.item.textContent, "OKP: Сверка завершена · покрытие неполное");
   assert.match(panelText(h.panel), /5 в каталоге.*1 частичных/u);
-  assert.equal(h.panel.contentEl.children.length, 2);
+  assert.equal(h.panel.contentEl.children[0].children.length, 2);
   let prevented = false;
   keydown({
     key: " ",
@@ -271,12 +271,17 @@ test("right controls retain focus targets and retire on close, replacement and d
   h.item.listeners.get("click")();
   await turn();
   const view = h.panel;
-  const group = view.contentEl.children[1];
+  const layout = view.contentEl.children[0];
+  const [group, metrics] = layout.children;
+  assert.equal(metrics, view.metrics);
+  assert.match(layout.attributes.get("style"), /flex-direction:column;.*overflow:hidden;/u);
+  assert.match(group.attributes.get("style"), /flex:0 0 auto;/u);
+  assert.match(metrics.attributes.get("style"), /min-height:0; overflow-y:auto;/u);
   const [progress, actions] = group.children;
   const [start, pause, resume] = actions.children;
   const retained = start.listeners.get("click");
   h.emit({ phase: "indexing" });
-  assert.equal(view.contentEl.children[1], group);
+  assert.equal(view.contentEl.children[0].children[0], group);
   assert.equal(actions.children[1], pause);
   assert.equal(progress.hidden, false);
   assert.equal(pause.disabled, false);
@@ -302,7 +307,7 @@ test("right controls retain focus targets and retire on close, replacement and d
   assert.equal(start.listeners.has("click"), false);
   assert.equal(h.subscribers.size, 1);
   await view.onOpen();
-  const fresh = view.contentEl.children[1].children[1].children[0];
+  const fresh = view.contentEl.children[0].children[0].children[1].children[0];
   assert.notEqual(fresh, start);
   await retained();
   assert.equal(fresh.disabled, false);
@@ -427,7 +432,7 @@ test("each format retains every outcome and its own localized total", async (t) 
     }
     const view = h.panel;
     const metrics = view.metrics;
-    const actions = view.contentEl.children[1].children[1];
+    const actions = view.contentEl.children[0].children[0].children[1];
     const button = actions.children[0];
     button.focus();
     function checkLayout(stacked) {
@@ -448,7 +453,7 @@ test("each format retains every outcome and its own localized total", async (t) 
           if (child.tag === "dd") assert.match(child.attributes.get("style"), /text-align:right/u);
         }
       }
-      assert.equal(view.contentEl.children[1].children[1].children[0], button);
+      assert.equal(view.contentEl.children[0].children[0].children[1].children[0], button);
       assert.equal(actions.activeElement, button);
     }
     checkLayout(true);

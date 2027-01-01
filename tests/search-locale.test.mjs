@@ -353,7 +353,7 @@ test("Russian persistent view registers native command and ribbon labels, and co
   await turn();
   assert.equal(right.created, 1);
   assert.match(right.panel.contentEl.textContent, /На паузе.*Требуется сверка/u);
-  const group = right.panel.contentEl.children[1];
+  const group = right.panel.contentEl.children[0].children[0];
   assert.equal(group.attr["aria-label"], "Управление индексом");
   const [start, pause, resume] = group.children[1].children;
   assert.deepEqual(

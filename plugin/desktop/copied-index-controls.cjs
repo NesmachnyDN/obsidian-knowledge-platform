@@ -176,7 +176,7 @@ function mountIndexControls(parent, owner, current, locale = "en", update) {
     attr: {
       "aria-label": tr("Index controls"),
       style:
-        "display:grid; gap:var(--size-2-3); margin-top:var(--size-4-3); padding:var(--size-4-2); min-width:0; border:1px solid var(--background-modifier-border); border-radius:8px; background:var(--background-secondary); color:var(--text-normal); font-size:var(--font-ui-small);",
+        "display:grid; flex:0 0 auto; gap:var(--size-2-3); margin-bottom:var(--size-4-2); padding:var(--size-4-2); min-width:0; border:1px solid var(--background-modifier-border); border-radius:8px; background:var(--background-secondary); color:var(--text-normal); font-size:var(--font-ui-small);",
     },
   });
   const progress = group.createEl("progress", {
