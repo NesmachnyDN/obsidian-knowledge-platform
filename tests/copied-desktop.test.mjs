@@ -757,7 +757,7 @@ test("persistent surface reuses copied selection and keeps one reader after navi
   await panel.select(panel.hits[0]);
   assert.equal(panel.closed, false);
   assert.equal(panel.hits.length, 1);
-  assert.match(panel.status.textContent, /Markdown selection verified/u);
+  assert.equal(panel.status.textContent, "Markdown opened. Match selected.");
   assert.equal(f.revoked(), 0);
   await registration.searchIn(Panel);
   assert.equal(f.starts(), 1);
