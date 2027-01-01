@@ -350,6 +350,34 @@ authorize production use.
 
 Follow [the pinned KMM integration contract](../contracts/kmm-integration.md). P1 aligns source identity, revisions, original locators and evidence interfaces without a KMM runtime dependency. Before P2 semantic implementation, consume the actual minimal KMM P1/P2 package, qualify local structure/graph validation and supported Markdown mapping, and prove a bounded read-only compatibility/migration preview (IAC-03/04/05). KMM P4 qualification semantics precede OKP P4 evolution. Full migration apply/recovery remains P5. Do not defer integration to release or maintain a parallel normative schema.
 
+### P2 domain views in knowledge preview
+
+[OKP #147](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/147) tracks
+the user scenario and acceptance criteria (CAP/AC-02/03/05/08). Preserve
+P1 scope and priorities. [KMM #61](https://github.com/NesmachnyDN/knowledge-metamodel/issues/61)
+demonstrates synthetic selection. Wait for [KMM #3](https://github.com/NesmachnyDN/knowledge-metamodel/issues/3),
+a supported versioned selection contract and the pre-P2 checks above
+before semantic implementation.
+
+1. Start with one supported Markdown document. Reuse [#138](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/138)
+   to bind exact ranges to canonical evidence. Apply [#70](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/70)
+   verification to typed candidates. Keep preview separate from accepted knowledge.
+2. In [#124](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/124), let the reviewer
+   select Business, Application and Technology by declared IDs. Show only
+   explicit claims, their endpoints and supporting or contradicting evidence.
+   Open the exact source revision or report an unavailable excerpt. Preserve
+   scope checks regardless of selection.
+3. In isolated TEST compare every nonempty selection with the
+   [frozen KMM lists](https://github.com/NesmachnyDN/knowledge-metamodel/blob/20a18196aaa1a91216cd459960b47d43ed92d817/tests/domain-61.test.mjs#L180-L209).
+   Require exact IDs, six resolvable excerpts when available and no historical
+   substitution. Switching views must cause zero repeat extractions, duplicate
+   text copies or accepted writes. Measure latency, CPU, peak RAM and retained
+   bytes. Verify offline lexical parity on semantic failure.
+4. At P2 close verify authorized publication and recovery through the existing
+   writer (IAC-04-04). Evaluate optional P3 graph retrieval under [#123](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/123)
+   and assistant use under #70. Keep scoped evolution in P4 under IAC-06.
+   No separate index, graph service or AI dependency is needed for selection.
+
 ## Deferred architecture knowledge discovery (AACT)
 
 Owner-directed product discovery ([#147](https://github.com/NesmachnyDN/obsidian-knowledge-platform/issues/147))
