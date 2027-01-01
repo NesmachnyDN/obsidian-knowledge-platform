@@ -35,6 +35,7 @@ function stopObservingMetrics(view) {
   view.metricsObserver?.disconnect();
   view.metricsObserver = undefined;
   view.wideMetrics = undefined;
+  view.formatGroups = undefined;
   view.metricLists = [];
 }
 
@@ -48,14 +49,39 @@ function setGridLayout(list, wide) {
 
 function renderStructuredPanel(view, sections) {
   const parent = view.metrics;
+  const previous = view.formatGroups;
+  const focused = parent.ownerDocument?.activeElement;
+  view.formatGroups = new Map();
+  parent.empty();
   view.metricLists = [];
+  let restoreFocus;
   const style =
     "font-size:var(--font-ui-small); line-height:var(--line-height-tight); overflow-wrap:anywhere;";
   parent.setAttribute(
     "style",
     style + "color:var(--text-normal); min-width:0; flex:1 1 auto; min-height:0; overflow-y:auto;",
   );
-  for (const { heading, lines, rows } of sections) {
+  for (const { heading, lines, rows, format } of sections) {
+    if (format) {
+      const group = parent.createEl("details", {});
+      const summary = group.createEl("summary", {
+        text: heading,
+        attr: { style: "cursor:pointer; padding:var(--size-4-1) 0; display:flow-root list-item;" },
+      });
+      const { label, value } = rows[0];
+      summary.createEl("span", {
+        text: value + " " + label,
+        attr: {
+          style: "float:right; max-width:65%; text-align:right; font-variant-numeric:tabular-nums;",
+        },
+      });
+      const prior = previous?.get(format);
+      group.open = prior?.group.open ?? false;
+      if (prior && prior.summary === focused) restoreFocus = summary;
+      view.formatGroups.set(format, { group, summary });
+      renderMetricList(view, group, rows);
+      continue;
+    }
     parent.createEl("div", {
       text: heading,
       attr: {
@@ -75,19 +101,23 @@ function renderStructuredPanel(view, sections) {
         },
       });
     }
-    if (!rows) continue;
-    const list = parent.createEl("dl", {});
-    view.metricLists.push(list);
-    setGridLayout(list, view.wideMetrics);
-    for (const { label, value } of rows) {
-      list.createEl("dt", { text: label, attr: { style: "color:var(--text-muted);" } });
-      list.createEl("dd", {
-        text: value,
-        attr: {
-          style: "margin:0; text-align:right; font-variant-numeric:tabular-nums; min-width:0;",
-        },
-      });
-    }
+    if (rows) renderMetricList(view, parent, rows);
+  }
+  restoreFocus?.focus({ preventScroll: true });
+}
+
+function renderMetricList(view, parent, rows) {
+  const list = parent.createEl("dl", {});
+  view.metricLists.push(list);
+  setGridLayout(list, view.wideMetrics);
+  for (const { label, value } of rows) {
+    list.createEl("dt", { text: label, attr: { style: "color:var(--text-muted);" } });
+    list.createEl("dd", {
+      text: value,
+      attr: {
+        style: "margin:0; text-align:right; font-variant-numeric:tabular-nums; min-width:0;",
+      },
+    });
   }
 }
 
@@ -124,7 +154,7 @@ function renderStatusPanel(view, value, disposed, search, refresh, current, pres
   if (disposed || !view.metrics)
     mountStatusPanel(view, disposed, search, refresh, current, presentation);
   view.indexControls?.render(value.phase);
-  view.metrics.empty();
+  if (!presentation.structured) view.metrics.empty();
   const sections = presentation.sections(value);
   if (presentation.structured) return renderStructuredPanel(view, sections);
   for (const { heading, lines } of sections) {
