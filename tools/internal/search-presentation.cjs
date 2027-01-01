@@ -310,12 +310,14 @@ function expansionButton(row, locale = "en", copied = false) {
   });
 }
 
-function modeButton(container, text, action, spacing = "") {
+function modeButton(container, text, action, spacing = "", pageName) {
+  const padding = pageName ? "2px 6px" : "5px 10px";
   const button = container.createEl("button", {
     text,
     attr: {
       type: "button",
-      style: WRAP + " padding: 5px 10px; font-size: var(--font-ui-small);" + spacing,
+      ...(pageName && { title: pageName, "aria-label": pageName }),
+      style: WRAP + ` padding: ${padding}; font-size: var(--font-ui-small);` + spacing,
     },
   });
   button.addEventListener("click", action);
@@ -435,17 +437,23 @@ function renderGroupingControls(modal, selection, response, permit) {
     modeButton(container, tr("By documents"), go(modal.returnPage, "previous"));
   const previous = modeButton(
     container,
-    tr("Previous"),
+    "←",
     go({ ...selection, offset: offset - size }, "previous"),
+    "",
+    tr("Previous"),
   );
   previous.disabled = !window?.hasPrevious;
   const forward = modeButton(
     container,
-    tr("Next"),
+    "→",
     go({ ...selection, offset: offset + size }, "next"),
+    "",
+    tr("Next"),
   );
   forward.disabled = !next;
-  const select = field(container, tr("Results per page"), "select");
+  const select = field(container, tr("Results per page"), "select", {
+    style: "width: auto; max-width: 100%; justify-self: start; font-size: var(--font-ui-small);",
+  });
   for (const value of ["5", "10", "20"])
     select.createEl("option", { text: value, attr: { value } });
   select.value = String(size);
