@@ -33,30 +33,32 @@ const RU = Object.freeze({
   "Worker start timed out · retry reconciliation once":
     "Истекло время запуска обработчика · повторите сверку один раз",
   "Retry reconciliation": "Повторить сверку",
-  "Check pilot access and runtime": "Проверьте доступ к пилоту и среду выполнения",
-  "Check index receipt and catalogue": "Проверьте квитанцию индекса и каталог",
-  "Receipt publication failed": "Не удалось сохранить квитанцию",
-  "Reader retirement unverified": "Остановка чтения не подтверждена",
-  "Worker retirement unverified": "Остановка обработчика не подтверждена",
-  "Check worker exit, resource limits and SQLite":
-    "Проверьте завершение обработчика, лимиты ресурсов и SQLite",
-  "Worker exited without a verified result": "Обработчик завершился без проверенного результата",
-  "Writer already reserved": "Запись уже зарезервирована",
-  "Worker timed out": "Истекло время работы обработчика",
-  "Invalid or failed worker reply": "Ошибка или неверный ответ обработчика",
-  "Reader verification failed": "Не удалось проверить подключение для чтения",
-  "Initial reader receipt pin failed": "Не удалось закрепить исходную квитанцию чтения",
-  "Initial reader snapshot failed": "Не удалось получить исходный снимок для чтения",
-  "Reader startup failed": "Не удалось запустить чтение",
-  "Reader receipt recheck failed": "Не удалось повторно проверить квитанцию чтения",
-  "Reader mapping or grant verification failed":
-    "Не удалось проверить сопоставление или права чтения",
-  "Reader registration failed": "Не удалось зарегистрировать чтение",
-  "Final reader admission failed": "Не удалось подтвердить итоговый допуск к чтению",
-  "Pilot access revoked": "Доступ к пилоту отозван",
-  "Worker start timed out": "Истекло время запуска обработчика",
-  "Check diagnostics and confirm retirement before reopening Obsidian":
-    "Проверьте диагностику и убедитесь в остановке процессов перед перезапуском Obsidian",
+  "Search unavailable": "Поиск недоступен",
+  "OKP search is unavailable. Retry is unavailable. Contact your administrator for help":
+    "Поиск OKP сейчас недоступен. Повторить сверку пока нельзя. Обратитесь за помощью к администратору",
+  "Search is unavailable. Retry reconciliation once": "Поиск недоступен. Повторите сверку один раз",
+  "Search is unavailable. Start or resume reconciliation to check the index":
+    "Поиск недоступен. Начните или возобновите сверку, чтобы проверить индекс",
+  "Checking files. Search may be unavailable during the check. Only verified results are shown":
+    "Проверка файлов. Во время проверки поиск может быть недоступен. Показываются только проверенные результаты",
+  "Pause requested · finishing the current step": "Пауза запрошена · завершается текущий этап",
+  "Search is paused. You can cancel the pause request":
+    "Поиск приостановлен. Можно отменить запрос на паузу",
+  "Search is paused. Wait for the index to finish saving":
+    "Поиск приостановлен. Дождитесь сохранения индекса",
+  "Search may be unavailable. Resume to continue reconciliation":
+    "Поиск может быть недоступен. Возобновите сверку",
+  "Search is unavailable. Resume to check the index":
+    "Поиск недоступен. Возобновите сверку, чтобы проверить индекс",
+  "Search may be unavailable. Only verified results are shown":
+    "Поиск может быть недоступен. Показываются только проверенные результаты",
+  "Recent changes may be missing from results": "Последние изменения могут не попасть в результаты",
+  "Select Start reconciliation to check for changes":
+    "Чтобы проверить изменения, нажмите «Начать сверку»",
+  "If text extraction is incomplete, repeating reconciliation may not help. Contact your administrator for help":
+    "Если текст извлечён не полностью, повторная сверка может не помочь. Обратитесь за помощью к администратору",
+  "Some files or parts of files may be missing from results":
+    "В результатах могут отсутствовать некоторые файлы или их фрагменты",
   "Index controls": "Управление индексом",
   "Index reconciliation in progress": "Выполняется сверка индекса",
   "Index status": "Состояние индекса",
