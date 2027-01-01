@@ -106,9 +106,9 @@ test("observed DOCX handoff retains the full cell reference in the Notice and fa
     assert.deepEqual(opened, [{ selected: hit, current: true, aborted: false }]);
     assert.equal(opened[0].selected, hit);
     const text =
-      "DOCX opening request accepted. Compatible viewer required; display unverified.\n" +
+      "Obsidian accepted the DOCX request. Display unconfirmed. A compatible viewer is required.\n" +
       address +
-      "\nFTS match [3, 364) of 400 UTF-16 units: " +
+      "\nMatch excerpt [3, 364) of 400 UTF-16 units: " +
       excerpt;
     assert.deepEqual(receipts, [{ text, current: true }]);
     assert.equal(modal.closed, presented);
@@ -123,6 +123,45 @@ test("observed DOCX handoff retains the full cell reference in the Notice and fa
       assert.equal(opened.length, 1);
       modal.close();
     }
+  }
+});
+
+test("DOCX notice explains why the excerpt starts at the beginning", async () => {
+  for (const [kind, label] of [
+    ["span-too-wide", "Start of text (match too long)"],
+    ["span-resource-limit", "Start of text (preview limited)"],
+    ["span-unavailable", "Start of text (match location unknown)"],
+  ]) {
+    const hit = {
+      profile: DOCX_PROFILE,
+      sourcePath: "Note.docx",
+      locator: { part: "word/document.xml", path: [0, 1] },
+      excerpt: "text",
+      preview: { kind, offset: 0, length: 600 },
+    };
+    const plugin = {
+      app: {},
+      mixed: true,
+      namedMixed: true,
+      coverageText: () => "Synthetic coverage",
+      search: async () => ({ hits: [hit] }),
+      open: async () => ({ kind: "native-docx-handoff", status: "requested" }),
+      presentDocx: () => false,
+      async stopFixture() {},
+    };
+    const modal = createSearchModal(Modal, plugin, () => {}, true);
+    modal.open();
+    modal.input.value = "text";
+    await modal.search();
+    await modal.results.children[0].children[0].handlers.click();
+    assert.equal(
+      modal.status.textContent,
+      "DOCX request sent. Display unconfirmed. A compatible viewer is required.\n" +
+        "Note.docx: word/document.xml [0.1]\n" +
+        label +
+        " [0, 4) of 600 UTF-16 units: text",
+    );
+    modal.close();
   }
 });
 

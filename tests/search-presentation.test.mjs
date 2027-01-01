@@ -550,7 +550,7 @@ const navigationCases = [
     MD_SCALE_PROFILE,
     { id: "h1", line: 1, start: 0, end: 6 },
     { kind: "markdown-selection", verifySelection() {} },
-    "Original opened. Markdown selection verified.",
+    "Markdown opened. Match selected.",
   ],
   [
     "accepted PDF handoff",
@@ -568,7 +568,7 @@ const navigationCases = [
       },
     },
     { kind: "native-pdf-handoff", status: "accepted" },
-    "Запрос открытия PDF принят. Отображение не подтверждено.",
+    "Obsidian принял запрос на открытие PDF. Показ не подтверждён.",
     "ru",
   ],
   [
@@ -588,7 +588,7 @@ const navigationCases = [
       },
     },
     { kind: "native-docx-handoff", status: "accepted" },
-    "DOCX opening request accepted.",
+    "Obsidian accepted the DOCX request. Display unconfirmed.",
   ],
 ];
 for (const [

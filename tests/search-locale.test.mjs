@@ -153,44 +153,72 @@ test("partial DOCX handoff preserves the full delivered window and structural ad
       },
     ],
   });
-  for (const [language, expected] of [
+  for (const [language, accepted, requested, details] of [
     [
       "ru",
-      "Запрос открытия DOCX принят. Требуется совместимый просмотрщик; отображение не подтверждено.\n" +
+      "Obsidian принял запрос на открытие DOCX. Показ не подтверждён.",
+      "Запрос на открытие DOCX отправлен. Показ не подтверждён.",
+      " Нужен совместимый просмотрщик.\n" +
         "Note.docx: word/document.xml [2.1.3] символы [0,600) ячейка [1,3)\n" +
-        "Совпадение [10, 522) из 600 единиц UTF-16: ",
+        "Фрагмент с совпадением [10, 522) из 600 единиц UTF-16: ",
     ],
     [
       "en",
-      "DOCX opening request accepted. Compatible viewer required; display unverified.\n" +
+      "Obsidian accepted the DOCX request. Display unconfirmed.",
+      "DOCX request sent. Display unconfirmed.",
+      " A compatible viewer is required.\n" +
         "Note.docx: word/document.xml [2.1.3] chars [0,600) cell [1,3)\n" +
-        "FTS match [10, 522) of 600 UTF-16 units: ",
+        "Match excerpt [10, 522) of 600 UTF-16 units: ",
     ],
   ]) {
-    const { host, session, operations } = fixture(t, text, "Note.docx");
-    const search = session.search;
-    session.search = async () => ({ ...(await search()), hits });
-    session.pinFile = operations.pinFile;
-    const notice = observedModal.createDocxNotice(host.Notice);
-    t.after(notice.clear);
-    const modal = observedModal.createObservedSearchModal(
-      host.CaptureModal,
-      host.plugin.app,
-      session,
-      async () => ({ kind: "native-docx-handoff", status: "accepted" }),
-      () => {},
-      notice.show,
-      () => true,
-      language,
-    );
-    modal.open();
-    t.after(() => modal.close());
-    modal.input.value = "word";
-    await modal.search();
-    await modal.results.children[0].children[0].activate("Enter");
-    assert.equal(modal.closed, true);
-    assert.equal(host.notices.length, 1);
-    assert.equal(host.notices[0].text, expected + excerpt);
+    for (const scenario of ["accepted", "requested", "failed", "fallback"]) {
+      const status = scenario === "fallback" ? "accepted" : scenario;
+      const { host, session, operations } = fixture(t, text, "Note.docx");
+      const search = session.search;
+      session.search = async () => ({ ...(await search()), hits });
+      session.pinFile = operations.pinFile;
+      const notice = observedModal.createDocxNotice(host.Notice);
+      t.after(notice.clear);
+      const modal = observedModal.createObservedSearchModal(
+        host.CaptureModal,
+        host.plugin.app,
+        session,
+        async () => ({ kind: "native-docx-handoff", status }),
+        () => {},
+        scenario === "fallback" ? () => false : notice.show,
+        () => true,
+        language,
+      );
+      modal.open();
+      t.after(() => modal.close());
+      modal.input.value = "word";
+      await modal.search();
+      await modal.results.children[0].children[0].activate("Enter");
+      const ru = language === "ru";
+      if (status === "failed") {
+        assert.equal(modal.closed, false);
+        assert.deepEqual(modal.hits, []);
+        assert.equal(host.notices.length, 0);
+        assert.equal(
+          modal.status.textContent,
+          ru
+            ? "Не удалось запросить открытие DOCX. Проверьте наличие совместимого просмотрщика и повторите поиск."
+            : "DOCX opening request failed. Check for a compatible viewer and search again.",
+        );
+        continue;
+      }
+      const message = (status === "accepted" ? accepted : requested) + details + excerpt;
+      if (scenario === "fallback") {
+        assert.equal(modal.closed, false);
+        assert.deepEqual(modal.hits, []);
+        assert.equal(host.notices.length, 0);
+        assert.equal(modal.status.textContent, message);
+      } else {
+        assert.equal(modal.closed, true);
+        assert.equal(host.notices.length, 1);
+        assert.equal(host.notices[0].text, message);
+      }
+    }
   }
 });
 
@@ -263,11 +291,12 @@ for (const language of ["en", "ru"]) {
     class Surface extends host.CaptureModal {
       persistent = true;
     }
+    let status = "accepted";
     const modal = observedModal.createObservedSearchModal(
       Surface,
       host.plugin.app,
       session,
-      async () => ({ kind: "native-pdf-handoff", status: "accepted" }),
+      async () => ({ kind: "native-pdf-handoff", status }),
       () => {},
       undefined,
       () => true,
@@ -287,8 +316,8 @@ for (const language of ["en", "ru"]) {
     assert.equal(
       modal.status.textContent,
       ru
-        ? "Запрос открытия PDF принят. Отображение не подтверждено."
-        : "PDF opening request accepted. Display unverified.",
+        ? "Obsidian принял запрос на открытие PDF. Показ не подтверждён."
+        : "Obsidian accepted the PDF request. Display unconfirmed.",
     );
     assert.equal(modal.closed, false);
     assert.deepEqual(modal.hits, [hit]);
@@ -298,6 +327,23 @@ for (const language of ["en", "ru"]) {
       ru
         ? "Только проверенные результаты · Не показано: 1 · Актуальность и полнота не подтверждены. Могут отсутствовать файлы или фрагменты."
         : "Verified results only · Withheld: 1 · Freshness and completeness unverified. Files or fragments may be missing.",
+    );
+    status = "requested";
+    await modal.results.children[0].children[0].activate("Enter");
+    assert.equal(
+      modal.status.textContent,
+      ru
+        ? "Запрос на открытие PDF отправлен. Показ не подтверждён."
+        : "PDF request sent. Display unconfirmed.",
+    );
+    status = "failed";
+    await modal.results.children[0].children[0].activate("Enter");
+    assert.deepEqual(modal.hits, []);
+    assert.equal(
+      modal.status.textContent,
+      ru
+        ? "Не удалось запросить открытие PDF. Повторите поиск."
+        : "PDF opening request failed. Search again.",
     );
   });
 }
@@ -530,3 +576,61 @@ test("Russian persistent view registers native command and ribbon labels, and co
   status.dispose();
   view.dispose();
 });
+
+for (const language of ["en", "ru"]) {
+  test(`persistent Markdown distinguishes verified selection and unconfirmed display (${language})`, async (t) => {
+    const { host, session, operations } = fixture(t);
+    session.pinFile = operations.pinFile;
+    class Surface extends host.CaptureModal {
+      persistent = true;
+    }
+    const opening = Promise.withResolvers();
+    let outcome = opening.promise;
+    const modal = observedModal.createObservedSearchModal(
+      Surface,
+      host.plugin.app,
+      session,
+      async () => outcome,
+      () => {},
+      undefined,
+      () => true,
+      language,
+    );
+    modal.open();
+    t.after(() => modal.close());
+    modal.input.value = "copied";
+    await modal.search();
+    const ru = language === "ru";
+    const select = () => modal.results.children[0].children[0].activate("Enter");
+    const pending = select();
+    await turn();
+    assert.equal(modal.status.attr.role, "status");
+    assert.equal(modal.status.textContent, ru ? "Открытие…" : "Opening…");
+    opening.resolve();
+    await pending;
+    assert.equal(
+      modal.status.textContent,
+      ru
+        ? "Запрос на открытие завершён. Показ не подтверждён."
+        : "Opening request finished. Display unconfirmed.",
+    );
+    let checks = 0;
+    outcome = { kind: "markdown-selection", verifySelection: () => checks++ };
+    await select();
+    assert.equal(checks, 1);
+    assert.equal(modal.shouldRestoreSelection, false);
+    assert.equal(
+      modal.status.textContent,
+      ru ? "Markdown открыт. Совпадение выделено." : "Markdown opened. Match selected.",
+    );
+    outcome.verifySelection = () => {
+      throw Error("private");
+    };
+    await select();
+    assert.deepEqual(modal.hits, []);
+    assert.equal(
+      modal.status.textContent,
+      ru ? "Результат недоступен. Повторите поиск." : "Result unavailable. Search again.",
+    );
+  });
+}
