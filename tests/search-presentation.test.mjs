@@ -211,7 +211,7 @@ test("copied search defaults to documents, drills down and returns to a new guar
     const documents = first.kind === "sources";
     assert.match(
       modal.coverage.textContent,
-      documents ? /withheld on page: 4/u : /withheld on page: 0/u,
+      documents ? /Withheld on page: 4/u : /Withheld on page: 0/u,
     );
     assert.match(
       modal.groupControls.textContent,
@@ -227,7 +227,7 @@ test("copied search defaults to documents, drills down and returns to a new guar
     assert.deepEqual(calls.at(-1).selection, { ...first, offset: 5, count: true });
     assert.match(
       modal.coverage.textContent,
-      documents ? /withheld on page: 1/u : /withheld on page: 0/u,
+      documents ? /Withheld on page: 1/u : /Withheld on page: 0/u,
     );
     assert.match(
       modal.groupControls.textContent,
@@ -304,8 +304,10 @@ test("copied search defaults to documents, drills down and returns to a new guar
     assert.equal(modal.hits.length, 0);
     assert.match(modal.status.textContent, new RegExp(`${total} fragments`, "u"));
     assert.match(modal.groupControls.textContent, /Verified on page 0/u);
-    assert.match(modal.coverage.textContent, new RegExp(`withheld on page: ${total}`, "u"));
-    assert.match(modal.coverage.textContent, /Empty results are not exhaustive\./u);
+    assert.equal(
+      modal.coverage.textContent,
+      `Verified results only · Withheld on page: ${total} · Freshness and completeness unverified. Files or fragments may be missing. Empty results are not exhaustive.`,
+    );
     assert.equal(control("Previous").disabled, true);
     assert.equal(control("Next").disabled, true);
   }

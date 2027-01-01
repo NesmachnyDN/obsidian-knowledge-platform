@@ -123,7 +123,10 @@ async function navigateFixture(host, term, path) {
   assert.equal(modal.hits.length, 1);
   const [hit] = modal.hits;
   assert.equal(hit.sourcePath, path);
-  assert.match(modal.coverage.textContent, /Copied corpus.*unverified/u);
+  assert.match(
+    modal.coverage.textContent,
+    /Freshness and completeness unverified. Files or fragments may be missing\./u,
+  );
   await modal.select(hit);
   assert.equal(modal.closed, true);
   return hit;
@@ -568,7 +571,10 @@ test("one read-only command searches verified candidates and selects the visible
   assert.equal(f.starts(), 1);
   host.modal.input.value = "copied";
   await host.modal.search();
-  assert.match(host.modal.coverage.textContent, /unverified.*Withheld: 1/u);
+  assert.match(
+    host.modal.coverage.textContent,
+    /Withheld: 1 · Freshness and completeness unverified/u,
+  );
   await host.modal.select(host.modal.hits[0]);
   assert.equal(host.opened[0].state.file, "Note.md");
   assert.deepEqual(host.selected, [{ from: { line: 0, ch: 0 }, to: { line: 0, ch: 17 } }]);

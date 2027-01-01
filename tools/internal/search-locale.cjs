@@ -146,8 +146,13 @@ const RU = Object.freeze({
   "Page limit reached": "Достигнут предел страниц",
   "Indexed candidates": "Кандидаты в индексе",
   "Verified on page": "Проверено на странице",
-  "Copied index · coverage may be partial · freshness unverified · withheld on page: ":
-    "Индекс копии · покрытие может быть неполным · актуальность не подтверждена · не показано на странице: ",
+  "Verified results only · Withheld on page: ":
+    "Только проверенные результаты · Не показано на странице: ",
+  "Verified results only · Withheld: ": "Только проверенные результаты · Не показано: ",
+  " · Freshness and completeness unverified. Files or fragments may be missing.":
+    " · Актуальность и полнота не подтверждены. Могут отсутствовать файлы или фрагменты.",
+  " Empty results are not exhaustive.":
+    " Отсутствие результатов не означает отсутствие совпадений.",
   Previous: "Назад",
   Next: "Далее",
   "Search Markdown, PDF and DOCX": "Поиск Markdown, PDF и DOCX",
@@ -190,8 +195,6 @@ const RU = Object.freeze({
     "Запрошено открытие PDF. Отображение не подтверждено.",
   "Original opened. Markdown selection verified.": "Оригинал открыт. Выделение Markdown проверено.",
   "Opening request completed.": "Запрос открытия выполнен.",
-  "Copied corpus. Unsupported, oversized or partially extracted content may be missing. ":
-    "Копия корпуса. Неподдерживаемые, слишком большие или частично извлечённые материалы могут отсутствовать. ",
   "Verified candidates only — corpus freshness and completeness unverified. Withheld: ":
     "Только проверенные результаты — актуальность и полнота корпуса не подтверждены. Не показано: ",
   ". Empty results are not exhaustive.":
@@ -244,20 +247,14 @@ function resultStatus(locale, count, documents) {
   if (searchLocale(locale) !== "ru") {
     const label = documents ? "verified document" : "verified fragment";
     const counted = count === 1 ? label : label + "s";
-    return count
-      ? "Showing " + count + " " + counted + " (up to 5). Select a result to open the original."
-      : "No " + label + "s on this page. Corpus not exhaustively searched.";
+    return count ? count + " " + counted + " (up to 5)" : "No " + label + "s on this page.";
   }
   const nouns = documents
     ? ["проверенный документ", "проверенных документа", "проверенных документов"]
     : ["проверенный фрагмент", "проверенных фрагмента", "проверенных фрагментов"];
   return count
-    ? "Показано " +
-        count +
-        " " +
-        plural(locale, count, nouns) +
-        " (до 5). Выберите результат для открытия оригинала."
-    : "На этой странице нет " + nouns[2] + ". Корпус проверен не полностью.";
+    ? count + " " + plural(locale, count, nouns) + " (до 5)"
+    : "На этой странице нет " + nouns[2] + ".";
 }
 
 const propertyMessages = new Map([
