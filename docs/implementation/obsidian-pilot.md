@@ -1319,7 +1319,15 @@ Native restart, reinstall and language relaunch still require host evidence.
 
 ### Copied operational recovery (#247)
 
-The right status leaf shows the failed stage and whether a retry is available.
+For #244, review each plugin message in context in both locales. Show only
+what supports an action, navigation, a result, current status or a material
+limitation. State the impact and offer only enabled actions. Avoid repeated
+warnings and implementation details. Keep diagnostics in their existing
+channels or explicit details.
+
+The right leaf, status bar and accessible tooltip share the recovery outcome.
+When retry is blocked, search is unavailable and the administrator is a
+source of help.
 Only a timeout before dispatch with confirmed child exit and clean subgroup
 retirement offers **Retry reconciliation**. The owner checks admission and
 the current receipt, mapping, catalogue and empty writer group before offering
@@ -1327,11 +1335,11 @@ the action and again on use. A visible change cannot start a retry. The single
 retry allowance resets after completed reconciliation and verified reader
 rebind. Search stays fenced through an incomplete retry.
 
-Receipt publication precedes reader startup. The status distinguishes the
+Receipt publication precedes reader startup. The owner distinguishes the
 initial receipt pin, initial snapshot, reader startup, receipt recheck,
 mapping and grant verification, registration and final reader admission.
-If cleanup fails or pilot access is later revoked, the status retains the
-first terminal stage and shows the additional condition separately.
+If cleanup fails or pilot access is later revoked, the owner retains the
+first terminal stage and records the additional condition separately.
 
 For a blocked retry, record the accepted package revision, phase sequence,
 fixed reason and retirement outcome locally. Check admission, resource limits,

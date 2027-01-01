@@ -6,38 +6,16 @@ const {
 } = require("../../core/coverage-contract.mjs");
 
 const LABELS = {
-  idle: "Ready to start or resume",
-  discovering: "Checking originals · verified candidates only",
+  idle: "Search is unavailable. Start or resume reconciliation to check the index",
+  discovering: "Checking files. Search may be unavailable during the check",
   indexing: "Reconciling · search temporarily paused",
-  pausing: "Pause requested · finishing current window",
-  finalizing: "Finalizing index · saving verified state",
+  pausing: "Pause requested · finishing the current step",
+  finalizing: "Search is paused. Wait for the index to finish saving",
   paused: "Paused",
   reconciled: "Reconciled",
-  retryable: "Worker start timed out · retry reconciliation once",
-  unavailable: "Index unavailable · retry blocked",
-};
-
-const REASONS = {
-  admission: "Check pilot access and runtime",
-  receipt: "Check index receipt and catalogue",
-  publication: "Receipt publication failed",
-  readerRetirement: "Reader retirement unverified",
-  workerRetirement: "Worker retirement unverified",
-  worker: "Check worker exit, resource limits and SQLite",
-  exit: "Worker exited without a verified result",
-  busy: "Writer already reserved",
-  timeout: "Worker timed out",
-  reply: "Invalid or failed worker reply",
-  rebind: "Reader verification failed",
-  readerPin: "Initial reader receipt pin failed",
-  readerSnapshot: "Initial reader snapshot failed",
-  readerBind: "Reader startup failed",
-  readerRepin: "Reader receipt recheck failed",
-  readerVerification: "Reader mapping or grant verification failed",
-  readerRegistration: "Reader registration failed",
-  readerAdmission: "Final reader admission failed",
-  admissionLost: "Pilot access revoked",
-  enrollment: "Worker start timed out",
+  retryable: "Search is unavailable. Retry reconciliation once",
+  unavailable:
+    "OKP search is unavailable. Retry is unavailable. Contact your administrator for help",
 };
 
 function coverage(aggregate, row) {
@@ -63,28 +41,22 @@ const COMPACT = {
   finalizing: "Finalizing",
   paused: "Paused",
   reconciled: "Reconciled",
-  unavailable: "Index unavailable",
-  retryable: "Index unavailable",
+  unavailable: "Search unavailable",
+  retryable: "Retry reconciliation",
 };
-
-function unavailableDetails(snapshot, tr) {
-  const lines = [];
-  if (Object.hasOwn(REASONS, snapshot?.reason)) lines.push(tr(REASONS[snapshot.reason]));
-  if (snapshot?.retirementUnverified === true) lines.push(tr(REASONS.readerRetirement));
-  if (snapshot?.admissionLost === true) lines.push(tr(REASONS.admissionLost));
-  lines.push(tr("Check diagnostics and confirm retirement before reopening Obsidian"));
-  return lines;
-}
 
 function operationalStatusPresentation(snapshot, locale) {
   const tr = (label) => translate(locale, label);
   const phase = Object.hasOwn(LABELS, snapshot?.phase) ? snapshot.phase : "unavailable";
   const lines = [tr(LABELS[phase])];
   let compact = tr(COMPACT[phase]);
-  if (phase === "unavailable") lines.push(...unavailableDetails(snapshot, tr));
+  if (phase === "pausing") lines.push(tr("Search is paused. You can cancel the pause request"));
   if (phase === "paused" && snapshot.dirty) {
     compact = tr("Reconciliation required");
-    lines.push(tr("Reconciliation required · Resume to restore search"));
+    lines.push(tr("Reconciliation required"));
+    lines.push(tr("Search is unavailable. Resume to check the index"));
+  } else if (phase === "paused") {
+    lines.push(tr("Search may be unavailable. Resume to continue reconciliation"));
   }
   const numbers = new Intl.NumberFormat(searchLocale(locale));
   const row = (label, value) => ({ label: tr(label), value: numbers.format(value) });
@@ -102,27 +74,36 @@ function operationalStatusPresentation(snapshot, locale) {
     lines.push(tr("Coverage unavailable"));
     if (phase === "reconciled") compact = tr("Coverage unavailable");
   }
-  lines.push(tr("Corpus freshness and completeness: unverified"));
   if (phase === "reconciled") {
-    const { byFormat, outcomes } = aggregate ?? {};
-    const formats = { heading: tr("Coverage by format"), lines: [] };
-    sections.push(formats);
-    if (validCopiedFormatOutcomes(byFormat, outcomes)) {
-      for (const format of COPIED_FORMATS) {
-        const counts = byFormat[format];
-        const total = CURRENT_OUTCOMES.reduce((sum, outcome) => sum + counts[outcome], 0);
-        sections.push({
-          heading: format,
-          format,
-          lines: [],
-          rows: [row("catalogued", total), ...CURRENT_OUTCOMES.map((key) => row(key, counts[key]))],
-        });
-      }
-    } else {
-      formats.lines.push(tr("Format coverage unavailable"));
-    }
+    appendReconciledDetails(sections, aggregate, rows.length > 0, tr, row);
   }
   return { phase, compact, sections };
+}
+
+function appendReconciledDetails(sections, aggregate, hasCoverage, tr, row) {
+  const { lines } = sections[0];
+  lines.push(tr("Search may be unavailable. Only verified results are shown"));
+  lines.push(tr("Recent changes may be missing from results"));
+  if (!hasCoverage || aggregate.completeWithinPlan !== true) {
+    lines.push(tr("Some files or parts of files may be missing from results"));
+  }
+  const { byFormat, outcomes } = aggregate ?? {};
+  const formats = { heading: tr("Coverage by format"), lines: [] };
+  sections.push(formats);
+  if (validCopiedFormatOutcomes(byFormat, outcomes)) {
+    for (const format of COPIED_FORMATS) {
+      const counts = byFormat[format];
+      const total = CURRENT_OUTCOMES.reduce((sum, outcome) => sum + counts[outcome], 0);
+      sections.push({
+        heading: format,
+        format,
+        lines: [],
+        rows: [row("catalogued", total), ...CURRENT_OUTCOMES.map((key) => row(key, counts[key]))],
+      });
+    }
+  } else {
+    formats.lines.push(tr("Format coverage unavailable"));
+  }
 }
 
 function tooltip({ sections }, tr) {
@@ -130,7 +111,7 @@ function tooltip({ sections }, tr) {
   const overview = sections[1];
   if (overview?.rows) {
     const counts = overview.rows.map(({ label, value }) => value + " " + label);
-    lines.splice(-1, 0, [overview.heading, ...counts, ...overview.lines].join(" · "));
+    lines.push([overview.heading, ...counts, ...overview.lines].join(" · "));
   }
   return [...lines, tr("Open OKP index details")].join(". ") + ".";
 }

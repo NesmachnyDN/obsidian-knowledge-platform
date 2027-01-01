@@ -54,8 +54,8 @@ test("operational status is a compact localized projection of only canonical ava
     ["pausing", "Pause requested"],
     ["finalizing", "Finalizing"],
     ["paused", "Paused"],
-    ["unavailable", "Index unavailable"],
-    ["unknown", "Index unavailable"],
+    ["unavailable", "Search unavailable"],
+    ["unknown", "Search unavailable"],
   ]) {
     h.emit({ phase, aggregate: { status: "reconciled", planned: 23 } });
     assert.equal(item.textContent, "OKP: " + label);
@@ -63,7 +63,7 @@ test("operational status is a compact localized projection of only canonical ava
   }
   h.emit({ phase: "paused", dirty: true });
   assert.equal(item.textContent, "OKP: Reconciliation required");
-  assert.match(item.title, /Resume to restore search/u);
+  assert.match(item.title, /Resume to check the index/u);
   h.emit({ phase: "reconciled", aggregate: { status: "reconciled" } });
   assert.equal(item.textContent, "OKP: Coverage unavailable");
   h.emit({
@@ -79,7 +79,7 @@ test("operational status is a compact localized projection of only canonical ava
   });
   assert.equal(item.textContent, "OKP: Reconciled · coverage incomplete");
   assert.match(item.title, /23 catalogued.*1 excluded.*19 complete.*1 partial.*2 failed/u);
-  assert.match(item.title, /freshness and completeness: unverified/u);
+  assert.match(item.title, /Recent changes may be missing/u);
   assert.doesNotMatch(item.title, /DO-NOT-RENDER|-1 pending/u);
   const renders = item.renders;
   h.emit({
@@ -98,10 +98,10 @@ test("operational status is a compact localized projection of only canonical ava
     aggregate: { status: "reconciled", planned: 0, completeWithinPlan: true },
   });
   assert.equal(item.textContent, "OKP: Reconciled");
-  assert.match(item.title, /0 catalogued.*Complete within plan.*unverified/u);
+  assert.match(item.title, /Recent changes may be missing.*0 catalogued.*Complete within plan/u);
   h.breakSnapshot();
   h.emit({ phase: "reconciled" });
-  assert.equal(item.textContent, "OKP: Index unavailable");
+  assert.equal(item.textContent, "OKP: Search unavailable");
   assert.doesNotMatch(item.title, /synthetic private detail|0 catalogued/u);
 });
 
@@ -208,61 +208,179 @@ test("right leaf is explicit, deferred and singular; status and panel share even
   assert.equal(h.created, 1);
 });
 
-for (const locale of ["en", "ru"]) {
-  test(`recovery and blocked status use fixed localized diagnostics in ${locale}`, (t) => {
-    const h = harness(t, locale);
-    h.emit({ phase: "retryable", reason: "enrollment" });
-    assert.match(
-      h.item.title,
-      locale === "ru" ? /повторите сверку один раз/u : /retry reconciliation once/u,
+async function openOperationalStatus(t, locale) {
+  const h = harness(t, locale);
+  h.item.listeners.get("click")();
+  await turn();
+  const { item, panel } = h;
+  const buttons = panel.contentEl.children[0].children[0].children[1].children;
+  const ru = locale === "ru";
+  const check = (snapshot, en, russian, action, russianAction) => {
+    h.emit(snapshot);
+    const message = ru ? russian : en;
+    const text = panelText(panel);
+    assert.ok(text.includes(message), text);
+    assert.ok(item.title.includes(message), item.title);
+    assert.equal(item.attributes.get("aria-label"), item.title);
+    assert.deepEqual(
+      buttons.filter((button) => !button.disabled).map((button) => button.textContent),
+      action ? [ru ? russianAction : action] : [],
     );
-    h.emit({ phase: "unavailable", reason: "publication" });
-    assert.match(h.item.title, locale === "ru" ? /сохранить квитанцию/u : /publication failed/u);
-    assert.match(h.item.title, locale === "ru" ? /повтор заблокирован/u : /retry blocked/u);
-    for (const [reason, en, ru] of [
+    assert.doesNotMatch(
+      [text, item.title, item.textContent].join(" "),
+      /private|token|pilot|runtime|worker|reader|receipt|diagnostic|process|reopen|restart|revoked|пилот|обработчик|квитанц|диагност|процесс|перезапуск|отозван|среду выполнения/iu,
+    );
+  };
+  return { check, item, panel, ru };
+}
+
+for (const locale of ["en", "ru"]) {
+  test(`unavailable and retryable outcomes in ${locale}`, async (t) => {
+    const { check, item, panel, ru } = await openOperationalStatus(t, locale);
+    const reasons = [
+      "admission",
+      "receipt",
+      "publication",
+      "readerRetirement",
+      "workerRetirement",
+      "worker",
+      "exit",
+      "busy",
+      "timeout",
+      "reply",
+      "rebind",
+      "readerPin",
+      "readerSnapshot",
+      "readerBind",
+      "readerRepin",
+      "readerVerification",
+      "readerRegistration",
+      "readerAdmission",
+      "admissionLost",
+      "enrollment",
+      "private token",
+      undefined,
+    ];
+    for (const reason of reasons) {
+      for (const flags of [{}, { retirementUnverified: true, admissionLost: true }]) {
+        check(
+          { phase: "unavailable", reason, ...flags },
+          "Retry is unavailable. Contact your administrator for help",
+          "Повторить сверку пока нельзя. Обратитесь за помощью к администратору",
+        );
+        assert.equal(item.textContent, ru ? "OKP: Поиск недоступен" : "OKP: Search unavailable");
+        for (const surface of [item.title, panelText(panel)]) {
+          assert.ok(
+            surface.includes(ru ? "Поиск OKP сейчас недоступен" : "OKP search is unavailable"),
+          );
+        }
+      }
+    }
+    check({ phase: "private token" }, "Retry is unavailable", "Повторить сверку пока нельзя");
+    check(
+      { phase: "retryable", reason: "enrollment" },
+      "Search is unavailable. Retry reconciliation once",
+      "Поиск недоступен. Повторите сверку один раз",
+      "Retry reconciliation",
+      "Повторить сверку",
+    );
+    assert.equal(item.textContent, ru ? "OKP: Повторить сверку" : "OKP: Retry reconciliation");
+  });
+
+  test(`reconciliation phases and enabled actions in ${locale}`, async (t) => {
+    const { check } = await openOperationalStatus(t, locale);
+    check(
+      { phase: "idle" },
+      "Start or resume reconciliation to check the index",
+      "Начните или возобновите сверку, чтобы проверить индекс",
+      "Start / resume reconciliation",
+      "Начать / возобновить сверку",
+    );
+    check(
+      { phase: "discovering" },
+      "Search may be unavailable during the check",
+      "Во время проверки поиск может быть недоступен",
+      "Pause after window",
+      "Пауза после этапа",
+    );
+    check(
+      { phase: "indexing" },
+      "search temporarily paused",
+      "поиск временно приостановлен",
+      "Pause after window",
+      "Пауза после этапа",
+    );
+    check(
+      { phase: "pausing" },
+      "Search is paused. You can cancel the pause request",
+      "Поиск приостановлен. Можно отменить запрос на паузу",
+      "Cancel pause request",
+      "Отменить паузу",
+    );
+    check(
+      { phase: "finalizing" },
+      "Wait for the index to finish saving",
+      "Дождитесь сохранения индекса",
+    );
+    check(
+      { phase: "paused" },
+      "Search may be unavailable. Resume to continue reconciliation",
+      "Поиск может быть недоступен. Возобновите сверку",
+      "Resume",
+      "Возобновить",
+    );
+    check(
+      { phase: "paused", dirty: true },
+      "Search is unavailable. Resume to check the index",
+      "Поиск недоступен. Возобновите сверку, чтобы проверить индекс",
+      "Resume",
+      "Возобновить",
+    );
+  });
+
+  test(`reconciled coverage and search limitations in ${locale}`, async (t) => {
+    const { check, item, panel, ru } = await openOperationalStatus(t, locale);
+    for (const [aggregate, en, russian] of [
+      [undefined, "Coverage unavailable", "Покрытие недоступно"],
       [
-        "readerPin",
-        "Initial reader receipt pin failed",
-        "Не удалось закрепить исходную квитанцию чтения",
+        { status: "reconciled", planned: 0, completeWithinPlan: true },
+        "0 catalogued",
+        "0 в каталоге",
       ],
       [
-        "readerSnapshot",
-        "Initial reader snapshot failed",
-        "Не удалось получить исходный снимок для чтения",
-      ],
-      ["readerBind", "Reader startup failed", "Не удалось запустить чтение"],
-      [
-        "readerRepin",
-        "Reader receipt recheck failed",
-        "Не удалось повторно проверить квитанцию чтения",
-      ],
-      [
-        "readerVerification",
-        "Reader mapping or grant verification failed",
-        "Не удалось проверить сопоставление или права чтения",
-      ],
-      ["readerRegistration", "Reader registration failed", "Не удалось зарегистрировать чтение"],
-      [
-        "readerAdmission",
-        "Final reader admission failed",
-        "Не удалось подтвердить итоговый допуск к чтению",
+        { status: "reconciled", planned: 3, outcomes: { partial: 1, failed: 1 } },
+        "1 partial",
+        "1 частичных",
       ],
     ]) {
-      h.emit({ phase: "unavailable", reason, retirementUnverified: true, admissionLost: true });
-      const expected = locale === "ru" ? ru : en;
-      assert.ok(h.item.title.includes(expected));
-      assert.ok(
-        h.item.title.includes(
-          locale === "ru" ? "Остановка чтения не подтверждена" : "Reader retirement unverified",
-        ),
+      check(
+        { phase: "reconciled", aggregate },
+        en,
+        russian,
+        "Start reconciliation",
+        "Начать сверку",
       );
-      assert.ok(
-        h.item.title.includes(locale === "ru" ? "Доступ к пилоту отозван" : "Pilot access revoked"),
+      check(
+        { phase: "reconciled", aggregate },
+        "Search may be unavailable. Only verified results are shown",
+        "Поиск может быть недоступен. Показываются только проверенные результаты",
+        "Start reconciliation",
+        "Начать сверку",
+      );
+      const missing = ru
+        ? "В результатах могут отсутствовать некоторые файлы или их фрагменты"
+        : "Some files or parts of files may be missing from results";
+      for (const surface of [item.title, panelText(panel)]) {
+        assert.equal(surface.includes(missing), aggregate?.completeWithinPlan !== true);
+      }
+      check(
+        { phase: "reconciled", aggregate },
+        "Recent changes may be missing",
+        "Последние изменения могут не попасть в результаты",
+        "Start reconciliation",
+        "Начать сверку",
       );
     }
-    h.emit({ phase: "unavailable", reason: "private token" });
-    assert.doesNotMatch(h.item.title, /private token/u);
-    assert.match(h.item.title, /Obsidian/u);
   });
 }
 
@@ -288,7 +406,7 @@ test("right controls retain focus targets and retire on close, replacement and d
   h.emit({ phase: "pausing" });
   assert.equal(resume.textContent, "Cancel pause request");
   assert.equal(resume.disabled, false);
-  assert.match(panelText(view), /Pause requested · finishing current window/u);
+  assert.match(panelText(view), /Pause requested · finishing the current step/u);
   h.emit({ phase: "finalizing" });
   assert.ok([start, pause, resume].every((button) => button.disabled));
   assert.equal(progress.hidden, false);
@@ -314,7 +432,7 @@ test("right controls retain focus targets and retire on close, replacement and d
   h.breakSnapshot();
   h.emit({ phase: "idle" });
   assert.equal(fresh.disabled, true);
-  assert.match(panelText(view), /Index unavailable/u);
+  assert.match(panelText(view), /OKP search is unavailable/u);
   h.status.dispose();
   assert.equal(fresh.listeners.has("click"), false);
   assert.equal(h.subscribers.size, 0);
