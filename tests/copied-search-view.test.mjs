@@ -216,7 +216,7 @@ test("right index controls survive verified search retirement and rebind on the 
   assert.equal(h.panel.surface, undefined);
   assert.deepEqual(surface.hits, []);
   assert.doesNotMatch(search.textContent, /Exact copied note|Open OKP Search/u);
-  assert.match(search.textContent, /temporarily paused/u);
+  assert.match(search.textContent, /Reconciling · search temporarily paused/u);
   await running;
   assert.equal(surface.closed, true);
   assert.doesNotMatch(search.textContent, /Exact copied note/u);
@@ -529,7 +529,7 @@ for (const entry of ["command", "ribbon", "operational command", "operational ri
         assert.equal(observed.closed, true);
         assert.deepEqual(observed.hits, []);
         assert.doesNotMatch(observed.text, /Exact copied note/u);
-        assert.match(observed.text, /Search unavailable/u);
+        assert.match(observed.text, /OKP search is unavailable/u);
         assert.doesNotMatch(observed.text, /Index unavailable|Pause after window/u);
       } else if (beforeReveal) assert.equal(observed, undefined);
       assert.equal(focus.mock.callCount(), 0);
@@ -743,7 +743,10 @@ test("restored Russian leaf waits for admission and fences late mounts across re
   const { plugin, commands, h, listeners, change, gates, owner } = delayedSearch(t);
   const leaf = plugin.app.workspace.getLeftLeaf(false);
   await leaf.setViewState({ type: VIEW_TYPE, active: false });
-  assert.match(h.panel.contentEl.textContent, /Требуется сверка/u);
+  assert.match(
+    h.panel.contentEl.textContent,
+    /Поиск недоступен. Возобновите сверку, чтобы проверить индекс/u,
+  );
   assert.equal(owner.searchIn.mock.callCount(), 0);
   const [old, ready, closed] = gates;
   change("reconciled");
