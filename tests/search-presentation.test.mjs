@@ -195,7 +195,8 @@ test("copied search defaults to documents, drills down and returns to a new guar
   assert.equal(result.attr["aria-description"], result.attr.title);
   assert.equal(result.children[1].textContent, "Line 1");
   assert.doesNotMatch(result.textContent, /FTS match/u);
-  const control = (text) => modal.groupControls.children.find((el) => el.textContent === text);
+  const control = (text) =>
+    modal.groupControls.children.find((el) => (el.attr["aria-label"] ?? el.textContent) === text);
   const focused = [];
   const render = modal.render.bind(modal);
   modal.render = (response) => {
@@ -749,7 +750,8 @@ for (const [view, control, edit] of [
     const { modal, calls, sourceId } = await setupCopiedPagination(t, "other-only");
     modal.input.value = "copied";
     await modal.search();
-    const button = (text) => modal.groupControls.children.find((el) => el.textContent === text);
+    const button = (text) =>
+      modal.groupControls.children.find((el) => (el.attr["aria-label"] ?? el.textContent) === text);
     const drill = () =>
       modal.results.children[0].children.find(
         (el) => el.textContent === "Find matches in document",
