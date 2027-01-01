@@ -161,16 +161,17 @@ function createResults(container, locale = "en") {
 // for an unclipped collapsed excerpt; `trailing` joins the exact delivered
 // excerpt after the same metadata ("meta — " / "FTS match — "), matching the
 // existing complete-window wording and the clipped/expanded forms.
-function previewDisclosure(hit, locale) {
+function previewDisclosure(hit, locale, receiptLabel) {
   const p = hit.preview;
   const label = translate(
     locale,
-    {
-      "fts-match": "FTS match",
-      "span-too-wide": "First window (FTS span exceeds window)",
-      "span-resource-limit": "First window (FTS preview resource limit)",
-      "span-unavailable": "First window (FTS span unverified)",
-    }[p.kind],
+    receiptLabel ??
+      {
+        "fts-match": "FTS match",
+        "span-too-wide": "First window (FTS span exceeds window)",
+        "span-resource-limit": "First window (FTS preview resource limit)",
+        "span-unavailable": "First window (FTS span unverified)",
+      }[p.kind],
   );
   // Only a window starting at zero can cover the entire UTF-16 unit.
   if (p.offset === 0 && hit.excerpt.length === p.length)
@@ -189,9 +190,9 @@ function previewDisclosure(hit, locale) {
   return { disclosure: meta + ": ", trailing: meta + " — " };
 }
 
-function displayedExcerpt(hit, locale = "en") {
+function displayedExcerpt(hit, locale = "en", receiptLabel) {
   return hit.preview
-    ? { ...previewDisclosure(hit, locale), excerpt: hit.excerpt }
+    ? { ...previewDisclosure(hit, locale, receiptLabel), excerpt: hit.excerpt }
     : { disclosure: "", trailing: "", excerpt: hit.excerpt };
 }
 

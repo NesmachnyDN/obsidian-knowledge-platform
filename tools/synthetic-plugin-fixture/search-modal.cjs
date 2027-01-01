@@ -51,33 +51,14 @@ function clippedExcerpt(text) {
 }
 
 function docxExcerpt(hit, locale) {
-  const { preview, excerpt } = hit;
-  if (!preview) return excerpt;
-  const label = translate(
-    locale,
-    {
-      "fts-match": "Match excerpt",
-      "span-too-wide": "Start of text (match too long)",
-      "span-resource-limit": "Start of text (preview limited)",
-      "span-unavailable": "Start of text (match location unknown)",
-    }[preview.kind],
-  );
-  if (preview.offset === 0 && excerpt.length === preview.length) return label + " — " + excerpt;
-  // Keep the exact UTF-16 window alongside the full delivered excerpt.
-  return (
-    label +
-    " [" +
-    preview.offset +
-    ", " +
-    (preview.offset + excerpt.length) +
-    ")" +
-    translate(locale, " of ") +
-    preview.length +
-    " " +
-    translate(locale, "UTF-16 units") +
-    ": " +
-    excerpt
-  );
+  const label = {
+    "fts-match": "Match excerpt",
+    "span-too-wide": "Start of text (match too long)",
+    "span-resource-limit": "Start of text (resource limit prevented locating the match)",
+    "span-unavailable": "Start of text (match location unknown)",
+  }[hit.preview?.kind];
+  const { disclosure, excerpt } = displayedExcerpt(hit, locale, label);
+  return disclosure + excerpt;
 }
 
 function mixedLocation(hit, named, locale = "en") {

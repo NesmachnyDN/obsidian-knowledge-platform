@@ -200,7 +200,8 @@ const RU = Object.freeze({
     "Запрос на открытие завершён. Показ не подтверждён.",
   "Match excerpt": "Фрагмент с совпадением",
   "Start of text (match too long)": "Начало текста (совпадение слишком длинное)",
-  "Start of text (preview limited)": "Начало текста (предпросмотр ограничен)",
+  "Start of text (resource limit prevented locating the match)":
+    "Начало текста (из-за ограничения ресурсов не удалось найти место совпадения)",
   "Start of text (match location unknown)": "Начало текста (место совпадения неизвестно)",
   "Verified candidates only — corpus freshness and completeness unverified. Withheld: ":
     "Только проверенные результаты — актуальность и полнота корпуса не подтверждены. Не показано: ",

@@ -130,6 +130,18 @@ test("verified copied preview highlights safely in both collapsed and expanded t
   assert.deepEqual(marks(body), []);
 });
 
+async function retrySearch(modal, ru, previous) {
+  const form = modal.contentEl.children[0];
+  assert.equal(form.children[0].children[1], modal.submit);
+  assert.equal(modal.submit.textContent, ru ? "Поиск" : "Search");
+  assert.ok(!modal.submit.disabled);
+  assert.deepEqual(modal.results.children, []);
+  await form.handlers.submit({ preventDefault() {} });
+  assert.equal(modal.hits.length, 1);
+  assert.notEqual(modal.hits[0], previous);
+  await modal.results.children[0].children[0].activate("Enter");
+}
+
 test("partial DOCX handoff preserves the full delivered window and structural address in RU and EN", async (t) => {
   const excerpt = "a".repeat(63) + " word " + "b".repeat(443);
   const text = "x".repeat(10) + excerpt + "y".repeat(78);
@@ -172,10 +184,10 @@ test("partial DOCX handoff preserves the full delivered window and structural ad
     ],
   ]) {
     for (const scenario of ["accepted", "requested", "failed", "fallback"]) {
-      const status = scenario === "fallback" ? "accepted" : scenario;
+      let status = scenario === "fallback" ? "accepted" : scenario;
       const { host, session, operations } = fixture(t, text, "Note.docx");
       const search = session.search;
-      session.search = async () => ({ ...(await search()), hits });
+      session.search = async () => ({ ...(await search()), hits: hits.map((hit) => ({ ...hit })) });
       session.pinFile = operations.pinFile;
       const notice = observedModal.createDocxNotice(host.Notice);
       t.after(notice.clear);
@@ -193,6 +205,7 @@ test("partial DOCX handoff preserves the full delivered window and structural ad
       t.after(() => modal.close());
       modal.input.value = "word";
       await modal.search();
+      const previous = modal.hits[0];
       await modal.results.children[0].children[0].activate("Enter");
       const ru = language === "ru";
       if (status === "failed") {
@@ -205,7 +218,8 @@ test("partial DOCX handoff preserves the full delivered window and structural ad
             ? "Не удалось запросить открытие DOCX. Проверьте наличие совместимого просмотрщика и повторите поиск."
             : "DOCX opening request failed. Check for a compatible viewer and search again.",
         );
-        continue;
+        status = "accepted";
+        await retrySearch(modal, ru, previous);
       }
       const message = (status === "accepted" ? accepted : requested) + details + excerpt;
       if (scenario === "fallback") {
@@ -344,6 +358,16 @@ for (const language of ["en", "ru"]) {
       ru
         ? "Не удалось запросить открытие PDF. Повторите поиск."
         : "PDF opening request failed. Search again.",
+    );
+    status = "accepted";
+    await retrySearch(modal, ru, hit);
+    assert.equal(modal.closed, false);
+    assert.equal(host.notices.length, 0);
+    assert.equal(
+      modal.status.textContent,
+      ru
+        ? "Obsidian принял запрос на открытие PDF. Показ не подтверждён."
+        : "Obsidian accepted the PDF request. Display unconfirmed.",
     );
   });
 }
