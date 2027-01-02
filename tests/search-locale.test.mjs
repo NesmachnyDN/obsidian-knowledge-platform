@@ -15,6 +15,12 @@ import { ItemView, statusHost } from "./support/pilot-host-harness.mjs";
 import { setImmediate as turn } from "node:timers/promises";
 
 const { searchLocale, translate, matchCountLabel, resultStatus } = locale;
+function persistentSurface(host) {
+  return class extends host.CaptureModal {
+    persistent = true;
+  };
+}
+
 const marks = (element) =>
   element.children.filter((child) => child.tag === "mark").map((child) => child.textContent);
 
@@ -303,12 +309,9 @@ for (const language of ["en", "ru"]) {
       return { ...reply, hits };
     };
     session.pinFile = operations.pinFile;
-    class Surface extends host.CaptureModal {
-      persistent = true;
-    }
     let status = "accepted";
     const modal = observedModal.createObservedSearchModal(
-      Surface,
+      persistentSurface(host),
       host.plugin.app,
       session,
       async () => ({ kind: "native-pdf-handoff", status }),
@@ -397,29 +400,62 @@ test("windowed copied result coverage preserves exact and lower-bound localized 
         matchCounts: [{ sourceId, count: 1, complete: true }],
       };
     };
-    await f.register().search();
-    const { modal } = f.host;
+    f.session.pinFile = f.operations.pinFile;
+    const modal = observedModal.createObservedSearchModal(
+      persistentSurface(f.host),
+      f.host.plugin.app,
+      f.session,
+      async () => undefined,
+      () => {},
+      undefined,
+      () => true,
+      language,
+    );
+    modal.open();
+    t.after(() => modal.close());
     modal.input.value = "copied";
     const ru = language === "ru";
     for (exact of [true, false]) {
       await modal.search();
       assert.equal(modal.hits.length, 1);
+      const indexed = exact
+        ? ru
+          ? "В индексе найдено 7 документов"
+          : "Found in index: 7 documents"
+        : ru
+          ? "В индексе найдено ≥5 документов"
+          : "Found in index: ≥5 documents";
+      assert.equal(modal.status.textContent, indexed);
+      const coverage = ru
+        ? "Только проверенные результаты · Не показано на странице: 4 · Актуальность и полнота не подтверждены. Могут отсутствовать файлы или фрагменты."
+        : "Verified results only · Withheld on page: 4 · Freshness and completeness unverified. Files or fragments may be missing.";
+      const pageText =
+        (ru ? "Проверено на странице 1 · " : "Verified on page 1 · ") +
+        indexed +
+        (exact
+          ? ru
+            ? " · Страница 1/2"
+            : " · Page 1/2"
+          : ru
+            ? " · Общее число неизвестно · Следующая страница недоступна. Неизвестно, есть ли ещё результаты. Уточните запрос."
+            : " · Total unknown · Next page unavailable. More results unknown. Refine your query.");
+      const checkCoverage = () => {
+        assert.equal(modal.coverage.textContent, coverage);
+        assert.equal(modal.groupControls.children[0].textContent, pageText);
+        const { previous, next, size } = modal.pageControls;
+        assert.equal(previous.disabled, true);
+        assert.equal(next.disabled, !exact);
+        assert.equal(size.value, "5");
+      };
+      checkCoverage();
+      await modal.results.children[0].children[0].activate("Enter");
       assert.equal(
         modal.status.textContent,
-        exact
-          ? ru
-            ? "В индексе найдено 7 документов"
-            : "Found in index: 7 documents"
-          : ru
-            ? "В индексе найдено ≥5 документов"
-            : "Found in index: ≥5 documents",
-      );
-      assert.equal(
-        modal.coverage.textContent,
         ru
-          ? "Только проверенные результаты · Не показано на странице: 4 · Актуальность и полнота не подтверждены. Могут отсутствовать файлы или фрагменты."
-          : "Verified results only · Withheld on page: 4 · Freshness and completeness unverified. Files or fragments may be missing.",
+          ? "Запрос на открытие завершён. Показ не подтверждён."
+          : "Opening request finished. Display unconfirmed.",
       );
+      checkCoverage();
     }
   }
 });
@@ -620,13 +656,10 @@ for (const language of ["en", "ru"]) {
   test(`persistent Markdown distinguishes verified selection and unconfirmed display (${language})`, async (t) => {
     const { host, session, operations } = fixture(t);
     session.pinFile = operations.pinFile;
-    class Surface extends host.CaptureModal {
-      persistent = true;
-    }
     const opening = Promise.withResolvers();
     let outcome = opening.promise;
     const modal = observedModal.createObservedSearchModal(
-      Surface,
+      persistentSurface(host),
       host.plugin.app,
       session,
       async () => outcome,

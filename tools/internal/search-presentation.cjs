@@ -1,6 +1,7 @@
 // Shared presentation for the modal and the future native ItemView.
 // Use the host theme; nothing here owns a search session or discloses new data.
 const { translate, matchCountLabel, indexedStatus, resultStatus } = require("./search-locale.cjs");
+const { compactPreviewLabel } = require("./search-locale.cjs");
 const { markText } = require("./search-highlight.cjs");
 const INPUT = "width: 100%; min-width: 0; box-sizing: border-box; height: 36px;";
 const LABEL = "display: grid; gap: 5px; min-width: 0; font-size: 0.85em; font-weight: 500;";
@@ -206,7 +207,8 @@ function compactResultMetadata(hit, locale) {
       : tr("Text fragment");
   const preview = hit.preview;
   if (!preview) return place;
-  if (preview.kind !== "fts-match") return place + " · " + tr("Match not located in preview");
+  if (preview.kind !== "fts-match")
+    return place + " · " + compactPreviewLabel(locale, preview.kind);
   if (preview.offset !== 0 || hit.excerpt.length !== preview.length)
     return place + " · " + tr("Partial excerpt");
   return place;
@@ -424,9 +426,9 @@ function renderGroupingControls(modal, selection, response, permit) {
   const label = window ? pageLabel(modal.locale, response, size) : tr("Total unknown");
   const note =
     window?.hasNext === null
-      ? tr("More results unknown")
+      ? tr("Next page unavailable. More results unknown. Refine your query.")
       : window?.hasNext && !next
-        ? tr("Page limit reached")
+        ? tr("Page limit reached. More results in the index, but no next page. Refine your query.")
         : "";
   const status = createStatus(container, true);
   status.setAttribute("style", SECONDARY + " flex:1 0 100%; margin:0;");

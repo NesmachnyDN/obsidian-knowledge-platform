@@ -132,6 +132,11 @@ const RU = Object.freeze({
   "Line ": "Строка ",
   "Text fragment": "Фрагмент текста",
   "Match not located in preview": "Совпадение не найдено в предпросмотре",
+  "Preview: match too long to show in full":
+    "Предпросмотр: совпадение слишком длинное для полного показа",
+  "Preview: limit reached while locating match":
+    "Предпросмотр: достигнут лимит определения места совпадения",
+  "Preview: match location unknown": "Предпросмотр: место совпадения неизвестно",
   "Partial excerpt": "Неполный фрагмент",
   "Occurrences in indexed document text": "Совпадения в индексированном тексте документа",
   "At least this many indexed occurrences; count or extraction incomplete":
@@ -149,6 +154,10 @@ const RU = Object.freeze({
   "Total unknown": "Общее число неизвестно",
   "More results unknown": "Наличие следующих результатов неизвестно",
   "Page limit reached": "Достигнут предел страниц",
+  "Next page unavailable. More results unknown. Refine your query.":
+    "Следующая страница недоступна. Неизвестно, есть ли ещё результаты. Уточните запрос.",
+  "Page limit reached. More results in the index, but no next page. Refine your query.":
+    "Достигнут предел страниц. В индексе есть ещё результаты, но следующая страница недоступна. Уточните запрос.",
   "Indexed candidates": "Кандидаты в индексе",
   "Verified on page": "Проверено на странице",
   "Verified results only · Withheld on page: ":
@@ -224,6 +233,15 @@ function translate(locale, label) {
   return searchLocale(locale) === "ru" && Object.hasOwn(RU, label) ? RU[label] : label;
 }
 
+function compactPreviewLabel(locale, kind) {
+  const labels = {
+    "span-too-wide": "Preview: match too long to show in full",
+    "span-resource-limit": "Preview: limit reached while locating match",
+    "span-unavailable": "Preview: match location unknown",
+  };
+  return translate(locale, labels[kind] ?? "Match not located in preview");
+}
+
 function plural(locale, count, forms) {
   if (searchLocale(locale) !== "ru") return count === 1 ? forms[0] : forms[1];
   const ending = count % 10,
@@ -296,6 +314,7 @@ function searchFailure(locale, code, automatic, mixed) {
 }
 
 module.exports = {
+  compactPreviewLabel,
   searchLocale,
   translate,
   matchCountLabel,
