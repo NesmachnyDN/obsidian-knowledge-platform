@@ -7,7 +7,7 @@ import {
   PRACTICAL_COORDINATES,
   SCALE_MARKDOWN_COORDINATES,
 } from "../../core/source-coordinates.mjs";
-import { pilotIndexStamp, pilotPaths } from "./named-pilot-paths.mjs";
+import { bindCopiedHandoff, pilotIndexStamp, pilotPaths } from "./named-pilot-paths.mjs";
 import {
   bindRestrictedAuthority,
   publishedRecoveryToken,
@@ -24,7 +24,6 @@ import { restrictedPublicationFence } from "./named-pilot-reconcile.mjs";
 import { openRestrictedLease } from "./restricted-lease.mjs";
 import {
   bindWalPressure,
-  guardDiscovery,
   openView,
   checkStorageHeadroom,
   pageBudget,
@@ -149,9 +148,10 @@ function observe(db, paths, prior, checkpoint, signal, memo) {
   };
 }
 
-function closeOwnerResources(view, memo, active, prior, lease) {
+function closeOwnerResources(view, memo, active, prior, lease, verifyClosed) {
   try {
     view?.close();
+    verifyClosed?.();
   } finally {
     try {
       memo?.close();
@@ -238,15 +238,15 @@ function ownerOperations(options, session) {
           discovery.observed.verify(true);
           memo.verifyCatalogue(prior, "finish-pressure", checkpoint);
           checkpoint();
-          session.guard.check();
+          session.handoff.guard.check();
           session.mark?.();
           session.preparing = false;
           return { unchanged };
         }
-        session.guard.check();
+        session.handoff.guard.check();
         await session.retire();
         checkpoint();
-        session.guard.enableWrites();
+        session.handoff.guard.enableWrites();
         session.retire = undefined;
       }
       const authority = mixedWriter
@@ -263,10 +263,8 @@ function ownerOperations(options, session) {
     },
     retireDiscovery() {
       memo?.retire();
-      if (session.retire) {
-        checkpoint();
-        session.guard.check();
-      }
+      if (session.retire) session.handoff.guard.check();
+      session.verifyClosed = session.handoff?.prepare(session.retire);
     },
     pausedToken() {
       if (mixedWriter && session.published) return recoveryToken();
@@ -277,13 +275,6 @@ function ownerOperations(options, session) {
       return session.active.token;
     },
   };
-}
-
-function discoveryStamp(root, profile, retire) {
-  if (!retire) return;
-  const stamp = pilotIndexStamp(root, profile);
-  if (stamp[1]?.size) throw Error("evidence-unavailable");
-  return stamp;
 }
 
 function openOwner(root, token, signal, writing, selected, profile, options = {}) {
@@ -323,8 +314,14 @@ function openOwner(root, token, signal, writing, selected, profile, options = {}
     checkStorageHeadroom(root);
     checkWal?.();
   }
-  const close = () => closeOwnerResources(view, memo, session.active, prior, lease);
-  try {
+  function verifyClosed() {
+    if (!session.verifyClosed) return;
+    checkVersion = undefined;
+    checkpoint();
+    session.verifyClosed();
+  }
+  const close = () => closeOwnerResources(view, memo, session.active, prior, lease, verifyClosed);
+  function admit() {
     paths = pilotPaths(root, profile);
     if (writing) {
       checkpoint();
@@ -335,9 +332,13 @@ function openOwner(root, token, signal, writing, selected, profile, options = {}
     const scan = mixedWriter ? checkpoint : undefined;
     session.active = bindRestrictedAuthority(root, token, undefined, profile, scan);
     prior = session.active;
-    const opening = discoveryStamp(root, profile, retire);
+    const opening = mixedWriter && !selected && pilotIndexStamp(root, profile);
+    if (retire && opening[1]?.size) throw Error("evidence-unavailable");
 
-    const before = mixedWriter ? validationSnapshot(root, token) : null;
+    return { scan, opening, before: mixedWriter ? validationSnapshot(root, token) : null };
+  }
+  try {
+    const { scan, opening, before } = admit();
     const grant = bindRestrictedOwner(
       paths.db,
       prior,
@@ -354,7 +355,7 @@ function openOwner(root, token, signal, writing, selected, profile, options = {}
         );
         prior.checkFingerprint(loaded.observed);
         proof = loaded.proof;
-        session.guard = guardDiscovery(db, root, opening);
+        if (opening) session.handoff = bindCopiedHandoff(db, root, opening, checkpoint, retire);
         if (!mixedWriter && writing && !selected) {
           memo = openDiscoveryCheckpoint(root, lease, checkIdentity, coordinates);
           connection = db;
@@ -381,7 +382,7 @@ function openOwner(root, token, signal, writing, selected, profile, options = {}
       checkIdentity,
     });
     verifyOpenedCatalogue(prior, memo, scan);
-    session.guard?.check();
+    session.handoff?.guard?.check();
     checkpoint();
     return ownerOperations(
       {

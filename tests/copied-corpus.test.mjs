@@ -91,7 +91,8 @@ test("copied proof reports pressure with retained WAL and recovers", async (t) =
     await assert.rejects(expire(), /discovery-window-pressure/u);
     assert.ok(statSync(join(root, "index.sqlite-wal")).size > 0);
     unchanged();
-    assert.deepEqual((await run(token)).summary, summary);
+    await assert.rejects(run(token), /evidence-unavailable/u);
+    assert.ok(statSync(join(root, "index.sqlite-wal")).size > 0);
     await expire();
   } finally {
     release();

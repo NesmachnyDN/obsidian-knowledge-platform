@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { createHash } from "node:crypto";
 import fs, { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { discoverCopied } from "../tools/internal/copied-discovery.mjs";
 import { restrictedWorkBudget } from "../tools/internal/markdown-maintenance-protocol.mjs";
 import { writeCopiedCorpus } from "../tools/internal/candidate-named-mixed.mjs";
@@ -21,6 +22,7 @@ import {
   measureWindow,
   withDatabase,
   walkStatus,
+  retainIndexWal,
 } from "./support/copied-corpus.mjs";
 
 test("generation discovery on the 1002-source mixed fixture retains search and processes only changes", async (t) => {
@@ -109,7 +111,7 @@ async function markdownGeneration(t) {
   writeFileSync(join(notes, "a.md"), "FIRST");
   const { root, token } = await preparePrivateCopy(vault);
   const adapters = { batchedPdfExtractor: assert.fail, docxExtractor: assert.fail };
-  const run = (current, signal, retire) =>
+  const run = (current, signal, retire, checkFrames) =>
     writeCopiedCorpus(
       root,
       current,
@@ -119,9 +121,92 @@ async function markdownGeneration(t) {
       discoverCopied,
       false,
       retire,
+      checkFrames,
     );
   const initial = await run(token);
   return { root, notes, run, initial };
+}
+
+const truncate = "PRAGMA main.wal_checkpoint(TRUNCATE)";
+
+test("changed generation cannot publish through a busy WAL and resumes committed evidence", async (t) => {
+  const { root, notes, run, initial } = await markdownGeneration(t);
+  const release = retainIndexWal(root);
+  const retire = t.mock.fn(async () => {});
+  try {
+    writeFileSync(join(notes, "a.md"), "SECOND");
+    await assert.rejects(run(initial.token, undefined, retire), /evidence-unavailable/u);
+    assert.equal(retire.mock.callCount(), 1);
+    assert.ok(statSync(join(root, "index.sqlite-wal")).size > 0);
+  } finally {
+    release();
+  }
+  const recovered = await run(initial.token);
+  assert.equal(recovered.changes.unchanged, 1);
+  const reader = openCopiedCorpusReader(root, recovered.token);
+  t.after(reader.close);
+  assert.equal(reader.search(q("SECOND"), "verified", true).hits.length, 1);
+  assert.equal(reader.search(q("FIRST"), "verified", true).hits.length, 0);
+});
+
+test("copied handoff rejects unknown checkpoint results and cancellation before publication", async (t) => {
+  const { notes, run, initial } = await markdownGeneration(t);
+  const controller = new AbortController();
+  const get = StatementSync.prototype.get;
+  let attempts = 0;
+  t.mock.method(StatementSync.prototype, "get", function (...args) {
+    if (this.sourceSQL !== truncate) return get.apply(this, args);
+    if (++attempts === 1) return { busy: 0, log: 0, checkpointed: -1 };
+    if (attempts === 2) return { busy: 0, log: 0, checkpointed: 0 };
+    const result = get.apply(this, args);
+    controller.abort(Error("interrupted"));
+    return result;
+  });
+  writeFileSync(join(notes, "a.md"), "SECOND");
+  await assert.rejects(run(initial.token), /evidence-unavailable/u);
+  writeFileSync(join(notes, "a.md"), "THIRD");
+  await assert.rejects(run(initial.token), /evidence-unavailable/u);
+  writeFileSync(join(notes, "a.md"), "FOURTH");
+  await assert.rejects(run(initial.token, controller.signal), /interrupted/u);
+  assert.equal(attempts, 3);
+  assert.equal((await run(initial.token)).changes.unchanged, 1);
+});
+
+for (const suffix of ["-wal", "-shm"]) {
+  test("copied handoff rejects replacement of index.sqlite" + suffix, async (t) => {
+    const { root, notes, run, initial } = await markdownGeneration(t);
+    const file = join(root, "index.sqlite" + suffix);
+    writeFileSync(join(notes, "a.md"), "SECOND");
+    const replace = t.mock.fn(() => {
+      fs.renameSync(file, file + ".old");
+      fs.copyFileSync(file + ".old", file);
+    });
+    await assert.rejects(run(initial.token, undefined, undefined, replace), /REVOKED/u);
+    assert.equal(replace.mock.callCount(), 1);
+  });
+}
+
+for (const name of ["restricted-lease.sqlite", "index.sqlite-wal"]) {
+  test("copied handoff rejects late replacement of " + name, async (t) => {
+    const { root, run, initial } = await markdownGeneration(t);
+    const path = join(root, name);
+    const index = join(root, "index.sqlite");
+    const close = DatabaseSync.prototype.close;
+    t.mock.method(DatabaseSync.prototype, "close", function () {
+      const canonical = this.location("main") === index;
+      close.call(this);
+      if (canonical) {
+        if (name === "index.sqlite-wal") writeFileSync(path, "late", { mode: 0o600 });
+        else {
+          fs.renameSync(path, path + ".old");
+          fs.copyFileSync(path + ".old", path);
+        }
+      }
+    });
+    const failure =
+      name === "index.sqlite-wal" ? /evidence-unavailable|REVOKED/u : /invalid-restricted-lease/u;
+    await assert.rejects(run(initial.token), failure);
+  });
 }
 
 function serveChild(child, root, execute) {

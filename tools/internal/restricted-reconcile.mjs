@@ -1,4 +1,3 @@
-import { pilotIndexStamp, verifyIndexOpen, verifyIndexStamp } from "./named-pilot-paths.mjs";
 import { privateTempRoot } from "./markdown-catalog.mjs";
 import { lstatSync, statfsSync } from "node:fs";
 import { join } from "node:path";
@@ -54,25 +53,6 @@ export function bindWalPressure(root, available) {
   }
   check();
   return check;
-}
-
-// The only writes before this point are TEMP identity rows and private
-// checkpoints. Keep the same proved connection through the retirement barrier.
-export function guardDiscovery(db, root, opening) {
-  if (!opening) return;
-  db.exec("PRAGMA query_only=ON");
-  const current = () => pilotIndexStamp(root, COPIED_CORPUS_PROFILE);
-  const stamp = current();
-  verifyIndexOpen(opening, stamp);
-  if (stamp[1]?.size !== 0n) throw Error("evidence-unavailable");
-  const check = () => verifyIndexStamp(stamp, current());
-  return {
-    check,
-    enableWrites() {
-      check();
-      db.exec("PRAGMA query_only=OFF");
-    },
-  };
 }
 
 export function openView(

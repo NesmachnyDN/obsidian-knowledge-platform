@@ -102,3 +102,52 @@ export function verifyIndexOpen(before, after) {
   )
     throw Error("REVOKED");
 }
+
+// SQLite can skip its close-time checkpoint while another connection is open.
+// Bind the actual sidecars at admission and prove handoff before releasing the lease.
+export function bindCopiedHandoff(db, root, opening, checkpoint, retire) {
+  const current = () => pilotIndexStamp(root, COPIED_CORPUS_PROFILE);
+  const admitted = current();
+  verifyIndexOpen(opening, admitted);
+  function prepare(retained) {
+    checkpoint();
+    const before = current();
+    verifyIndexCoordinates(admitted, before);
+    if (db.isTransaction) throw Error("evidence-unavailable");
+    if (before[1]?.size) {
+      if (retained) throw Error("evidence-unavailable");
+      db.exec("PRAGMA busy_timeout=0");
+      const result = db.prepare("PRAGMA main.wal_checkpoint(TRUNCATE)").get();
+      if (result?.busy !== 0 || result.log !== 0 || result.checkpointed !== 0)
+        throw Error("evidence-unavailable");
+    }
+    checkpoint();
+    const sealed = current();
+    verifyIndexCoordinates(admitted, sealed);
+    if (sealed[1]?.size) throw Error("evidence-unavailable");
+    return () => {
+      // SQLite may remove its own empty sidecars on last close.
+      const closed = current();
+      verifyIndexStamp(
+        sealed.map((file, i) => (i && !closed[i] ? null : file)),
+        closed,
+      );
+    };
+  }
+  return { prepare, guard: retire && guardDiscovery(db, current, admitted) };
+}
+
+// The only writes before this point are TEMP identity rows and private
+// checkpoints. Keep the same proved connection through the retirement barrier.
+function guardDiscovery(db, current, stamp) {
+  db.exec("PRAGMA query_only=ON");
+  if (stamp[1]?.size !== 0n) throw Error("evidence-unavailable");
+  const check = () => verifyIndexStamp(stamp, current());
+  return {
+    check,
+    enableWrites() {
+      check();
+      db.exec("PRAGMA query_only=OFF");
+    },
+  };
+}
