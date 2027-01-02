@@ -134,8 +134,8 @@ const RU = Object.freeze({
   "Match not located in preview": "Совпадение не найдено в предпросмотре",
   "Preview: match too long to show in full":
     "Предпросмотр: совпадение слишком длинное для полного показа",
-  "Preview: search limit reached before locating match":
-    "Предпросмотр: достигнут лимит поиска, место совпадения неизвестно",
+  "Preview: limit reached while locating match":
+    "Предпросмотр: достигнут лимит определения места совпадения",
   "Preview: match location unknown": "Предпросмотр: место совпадения неизвестно",
   "Partial excerpt": "Неполный фрагмент",
   "Occurrences in indexed document text": "Совпадения в индексированном тексте документа",
@@ -236,7 +236,7 @@ function translate(locale, label) {
 function compactPreviewLabel(locale, kind) {
   const labels = {
     "span-too-wide": "Preview: match too long to show in full",
-    "span-resource-limit": "Preview: search limit reached before locating match",
+    "span-resource-limit": "Preview: limit reached while locating match",
     "span-unavailable": "Preview: match location unknown",
   };
   return translate(locale, labels[kind] ?? "Match not located in preview");
