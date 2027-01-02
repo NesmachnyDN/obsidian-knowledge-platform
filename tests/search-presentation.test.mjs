@@ -477,7 +477,7 @@ test("compact results distinguish identical basenames by accessible full locator
   assert.equal(b.attr["aria-description"], b.attr.title);
   assert.match(a.children[0].attr.style, /text-overflow: ellipsis/u);
   assert.equal(a.children[1].textContent, "Page 5, line 12");
-  assert.match(b.children[1].textContent, /Match not located in preview/u);
+  assert.equal(b.children[1].textContent, "Page 5, line 12 · Preview: match location unknown");
   const partial = render({ ...first, preview: { kind: "fts-match", offset: 2, length: 10 } });
   assert.match(partial.children[1].textContent, /Partial excerpt/u);
   assert.doesNotMatch(partial.textContent, /FTS/u);
